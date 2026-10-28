@@ -1,0 +1,114 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "es2024": true,
+    "node": true
+  },
+  "ignorePatterns": ["dist/**"],
+  "overrides": [
+    {
+      "files": ["src/schema/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "playwright",
+                  "playwright/*",
+                  "playwright-core",
+                  "playwright-core/*",
+                  "@playwright/*",
+                  "@effect/platform-node",
+                  "@effect/platform-node/*",
+                  "@modelcontextprotocol/*"
+                ],
+                "message": "schema and core must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
+              },
+              {
+                "group": ["../*", "../*/*"],
+                "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/core/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "playwright",
+                  "playwright/*",
+                  "playwright-core",
+                  "playwright-core/*",
+                  "@playwright/*",
+                  "@effect/platform-node",
+                  "@effect/platform-node/*",
+                  "@modelcontextprotocol/*"
+                ],
+                "message": "schema and core must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
+              },
+              {
+                "group": ["../*", "../*/*", "!../schema/index.js"],
+                "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/browser-playwright/**", "src/store-local/**", "src/report/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../*/*", "!../schema/index.js", "!../core/index.js"],
+                "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/cli/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../*",
+                  "../*/*",
+                  "!../schema/index.js",
+                  "!../core/index.js",
+                  "!../browser-playwright/index.js",
+                  "!../store-local/index.js",
+                  "!../report/index.js"
+                ],
+                "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

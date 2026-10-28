@@ -1,0 +1,52 @@
+import { describe, expect, it } from '@effect/vitest';
+import { Effect } from 'effect';
+import {
+  checkBrowser,
+  checkDisk,
+  checkNode,
+  MIN_FREE_BYTES,
+  runDoctor,
+} from '../src/cli/doctor.js';
+import { isAtLeast } from '../src/cli/node-version.js';
+import { BrowserFound, BrowserMissing } from './fakes.js';
+
+describe('doctor', () => {
+  it('compares Node versions numerically', () => {
+    expect(isAtLeast('22.13.0', '22.13.0')).toBe(true);
+    expect(isAtLeast('22.9.0', '22.13.0')).toBe(false);
+    expect(isAtLeast('24.0.0', '22.13.0')).toBe(true);
+  });
+
+  it('explains an old Node with a fix', () => {
+    const check = checkNode('20.10.0', '>=22.13.0');
+    expect(check.ok).toBe(false);
+    expect(check.fix?.why).toBeTruthy();
+  });
+
+  it('suggests a pinned browser download without running it', () => {
+    const check = checkBrowser(undefined);
+    expect(check.ok).toBe(false);
+    expect(check.fix?.command).toMatch(/^npx -y playwright-core@\d+\.\d+\.\d+ install chromium$/);
+  });
+
+  it('flags low disk space', () => {
+    expect(checkDisk('/p', MIN_FREE_BYTES).ok).toBe(true);
+    expect(checkDisk('/p', MIN_FREE_BYTES - 1).ok).toBe(false);
+    expect(checkDisk('/p', undefined).ok).toBe(false);
+  });
+
+  it.effect('is ok when every check passes', () =>
+    Effect.gen(function* () {
+      const report = yield* runDoctor(process.cwd());
+      expect(report.checks.map((c) => c.id)).toEqual(['node', 'browser', 'disk']);
+      expect(report.ok).toBe(true);
+    }).pipe(Effect.provide(BrowserFound)),
+  );
+
+  it.effect('is not ok without a browser', () =>
+    Effect.gen(function* () {
+      const report = yield* runDoctor(process.cwd());
+      expect(report.ok).toBe(false);
+    }).pipe(Effect.provide(BrowserMissing)),
+  );
+});

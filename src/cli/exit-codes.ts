@@ -1,0 +1,17 @@
+/** Process exit codes. Stable: CI scripts may branch on them. */
+export const ExitCode = {
+  Ok: 0,
+  /** The run finished and at least one case failed. */
+  TestsFailed: 1,
+  /** Bad arguments or flags. */
+  Usage: 2,
+  /** `screw-bugs.json` is missing or invalid. */
+  Config: 3,
+  /** `doctor` found something missing (Node, browser, disk). */
+  NotReady: 4,
+  /** The command exists but is not built yet. */
+  NotImplemented: 5,
+  /** A bug in screw-bugs. */
+  Internal: 70,
+} as const;
+export type ExitCode = (typeof ExitCode)[keyof typeof ExitCode];
