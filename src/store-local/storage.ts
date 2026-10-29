@@ -1,7 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { access, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { Clock, Effect, Layer, Schema } from 'effect';
+import { DateTime, Effect, FileSystem, Layer, Path, PlatformError, Random, Schema } from 'effect';
 import {
   RunNotFound,
   type RunSummary,
@@ -17,157 +14,171 @@ export const LEDGER_FILE = runFiles.ledger;
 export const REPORT_FILE = runFiles.html;
 export const EVIDENCE_DIR = runFiles.evidenceDir;
 
-const pad = (n: number) => String(n).padStart(2, '0');
+/** `n` random bytes as lowercase hex. */
+const randomHex = (bytes: number) =>
+  Random.nextIntBetween(0, 2 ** (8 * bytes) - 1).pipe(
+    Effect.map((n) => n.toString(16).padStart(2 * bytes, '0')),
+  );
 
 /**
  * `YYYYMMDD-HHMMSS-xxxx` in UTC: sorts by creation time as plain text, and is a valid folder
  * name on every OS. The random suffix keeps IDs unique within the same second.
  */
-export const newJobId = (date: Date = new Date()): JobId =>
+export const formatJobId = (at: DateTime.DateTime, suffix: string): JobId =>
   JobId.make(
-    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-` +
-      `${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}-` +
-      randomBytes(2).toString('hex'),
+    `${DateTime.formatIso(at).slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '-')}-${suffix}`,
   );
+
+/** A fresh job ID for the current time. */
+export const newJobId = Effect.all([DateTime.now, randomHex(2)]).pipe(
+  Effect.map(([now, suffix]) => formatJobId(now, suffix)),
+);
 
 const isMissing = (error: unknown) =>
-  error instanceof Error && 'code' in error && error.code === 'ENOENT';
-
-/** Writes to a temporary file first, so a reader in another process never sees half a file. */
-const writeAtomic = (path: string, text: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const temporary = `${path}.${randomBytes(4).toString('hex')}.tmp`;
-      await writeFile(temporary, text);
-      await rename(temporary, path);
-    },
-    catch: (cause) => new StorageFailed({ message: `Could not write ${path}.`, cause }),
-  });
-
-const writeJson = (path: string, value: unknown) =>
-  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
-
-const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
-  path: string,
-  schema: S,
-) =>
-  Effect.tryPromise({
-    try: () => readFile(path, 'utf8'),
-    catch: (cause) => cause,
-  }).pipe(
-    Effect.flatMap((text) => Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text)),
-    Effect.mapError((cause) =>
-      isMissing(cause)
-        ? ('missing' as const)
-        : new StorageFailed({ message: `${path} is unreadable or not valid.`, cause }),
-    ),
-  );
-
-/**
- * A ledger as it should be reported now. A job whose process died (killed, crashed) is reported
- * errored once its heartbeat goes stale. The file itself is left alone: reads never write, so a
- * slow but live process (or one woken from sleep) is never overwritten, and its next heartbeat
- * makes it report as running again.
- */
-const readLedgerFile = (path: string) =>
-  Effect.all([readJson(path, CaseLedger), Clock.currentTimeMillis]).pipe(
-    Effect.map(([ledger, now]) => withLiveness(ledger, now)),
-  );
+  error instanceof PlatformError.PlatformError && error.reason._tag === 'NotFound';
 
 /**
  * Runs and evidence on disk: `.screw-bugs/runs/<jobId>/` holds `job.json`, `ledger.json` and
  * `evidence/` with the screenshots.
  */
-export const StorageLocal = (projectRoot: string) => {
-  const runDir = (jobId: JobId) => join(runsDir(projectRoot), jobId);
-
-  const orNotFound =
-    (jobId: JobId) =>
-    <A, E>(effect: Effect.Effect<A, E | 'missing'>) =>
-      effect.pipe(
-        Effect.catchIf(
-          (error): error is 'missing' => error === 'missing',
-          () => Effect.fail(new RunNotFound({ jobId })),
-        ),
+export const StorageLocal = (projectRoot: string) =>
+  Layer.effect(
+    Storage,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const runs = yield* runsDir(projectRoot);
+      const runDir = (jobId: JobId) => path.join(runs, jobId);
+      const ensureData = ensureDataDir(projectRoot).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
       );
 
-  return Layer.succeed(Storage, {
-    createRun: (spec: JobSpec) =>
-      Effect.gen(function* () {
-        yield* ensureDataDir(projectRoot).pipe(
-          Effect.mapError(
-            (cause) =>
-              new StorageFailed({ message: `Could not create ${runsDir(projectRoot)}.`, cause }),
-          ),
-        );
-        const date = new Date();
-        const jobId = newJobId(date);
-        const dir = runDir(jobId);
-        yield* Effect.tryPromise({
-          try: () => mkdir(join(dir, EVIDENCE_DIR), { recursive: true }),
-          catch: (cause) => new StorageFailed({ message: `Could not create ${dir}.`, cause }),
-        });
-        const record: JobRecord = { jobId, spec, createdAt: date.toISOString() };
-        yield* writeJson(join(dir, JOB_FILE), record);
-        return jobId;
-      }),
-
-    readJob: (jobId) => readJson(join(runDir(jobId), JOB_FILE), JobRecord).pipe(orNotFound(jobId)),
-
-    readLedger: (jobId) => readLedgerFile(join(runDir(jobId), LEDGER_FILE)).pipe(orNotFound(jobId)),
-
-    writeLedger: (ledger) => writeJson(join(runDir(ledger.jobId), LEDGER_FILE), ledger),
-
-    listRuns: (limit) =>
-      Effect.gen(function* () {
-        const names = yield* Effect.tryPromise({
-          try: () => readdir(runsDir(projectRoot)),
-          catch: (cause) => cause,
+      /** Writes to a temporary file first, so a reader in another process never sees half a file. */
+      const writeAtomic = (file: string, text: string) =>
+        Effect.gen(function* () {
+          const temporary = `${file}.${yield* randomHex(4)}.tmp`;
+          yield* fs.writeFileString(temporary, text);
+          yield* fs.rename(temporary, file);
         }).pipe(
-          Effect.catch((cause) =>
-            isMissing(cause)
-              ? Effect.succeed<Array<string>>([])
-              : Effect.fail(
-                  new StorageFailed({ message: `Could not list ${runsDir(projectRoot)}.`, cause }),
-                ),
+          Effect.mapError(
+            (cause) => new StorageFailed({ message: `Could not write ${file}.`, cause }),
           ),
         );
-        const ids = names
-          .filter((name) => Schema.is(JobId)(name))
-          .sort()
-          .reverse();
-        const runs: Array<RunSummary> = [];
-        for (const id of ids) {
-          if (runs.length >= limit) break;
-          const dir = join(runsDir(projectRoot), id);
-          // A folder that is not a run (or a damaged one) is skipped rather than failing the list.
-          const job = yield* readJson(join(dir, JOB_FILE), JobRecord).pipe(
-            Effect.orElseSucceed(() => undefined),
+
+      const writeJson = (file: string, value: unknown) =>
+        writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
+
+      const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
+        file: string,
+        schema: S,
+      ) =>
+        fs.readFileString(file).pipe(
+          Effect.flatMap((text) => Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text)),
+          Effect.mapError((cause) =>
+            isMissing(cause)
+              ? ('missing' as const)
+              : new StorageFailed({ message: `${file} is unreadable or not valid.`, cause }),
+          ),
+        );
+
+      /**
+       * A ledger as it should be reported now. A job whose process died (killed, crashed) is
+       * reported errored once its heartbeat goes stale. The file itself is left alone: reads never
+       * write, so a slow but live process (or one woken from sleep) is never overwritten, and its
+       * next heartbeat makes it report as running again.
+       */
+      const readLedgerFile = (file: string) =>
+        Effect.all([readJson(file, CaseLedger), DateTime.now]).pipe(
+          Effect.map(([ledger, now]) => withLiveness(ledger, DateTime.toEpochMillis(now))),
+        );
+
+      const orNotFound =
+        (jobId: JobId) =>
+        <A, E>(effect: Effect.Effect<A, E | 'missing'>) =>
+          effect.pipe(
+            Effect.catchIf(
+              (error): error is 'missing' => error === 'missing',
+              () => Effect.fail(new RunNotFound({ jobId })),
+            ),
           );
-          if (!job) continue;
-          const ledger = yield* readLedgerFile(join(dir, LEDGER_FILE)).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
-          runs.push({ job, ledger });
-        }
-        return runs;
-      }),
 
-    writeReport: (jobId, html) =>
-      Effect.gen(function* () {
-        const path = join(runDir(jobId), REPORT_FILE);
-        yield* writeAtomic(path, html);
-        return path;
-      }),
+      return Storage.of({
+        createRun: (spec: JobSpec) =>
+          Effect.gen(function* () {
+            yield* ensureData.pipe(
+              Effect.mapError(
+                (cause) => new StorageFailed({ message: `Could not create ${runs}.`, cause }),
+              ),
+            );
+            const now = yield* DateTime.now;
+            const jobId = formatJobId(now, yield* randomHex(2));
+            const dir = runDir(jobId);
+            yield* fs
+              .makeDirectory(path.join(dir, EVIDENCE_DIR), { recursive: true })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new StorageFailed({ message: `Could not create ${dir}.`, cause }),
+                ),
+              );
+            const record: JobRecord = { jobId, spec, createdAt: DateTime.formatIso(now) };
+            yield* writeJson(path.join(dir, JOB_FILE), record);
+            return jobId;
+          }),
 
-    hasReport: (jobId) =>
-      Effect.tryPromise(() => access(join(runDir(jobId), REPORT_FILE))).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      ),
+        readJob: (jobId) =>
+          readJson(path.join(runDir(jobId), JOB_FILE), JobRecord).pipe(orNotFound(jobId)),
 
-    runDir,
-    reportPath: (jobId) => join(runDir(jobId), REPORT_FILE),
-    evidencePath: (jobId, fileName) => join(runDir(jobId), EVIDENCE_DIR, fileName),
-  });
-};
+        readLedger: (jobId) =>
+          readLedgerFile(path.join(runDir(jobId), LEDGER_FILE)).pipe(orNotFound(jobId)),
+
+        writeLedger: (ledger) => writeJson(path.join(runDir(ledger.jobId), LEDGER_FILE), ledger),
+
+        listRuns: (limit) =>
+          Effect.gen(function* () {
+            const names = yield* fs
+              .readDirectory(runs)
+              .pipe(
+                Effect.catch((cause) =>
+                  isMissing(cause)
+                    ? Effect.succeed<ReadonlyArray<string>>([])
+                    : Effect.fail(new StorageFailed({ message: `Could not list ${runs}.`, cause })),
+                ),
+              );
+            const ids = names
+              .filter((name) => Schema.is(JobId)(name))
+              .sort()
+              .reverse();
+            const found: Array<RunSummary> = [];
+            for (const id of ids) {
+              if (found.length >= limit) break;
+              const dir = path.join(runs, id);
+              // A folder that is not a run (or a damaged one) is skipped rather than failing the list.
+              const job = yield* readJson(path.join(dir, JOB_FILE), JobRecord).pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
+              if (!job) continue;
+              const ledger = yield* readLedgerFile(path.join(dir, LEDGER_FILE)).pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
+              found.push({ job, ledger });
+            }
+            return found;
+          }),
+
+        writeReport: (jobId, html) =>
+          Effect.gen(function* () {
+            const file = path.join(runDir(jobId), REPORT_FILE);
+            yield* writeAtomic(file, html);
+            return file;
+          }),
+
+        hasReport: (jobId) =>
+          fs.exists(path.join(runDir(jobId), REPORT_FILE)).pipe(Effect.orElseSucceed(() => false)),
+
+        runDir,
+        reportPath: (jobId) => path.join(runDir(jobId), REPORT_FILE),
+        evidencePath: (jobId, fileName) => path.join(runDir(jobId), EVIDENCE_DIR, fileName),
+      });
+    }),
+  );

@@ -4,7 +4,7 @@ import { appLayer, runCli } from './app.js';
 import { runUntilSignal } from './signals.js';
 
 const program = runCli(process.argv.slice(2)).pipe(
-  Effect.provide(Layer.mergeAll(appLayer(process.cwd()), NodeServices.layer)),
+  Effect.provide(appLayer(process.cwd()).pipe(Layer.provideMerge(NodeServices.layer))),
 );
 
 process.exitCode = await runUntilSignal(program);

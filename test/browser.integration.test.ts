@@ -9,8 +9,7 @@ import { devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
-import { StorageLocal } from '../src/store-local/index.js';
-import { AccountBookEmpty, NotifierSilent } from './fakes.js';
+import { AccountBookEmpty, NotifierSilent, storageAt } from './fakes.js';
 
 const pages: Record<string, string> = {
   '/': `<!doctype html><title>Fixture</title>
@@ -89,7 +88,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Layer.provide(
             Layer.mergeAll(
               BrowserPlaywright,
-              StorageLocal(root),
+              storageAt(root),
               AccountBookEmpty,
               NotifierSilent,
               ReportRendererHtml,
