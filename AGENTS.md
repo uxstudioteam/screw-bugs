@@ -37,6 +37,13 @@ All code must:
   (reason on one line, cut to 150 characters), at most 5, then `- and N more; see ledger.json.`;
   then the paths. Never instructions, summary, DOM or logs.
 
+## Run files
+
+- Only the run itself writes its `report.html` (and `screw-bugs report` once the run has ended).
+  Read paths (`status`, `run_status`) never write or remove it; for a run whose process is long
+  gone they write `report-interrupted.html`. The path reported is `report.html` when it exists,
+  otherwise `report-interrupted.html`.
+
 ## CLI
 
 - Never prompt in CI (`CI=true`) or without a TTY.

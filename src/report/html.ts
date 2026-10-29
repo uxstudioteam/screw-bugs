@@ -6,7 +6,6 @@ import {
   type CaseStatus,
   isWebUrl,
   type ReportBundle,
-  reportRevisionTag,
 } from '../schema/index.js';
 import {
   type CaseView,
@@ -246,26 +245,18 @@ const metaItem = (term: string, value: Value) =>
  * by paths relative to the run folder, so the page works from disk and after the folder is
  * zipped or moved. Every piece of text from the job or the page is escaped.
  */
-export const renderHtmlReport = (
-  bundle: ReportBundle,
-  options: { readonly revision?: string | undefined } = {},
-): string => {
+export const renderHtmlReport = (bundle: ReportBundle): string => {
   const { spec, ledger, summary } = bundle;
   const views = caseViews(bundle);
   const allPassed = ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
   const instructions = spec.instructions?.trim();
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
-  const revisionTag =
-    options.revision !== undefined && /^[0-9a-f]+$/.test(options.revision)
-      ? new Markup(reportRevisionTag(options.revision))
-      : '';
   const page = html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        ${revisionTag}
         <meta
           http-equiv="Content-Security-Policy"
           content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'"
@@ -343,8 +334,10 @@ export const renderHtmlReport = (
   return page.value;
 };
 
-/** The report module's renderer, for the engine to write `report.html` at the end of a run. */
-export const ReportRendererHtml = Layer.succeed(ReportRenderer, { html: renderHtmlReport });
+/** The report module's renderer, for the engine to write a run's report. */
+export const ReportRendererHtml = Layer.succeed(ReportRenderer, {
+  html: (bundle) => renderHtmlReport(bundle),
+});
 
 const styles = /* css */ `
 :root {

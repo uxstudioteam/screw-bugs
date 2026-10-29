@@ -135,15 +135,6 @@ describe('HTML report', () => {
     expect(flat).toContain('<figcaption><span>dashboard</span>');
   });
 
-  it('marks the page with a revision only when asked', () => {
-    expect(page).not.toContain('screw-bugs-revision');
-    expect(renderHtmlReport(bundle, { revision: '3f9a' })).toContain(
-      '<meta name="screw-bugs-revision" content="3f9a" />',
-    );
-    // Only hex is ever written into the tag.
-    expect(renderHtmlReport(bundle, { revision: '"><script>' })).not.toContain('<script>');
-  });
-
   it('renders exactly the same page for the same run', async () => {
     await expect(page).toMatchFileSnapshot('__snapshots__/report.html');
   });

@@ -16,13 +16,7 @@ import {
   Storage,
   withLiveness,
 } from '../src/core/index.js';
-import {
-  type CaseLedger,
-  type Device,
-  type JobId,
-  type JobRecord,
-  reportRevisionTag,
-} from '../src/schema/index.js';
+import { type CaseLedger, type Device, type JobId, type JobRecord } from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
@@ -201,7 +195,8 @@ export const storageInMemory = Effect.gen(function* () {
   const writes = yield* Queue.unbounded<JobId>();
   const jobs = new Map<JobId, JobRecord>();
   const ledgers = new Map<JobId, CaseLedger>();
-  const reports = new Map<JobId, string>();
+  /** Report files by path. */
+  const reports = new Map<string, string>();
   let created = 0;
   const found = <A>(jobId: JobId, get: () => A | undefined) =>
     Effect.suspend(() => {
@@ -233,18 +228,22 @@ export const storageInMemory = Effect.gen(function* () {
     listRuns: () => Effect.succeed([]),
     writeReport: (jobId, html) =>
       Effect.sync(() => {
-        reports.set(jobId, html);
+        reports.set(`/memory/${jobId}/report.html`, html);
+        reports.delete(`/memory/${jobId}/report-interrupted.html`);
         return `/memory/${jobId}/report.html`;
       }),
-    hasReport: (jobId) => Effect.sync(() => reports.has(jobId)),
-    removeReport: (jobId, options) =>
+    writeInterruptedReport: (jobId, html) =>
       Effect.sync(() => {
-        const html = reports.get(jobId);
-        if (options?.revision === undefined || html?.includes(reportRevisionTag(options.revision)))
-          reports.delete(jobId);
+        reports.set(`/memory/${jobId}/report-interrupted.html`, html);
+        return `/memory/${jobId}/report-interrupted.html`;
       }),
+    findReport: (jobId) =>
+      Effect.sync(() =>
+        [`/memory/${jobId}/report.html`, `/memory/${jobId}/report-interrupted.html`].find((file) =>
+          reports.has(file),
+        ),
+      ),
     runDir: (jobId) => `/memory/${jobId}`,
-    reportPath: (jobId) => `/memory/${jobId}/report.html`,
     evidencePath: (jobId, fileName) => `/memory/${jobId}/evidence/${fileName}`,
   });
   return { layer: Layer.succeed(Storage, storage), reads, writes };

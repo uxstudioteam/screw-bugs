@@ -9,6 +9,7 @@ import {
   type JobSpec,
   type ReportBundle,
   reportBundleOf,
+  runFiles,
 } from '../schema/index.js';
 import { NotImplemented, type RunNotFound, StorageFailed } from './errors.js';
 import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId, RUN_INTERRUPTED } from './liveness.js';
@@ -19,7 +20,7 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /**
- * The longest one write of `report.html` or `ledger.json` (or removing a report) may take. A run's
+ * The longest one write of `report.html` or `ledger.json` may take. A run's
  * writes are uninterruptible, so its final state is never half recorded; this bound keeps a hung
  * disk from holding up the first Ctrl+C forever. A write that times out never leaves a half-written
  * file: storage writes a temporary file, then renames it.
@@ -56,12 +57,13 @@ export class Engine extends Context.Service<
     readonly status: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, RunNotFound | NotImplemented>;
     /**
-     * (Re)writes a run's `report.html` from its current ledger; returns its path and contents.
-     * `revision` marks the page (see `Storage.removeReport`).
+     * (Re)writes a run's report from its current ledger; returns its path and contents. Its own
+     * `report.html`, or with `interrupted`, `report-interrupted.html` (see `Storage`). The caller
+     * decides which one the run may get.
      */
     readonly writeReport: (
       jobId: JobId,
-      options?: { readonly revision?: string },
+      options?: { readonly interrupted?: boolean },
     ) => Effect.Effect<
       { readonly path: string; readonly bundle: ReportBundle },
       RunNotFound | StorageFailed
@@ -93,21 +95,24 @@ export class Engine extends Context.Service<
           })),
         );
 
-      const renderReport = (job: JobRecord, ledger: CaseLedger, revision?: string) =>
+      const renderReport = (job: JobRecord, ledger: CaseLedger, interrupted = false) =>
         Effect.suspend(() => {
-          const bundle = reportBundleOf(job, ledger);
-          const html = renderer.html(bundle, { revision });
-          return bounded('report.html', storage.writeReport(job.jobId, html)).pipe(
-            Effect.map((path) => ({ path, bundle })),
-          );
+          const own = reportBundleOf(job, ledger);
+          if (!interrupted)
+            return bounded(runFiles.html, storage.writeReport(job.jobId, renderer.html(own))).pipe(
+              Effect.map((path) => ({ path, bundle: own })),
+            );
+          const bundle = { ...own, files: { ...own.files, html: runFiles.interruptedHtml } };
+          return bounded(
+            runFiles.interruptedHtml,
+            storage.writeInterruptedReport(job.jobId, renderer.html(bundle)),
+          ).pipe(Effect.map((path) => ({ path, bundle })));
         });
 
       /**
        * Writes the report of a run that just ended. The report is derived from the ledger and can
        * be rewritten with `screw-bugs report`, so failing to write it never changes the run's
-       * result: the notifier says so, and the run reports no report path. A report already there
-       * describes the run as it was before (one a status read wrote while this process looked
-       * gone), so it is removed rather than left to contradict the ledger.
+       * result: the notifier says so.
        */
       const reportOnEnd = (ledger: CaseLedger) =>
         storage.readJob(ledger.jobId).pipe(
@@ -115,18 +120,13 @@ export class Engine extends Context.Service<
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.failCause(cause)
-              : bounded('report.html', storage.removeReport(ledger.jobId)).pipe(
-                  Effect.ignore,
-                  Effect.andThen(
-                    notifier.notify({
-                      jobId: ledger.jobId,
-                      state: ledger.state,
-                      message:
-                        `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
-                        `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
-                    }),
-                  ),
-                ),
+              : notifier.notify({
+                  jobId: ledger.jobId,
+                  state: ledger.state,
+                  message:
+                    `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
+                    `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
+                }),
           ),
         );
 
@@ -280,7 +280,7 @@ export class Engine extends Context.Service<
         writeReport: (jobId, options) =>
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
-            return yield* renderReport(job, yield* status(jobId), options?.revision);
+            return yield* renderReport(job, yield* status(jobId), options?.interrupted);
           }),
       });
     }),

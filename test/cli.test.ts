@@ -333,129 +333,144 @@ layer(NodeServices.layer)('cli', (it) => {
       return jobId;
     }).pipe(Effect.provide(storageAt(root)));
 
-  it.effect('status writes the report of a dead run only once it has been stale for long', () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const root = yield* tempRoot;
-      const jobId = yield* runLeftBehind(root);
-      const reportFile = path.join(root, '.screw-bugs', 'runs', jobId, 'report.html');
-      const status = Effect.gen(function* () {
-        const { printed, run } = capturing();
-        const code = yield* run(
-          exitCodeIn(root, ['status', jobId, '--json'], { env: { CI: 'true' } }),
-        );
-        expect(code).toBe(ExitCode.Ok);
-        return JSON.parse(printed.at(-1)!);
-      });
+  it.effect(
+    'status writes an interrupted report for a dead run only once it has been stale for long',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const jobId = yield* runLeftBehind(root);
+        const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+        const reportFile = path.join(dir, 'report-interrupted.html');
+        const status = Effect.gen(function* () {
+          const { printed, run } = capturing();
+          const code = yield* run(
+            exitCodeIn(root, ['status', jobId, '--json'], { env: { CI: 'true' } }),
+          );
+          expect(code).toBe(ExitCode.Ok);
+          return JSON.parse(printed.at(-1)!);
+        });
 
-      // Stale: reported errored, but its process may only be paused, so no report yet.
-      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
-      const early = yield* status;
-      expect(early.ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
-      expect(early.reportPath).toBeUndefined();
-      expect(yield* exists(reportFile)).toBe(false);
+        // Stale: reported errored, but its process may only be paused, so no report yet.
+        yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+        const early = yield* status;
+        expect(early.ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
+        expect(early.reportPath).toBeUndefined();
+        expect(yield* exists(reportFile)).toBe(false);
 
-      // Long gone: the report is written, showing the run as status reports it.
-      yield* TestClock.adjust(REPORT_STALE_MS);
-      const { ledger, reportPath } = yield* status;
-      expect(ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
-      expect(reportPath).toBe(reportFile);
-      const html = yield* readText(reportPath);
-      expect(html).toContain('state-errored');
-      expect(html).toContain(PROCESS_GONE);
-      expect(html).toContain('The run stopped before this case.');
-    }),
+        // Long gone: the interrupted report is written, showing the run as status reports it.
+        yield* TestClock.adjust(REPORT_STALE_MS);
+        const { ledger, reportPath } = yield* status;
+        expect(ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
+        expect(reportPath).toBe(reportFile);
+        const html = yield* readText(reportPath);
+        expect(html).toContain('state-errored');
+        expect(html).toContain(PROCESS_GONE);
+        expect(html).toContain('The run stopped before this case.');
+        // report.html is the run's alone.
+        expect(yield* exists(path.join(dir, 'report.html'))).toBe(false);
+      }),
   );
 
-  it.effect('status leaves the report to a process that comes back while it writes one', () =>
+  it.effect('status never writes or deletes report.html, and prefers it once it exists', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
       const jobId = yield* runLeftBehind(root);
       yield* TestClock.adjust(REPORT_STALE_MS + 1);
-      // The process beats again just as the reader writes the report.
-      const comesBack = Layer.effect(
+      const calls: Array<string> = [];
+      /** The storage reads see; it records every report write and checks nothing else writes. */
+      const watched = Layer.effect(
         Storage,
         Effect.gen(function* () {
           const real = yield* Storage;
           return Storage.of({
             ...real,
             writeReport: (id, html) =>
-              real.writeReport(id, html).pipe(
-                Effect.tap(() =>
-                  Effect.gen(function* () {
-                    const ledger = yield* real.readLedger(id);
-                    const heartbeatAt = DateTime.formatIso(yield* DateTime.now);
-                    yield* real.writeLedger({ ...ledger, state: 'running', heartbeatAt });
-                  }).pipe(Effect.orDie),
-                ),
+              Effect.sync(() => calls.push('writeReport')).pipe(
+                Effect.andThen(real.writeReport(id, html)),
+              ),
+            writeInterruptedReport: (id, html) =>
+              Effect.sync(() => calls.push('writeInterruptedReport')).pipe(
+                Effect.andThen(real.writeInterruptedReport(id, html)),
               ),
           });
         }),
       ).pipe(Layer.provide(storageAt(root)));
+      const final = '<p>The run finished.</p>';
       yield* Effect.gen(function* () {
         const ops = yield* Operations;
-        const storage = yield* Storage;
-        const { ledger, reportPath } = yield* ops.runStatus(jobId);
-        expect(ledger.state).toBe('errored');
-        expect(reportPath).toBeUndefined();
-        expect(yield* storage.hasReport(jobId)).toBe(false);
-      }).pipe(
-        Effect.provide(Layer.merge(testApp(root, BrowserFound, { storage: comesBack }), comesBack)),
-      );
+        const path = yield* Path.Path;
+        const dir = (yield* ops.runStatus(jobId)).runDir;
+        const own = path.join(dir, 'report.html');
+        const interrupted = path.join(dir, 'report-interrupted.html');
+        expect((yield* ops.runStatus(jobId)).reportPath).toBe(interrupted);
+        expect(calls).toEqual(['writeInterruptedReport']);
+
+        // The process comes back and finishes, writing its own report (not through `watched`).
+        yield* Effect.gen(function* () {
+          const real = yield* Storage;
+          const ledger = yield* real.readLedger(jobId);
+          const now = DateTime.formatIso(yield* DateTime.now);
+          yield* real.writeReport(jobId, final);
+          yield* real.writeLedger({
+            ...ledger,
+            state: 'finished',
+            heartbeatAt: now,
+            finishedAt: now,
+          });
+        }).pipe(Effect.provide(storageAt(root)));
+
+        const later = yield* ops.runStatus(jobId);
+        expect(later.ledger.state).toBe('finished');
+        expect(later.reportPath).toBe(own);
+        expect(yield* readText(own)).toBe(final);
+        expect(yield* exists(interrupted)).toBe(false);
+        expect(calls).toEqual(['writeInterruptedReport']);
+      }).pipe(Effect.provide(testApp(root, BrowserFound, { storage: watched })));
     }),
   );
 
-  it.effect('status never removes the final report a process that came back wrote', () =>
+  it.effect("status leaves a finished run's missing report.html to `report`", () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
-      const jobId = yield* runLeftBehind(root);
-      yield* TestClock.adjust(REPORT_STALE_MS + 1);
-      const final = '<p>The run finished.</p>';
-      /**
-       * The worst interleaving, step by step: the reader writes its report; the process beats
-       * again, so the reader sees the run going; then, just before the reader removes its report,
-       * the process ends the run, writing its final report and ledger.
-       */
-      const interleaved = Layer.effect(
-        Storage,
-        Effect.gen(function* () {
-          const real = yield* Storage;
-          const process = (state: 'running' | 'finished') =>
-            Effect.gen(function* () {
-              const ledger = yield* real.readLedger(jobId);
-              const now = DateTime.formatIso(yield* DateTime.now);
-              if (state === 'finished') yield* real.writeReport(jobId, final);
-              yield* real.writeLedger({
-                ...ledger,
-                state,
-                heartbeatAt: now,
-                ...(state === 'finished' ? { finishedAt: now } : {}),
-              });
-            }).pipe(Effect.orDie);
-          return Storage.of({
-            ...real,
-            writeReport: (id, html) =>
-              real.writeReport(id, html).pipe(Effect.tap(() => process('running'))),
-            removeReport: (id, options) =>
-              process('finished').pipe(Effect.andThen(real.removeReport(id, options))),
-          });
-        }),
-      ).pipe(Layer.provide(storageAt(root)));
+      // A run whose own process could not write its report.
+      const jobId = yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+        yield* storage.writeLedger({ jobId, state: 'finished', cases: [] });
+        return jobId;
+      }).pipe(Effect.provide(storageAt(root)));
       yield* Effect.gen(function* () {
         const ops = yield* Operations;
-        const storage = yield* Storage;
-        yield* ops.runStatus(jobId);
-        expect(yield* readText(storage.reportPath(jobId))).toBe(final);
-        // A later read finds the run finished, with its own report.
-        const later = yield* ops.runStatus(jobId);
-        expect(later.ledger.state).toBe('finished');
-        expect(later.reportPath).toBe(storage.reportPath(jobId));
-        expect(yield* readText(storage.reportPath(jobId))).toBe(final);
-      }).pipe(
-        Effect.provide(
-          Layer.merge(testApp(root, BrowserFound, { storage: interleaved }), interleaved),
-        ),
-      );
+        const path = yield* Path.Path;
+        expect((yield* ops.runStatus(jobId)).reportPath).toBeUndefined();
+        const { path: written } = yield* ops.report(jobId);
+        expect(written).toBe(path.join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
+        expect((yield* ops.runStatus(jobId)).reportPath).toBe(written);
+      }).pipe(Effect.provide(testApp(root, BrowserFound)));
+    }),
+  );
+
+  it.effect('report writes the interrupted report for a dead run, and none for a live one', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const jobId = yield* runLeftBehind(root);
+      const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+      const { printed, run } = capturing();
+      const report = run(exitCodeIn(root, ['report', jobId, '--json'], { env: { CI: 'true' } }));
+
+      // Its process is alive: the run writes its own report when it ends.
+      expect(yield* report).toBe(ExitCode.Usage);
+      expect(JSON.parse(printed.at(-1)!)).toMatchObject({
+        ok: false,
+        error: { reason: 'run_not_ended' },
+      });
+
+      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+      expect(yield* report).toBe(ExitCode.Ok);
+      expect(JSON.parse(printed.at(-1)!).path).toBe(path.join(dir, 'report-interrupted.html'));
+      expect(yield* exists(path.join(dir, 'report.html'))).toBe(false);
     }),
   );
 
@@ -469,13 +484,8 @@ layer(NodeServices.layer)('cli', (it) => {
           throw new Error('disk full');
         },
       });
-      // A run whose own process could not write its report.
-      const jobId = yield* Effect.gen(function* () {
-        const storage = yield* Storage;
-        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
-        yield* storage.writeLedger({ jobId, state: 'finished', cases: [] });
-        return jobId;
-      }).pipe(Effect.provide(storageAt(root)));
+      const jobId = yield* runLeftBehind(root);
+      yield* TestClock.adjust(REPORT_STALE_MS + 1);
       yield* Effect.gen(function* () {
         const ops = yield* Operations;
         for (let read = 0; read < 3; read++)
