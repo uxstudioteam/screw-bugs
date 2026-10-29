@@ -32,7 +32,12 @@ const ops: Operations['Service'] = {
           },
           job: {
             jobId: 'job-1' as never,
-            spec: { version: 1, url: 'https://a.dev', instructions: 'Check that login works.' },
+            spec: {
+              version: 1,
+              url: 'https://a.dev',
+              instructions: 'check that login works',
+              summary: 'Signing in reaches the dashboard.',
+            },
             createdAt: '2026-10-29T10:00:00.000Z',
           },
           runDir: '/p/.screw-bugs/runs/job-1',
@@ -85,7 +90,7 @@ describe('MCP server', () => {
     const request = await connect();
     const response = await request('tools/call', {
       name: 'start_run',
-      arguments: { url: 'https://a.dev' },
+      arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
     });
     expect(text(response)).toBe(
       'Started job job-1; check it with run_status.\n/p/.screw-bugs/runs/job-1',
@@ -96,31 +101,61 @@ describe('MCP server', () => {
     const request = await connect();
     const job = {
       url: 'https://a.dev',
+      summary: 'The home page greets visitors.',
       cases: [{ id: 'home', title: 'Home', steps: [{ action: 'expectText', text: 'Hello' }] }],
     };
     await request('tools/call', { name: 'start_run', arguments: job });
     expect(started.at(-1)).toEqual(job);
   });
 
-  it('start_run records instructions without echoing them in the reply', async () => {
+  it('start_run records summary and instructions without echoing them in the reply', async () => {
     const request = await connect();
-    const instructions = 'Make sure a new user can sign up and lands on the dashboard.';
+    const instructions = 'make sure a new user can sign up';
+    const summary = 'A new user can sign up and lands on the dashboard.';
     const response = await request('tools/call', {
       name: 'start_run',
-      arguments: { url: 'https://a.dev', instructions },
+      arguments: { url: 'https://a.dev', summary, instructions },
     });
     expect(response.result.isError).toBeFalsy();
-    expect(started.at(-1)).toEqual({ url: 'https://a.dev', instructions });
+    expect(started.at(-1)).toEqual({ url: 'https://a.dev', summary, instructions });
     expect(text(response)).not.toContain(instructions);
+    expect(text(response)).not.toContain(summary);
   });
 
-  it('tells the agent what to pass as instructions', async () => {
+  it('start_run needs a summary but not instructions', async () => {
+    const request = await connect();
+    const count = started.length;
+    for (const [summary, problem] of [
+      [undefined, 'Missing key'],
+      [' ', 'Must not be blank'],
+    ] as const) {
+      const response = await request('tools/call', {
+        name: 'start_run',
+        arguments: { url: 'https://a.dev', ...(summary === undefined ? {} : { summary }) },
+      });
+      expect(response.result.isError).toBe(true);
+      expect(text(response)).toBe(
+        `Input validation error: Invalid arguments for tool start_run: summary: ${problem}`,
+      );
+    }
+    expect(started.length).toBe(count);
+    const response = await request('tools/call', {
+      name: 'start_run',
+      arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+    });
+    expect(response.result.isError).toBeFalsy();
+  });
+
+  it('tells the agent what to pass as summary and instructions', async () => {
     const request = await connect();
     const { result } = await request('tools/list');
     const schema = result.tools.find((t: any) => t.name === 'start_run').inputSchema;
+    expect(schema.properties.summary.type).toBe('string');
+    expect(schema.properties.summary.description).toContain('high-level summary');
     expect(schema.properties.instructions.type).toBe('string');
-    expect(schema.properties.instructions.description).toContain("user's original request");
-    expect(schema.required ?? []).not.toContain('instructions');
+    expect(schema.properties.instructions.description).toContain("user's request");
+    expect(schema.required).toContain('summary');
+    expect(schema.required).not.toContain('instructions');
   });
 
   it('documents the step vocabulary in the start_run input schema', async () => {
@@ -153,6 +188,7 @@ describe('MCP server', () => {
         '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json',
     );
     expect(text(response)).not.toContain('login works');
+    expect(text(response)).not.toContain('dashboard');
   });
 
   it('turns failures into short error replies', async () => {

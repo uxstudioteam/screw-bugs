@@ -1,6 +1,6 @@
 import { Console, Data, Effect, Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
-import type { CaseLedger, CaseStatus, DoctorReport } from '../schema/index.js';
+import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
 import { readSpecFile } from './config.js';
 import { analyticsEnabled, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
@@ -102,7 +102,13 @@ const run = Command.make(
     ] as const).pipe(Flag.optional),
     instructions: Flag.String('instructions').pipe(
       Flag.withDescription(
-        'What was asked for, in plain language; recorded and shown in the report, never interpreted (overrides instructions in --spec)',
+        "The user's original request in their own words; recorded and shown in the report, never interpreted (overrides instructions in --spec)",
+      ),
+      Flag.optional,
+    ),
+    summary: Flag.String('summary').pipe(
+      Flag.withDescription(
+        'What these cases test and why, for a human reader; shown at the top of the report, never interpreted (overrides summary in --spec; derived from the case titles when absent)',
       ),
       Flag.optional,
     ),
@@ -118,6 +124,7 @@ const run = Command.make(
             url: Option.getOrUndefined(flags.url),
             device: Option.getOrUndefined(flags.device),
             instructions: Option.getOrUndefined(flags.instructions),
+            summary: Option.getOrUndefined(flags.summary),
           },
           { requireConfig: isNonInteractive() },
         );
@@ -136,7 +143,7 @@ const run = Command.make(
   ),
 );
 
-/** Instructions on one line, cut to a length that fits a terminal row. */
+/** Free text on one line, cut to a length that fits a terminal row. */
 const oneLine = (text: string, max = 100): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
@@ -147,10 +154,12 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
     Effect.gen(function* () {
       const { ledger, job, runDir } = yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions } = job.spec;
+      const summary = summaryOf(job.spec);
       yield* flags.json
-        ? printJson({ ok: true, instructions, ledger, runDir })
+        ? printJson({ ok: true, summary, instructions, ledger, runDir })
         : Console.log(
             [
+              `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
               formatLedgerHuman(ledger),
               runDir,

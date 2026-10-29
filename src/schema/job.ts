@@ -112,13 +112,26 @@ export const JobSpec = Schema.Struct({
   version: Schema.Literal(1),
   url: Schema.NonEmptyString.annotate({ description: 'URL of the app to test.' }),
   /**
-   * What was asked for, in plain language: the request the caller turned into these cases.
-   * Recorded with the run and shown in the report as provenance. screw-bugs never interprets it
-   * or plans from it; only `cases` decide what runs.
+   * What the user asked screw-bugs to do: their original request in their own words, verbatim
+   * when possible. Provenance only; screw-bugs stores and displays it but never interprets it or
+   * plans from it. Only `cases` decide what runs.
    */
   instructions: Schema.optionalKey(
     Schema.String.annotate({
-      description: 'What was asked for, in plain language. Shown in the report; never interpreted.',
+      description:
+        "The user's original request in their own words, verbatim when possible. Shown in the report; never interpreted.",
+    }),
+  ),
+  /**
+   * A high-level summary of what this run tests and why, written by the caller from the cases it
+   * built: what is being checked, not step by step, so it reads well at the top of a report for
+   * someone who never saw the steps. screw-bugs stores and displays it but never interprets it.
+   * Without one, {@link summaryOf} derives one from the case titles.
+   */
+  summary: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'What these cases test and why, for a human reader; not steps. Shown in the report; never interpreted.',
     }),
   ),
   cases: Schema.optionalKey(
@@ -162,6 +175,33 @@ export const casesOf = (spec: JobSpec): ReadonlyArray<CaseSpec> =>
           ],
         },
       ];
+
+/** A case title as a clause of the derived summary: no final period, lowercase unless an acronym. */
+const asClause = (title: string): string => {
+  const flat = title
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.;]+$/, '');
+  const [first = ''] = flat.split(' ');
+  return first.length > 1 && first === first.toUpperCase()
+    ? flat
+    : flat.charAt(0).toLowerCase() + flat.slice(1);
+};
+
+/**
+ * The summary to show for a job: the caller's own when it gave one, otherwise one derived from
+ * the case titles, such as `Checks: page loads; signup with a valid email`. Deterministic; no AI.
+ * `derived` tells a report which of the two it got.
+ */
+export const summaryOf = (spec: JobSpec): { readonly text: string; readonly derived: boolean } =>
+  spec.summary?.trim()
+    ? { text: spec.summary, derived: false }
+    : {
+        text: `Checks: ${casesOf(spec)
+          .map((c) => asClause(c.title))
+          .join('; ')}`,
+        derived: true,
+      };
 
 /** A question the engine asks when it cannot continue on its own (for example, a one-time code). */
 export const Question = Schema.Struct({

@@ -120,54 +120,85 @@ describe('cli', () => {
     }),
   );
 
-  it.effect('records instructions; --instructions beats the spec file; status shows them', () =>
-    Effect.gen(function* () {
-      const root = yield* tempRoot;
-      const env = { CI: 'true' };
-      yield* exitCodeIn(root, ['init', '--json']);
-      const spec = join(root, 'job.json');
-      yield* Effect.promise(() =>
-        writeFile(
-          spec,
-          JSON.stringify({ version: 1, url: 'https://a.dev/', instructions: 'From the file.' }),
-        ),
-      );
-      const runsDir = join(root, '.screw-bugs', 'runs');
-      const instructionsOnDisk = (jobId: string) =>
-        Effect.promise(() => readFile(join(runsDir, jobId, 'job.json'), 'utf8')).pipe(
-          Effect.map((text) => JSON.parse(text).spec.instructions),
+  it.effect(
+    'records summary and instructions; the flags beat the spec file; status shows them',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const env = { CI: 'true' };
+        yield* exitCodeIn(root, ['init', '--json']);
+        const spec = join(root, 'job.json');
+        yield* Effect.promise(() =>
+          writeFile(
+            spec,
+            JSON.stringify({
+              version: 1,
+              url: 'https://a.dev/',
+              instructions: 'From the file.',
+              summary: 'Summary from the file.',
+            }),
+          ),
         );
+        const runsDir = join(root, '.screw-bugs', 'runs');
+        const newRun = (seen: ReadonlyArray<string>) =>
+          Effect.promise(() => readdir(runsDir)).pipe(
+            Effect.map((ids) => ids.find((id) => !seen.includes(id))!),
+          );
+        const specOnDisk = (jobId: string) =>
+          Effect.promise(() => readFile(join(runsDir, jobId, 'job.json'), 'utf8')).pipe(
+            Effect.map((text) => JSON.parse(text).spec),
+          );
+        const printed: Array<string> = [];
+        const capture = {
+          ...console,
+          log: (...args: Array<unknown>) => printed.push(args.join(' ')),
+        };
+        const statusOf = (args: ReadonlyArray<string>) =>
+          exitCodeIn(root, ['status', ...args]).pipe(
+            Effect.provideService(Console.Console, capture),
+            Effect.map(() => printed.at(-1)!),
+          );
 
-      expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(ExitCode.Ok);
-      const [fromFile] = yield* Effect.promise(() => readdir(runsDir));
-      expect(yield* instructionsOnDisk(fromFile!)).toBe('From the file.');
+        expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(
+          ExitCode.Ok,
+        );
+        const fromFile = yield* newRun([]);
+        expect(yield* specOnDisk(fromFile)).toMatchObject({
+          instructions: 'From the file.',
+          summary: 'Summary from the file.',
+        });
 
-      expect(
-        yield* exitCodeIn(
-          root,
-          ['run', '--spec', spec, '--instructions', 'From the flag.', '--json'],
-          { env },
-        ),
-      ).toBe(ExitCode.Ok);
-      const fromFlag = (yield* Effect.promise(() => readdir(runsDir))).find(
-        (id) => id !== fromFile,
-      );
-      expect(yield* instructionsOnDisk(fromFlag!)).toBe('From the flag.');
+        const flags = ['--instructions', 'From the flag.', '--summary', 'Summary from the flag.'];
+        expect(yield* exitCodeIn(root, ['run', '--spec', spec, ...flags, '--json'], { env })).toBe(
+          ExitCode.Ok,
+        );
+        const fromFlag = yield* newRun([fromFile]);
+        expect(yield* specOnDisk(fromFlag)).toMatchObject({
+          instructions: 'From the flag.',
+          summary: 'Summary from the flag.',
+        });
 
-      const printed: Array<string> = [];
-      const capture = {
-        ...console,
-        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
-      };
-      expect(
-        yield* exitCodeIn(root, ['status', fromFlag!, '--json']).pipe(
-          Effect.provideService(Console.Console, capture),
-        ),
-      ).toBe(ExitCode.Ok);
-      const status = JSON.parse(printed.at(-1)!);
-      expect(status.instructions).toBe('From the flag.');
-      expect(status.ledger.state).toBe('finished');
-    }),
+        const status = JSON.parse(yield* statusOf([fromFlag, '--json']));
+        expect(status.instructions).toBe('From the flag.');
+        expect(status.summary).toEqual({ text: 'Summary from the flag.', derived: false });
+        expect(status.ledger.state).toBe('finished');
+        const human = (yield* statusOf([fromFlag])).split('\n');
+        expect(human.slice(0, 2)).toEqual([
+          'Summary: Summary from the flag.',
+          'Asked: From the flag.',
+        ]);
+
+        expect(yield* exitCodeIn(root, ['run', '--url', 'https://a.dev/', '--json'], { env })).toBe(
+          ExitCode.Ok,
+        );
+        const bare = yield* newRun([fromFile, fromFlag]);
+        const derived = JSON.parse(yield* statusOf([bare, '--json']));
+        expect(derived.instructions).toBeUndefined();
+        expect(derived.summary).toEqual({ text: 'Checks: page loads', derived: true });
+        const bareHuman = (yield* statusOf([bare])).split('\n');
+        expect(bareHuman[0]).toBe('Summary: Checks: page loads');
+        expect(bareHuman[1]).not.toMatch(/^Asked:/);
+      }),
   );
 
   it.effect('run rejects an invalid spec as a usage error', () =>
