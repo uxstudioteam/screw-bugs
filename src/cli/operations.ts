@@ -1,4 +1,16 @@
-import { Cause, Context, Effect, FileSystem, Layer, Path, Predicate, Schema } from 'effect';
+import {
+  Cause,
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Predicate,
+  Schedule,
+  Schema,
+} from 'effect';
 import {
   Browser,
   Engine,
@@ -22,6 +34,15 @@ import { runDoctor } from './doctor.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, fromNotImplemented } from './failure.js';
 import { PackageInfo } from './package-info.js';
+
+/** How often a status call that waits rereads the ledger. */
+export const STATUS_POLL_MS = 500;
+
+/** The longest a status call may wait for a run to end. */
+export const MAX_WAIT_SECONDS = 60;
+
+/** Whether a run is past queued and running: it ended, or it waits for an answer. */
+const hasEnded = (ledger: CaseLedger) => ledger.state !== 'queued' && ledger.state !== 'running';
 
 export interface StartRunInput {
   /** A JobSpec, or part of one, as parsed JSON (from `--spec` or the MCP tool input). */
@@ -69,9 +90,14 @@ export class Operations extends Context.Service<
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
     /** Waits for a run started by this process to end. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<RunResult, Failure>;
-    /** The ledger, plus the job record for what was asked (such as its summary and instructions). */
+    /**
+     * The ledger, plus the job record for what was asked (such as its summary and instructions).
+     * With `waitSeconds`, a queued or running run is given up to that long to end first; it works
+     * for runs of any process, since it rereads the ledger.
+     */
     readonly runStatus: (
       jobId: string,
+      options?: { readonly waitSeconds?: number | undefined },
     ) => Effect.Effect<RunResult & { readonly job: JobRecord }, Failure>;
     /** (Re)writes `report.html` for a run, from its ledger as it is now. */
     readonly report: (
@@ -128,6 +154,22 @@ export class Operations extends Context.Service<
                 RunNotFound: () => Effect.fail(runNotFound(jobId)),
                 StorageFailed: (e) => Effect.fail(storageFailure(e)),
               }),
+            );
+
+        /**
+         * The ledger once the run is no longer queued or running, or as it is after
+         * `waitSeconds`. Polls storage rather than waiting on the engine, so a run started by
+         * another process counts too (and one whose process died ends when it goes stale).
+         */
+        const waitForEnd = (jobId: JobId, waitSeconds: number) =>
+          engine
+            .status(jobId)
+            .pipe(
+              Effect.repeat({ until: hasEnded, schedule: Schedule.spaced(STATUS_POLL_MS) }),
+              Effect.timeoutOption(Duration.seconds(waitSeconds)),
+              Effect.flatMap(
+                Option.match({ onNone: () => engine.status(jobId), onSome: Effect.succeed }),
+              ),
             );
 
         const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
@@ -218,10 +260,13 @@ export class Operations extends Context.Service<
 
           awaitRun: (jobId) => ledgerOf(jobId, engine.awaitRun),
 
-          runStatus: (raw) =>
+          runStatus: (raw, options) =>
             Effect.gen(function* () {
               const jobId = yield* decodeJobId(raw);
-              const result = yield* ledgerOf(jobId, engine.status);
+              const waitSeconds = options?.waitSeconds ?? 0;
+              const result = yield* ledgerOf(jobId, (id) =>
+                waitSeconds > 0 ? waitForEnd(id, waitSeconds) : engine.status(id),
+              );
               const job = yield* storage.readJob(jobId).pipe(orRunNotFound(jobId));
               return { ...result, job };
             }),

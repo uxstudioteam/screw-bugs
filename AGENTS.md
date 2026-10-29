@@ -32,6 +32,10 @@ All code must:
 
 - Exactly 4 tools: `doctor`, `start_run`, `run_status`, `answer_question`. One-line descriptions.
 - Replies are 1–2 sentences plus file paths. Never DOM, snapshots or logs.
+- One documented exception: `run_status` for an ended run with cases that did not pass. Its first
+  line stays the counts sentence; then one line per such case, `- <id> (<status>): <reason>`
+  (reason on one line, cut to 150 characters), at most 5, then `- and N more; see ledger.json.`;
+  then the paths. Never instructions, summary, DOM or logs.
 
 ## CLI
 

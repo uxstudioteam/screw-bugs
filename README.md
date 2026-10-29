@@ -26,9 +26,24 @@ claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
-server), `run_status` (includes the path of `report.html` once the run has ended),
-`answer_question`. `start_run` takes the same job as a `--spec` file, without
+server), `run_status`, `answer_question`. `start_run` takes the same job as a `--spec` file, without
 `version`, and there `summary` is required.
+
+`run_status` takes a `jobId` and an optional `waitSeconds` (0–60, default 0): if the run is still
+queued or running, it waits up to that long for the run to end before replying. It rereads the
+ledger, so it also works for runs started by another process. Its reply is the counts, then, once
+the run has ended, one line per case that did not pass with its reason, then paths:
+
+```text
+Job 20261029-104857-3f9a is finished: 2 passed, 1 failed, 0 blocked, 0 not verified.
+- blog-link (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a/ledger.json
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a/report.html
+```
+
+Each reason is cut to 150 characters, and at most 5 cases are listed, then `- and N more; see
+ledger.json.` The report path comes once the run has ended and its `report.html` exists.
 
 ## Jobs, cases and steps
 
