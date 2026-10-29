@@ -130,7 +130,21 @@ const run = Command.make(
           { requireConfig: isNonInteractive() },
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
-        const { ledger, reportPath } = yield* ops.awaitRun(jobId);
+        const { ledger, reportPath } = yield* ops.awaitRun(jobId).pipe(
+          Effect.onInterrupt(() => {
+            const message =
+              `Interrupted. Job ${jobId} is marked errored and cases it did not finish are not ` +
+              `verified; see \`screw-bugs status ${jobId}\`.`;
+            return flags.json
+              ? printJson({
+                  ok: false,
+                  jobId,
+                  runDir,
+                  error: { reason: 'interrupted', message, exitCode: ExitCode.Interrupted },
+                })
+              : Console.error(`screw-bugs: ${message}`);
+          }),
+        );
         const passed = allPassed(ledger);
         yield* flags.json
           ? printJson({ ok: passed, jobId, runDir, reportPath, ledger })
