@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import type { CaseLedger, JobRecord } from '../src/schema/index.js';
 import { runClaude, SERVER } from './claude.ts';
 import { renderResults, type CopiedRun, type ScenarioResult } from './results.ts';
-import { commonChecks, scenarios, type RunOnDisk } from './scenarios.ts';
+import { commonChecks, REPORT_FILE, scenarios, type RunOnDisk } from './scenarios.ts';
 import { startSite } from './site.ts';
 
 const usage = `Usage: pnpm e2e [--scenario <name>] [--model <model>] [--keep]
@@ -76,6 +76,7 @@ const findRuns = async (projectDir: string): Promise<ReadonlyArray<RunOnDisk>> =
         dir,
         job: await readJson<JobRecord>(join(dir, 'job.json')),
         ledger: await readJson<CaseLedger>(join(dir, 'ledger.json')),
+        hasReport: existsSync(join(dir, REPORT_FILE)),
       };
     }),
   );
