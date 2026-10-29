@@ -3,7 +3,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { DateTime, Effect, FileSystem, Path, Random, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HEARTBEAT_STALE_MS, Storage } from '../src/core/index.js';
-import { CaseLedger, JobRecord, type JobId, reportRevisionTag } from '../src/schema/index.js';
+import { CaseLedger, JobRecord, type JobId } from '../src/schema/index.js';
 import { ensureDataDir, newJobId } from '../src/store-local/index.js';
 import { storageAt, tempRoot } from './fakes.js';
 
@@ -240,34 +240,34 @@ describe('store-local', () => {
       }).pipe(Effect.provide(storageAt(root)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-  it.effect('removes a report by revision only when it is that revision', () =>
+  it.effect("finds the run's own report first, and its own write replaces an interrupted one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       yield* Effect.gen(function* () {
         const storage = yield* Storage;
         const jobId = yield* storage.createRun(spec);
-        const file = storage.reportPath(jobId);
-        const ours = `<html><head>${reportRevisionTag('0ab1')}</head></html>`;
-        const theirs = `<html><head>${reportRevisionTag('ff00')}</head></html>`;
+        const dir = storage.runDir(jobId);
+        const own = path.join(dir, 'report.html');
+        const interrupted = path.join(dir, 'report-interrupted.html');
+        expect(yield* storage.findReport(jobId)).toBeUndefined();
 
-        yield* storage.writeReport(jobId, ours);
-        yield* storage.removeReport(jobId, { revision: '0ab1' });
-        expect(yield* storage.hasReport(jobId)).toBe(false);
+        // A status read writes (and may rewrite) only the interrupted report.
+        expect(yield* storage.writeInterruptedReport(jobId, '<p>gone</p>')).toBe(interrupted);
+        expect(yield* storage.writeInterruptedReport(jobId, '<p>gone again</p>')).toBe(interrupted);
+        expect(yield* storage.findReport(jobId)).toBe(interrupted);
+        expect(yield* fs.exists(own)).toBe(false);
 
-        // Another revision, or a report without one (the run's own), stays as it was.
-        for (const html of [theirs, '<p>final</p>']) {
-          yield* storage.writeReport(jobId, html);
-          yield* storage.removeReport(jobId, { revision: '0ab1' });
-          expect(yield* readText(file)).toBe(html);
-        }
-        // Nothing is left behind, and a missing report is fine.
-        expect(yield* fs.readDirectory(storage.runDir(jobId))).not.toContainEqual(
-          expect.stringContaining('.taken'),
-        );
-        yield* storage.removeReport(jobId);
-        yield* storage.removeReport(jobId, { revision: '0ab1' });
-        expect(yield* storage.hasReport(jobId)).toBe(false);
+        // The run's own report wins, and the interrupted one goes.
+        expect(yield* storage.writeReport(jobId, '<p>final</p>')).toBe(own);
+        expect(yield* storage.findReport(jobId)).toBe(own);
+        expect(yield* fs.exists(interrupted)).toBe(false);
+
+        // An interrupted report written after it never hides or touches it.
+        yield* storage.writeInterruptedReport(jobId, '<p>late</p>');
+        expect(yield* storage.findReport(jobId)).toBe(own);
+        expect(yield* readText(own)).toBe('<p>final</p>');
       }).pipe(Effect.provide(storageAt(root)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

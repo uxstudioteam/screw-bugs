@@ -211,7 +211,7 @@ const report = Command.make(
       ['markdown', 'markdown'],
     ] as const).pipe(
       Flag.withDescription(
-        'html prints the path of report.html; markdown prints a pull request summary',
+        'html prints the path of the report; markdown prints a pull request summary',
       ),
       Flag.withDefault('html' as const),
     ),
@@ -231,7 +231,7 @@ const report = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Write a run's report.html and print its path, or print a Markdown summary for a pull request",
+    "Write a run's report and print its path, or print a Markdown summary for a pull request",
   ),
 );
 

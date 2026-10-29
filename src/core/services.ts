@@ -128,21 +128,26 @@ export class Storage extends Context.Service<
     readonly writeLedger: (ledger: CaseLedger) => Effect.Effect<void, StorageFailed>;
     /** Most recent first. */
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, StorageFailed>;
-    /** Writes `report.html` into the run folder and returns its path. */
-    readonly writeReport: (jobId: JobId, html: string) => Effect.Effect<string, StorageFailed>;
-    readonly hasReport: (jobId: JobId) => Effect.Effect<boolean>;
     /**
-     * Removes `report.html`, if there is one. With `revision`, only when it is that revision (see
-     * `reportRevisionTag`): a report written since, such as the run's final one, is left alone,
-     * however the two writers interleave.
+     * Writes the run's own `report.html` and returns its path, then deletes a leftover
+     * `report-interrupted.html`. Only the run itself, or `screw-bugs report` once the run has
+     * ended, writes it.
      */
-    readonly removeReport: (
+    readonly writeReport: (jobId: JobId, html: string) => Effect.Effect<string, StorageFailed>;
+    /**
+     * Writes `report-interrupted.html`, the report of a run whose process is gone, and returns
+     * its path. It never touches `report.html`.
+     */
+    readonly writeInterruptedReport: (
       jobId: JobId,
-      options?: { readonly revision?: string },
-    ) => Effect.Effect<void, StorageFailed>;
+      html: string,
+    ) => Effect.Effect<string, StorageFailed>;
+    /**
+     * The run's report to show: `report.html` when it exists, otherwise
+     * `report-interrupted.html` when that does, otherwise undefined.
+     */
+    readonly findReport: (jobId: JobId) => Effect.Effect<string | undefined>;
     readonly runDir: (jobId: JobId) => string;
-    /** Absolute path of the run's `report.html`, whether or not it has been written. */
-    readonly reportPath: (jobId: JobId) => string;
     /**
      * Absolute path of an evidence file, such as `01/02-after-login.png`; the ledger records it as
      * `evidence/<fileName>`. Missing folders on the way are created by whoever writes the file.
@@ -158,11 +163,7 @@ export class Storage extends Context.Service<
 export class ReportRenderer extends Context.Service<
   ReportRenderer,
   {
-    /** With `revision`, the page is marked with `reportRevisionTag(revision)`. */
-    readonly html: (
-      bundle: ReportBundle,
-      options?: { readonly revision?: string | undefined },
-    ) => string;
+    readonly html: (bundle: ReportBundle) => string;
   }
 >()('screw-bugs/ReportRenderer') {}
 

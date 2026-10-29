@@ -17,7 +17,7 @@ import {
   runCase,
   Storage,
 } from '../src/core/index.js';
-import type { CaseSpec, Step } from '../src/schema/index.js';
+import type { CaseSpec, JobId, Step } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import {
   AccountBookEmpty,
@@ -441,6 +441,9 @@ const engineWith = (
 
 const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
 const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));
+/** The run's own report. */
+const ownReport = (storage: { readonly runDir: (jobId: JobId) => string }, jobId: JobId) =>
+  `${storage.runDir(jobId)}/report.html`;
 
 const cases: ReadonlyArray<CaseSpec> = [
   { id: 'login', title: 'Login works', steps: login },
@@ -581,7 +584,7 @@ layer(NodeServices.layer)('Engine', (it) => {
             ...(device ? { device } : {}),
           });
           expect((yield* engine.awaitRun(jobId)).deviceLabel).toBe(label);
-          const html = yield* readText(storage.reportPath(jobId));
+          const html = yield* readText(ownReport(storage, jobId));
           expect(html).toContain(label);
         }
       }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), storageAt(root))));
@@ -648,8 +651,8 @@ layer(NodeServices.layer)('Engine', (it) => {
           const storage = yield* Storage;
           const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
           const ledger = yield* engine.awaitRun(jobId);
-          const html = yield* readText(storage.reportPath(jobId));
-          expect(storage.reportPath(jobId)).toBe(
+          const html = yield* readText(ownReport(storage, jobId));
+          expect(yield* storage.findReport(jobId)).toBe(
             (yield* Path.Path).join(storage.runDir(jobId), 'report.html'),
           );
           expect(html).toContain('Login works');
@@ -659,7 +662,7 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
-  it.effect('a run that ends without writing its report removes an outdated one', () =>
+  it.effect("a run's own report replaces an interrupted one written while it looked gone", () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
       // The run is still going when a reader, taking its process for dead, writes a report.
@@ -670,28 +673,20 @@ layer(NodeServices.layer)('Engine', (it) => {
         yield* engine
           .status(jobId)
           .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
-        yield* storage.writeReport(jobId, '<p>The process running this job stopped</p>');
+        yield* storage.writeInterruptedReport(jobId, '<p>The process running this job stopped</p>');
         return jobId;
       }).pipe(
         Effect.provide(
-          Layer.merge(
-            engineWith(root, browserHangingAfterFirstPage(site), {
-              renderer: Layer.succeed(ReportRenderer, {
-                html: () => {
-                  throw new Error('disk full');
-                },
-              }),
-            }),
-            storageAt(root),
-          ),
+          Layer.merge(engineWith(root, browserHangingAfterFirstPage(site)), storageAt(root)),
         ),
       );
-      // The run ended (stopped here) and could not write its own report: none is better than one
-      // that contradicts the ledger.
+      // The run ended (stopped here) and wrote its own report; the interrupted one is gone.
       yield* Effect.gen(function* () {
         const storage = yield* Storage;
         expect((yield* storage.readLedger(jobId)).state).toBe('errored');
-        expect(yield* storage.hasReport(jobId)).toBe(false);
+        expect(yield* storage.findReport(jobId)).toMatch(/report\.html$/);
+        expect(yield* readText(ownReport(storage, jobId))).toContain('stopped before it finished');
+        expect(yield* exists(`${storage.runDir(jobId)}/report-interrupted.html`)).toBe(false);
       }).pipe(Effect.provide(storageAt(root)));
     }),
   );
@@ -764,7 +759,7 @@ layer(NodeServices.layer)('Engine', (it) => {
         const ledger = yield* engine.awaitRun(jobId);
         expect(ledger.state).toBe('finished');
         expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'blocked']);
-        expect(yield* exists(storage.reportPath(jobId))).toBe(false);
+        expect(yield* exists(ownReport(storage, jobId))).toBe(false);
         expect(events.at(-2)?.message).toContain('report.html could not be written: disk full');
         expect(events.at(-1)?.message).toBe('Run finished.');
       }).pipe(

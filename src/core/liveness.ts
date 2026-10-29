@@ -12,9 +12,9 @@ export const HEARTBEAT_INTERVAL_MS = 5_000;
 export const HEARTBEAT_STALE_MS = 6 * HEARTBEAT_INTERVAL_MS;
 
 /**
- * How long a run's heartbeat must have been stale before a status read writes its `report.html`,
- * showing it errored. Far beyond `HEARTBEAT_STALE_MS`: a process that is only paused (a laptop
- * asleep) is still alive, and its report must not say otherwise while it may resume.
+ * How long a run's heartbeat must have been stale before a status read writes its
+ * `report-interrupted.html`, showing it errored. Far beyond `HEARTBEAT_STALE_MS`: a process that
+ * is only paused (a laptop asleep) is still alive, and may resume and write its own report.
  */
 export const REPORT_STALE_MS = 10 * 60_000;
 

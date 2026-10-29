@@ -43,7 +43,8 @@ Job 20261029-104857-3f9a01c2 is finished: 2 passed, 1 failed, 0 blocked, 0 not v
 ```
 
 Each reason is cut to 150 characters, and at most 5 cases are listed, then `- and N more; see
-ledger.json.` The report path comes once the run has ended and its `report.html` exists.
+ledger.json.` The report path comes once the run has ended and its report exists (see
+[Report](#report)).
 
 ## Jobs, cases and steps
 
@@ -166,7 +167,7 @@ navigation to a `data:` URL; nothing happens then.
 | `mcp`                                 | Serve the MCP server over stdio                |
 | `init`                                | Write `screw-bugs.json` for this project       |
 | `accounts`                            | Manage test accounts for logins                |
-| `report <job-id> [--format markdown]` | Write `report.html`, or print a PR summary     |
+| `report <job-id> [--format markdown]` | Write the report, or print a PR summary        |
 | `share <job-id>`                      | Share a report through screw-bugs Cloud        |
 | `runs`                                | List recent runs                               |
 | `analytics`                           | Show whether analytics are on (off by default) |
@@ -175,7 +176,8 @@ Every command accepts `--json`. `run --url <url>` alone checks that the page loa
 <url>` saves a default URL, so a bare `run` uses it.
 
 Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
-reason of every case), `evidence/` (screenshots) and `report.html`. The folder ignores itself in git.
+reason of every case), `evidence/` (screenshots) and `report.html` (or `report-interrupted.html`; see
+[Report](#report)). The folder ignores itself in git.
 Screenshots are numbered by case and shot, such as `evidence/01/02-after-login.png` for the second
 screenshot of the first case, so names never collide on Windows or macOS, where `A` and `a` are the
 same file; `ledger.json` keeps the name each was saved under in `evidenceNames`. Case IDs must be
@@ -191,11 +193,10 @@ disconnects. While a run is going, its process refreshes `heartbeatAt` (and reco
 `ledger.json` every 5 seconds. If the process is killed or crashes, `status`, `runs` and
 `run_status` report the run as `errored` once the heartbeat is 30 seconds old; `ledger.json` itself
 is not rewritten. A process that is only paused (a laptop asleep) is still alive and goes on when it
-wakes, so `status` and `run_status` write the run's `report.html` showing it errored only once the
-heartbeat is 10 minutes old. If the process comes back anyway, the report it writes when its run
-ends replaces that one; if it cannot write it, it removes the old one instead of leaving a report
-that contradicts `ledger.json`. A status read marks the report it writes with a revision and only
-ever takes back that exact report, so it never removes one the run wrote meanwhile.
+wakes, so `status` and `run_status` write a report showing it errored, `report-interrupted.html`,
+only once the heartbeat is 10 minutes old. They never write or remove `report.html`: only the run
+itself writes that. If the process comes back anyway, its `report.html` takes precedence, and it
+deletes the interrupted report once it has written its own.
 
 ### Report
 
@@ -207,12 +208,17 @@ network requests, and it links screenshots by relative paths, so it opens from d
 when the run folder is zipped or moved. `run`, `status` and the MCP tool `run_status` give its path
 once the run has ended.
 
+Only the run writes its `report.html`. For a run whose process is gone (see above), `status` and
+`run_status` write `report-interrupted.html` instead (each process tries that once per run). The
+path they give is `report.html` when it exists, otherwise `report-interrupted.html` when that does.
+
 The report is built from `ledger.json`, so it can always be written again. If writing it fails, the
-run's result does not change; `screw-bugs report <job-id>` writes it again, and so do `status` and
-`run_status` for an ended run that has none (each process tries that once per run).
+run's result does not change; `screw-bugs report <job-id>` writes it again. It follows the same
+rule: `report.html` for a run that ended by itself, `report-interrupted.html` for one whose process
+is gone, and nothing (exit code 2) for a run that is still going.
 
 ```sh
-screw-bugs report <job-id>                     # (re)write report.html and print its path
+screw-bugs report <job-id>                     # (re)write the report and print its path
 screw-bugs report <job-id> --format markdown   # print a short summary for a pull request
 ```
 

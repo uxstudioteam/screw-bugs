@@ -6,19 +6,13 @@ import {
   StorageFailed,
   withLiveness,
 } from '../core/index.js';
-import {
-  CaseLedger,
-  JobId,
-  JobRecord,
-  type JobSpec,
-  reportRevisionTag,
-  runFiles,
-} from '../schema/index.js';
+import { CaseLedger, JobId, JobRecord, type JobSpec, runFiles } from '../schema/index.js';
 import { ensureDataDir, runsDir } from './paths.js';
 
 export const JOB_FILE = runFiles.job;
 export const LEDGER_FILE = runFiles.ledger;
 export const REPORT_FILE = runFiles.html;
+export const INTERRUPTED_REPORT_FILE = runFiles.interruptedHtml;
 export const EVIDENCE_DIR = runFiles.evidenceDir;
 
 /** `n` random bytes as lowercase hex. */
@@ -203,60 +197,30 @@ export const StorageLocal = (projectRoot: string) =>
           Effect.gen(function* () {
             const file = path.join(runDir(jobId), REPORT_FILE);
             yield* writeAtomic(file, html);
+            // The run's own report replaces one written while it looked gone.
+            yield* fs
+              .remove(path.join(runDir(jobId), INTERRUPTED_REPORT_FILE), { force: true })
+              .pipe(Effect.ignore);
             return file;
           }),
 
-        hasReport: (jobId) =>
-          fs.exists(path.join(runDir(jobId), REPORT_FILE)).pipe(Effect.orElseSucceed(() => false)),
+        writeInterruptedReport: (jobId, html) =>
+          Effect.gen(function* () {
+            const file = path.join(runDir(jobId), INTERRUPTED_REPORT_FILE);
+            yield* writeAtomic(file, html);
+            return file;
+          }),
 
-        removeReport: (jobId, options) => {
-          const file = path.join(runDir(jobId), REPORT_FILE);
-          const revision = options?.revision;
-          return (
-            revision === undefined
-              ? fs.remove(file, { force: true })
-              : Effect.gen(function* () {
-                  /**
-                   * Takes the report out of the way first: a rename is atomic, so what is read
-                   * next is exactly what was taken, and a report written meanwhile lands as a new
-                   * file. Ours is deleted. Anyone else's goes back with a hard link, which fails
-                   * rather than replace a report written since (that one is newer, so it stays).
-                   */
-                  const taken = `${file}.${yield* randomHex(4)}.taken`;
-                  const took = yield* fs.rename(file, taken).pipe(
-                    Effect.as(true),
-                    Effect.catchIf(isMissing, () => Effect.succeed(false)),
-                  );
-                  if (!took) return;
-                  const text = yield* fs.readFileString(taken);
-                  if (!text.includes(reportRevisionTag(revision))) {
-                    yield* fs.link(taken, file).pipe(
-                      Effect.catchIf(isTaken, () => Effect.void),
-                      // A file system without hard links: put it back unless one was written.
-                      Effect.catchIf(
-                        (error) => !isTaken(error),
-                        () =>
-                          fs
-                            .exists(file)
-                            .pipe(
-                              Effect.flatMap((exists) =>
-                                exists ? Effect.void : fs.rename(taken, file),
-                              ),
-                            ),
-                      ),
-                    );
-                  }
-                  yield* fs.remove(taken, { force: true });
-                })
-          ).pipe(
-            Effect.mapError(
-              (cause) => new StorageFailed({ message: `Could not remove ${file}.`, cause }),
-            ),
-          );
-        },
+        findReport: (jobId) =>
+          Effect.gen(function* () {
+            for (const name of [REPORT_FILE, INTERRUPTED_REPORT_FILE]) {
+              const file = path.join(runDir(jobId), name);
+              if (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
+            }
+            return undefined;
+          }),
 
         runDir,
-        reportPath: (jobId) => path.join(runDir(jobId), REPORT_FILE),
         evidencePath: (jobId, fileName) => path.join(runDir(jobId), EVIDENCE_DIR, fileName),
       });
     }),
