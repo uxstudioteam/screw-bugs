@@ -127,7 +127,7 @@ const run = Command.make(
             instructions: Option.getOrUndefined(flags.instructions),
             summary: Option.getOrUndefined(flags.summary),
           },
-          { requireConfig: isNonInteractive() },
+          { requireConfig: yield* isNonInteractive },
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
         const { ledger, reportPath } = yield* ops.awaitRun(jobId).pipe(
@@ -320,7 +320,7 @@ const analytics = Command.make(
       Effect.gen(function* () {
         if (Option.isSome(flags.setting))
           return yield* notImplemented(`analytics ${flags.setting.value}`);
-        const enabled = analyticsEnabled();
+        const enabled = yield* analyticsEnabled;
         yield* flags.json
           ? printJson({ ok: true, enabled, envVar: 'SCREW_BUGS_ANALYTICS' })
           : Console.log(
