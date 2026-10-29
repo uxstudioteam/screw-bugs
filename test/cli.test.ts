@@ -29,7 +29,7 @@ import {
   ReportRenderer,
   Storage,
 } from '../src/core/index.js';
-import { ReportRendererHtml } from '../src/report/index.js';
+import { ReportRendererHtml, renderPrSummary } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {
   BrowserFound,
@@ -39,7 +39,7 @@ import {
   storageAt,
   tempRoot,
 } from './fakes.js';
-import { CaseLedger, JobRecord } from '../src/schema/index.js';
+import { CaseLedger, type JobId, JobRecord } from '../src/schema/index.js';
 
 const testApp = (
   root: string,
@@ -451,7 +451,7 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
-  it.effect('report writes the interrupted report for a dead run, and none for a live one', () =>
+  it.effect('report writes the interrupted report only once the run has been gone for long', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const root = yield* tempRoot;
@@ -467,10 +467,128 @@ layer(NodeServices.layer)('cli', (it) => {
         error: { reason: 'run_not_ended' },
       });
 
-      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+      // Stale, but it may only be paused: no report yet.
+      yield* TestClock.adjust(45_000);
+      expect(yield* report).toBe(ExitCode.Usage);
+      expect(JSON.parse(printed.at(-1)!)).toEqual({
+        ok: false,
+        error: {
+          reason: 'run_not_responding',
+          exitCode: ExitCode.Usage,
+          message: `Run ${jobId} stopped responding 45 s ago; an interrupted report is written after 10 minutes.`,
+        },
+      });
+      expect(yield* exists(path.join(dir, 'report-interrupted.html'))).toBe(false);
+
+      yield* TestClock.adjust(REPORT_STALE_MS);
       expect(yield* report).toBe(ExitCode.Ok);
       expect(JSON.parse(printed.at(-1)!).path).toBe(path.join(dir, 'report-interrupted.html'));
       expect(yield* exists(path.join(dir, 'report.html'))).toBe(false);
+    }),
+  );
+
+  /** What the run's own process writes when it finishes: its report, then its final ledger. */
+  const runFinishes = (root: string, jobId: JobId) =>
+    Effect.gen(function* () {
+      const real = yield* Storage;
+      const ledger = yield* real.readLedger(jobId);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* real.writeReport(jobId, '<p>The run finished.</p>');
+      yield* real.writeLedger({ ...ledger, state: 'finished', heartbeatAt: now, finishedAt: now });
+    }).pipe(Effect.orDie, Effect.provide(storageAt(root)));
+
+  /**
+   * Storage whose `writeInterruptedReport` lets the run finish (see `runFinishes`) right before or
+   * right after the interrupted report is written: the two orders a reader can race the run in.
+   */
+  const racingStorage = (
+    root: string,
+    jobId: JobId,
+    when: 'before' | 'after',
+    log: Array<string>,
+  ) =>
+    Layer.effect(
+      Storage,
+      Effect.gen(function* () {
+        const real = yield* Storage;
+        const finish = Effect.sync(() => log.push('run finished')).pipe(
+          Effect.andThen(runFinishes(root, jobId)),
+        );
+        return Storage.of({
+          ...real,
+          writeInterruptedReport: (id, html) =>
+            Effect.gen(function* () {
+              if (when === 'before') yield* finish;
+              log.push('writeInterruptedReport');
+              const file = yield* real.writeInterruptedReport(id, html);
+              if (when === 'after') yield* finish;
+              return file;
+            }),
+        });
+      }),
+    ).pipe(Layer.provide(storageAt(root)));
+
+  for (const when of ['before', 'after'] as const)
+    it.effect(`status and report give report.html when the run finishes ${when} their write`, () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        for (const read of ['status', 'report'] as const) {
+          const root = yield* tempRoot;
+          const jobId = yield* runLeftBehind(root);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          yield* TestClock.adjust(REPORT_STALE_MS + 1);
+          const log: Array<string> = [];
+          const { path: reported, markdown } = yield* Effect.gen(function* () {
+            const ops = yield* Operations;
+            if (read === 'status') {
+              const result = yield* ops.runStatus(jobId);
+              return { path: result.reportPath, markdown: undefined };
+            }
+            const { path, bundle } = yield* ops.report(jobId);
+            return { path, markdown: renderPrSummary(bundle) };
+          }).pipe(
+            Effect.provide(
+              testApp(root, BrowserFound, { storage: racingStorage(root, jobId, when, log) }),
+            ),
+          );
+          // The reader saw no report, then wrote its interrupted one around the run's final write.
+          expect(log).toEqual(
+            when === 'before'
+              ? ['run finished', 'writeInterruptedReport']
+              : ['writeInterruptedReport', 'run finished'],
+          );
+          expect(reported).toBe(path.join(dir, 'report.html'));
+          expect(yield* readText(reported!)).toBe('<p>The run finished.</p>');
+          if (markdown !== undefined) {
+            expect(markdown).toContain(`\`.screw-bugs/runs/${jobId}/report.html\``);
+            expect(markdown).not.toContain('report-interrupted.html');
+          }
+        }
+      }),
+    );
+
+  it.effect('report gives the run its own report.html once it exists, and writes nothing', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const jobId = yield* runLeftBehind(root);
+      const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+      yield* TestClock.adjust(REPORT_STALE_MS + 1);
+      const { printed, run } = capturing();
+      const report = run(exitCodeIn(root, ['report', jobId, '--json'], { env: { CI: 'true' } }));
+      expect(yield* report).toBe(ExitCode.Ok);
+      const interrupted = path.join(dir, 'report-interrupted.html');
+      expect(JSON.parse(printed.at(-1)!).path).toBe(interrupted);
+
+      // The run's own report lands, but its ledger still looks stale; the interrupted one stays.
+      const own = path.join(dir, 'report.html');
+      yield* writeText(own, '<p>The run finished.</p>');
+      yield* writeText(interrupted, '<p>Written while the run looked gone.</p>');
+      yield* TestClock.adjust(60_000);
+      expect(yield* report).toBe(ExitCode.Ok);
+      expect(JSON.parse(printed.at(-1)!).path).toBe(own);
+      expect(yield* readText(own)).toBe('<p>The run finished.</p>');
+      expect(yield* readText(interrupted)).toBe('<p>Written while the run looked gone.</p>');
     }),
   );
 
