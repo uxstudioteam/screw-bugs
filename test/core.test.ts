@@ -53,6 +53,8 @@ const site: FakeSite = {
     'button "Local"',
     'link "Slow"',
     'link "Stuck"',
+    'link "Pop"',
+    'link "Pop fine"',
   ],
   texts: ['Welcome'],
   links: {
@@ -69,6 +71,7 @@ const site: FakeSite = {
   scripted: ['button "Local"'],
   slow: ['link "Slow"'],
   never: ['link "Stuck"'],
+  popups: { 'link "Pop"': 'https://a.dev/blog', 'link "Pop fine"': 'https://a.dev/dashboard' },
 };
 
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
@@ -245,6 +248,22 @@ describe('step executor', () => {
         status: 'blocked',
         step: 1,
         reason: 'Step 1 (click link "Stuck"): The page it opened did not finish loading in time.',
+      });
+    }),
+  );
+
+  it.effect('fails when an action opens a new tab or window with an HTTP error status', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([
+        { action: 'click', target: { role: 'link', name: 'Pop fine' } },
+        { action: 'click', target: { role: 'link', name: 'Pop' } },
+        { action: 'expectText', text: 'Welcome' },
+      ]);
+      expect(entry).toMatchObject({
+        status: 'failed',
+        step: 2,
+        reason:
+          'Step 2 (click link "Pop"): The page it opened in a new tab or window returned HTTP 404.',
       });
     }),
   );

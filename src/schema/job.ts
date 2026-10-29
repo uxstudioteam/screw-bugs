@@ -87,7 +87,9 @@ export const Step = Schema.Union([
     }),
   }).annotate({ description: 'Open a URL. An HTTP error status (400 or above) fails the case.' }),
   Schema.Struct({ action: Schema.Literal('click'), target: Target }).annotate({
-    description: 'Click an element. If it opens a page with an HTTP error status, the case fails.',
+    description:
+      'Click an element. If it opens a page with an HTTP error status, here or in a new tab or ' +
+      'window, the case fails. Later steps act on this page, not a new tab.',
   }),
   Schema.Struct({ action: Schema.Literal('fill'), target: Target, value: Schema.String }).annotate({
     description: 'Replace the value of an input or textarea.',
@@ -98,7 +100,9 @@ export const Step = Schema.Union([
       description: 'A key or chord for the focused element, such as Enter, Tab or Control+A.',
     }),
   }).annotate({
-    description: 'Press a key. If it opens a page with an HTTP error status, the case fails.',
+    description:
+      'Press a key. If it opens a page with an HTTP error status, here or in a new tab or window, ' +
+      'the case fails. Later steps act on this page, not a new tab.',
   }),
   Schema.Struct({
     action: Schema.Literal('expectText'),

@@ -90,9 +90,9 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | Step         | Fields            | What it does                                                    |
 | ------------ | ----------------- | --------------------------------------------------------------- |
 | `goto`       | `url`             | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
-| `click`      | `target`          | Click an element                                                |
+| `click`      | `target`          | Click an element; a page it opens with HTTP 400+ fails          |
 | `fill`       | `target`, `value` | Replace the value of an input                                   |
-| `press`      | `key`             | Press a key, such as `Enter`, `Tab` or `Control+A`              |
+| `press`      | `key`             | Press a key, such as `Enter`; a page it opens with 400+ fails   |
 | `expectText` | `text`            | Expect the text to become visible (case-insensitive substring)  |
 | `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
 | `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
@@ -121,6 +121,10 @@ progress to get its response. A page that takes longer is waited for before the 
 before the case is judged), up to 15 seconds from the step in all, and judged as part of the step
 that opened it: an error status fails that step, and a page that never finishes loading blocks it
 (`The page it opened did not finish loading within 15 s.`).
+
+A step that opens a new tab or window (a `target="_blank"` link, `window.open`) is judged the same
+way: `The page it opened in a new tab or window returned HTTP 404.` Later steps still act on the
+case's own page, never the new one, and every tab the case opened closes when the case ends.
 
 screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
 URL must be one, and a case is blocked at any step that would leave the web for a local file or a
