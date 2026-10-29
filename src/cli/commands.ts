@@ -1,10 +1,11 @@
 import { Console, Data, Effect, Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
-import type { DoctorReport } from '../schema/index.js';
+import type { CaseLedger, CaseStatus, DoctorReport } from '../schema/index.js';
+import { readSpecFile } from './config.js';
 import { analyticsEnabled, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, notImplemented } from './failure.js';
-import { formatLedger, serveMcp } from './mcp.js';
+import { allPassed, formatLedger, serveMcp } from './mcp.js';
 import { Operations } from './operations.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
@@ -64,13 +65,35 @@ const doctor = Command.make('doctor', { json }, (flags) =>
   ),
 );
 
+const statusMark: Record<CaseStatus, string> = {
+  passed: '✓',
+  failed: '✗',
+  blocked: '!',
+  not_verified: '-',
+};
+
+/** The counts line, then one line per case; reasons only for cases that did not pass. */
+const formatLedgerHuman = (ledger: CaseLedger): string =>
+  [
+    formatLedger(ledger),
+    ...(ledger.error ? [ledger.error] : []),
+    ...ledger.cases.map(
+      (c) =>
+        `${statusMark[c.status]} ${c.id} ${c.status.replace('_', ' ')}` +
+        (c.status !== 'passed' && c.reason ? `: ${c.reason}` : ''),
+    ),
+  ].join('\n');
+
 const run = Command.make(
   'run',
   {
     json,
-    url: Flag.String('url').pipe(Flag.withDescription('URL of the app to test'), Flag.optional),
-    instructions: Flag.String('instructions').pipe(
-      Flag.withDescription('What to test, in plain language'),
+    spec: Flag.String('spec').pipe(
+      Flag.withDescription('JSON file with the job: url, plus optional cases and their steps'),
+      Flag.optional,
+    ),
+    url: Flag.String('url').pipe(
+      Flag.withDescription('URL of the app to test (overrides the URL in --spec)'),
       Flag.optional,
     ),
     device: Flag.ChoiceWithValue('device', [
@@ -82,20 +105,29 @@ const run = Command.make(
     handle(flags.json)(
       Effect.gen(function* () {
         const ops = yield* Operations;
+        const spec = Option.isSome(flags.spec) ? yield* readSpecFile(flags.spec.value) : undefined;
         const { jobId, runDir } = yield* ops.startRun(
           {
+            spec,
             url: Option.getOrUndefined(flags.url),
-            instructions: Option.getOrUndefined(flags.instructions),
             device: Option.getOrUndefined(flags.device),
           },
           { requireConfig: isNonInteractive() },
         );
+        if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
+        const { ledger } = yield* ops.awaitRun(jobId);
+        const passed = allPassed(ledger);
         yield* flags.json
-          ? printJson({ ok: true, jobId, runDir })
-          : Console.log(`Started job ${jobId}\n${runDir}`);
+          ? printJson({ ok: passed, jobId, runDir, ledger })
+          : Console.log(`${formatLedgerHuman(ledger)}\n${runDir}`);
+        if (!passed) return yield* new ExitWith({ code: ExitCode.TestsFailed });
       }),
     ),
-).pipe(Command.withDescription('Start a QA run against a URL'));
+).pipe(
+  Command.withDescription(
+    'Run QA cases in a headless browser and wait for the result (exit 1 unless every case passed)',
+  ),
+);
 
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
@@ -103,10 +135,75 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
       const { ledger, runDir } = yield* (yield* Operations).runStatus(flags.jobId);
       yield* flags.json
         ? printJson({ ok: true, ledger, runDir })
-        : Console.log(`${formatLedger(ledger)}\n${runDir}`);
+        : Console.log(`${formatLedgerHuman(ledger)}\n${runDir}`);
     }),
   ),
 ).pipe(Command.withDescription('Show the state and case results of a run'));
+
+const init = Command.make(
+  'init',
+  {
+    json,
+    url: Flag.String('url').pipe(
+      Flag.withDescription('Default URL to test (baseUrl), used when run gets no URL'),
+      Flag.optional,
+    ),
+    force: Flag.Boolean('force').pipe(
+      Flag.withDescription('Overwrite an existing screw-bugs.json'),
+      Flag.withDefault(false),
+    ),
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const { path } = yield* (yield* Operations).init({
+          baseUrl: Option.getOrUndefined(flags.url),
+          force: flags.force,
+        });
+        yield* flags.json ? printJson({ ok: true, path }) : Console.log(`Wrote ${path}`);
+      }),
+    ),
+).pipe(Command.withDescription('Set up screw-bugs in this project (writes screw-bugs.json)'));
+
+const runs = Command.make(
+  'runs',
+  {
+    json,
+    limit: Flag.Int('limit').pipe(
+      Flag.withDescription('How many runs to show'),
+      Flag.withDefault(10),
+    ),
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const list = yield* (yield* Operations).listRuns(flags.limit);
+        if (flags.json) {
+          return yield* printJson({
+            ok: true,
+            runs: list.map(({ job, ledger }) => ({
+              jobId: job.jobId,
+              url: job.spec.url,
+              createdAt: job.createdAt,
+              state: ledger?.state,
+              cases: ledger?.cases.map((c) => ({ id: c.id, status: c.status })),
+            })),
+          });
+        }
+        if (list.length === 0) return yield* Console.log('No runs yet in this project.');
+        yield* Console.log(
+          list
+            .map(({ job, ledger }) => {
+              const passed = ledger?.cases.filter((c) => c.status === 'passed').length ?? 0;
+              const total = ledger?.cases.length ?? 0;
+              const state = (ledger?.state ?? 'unknown').replaceAll('_', ' ');
+              return `${job.jobId}  ${state.padEnd(10)} ${passed}/${total} passed  ${job.spec.url}`;
+            })
+            .join('\n'),
+        );
+      }),
+    ),
+).pipe(Command.withDescription('List recent runs in this project'));
 
 const answer = Command.make(
   'answer',
@@ -155,11 +252,11 @@ export const root = Command.make('screw-bugs').pipe(
     status,
     answer,
     mcp,
-    stub('init', 'Set up screw-bugs in this project (writes screw-bugs.json)'),
+    init,
     stub('accounts', 'Manage the test accounts runs can log in with'),
     stub('report', 'Open or export the report of a run'),
     stub('share', 'Share a report through screw-bugs Cloud'),
-    stub('runs', 'List recent runs in this project'),
+    runs,
     analytics,
   ]),
 );

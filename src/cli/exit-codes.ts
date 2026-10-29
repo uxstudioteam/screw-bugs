@@ -1,7 +1,7 @@
 /** Process exit codes. Stable: CI scripts may branch on them. */
 export const ExitCode = {
   Ok: 0,
-  /** The run finished and at least one case failed. */
+  /** A run ended with at least one case that did not pass. */
   TestsFailed: 1,
   /** Bad arguments or flags. */
   Usage: 2,

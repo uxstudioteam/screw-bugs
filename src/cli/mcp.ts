@@ -1,7 +1,9 @@
+import { join } from 'node:path';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { Effect, Schema } from 'effect';
-import { Device, type CaseLedger, type DoctorReport } from '../schema/index.js';
+import { LEDGER_FILE } from '../store-local/index.js';
+import { CaseSpec, Device, type CaseLedger, type DoctorReport } from '../schema/index.js';
 import type { Failure } from './failure.js';
 import { Operations } from './operations.js';
 import { packageInfo } from './package-info.js';
@@ -49,10 +51,35 @@ export const formatLedger = (ledger: CaseLedger): string => {
   );
 };
 
+/** A run counts as passed only when it finished and every case passed. */
+export const allPassed = (ledger: CaseLedger): boolean =>
+  ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
+
+/** The second sentence of a status reply: which cases need a look, without their details. */
+const formatNotPassing = (ledger: CaseLedger): string => {
+  if (ledger.state !== 'finished' && ledger.state !== 'errored') return '';
+  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
+  if (notPassing.length === 0) return '';
+  const list = notPassing.map((c) => `${c.id} (${c.status.replace('_', ' ')})`).join(', ');
+  return ` Not passing: ${list}; reasons and evidence are in ledger.json.`;
+};
+
 const StartRunInput = Schema.Struct({
-  url: Schema.NonEmptyString.annotate({ description: 'URL of the app to test.' }),
-  instructions: Schema.optionalKey(
-    Schema.String.annotate({ description: 'What to test, in plain language.' }),
+  url: Schema.NonEmptyString.annotate({
+    description: 'URL of the app to test; relative goto URLs resolve against it.',
+  }),
+  cases: Schema.optionalKey(
+    Schema.Array(CaseSpec).annotate({
+      description:
+        'Cases to run in order, each in a fresh browser context. Omit for one "page loads" case ' +
+        '(loads the URL, passes without an HTTP error, takes a screenshot). Step examples: ' +
+        '{"action":"goto","url":"/login"}, ' +
+        '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
+        '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
+        '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
+        '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}. ' +
+        'A case is failed when an expectation does not hold, blocked when a step cannot run.',
+    }),
   ),
   device: Schema.optionalKey(Device),
 });
@@ -78,11 +105,12 @@ export const makeMcpServer = (ops: Operations['Service']): McpServer => {
   server.registerTool(
     'start_run',
     {
-      description: 'Start a browser QA run against a URL; returns a job ID immediately.',
+      description:
+        'Run your QA cases (structured steps) in a headless browser; returns a job ID immediately.',
       inputSchema: input(StartRunInput),
     },
     (args) =>
-      run(ops.startRun(args, { requireConfig: false }), ({ jobId, runDir }) =>
+      run(ops.startRun({ spec: args }, { requireConfig: false }), ({ jobId, runDir }) =>
         reply(`Started job ${jobId}; check it with run_status.`, [runDir]),
       ),
   );
@@ -94,7 +122,12 @@ export const makeMcpServer = (ops: Operations['Service']): McpServer => {
       inputSchema: input(RunStatusInput),
     },
     ({ jobId }) =>
-      run(ops.runStatus(jobId), ({ ledger, runDir }) => reply(formatLedger(ledger), [runDir])),
+      run(ops.runStatus(jobId), ({ ledger, runDir }) =>
+        reply(`${formatLedger(ledger)}${formatNotPassing(ledger)}`, [
+          runDir,
+          join(runDir, LEDGER_FILE),
+        ]),
+      ),
   );
 
   server.registerTool(
