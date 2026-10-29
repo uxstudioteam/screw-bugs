@@ -25,23 +25,18 @@ export interface BrowserInfo {
 }
 
 /**
- * The main-frame document an operation loaded. `status` is the HTTP status of the final document
- * (after redirects); undefined when the operation loaded no new document, such as a click that
- * changed nothing, or only the URL's hash.
+ * A main-frame document load, in the case's page or in a tab or window the case opened, that did
+ * not work out. `step` is the index (as given to `BrowserPage.settle`) of the step during which it
+ * started.
  */
-export interface Navigation {
-  readonly status: number | undefined;
-  /**
-   * The HTTP error status (400 or above) of a page the operation opened in a new tab or window.
-   * Later steps still act on the case's own page.
-   */
-  readonly popupStatus?: number;
-  /**
-   * Set when a document the operation started loading had no response yet when it returned:
-   * in the case's page, or in a new tab or window. `BrowserPage.settle` waits for it.
-   */
-  readonly loading?: 'page' | 'window';
-}
+export type LoadProblem = {
+  readonly step: number;
+  readonly inNewTab: boolean;
+} & (
+  | { readonly _tag: 'HttpError'; readonly status: number }
+  | { readonly _tag: 'LoadFailed'; readonly error: string }
+  | { readonly _tag: 'Unfinished'; readonly timeoutMs: number }
+);
 
 /** Where a case's browser went that screw-bugs must not capture, such as a `data:` frame. */
 export interface Refusal {
@@ -56,16 +51,14 @@ export interface Refusal {
  * the timeouts; every operation gives up after a few seconds rather than hanging.
  */
 export interface BrowserPage {
-  /** Resolves with the HTTP status of the main document, when there is one. */
-  readonly goto: (url: string) => Effect.Effect<Navigation, PageActionFailed>;
   /**
-   * click, fill and press resolve with the document the action navigated the main frame to, if
-   * it did, and the status of any page it opened in a new tab or window; a navigation it started
-   * is given a few seconds to get its response before it is reported as still `loading`.
+   * goto, click, fill and press fail only when the action itself could not be performed. What
+   * the documents they load come to is judged by `settle`.
    */
-  readonly click: (target: Target) => Effect.Effect<Navigation, PageActionFailed>;
-  readonly fill: (target: Target, value: string) => Effect.Effect<Navigation, PageActionFailed>;
-  readonly press: (key: string) => Effect.Effect<Navigation, PageActionFailed>;
+  readonly goto: (url: string) => Effect.Effect<void, PageActionFailed>;
+  readonly click: (target: Target) => Effect.Effect<void, PageActionFailed>;
+  readonly fill: (target: Target, value: string) => Effect.Effect<void, PageActionFailed>;
+  readonly press: (key: string) => Effect.Effect<void, PageActionFailed>;
   /**
    * The absolute URL the element links to, when it is (or is inside) a link with an `href`, so
    * a click can be refused before it goes anywhere. Waits for the element like `click` does.
@@ -77,10 +70,12 @@ export interface BrowserPage {
   readonly urlIncludes: (includes: string) => Effect.Effect<boolean, PageActionFailed>;
   readonly url: Effect.Effect<string>;
   /**
-   * After an operation that left a document `loading`: waits for it, up to the page-load timeout
-   * in all, and resolves with what was loaded. Fails when it did not finish loading in time.
+   * Called before step `next` runs, and before the case is judged. Waits until no main-frame
+   * document of any of the case's pages is loading (each for a bounded time from when it
+   * started), then judges every one that started since the last call, and from now on counts
+   * new ones as step `next`'s. Resolves with the problem of the earliest step, if any.
    */
-  readonly settle: Effect.Effect<Navigation, PageActionFailed>;
+  readonly settle: (next: number) => Effect.Effect<LoadProblem | undefined>;
   /**
    * The first navigation of the case to a URL that is not http or https, in any frame of any of
    * its pages (popups included); undefined while there was none. From then on nothing of the

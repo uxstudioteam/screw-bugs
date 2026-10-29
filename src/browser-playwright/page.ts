@@ -1,4 +1,4 @@
-import { Clock, Effect, Option } from 'effect';
+import { Clock, Effect } from 'effect';
 import {
   type BrowserContext,
   devices,
@@ -12,7 +12,7 @@ import {
 import {
   type BrowserPage,
   describeTarget,
-  type Navigation,
+  type LoadProblem,
   PageActionFailed,
   type Refusal,
   refusedScheme,
@@ -21,21 +21,19 @@ import type { Device, Target } from '../schema/index.js';
 
 /** Waiting for an element to appear before acting on it. */
 export const ACTION_TIMEOUT_MS = 5_000;
-/** Loading a page, up to its `load` event. */
+/**
+ * Loading a page: goto waits up to its `load` event; any other page load gets this long from its
+ * start to its response.
+ */
 export const NAVIGATION_TIMEOUT_MS = 15_000;
 /** How long expectText and expectUrl wait for the page to get there. */
 export const EXPECT_TIMEOUT_MS = 5_000;
 export const SCREENSHOT_TIMEOUT_MS = 10_000;
 /**
- * How long after a click or key press a navigation may still start and count as the action's,
- * such as a form that the Enter key submits.
+ * How long a click or key press waits after it is dispatched, so that a navigation it causes
+ * starts while it is still the current step, such as a form that the Enter key submits.
  */
 export const NAVIGATION_START_MS = 250;
-/**
- * How long an action waits for a navigation it started to get its response. One that takes longer
- * is waited for before the next step, up to `NAVIGATION_TIMEOUT_MS` in all.
- */
-export const NAVIGATION_SETTLE_MS = 3_000;
 
 const seconds = (ms: number) => `${ms / 1000} s`;
 
@@ -113,22 +111,37 @@ const refusedIn = (url: string, child: boolean): string | undefined =>
     ? undefined
     : refusedScheme(url);
 
-/** A document an action loads: in the case's page, or in a tab or window it opened. */
-interface Document {
-  readonly popup: boolean;
-  inFlight: boolean;
-  status: number | undefined;
+/** A main-frame document load in one of the case's pages. */
+interface Load {
+  /** The step during which it started (see `BrowserPage.settle`). */
+  readonly step: number;
+  readonly inNewTab: boolean;
+  readonly startedAt: number;
+  /** Unset while it is loading. */
+  outcome: { readonly status: number } | { readonly error: string } | 'ignored' | undefined;
 }
 
 /**
- * Follows everything that navigates in the case's browser context: the page's main frame, every
- * page the case opens (popups, new tabs), and every frame in them. Boundary: Playwright reports
- * these through plain event callbacks.
+ * Follows everything that navigates in the case's browser context: every page of the case (its
+ * own, and every popup or new tab), and every frame in them. Boundary: Playwright reports these
+ * through plain event callbacks.
  *
- * Documents: the main-frame document requests of the page and of any page an action opens, to
- * tell what an action loaded. Same-document navigations (a hash, the history API) send no
- * request, and subresources (images, XHR) and child frames are not documents, so none of them
- * counts; a redirect counts by the document it ends at.
+ * Loads: every main-frame document request, in any of the case's pages, is one load, recorded
+ * with the step during which it started. A redirect chain is one load, judged by the document
+ * it ends at. Same-document navigations (a hash, the history API) send no request, and
+ * subresources (images, XHR) and child frames are not main-frame documents, so none of them is
+ * a load. `settle` waits for loads and judges them:
+ * - A load is in flight from its request until its final response or its failure. It is waited
+ *   for up to `NAVIGATION_TIMEOUT_MS` from its start; one still in flight then did not finish.
+ * - A final response of 400 or above is an HTTP error; any other response is fine. A failure
+ *   reported after the response is ignored: the response already decided. That is how Chromium
+ *   ends a download (a response with `content-disposition: attachment`, then `ERR_ABORTED`), so a
+ *   download link does not count against the case, unless the server answered it with an error.
+ * - A failure without a response is a load that failed, such as a refused connection, except
+ *   `net::ERR_ABORTED`: Chromium reports that when it cancels the navigation itself, because a
+ *   newer navigation of the same frame replaced it, the page stopped it, or its tab closed. The
+ *   site did not fail then. (Whether a newer navigation replaced it cannot be told reliably at
+ *   that point: Chromium reports the abort before the newer request.)
  *
  * Refusals: every navigation of every frame in every page is checked against `refusedIn`. The
  * scheme check of links before a click gives clearer reasons, but a page can change a link as
@@ -137,11 +150,12 @@ interface Document {
  * navigating, the same as any other script the page runs. That is not a way off the web, so it is
  * not blocked.
  */
-const watchContext = (context: BrowserContext, page: Page) => {
-  /** This action's documents, by the first request of their redirect chain. */
-  let documents = new Map<Request, Document>();
-  /** When the last action started, so loading it began gets `NAVIGATION_TIMEOUT_MS` in all. */
-  let actionStart = 0;
+const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) => {
+  /** Loads since the last settle, by the first request of their redirect chain. */
+  let loads = new Map<Request, Load>();
+  let step = 0;
+  /** How many loads have ended so far, so a wait cannot miss one that ends as it starts. */
+  let endings = 0;
   let refused: Refusal | undefined;
   let waiters: Array<() => void> = [];
 
@@ -150,7 +164,7 @@ const watchContext = (context: BrowserContext, page: Page) => {
     for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
     return first;
   };
-  /** Whether a request loads a document of the page, of another page, or neither. */
+  /** Whether a request loads a document of the case's page, of another page, or neither. */
   const kindOf = (request: Request): 'page' | 'popup' | undefined => {
     if (!request.isNavigationRequest()) return undefined;
     let frame: Frame;
@@ -163,33 +177,36 @@ const watchContext = (context: BrowserContext, page: Page) => {
     if (frame === page.mainFrame()) return 'page';
     return frame === frame.page().mainFrame() ? 'popup' : undefined;
   };
-  const wake = () => {
+  const ended = (request: Request, outcome: NonNullable<Load['outcome']>) => {
+    const load = loads.get(firstOf(request));
+    if (load === undefined || load.outcome !== undefined) return;
+    load.outcome = outcome;
+    endings++;
     const waiting = waiters;
     waiters = [];
     waiting.forEach((w) => w());
   };
-  const landed = (request: Request, status: number | undefined) => {
-    const document = documents.get(firstOf(request));
-    if (document === undefined) return;
-    document.inFlight = false;
-    document.status = status;
-    wake();
-  };
 
   context.on('request', (request) => {
     const kind = kindOf(request);
-    if (kind === undefined) return;
     const first = firstOf(request);
-    const document = documents.get(first);
-    if (document) document.inFlight = true;
-    else documents.set(first, { popup: kind === 'popup', inFlight: true, status: undefined });
+    if (kind === undefined || loads.has(first)) return;
+    loads.set(first, {
+      step,
+      inNewTab: kind === 'popup',
+      startedAt: clock.currentTimeMillisUnsafe(),
+      outcome: undefined,
+    });
   });
   context.on('response', (response: Response) => {
     // The redirect's target is requested next; only the document it ends at counts.
     if (REDIRECTS.has(response.status())) return;
-    landed(response.request(), response.status());
+    ended(response.request(), { status: response.status() });
   });
-  context.on('requestfailed', (request) => landed(request, undefined));
+  context.on('requestfailed', (request) => {
+    const error = request.failure()?.errorText ?? 'unknown error';
+    ended(request, error === 'net::ERR_ABORTED' ? 'ignored' : { error });
+  });
 
   const check = (frame: Frame, where: Refusal['where']) => {
     if (refused !== undefined) return;
@@ -207,78 +224,56 @@ const watchContext = (context: BrowserContext, page: Page) => {
     if (opened !== page) watchPage(opened, 'window');
   });
 
-  const loading = () => [...documents.values()].find((d) => d.inFlight);
-
-  /** Waits until no document is loading. */
-  const settled = Effect.callback<void>((resume) => {
-    const check = () => {
-      if (loading() === undefined) resume(Effect.void);
-      else waiters.push(check);
-    };
-    check();
-    return Effect.sync(() => {
-      waiters = waiters.filter((w) => w !== check);
-    });
-  });
-
-  /** What the documents came to: the page's last one, and any error in a page it opened. */
-  const outcome = (): Navigation => {
-    let status: number | undefined;
-    let popupStatus: number | undefined;
-    for (const document of documents.values()) {
-      if (!document.popup) status = document.status ?? status;
-      else if (popupStatus === undefined && (document.status ?? 0) >= 400)
-        popupStatus = document.status;
+  /** The earliest time a load still in flight runs out of time, if one is in flight. */
+  const nextDeadline = () => {
+    const now = clock.currentTimeMillisUnsafe();
+    let deadline: number | undefined;
+    for (const load of loads.values()) {
+      const end = load.startedAt + NAVIGATION_TIMEOUT_MS;
+      if (load.outcome === undefined && end > now) deadline = Math.min(deadline ?? end, end);
     }
-    const still = loading();
-    return {
-      status,
-      ...(popupStatus !== undefined ? { popupStatus } : {}),
-      ...(still !== undefined ? { loading: still.popup ? 'window' : 'page' } : {}),
-    } satisfies Navigation;
+    return deadline === undefined ? undefined : deadline - now;
+  };
+  /** Resumes when a load ends, or at once if one has since `seen` endings. */
+  const anyEnds = (seen: number) =>
+    Effect.callback<void>((resume) => {
+      const wake = () => resume(Effect.void);
+      if (endings !== seen) return wake();
+      waiters.push(wake);
+      return Effect.sync(() => {
+        waiters = waiters.filter((w) => w !== wake);
+      });
+    });
+
+  const problemOf = (load: Load): LoadProblem | undefined => {
+    const { outcome } = load;
+    const base = { step: load.step, inNewTab: load.inNewTab };
+    if (outcome === undefined)
+      return { ...base, _tag: 'Unfinished', timeoutMs: NAVIGATION_TIMEOUT_MS };
+    if (outcome === 'ignored') return undefined;
+    if ('error' in outcome) return { ...base, _tag: 'LoadFailed', error: outcome.error };
+    return outcome.status >= 400
+      ? { ...base, _tag: 'HttpError', status: outcome.status }
+      : undefined;
   };
 
   return {
-    /**
-     * Runs an action and returns what it loaded. `lateStart` is how long a navigation may take
-     * to start after the action returns. A document still loading after `NAVIGATION_SETTLE_MS`
-     * is reported as `loading`, and followed until `settle`.
-     */
-    navigating: (action: Effect.Effect<unknown, PageActionFailed>, lateStart: number) =>
+    settle: (next: number) =>
       Effect.gen(function* () {
-        documents = new Map();
-        actionStart = yield* Clock.currentTimeMillis;
-        yield* action.pipe(
-          // Playwright's click and press wait for a navigation they start to commit. A page that
-          // takes longer than the action timeout to answer is still loading, not unclickable.
-          Effect.catchIf(
-            (error) => isTimeout(error.cause) && loading() !== undefined,
-            () => Effect.void,
-          ),
-        );
-        if (documents.size === 0 && lateStart > 0) yield* Effect.sleep(lateStart);
-        yield* Effect.timeoutOption(settled, NAVIGATION_SETTLE_MS);
-        return outcome();
+        for (let wait = nextDeadline(); wait !== undefined; wait = nextDeadline())
+          yield* Effect.timeoutOption(anyEnds(endings), wait);
+        // From the last check on, this runs without yielding: no load can start in between.
+        const judged = [...loads.values()];
+        loads = new Map();
+        step = next;
+        let first: LoadProblem | undefined;
+        for (const load of judged) {
+          const problem = problemOf(load);
+          if (problem !== undefined && (first === undefined || problem.step < first.step))
+            first = problem;
+        }
+        return first;
       }),
-
-    /**
-     * Waits for documents the last action left loading, up to the rest of the page-load timeout.
-     * Fails when one is still loading after that.
-     */
-    settle: Effect.gen(function* () {
-      const elapsed = (yield* Clock.currentTimeMillis) - actionStart;
-      const done = yield* Effect.timeoutOption(
-        settled,
-        Math.max(0, NAVIGATION_TIMEOUT_MS - elapsed),
-      );
-      if (Option.isNone(done)) {
-        const where = loading()?.popup ? ' in a new tab or window' : '';
-        return yield* new PageActionFailed({
-          message: `The page it opened${where} did not finish loading within ${seconds(NAVIGATION_TIMEOUT_MS)}.`,
-        });
-      }
-      return outcome();
-    }),
 
     refused: Effect.sync(() => refused),
   };
@@ -289,8 +284,8 @@ interface PageElement {
   readonly closest: (selector: string) => { readonly href?: unknown } | null;
 }
 
-const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
-  const { navigating, settle, refused } = watchContext(context, page);
+const pageOperations = (context: BrowserContext, page: Page, clock: Clock.Clock): BrowserPage => {
+  const { settle, refused } = watchContext(context, page, clock);
 
   /** Finds the first visible match, or fails with a plain "not found". */
   const element = (target: Target) =>
@@ -306,6 +301,9 @@ const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
       return locator;
     });
 
+  /** Gives a navigation the input causes time to start during its step. */
+  const thenPause = Effect.andThen(Effect.sleep(NAVIGATION_START_MS));
+
   return {
     goto: (url) =>
       attempt(
@@ -314,49 +312,44 @@ const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
           isTimeout(error)
             ? `The page did not load within ${seconds(NAVIGATION_TIMEOUT_MS)}.`
             : `Could not open ${url}: ${firstLine(error)}`,
-      ).pipe(Effect.map((response) => ({ status: response?.status() }))),
+      ).pipe(Effect.asVoid),
 
     click: (target) =>
-      navigating(
-        element(target).pipe(
-          Effect.flatMap((locator) =>
-            attempt(
-              () => locator.click({ timeout: ACTION_TIMEOUT_MS }),
-              (error) =>
-                isTimeout(error)
-                  ? `The element was found but could not be clicked within ${seconds(ACTION_TIMEOUT_MS)}.`
-                  : firstLine(error),
-            ),
+      element(target).pipe(
+        Effect.flatMap((locator) =>
+          attempt(
+            // `noWaitAfter`: return once the click is dispatched rather than wait for a
+            // navigation it starts, so a timeout here always means the click did not happen.
+            // Page loads are waited for and judged by `settle`.
+            () => locator.click({ timeout: ACTION_TIMEOUT_MS, noWaitAfter: true }),
+            (error) =>
+              isTimeout(error)
+                ? `The element was found but could not be clicked within ${seconds(ACTION_TIMEOUT_MS)}.`
+                : firstLine(error),
           ),
         ),
-        NAVIGATION_START_MS,
+        thenPause,
       ),
 
     fill: (target, value) =>
-      navigating(
-        element(target).pipe(
-          Effect.flatMap((locator) =>
-            attempt(
-              () => locator.fill(value, { timeout: ACTION_TIMEOUT_MS }),
-              (error) =>
-                isTimeout(error)
-                  ? `The element was found but could not be filled within ${seconds(ACTION_TIMEOUT_MS)}.`
-                  : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
-            ),
+      element(target).pipe(
+        Effect.flatMap((locator) =>
+          attempt(
+            () => locator.fill(value, { timeout: ACTION_TIMEOUT_MS }),
+            (error) =>
+              isTimeout(error)
+                ? `The element was found but could not be filled within ${seconds(ACTION_TIMEOUT_MS)}.`
+                : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
           ),
         ),
-        // Filling rarely navigates; it is not worth a pause after every field.
-        0,
       ),
 
+    // The keyboard never waits for navigations; it returns once the key is dispatched.
     press: (key) =>
-      navigating(
-        attempt(
-          () => page.keyboard.press(key),
-          (error) => `Could not press ${key}: ${firstLine(error)}`,
-        ),
-        NAVIGATION_START_MS,
-      ),
+      attempt(
+        () => page.keyboard.press(key),
+        (error) => `Could not press ${key}: ${firstLine(error)}`,
+      ).pipe(thenPause),
 
     linkUrl: (target) =>
       element(target).pipe(
@@ -427,6 +420,10 @@ export const newPage = (browser: PlaywrightBrowser, device: Device) =>
       attempt(
         () => context.newPage(),
         (error) => `Could not open a new browser tab: ${firstLine(error)}`,
-      ).pipe(Effect.map((page) => pageOperations(context, page))),
+      ).pipe(
+        Effect.flatMap((page) =>
+          Effect.clockWith((clock) => Effect.succeed(pageOperations(context, page, clock))),
+        ),
+      ),
     ),
   );

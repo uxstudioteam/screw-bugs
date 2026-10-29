@@ -52,6 +52,23 @@ const pages: Record<string, string> = {
     <iframe src="http://127.0.0.1:1/"></iframe>
     <button onclick="document.getElementById('f').src='data:text/html,<p>from data</p>'">Data frame</button>
     <button onclick="document.getElementById('f').src='file:///etc/hostname'">File frame</button>`,
+  // A disabled button, while a timer the button has nothing to do with opens a slow tab.
+  '/disabled': `<!doctype html><title>Disabled</title>
+    <button disabled>Go</button>
+    <script>setTimeout(() => window.open('/slow-page'), 500)</script>`,
+  // A tab that starts blank and only later goes to a page that answers 404 slowly, while the
+  // text the case waits for shows up later still.
+  '/popup-late': `<!doctype html><title>Popup late</title>
+    <button onclick="const w = window.open('about:blank');
+      setTimeout(() => { w.location = '/slow-missing'; }, 800);
+      setTimeout(() => { document.body.append('Ready'); }, 1200)">Open</button>`,
+  // Tabs that cannot be loaded: a port Chromium refuses, and one nothing listens on.
+  '/popup-dead': `<!doctype html><title>Popup dead</title>
+    <button onclick="window.open('http://127.0.0.1:1/')">Unsafe port</button>
+    <a href="http://127.0.0.1:CLOSED_PORT/" target="_blank">Closed port</a>`,
+  '/slow-page': `<!doctype html><title>Slow</title><p>A page that answers slowly</p>`,
+  '/download': `<!doctype html><title>Download</title><p>The downloads page</p>
+    <a href="/file.bin">Get the file</a>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -64,6 +81,17 @@ const pages: Record<string, string> = {
     </script>`,
 };
 
+/** A port nothing listens on: one the system handed out and that was closed again. */
+let closedPort = 0;
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+
 const serve = () =>
   new Promise<Server>((resolve) => {
     const server = createServer((request, response) => {
@@ -72,19 +100,27 @@ const serve = () =>
         response.writeHead(302, { location: 'file:///etc/hostname' });
         return response.end();
       }
+      if (path === '/file.bin') {
+        response.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-disposition': 'attachment; filename="file.bin"',
+        });
+        return response.end('file');
+      }
       if (path === '/moved') {
         response.writeHead(302, { location: '/missing' });
         return response.end();
       }
-      const html = pages[path];
+      const html = pages[path]?.replace('CLOSED_PORT', String(closedPort));
       const send = () => {
         response.writeHead(html ? 200 : 404, { 'content-type': 'text/html' });
         response.end(html ?? '<p>Not found</p>');
       };
       if (path === '/hang') return;
       if (path === '/slow-missing') setTimeout(send, 500);
-      // Past NAVIGATION_SETTLE_MS: the click returns before the page answers.
-      else if (path === '/late-missing') setTimeout(send, 4_200);
+      // Long after the click returned, and after the next step's own wait would be over.
+      else if (path === '/late-missing') setTimeout(send, 6_000);
+      else if (path === '/slow-page') setTimeout(send, 8_000);
       else send();
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
@@ -123,6 +159,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   let server: Server;
   let url: string;
   beforeAll(async () => {
+    closedPort = await freePort();
     server = await serve();
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   });
@@ -423,7 +460,8 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             version: 1,
             url,
             cases: [
-              // The 404 comes after the click's 3 s wait; the error page says "Not found".
+              // The 404 comes after the click returned, and after expectText would give up; the
+              // error page says "Not found".
               on('late', '/late', [
                 click('Late', 'button'),
                 { action: 'expectText', text: 'Not found' },
@@ -527,6 +565,82 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               2,
               'Step 2 (click link "Hang"): The page it opened did not finish loading within 15 s.',
             ],
+          ]);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'judges every page load of every tab, whenever it starts, and never blames a failed click on one',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const on = (id: string, page: string, steps: ReadonlyArray<Record<string, unknown>>) => ({
+            id,
+            title: id,
+            steps: [{ action: 'goto', url: page }, ...steps] as never,
+          });
+          const ledger = yield* engine.awaitRun(
+            yield* engine.startRun({
+              version: 1,
+              url,
+              cases: [
+                on('disabled', '/disabled', [
+                  { action: 'click', target: { role: 'button', name: 'Go' } },
+                ]),
+                on('popup-late', '/popup-late', [
+                  { action: 'click', target: { role: 'button', name: 'Open' } },
+                  { action: 'expectText', text: 'Ready' },
+                ]),
+                on('unsafe-port', '/popup-dead', [
+                  { action: 'click', target: { role: 'button', name: 'Unsafe port' } },
+                ]),
+                on('closed-port', '/popup-dead', [
+                  { action: 'click', target: { role: 'link', name: 'Closed port' } },
+                ]),
+                on('download', '/download', [
+                  { action: 'click', target: { role: 'link', name: 'Get the file' } },
+                  { action: 'expectText', text: 'The downloads page' },
+                ]),
+              ],
+            }),
+          );
+          expect(ledger.cases.map((c) => [c.id, c.status, c.reason])).toEqual([
+            [
+              'disabled',
+              'blocked',
+              'Step 2 (click button "Go"): The element was found but could not be clicked within 5 s.',
+            ],
+            [
+              'popup-late',
+              'failed',
+              'Step 3 (expectText "Ready"): A page load in a new tab or window that started during this step returned HTTP 404.',
+            ],
+            [
+              'unsafe-port',
+              'blocked',
+              'Step 2 (click button "Unsafe port"): The page it opened in a new tab or window could not be loaded: net::ERR_UNSAFE_PORT.',
+            ],
+            [
+              'closed-port',
+              'blocked',
+              'Step 2 (click link "Closed port"): The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
+            ],
+            ['download', 'passed', undefined],
           ]);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),

@@ -8,7 +8,7 @@ import {
   type Target,
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
-import type { BrowserPage, Navigation, Refusal } from './services.js';
+import type { BrowserPage, LoadProblem, Refusal } from './services.js';
 
 /** Where a screenshot goes: `path` is absolute, `relative` is what the ledger records. */
 export interface EvidenceFile {
@@ -45,8 +45,7 @@ export const evidenceFileName = (caseNumber: number, shot: number, name: string)
 
 /** What a step decided. `ok` continues the case; anything else ends it with that status. */
 type StepOutcome =
-  /** `loading`: the step left a page loading, to be judged before the next step. */
-  | { readonly _tag: 'ok'; readonly loading?: boolean }
+  | { readonly _tag: 'ok' }
   | { readonly _tag: 'failed'; readonly message: string }
   | { readonly _tag: 'blocked'; readonly message: string };
 
@@ -112,19 +111,31 @@ const blocked = (error: PageActionFailed): StepOutcome => ({
 });
 
 /**
- * What a step that may load documents decided: an HTTP error status in the page, or in a page it
- * opened in a new tab or window, fails the case.
+ * What a page load that went wrong means for the step during which it started: an HTTP error
+ * fails it; a load that failed or did not finish blocks it. Every page load is counted against
+ * the step that was running when it started (`BrowserPage.settle`). An action (goto, click, fill,
+ * press) is taken to have caused it; during an expectation or a screenshot, which cause nothing,
+ * the page did it on its own, so the reason says only when it started.
  */
-const judged = (navigation: Navigation, subject: string): StepOutcome => {
-  const { status, popupStatus, loading } = navigation;
-  if (status !== undefined && status >= 400)
-    return { _tag: 'failed', message: `${subject} returned HTTP ${status}.` };
-  if (popupStatus !== undefined && popupStatus >= 400)
-    return {
-      _tag: 'failed',
-      message: `The page it opened in a new tab or window returned HTTP ${popupStatus}.`,
-    };
-  return loading === undefined ? ok : { _tag: 'ok', loading: true };
+const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _tag: 'ok' }> => {
+  const tab = problem.inNewTab ? ' in a new tab or window' : '';
+  const subject =
+    step.action === 'goto' && !problem.inNewTab
+      ? 'The page'
+      : ['goto', 'click', 'fill', 'press'].includes(step.action)
+        ? `The page it opened${tab}`
+        : `A page load${tab} that started during this step`;
+  switch (problem._tag) {
+    case 'HttpError':
+      return { _tag: 'failed', message: `${subject} returned HTTP ${problem.status}.` };
+    case 'LoadFailed':
+      return { _tag: 'blocked', message: `${subject} could not be loaded: ${problem.error}.` };
+    case 'Unfinished':
+      return {
+        _tag: 'blocked',
+        message: `${subject} did not finish loading within ${problem.timeoutMs / 1000} s.`,
+      };
+  }
 };
 
 const runStep = (
@@ -134,10 +145,10 @@ const runStep = (
   screenshot: (name: string) => EvidenceFile,
   saved: (file: EvidenceFile) => void,
 ): Effect.Effect<StepOutcome> => {
-  /** An action that may load a new document: an HTTP error status there fails the case. */
-  const action = (effect: Effect.Effect<Navigation, PageActionFailed>, subject: string) =>
+  /** An action is blocked when it cannot be performed; what it loads is judged later. */
+  const action = (effect: Effect.Effect<void, PageActionFailed>) =>
     effect.pipe(
-      Effect.map((navigation) => judged(navigation, subject)),
+      Effect.as(ok),
       Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
     );
   switch (step.action) {
@@ -145,7 +156,7 @@ const runStep = (
       const url = resolveUrl(step.url, jobUrl);
       const scheme = refusedScheme(url);
       return scheme === undefined
-        ? action(page.goto(url), 'The page')
+        ? action(page.goto(url))
         : Effect.succeed({
             _tag: 'blocked',
             message: `Refused to open a ${scheme} URL; ${ONLY_WEB}.`,
@@ -159,7 +170,7 @@ const runStep = (
           onFailure: (e) => Effect.succeed(blocked(e)),
           onSuccess: (scheme) =>
             scheme === undefined
-              ? action(page.click(step.target), 'The page it opened')
+              ? action(page.click(step.target))
               : Effect.succeed<StepOutcome>({
                   _tag: 'blocked',
                   message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
@@ -167,9 +178,9 @@ const runStep = (
         }),
       );
     case 'fill':
-      return action(page.fill(step.target, step.value), 'The page it opened');
+      return action(page.fill(step.target, step.value));
     case 'press':
-      return action(page.press(step.key), 'The page it opened');
+      return action(page.press(step.key));
     case 'expectText':
       return page.hasText(step.text).pipe(
         Effect.map((found): StepOutcome =>
@@ -287,24 +298,22 @@ export const runCase = (
       });
 
     /**
-     * A page that the step at `index` opened and that was still loading when the step returned
-     * is waited for here, before anything else runs or the case is judged; it is judged as part
-     * of that step.
+     * Page loads are waited for and judged before step `next` runs, and before the case is
+     * judged (`next` past the last step); one that went wrong ends the case at its step.
      */
-    let loadingFrom: number | undefined;
-    const settle = Effect.gen(function* () {
-      if (loadingFrom === undefined) return undefined;
-      const index = loadingFrom;
-      loadingFrom = undefined;
-      const outcome = yield* page.settle.pipe(
-        Effect.map((navigation) => judged(navigation, 'The page it opened')),
-        Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
-      );
-      return yield* end(index, outcome._tag === 'ok' ? undefined : outcome);
-    });
+    const settle = (next: number) =>
+      page
+        .settle(next)
+        .pipe(
+          Effect.flatMap((problem) =>
+            problem === undefined
+              ? Effect.succeed(undefined)
+              : end(problem.step, loadOutcome(problem, steps[problem.step]!)),
+          ),
+        );
 
     for (const [index, step] of steps.entries()) {
-      const settled = yield* settle;
+      const settled = yield* settle(index);
       if (settled !== undefined) return settled;
       // A page can also navigate on its own, later; so the check runs again right before a capture.
       if (step.action === 'screenshot') {
@@ -315,10 +324,9 @@ export const runCase = (
       if (outcome._tag === 'ok') {
         const after = yield* end(index, undefined);
         if (after !== undefined) return after;
-        if (outcome.loading === true) loadingFrom = index;
         continue;
       }
       return (yield* end(index, outcome))!;
     }
-    return (yield* settle) ?? done({ ...base, status: 'passed' });
+    return (yield* settle(steps.length)) ?? done({ ...base, status: 'passed' });
   });

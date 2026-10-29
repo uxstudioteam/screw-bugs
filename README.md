@@ -111,20 +111,29 @@ URL. A job without cases gets one "page loads" case: it opens the URL, passes wh
 error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
 page loads after 15.
 
-An HTTP error status (400 or above) fails the case after any step that loads a new page, not only
-`goto`: a `click`, `fill` or `press` that opens a page answering with an error fails at that step,
-such as `Step 2 (click link "Blog"): The page it opened returned HTTP 404.` A redirect counts by
-the page it ends at. Only the page itself counts: a missing image or a failing request inside it
-does not, and neither does a link that only changes the hash. After a click or key press,
-screw-bugs waits a quarter of a second for a navigation to start, and up to 3 seconds for one in
-progress to get its response. A page that takes longer is waited for before the next step runs (and
-before the case is judged), up to 15 seconds from the step in all, and judged as part of the step
-that opened it: an error status fails that step, and a page that never finishes loading blocks it
-(`The page it opened did not finish loading within 15 s.`).
+Every page load of a case is judged, in its own page and in any tab or window it opens (a
+`target="_blank"` link, `window.open`), whenever it happens. Before each step runs, and before the
+case is judged, screw-bugs waits until no page is loading (each for up to 15 seconds from when it
+started), then judges every page load since the previous step against the step during which it
+started:
 
-A step that opens a new tab or window (a `target="_blank"` link, `window.open`) is judged the same
-way: `The page it opened in a new tab or window returned HTTP 404.` Later steps still act on the
-case's own page, never the new one, and every tab the case opened closes when the case ends.
+- An HTTP error status (400 or above) fails that step, such as
+  `Step 2 (click link "Blog"): The page it opened returned HTTP 404.` A redirect counts by the page
+  it ends at.
+- A page that could not be loaded at all blocks it
+  (`The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.`),
+  and so does one that did not get its response within 15 seconds
+  (`The page it opened did not finish loading within 15 s.`).
+- A page load that starts during an expectation or a screenshot is that step's, although the step
+  did not cause it: `A page load that started during this step returned HTTP 404.`
+
+Only the page itself counts: a missing image, a failing request or a frame inside it does not, and
+neither does a link that only changes the hash, a download, or a navigation that a newer one
+replaced. A click or key press returns as soon as it is done and then waits a quarter of a second,
+so a navigation it causes (such as a form that Enter submits) starts during its step. A click that
+cannot be done within 5 seconds blocks the case, whatever else is loading. Later steps act on the
+case's own page, never a new tab, and every tab the case opened closes when the case ends. A page
+load that starts after the last step is over is not judged.
 
 screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
 URL must be one, and a case is blocked at any step that would leave the web for a local file or a

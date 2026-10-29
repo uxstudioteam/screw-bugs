@@ -55,9 +55,11 @@ const site: FakeSite = {
     'link "Stuck"',
     'link "Pop"',
     'link "Pop fine"',
+    'link "Pop dead"',
     'button "Frame"',
   ],
-  texts: ['Welcome'],
+  texts: ['Welcome', 'Later'],
+  loadsWhileWaiting: { Later: 'https://a.dev/gone' },
   links: {
     'button "Sign in"': 'https://a.dev/dashboard',
     'link "Blog"': 'https://a.dev/blog',
@@ -70,9 +72,12 @@ const site: FakeSite = {
     'link "Stuck"': 'https://a.dev/dashboard',
   },
   scripted: ['button "Local"'],
-  slow: ['link "Slow"'],
   never: ['link "Stuck"'],
-  popups: { 'link "Pop"': 'https://a.dev/blog', 'link "Pop fine"': 'https://a.dev/dashboard' },
+  popups: {
+    'link "Pop"': 'https://a.dev/blog',
+    'link "Pop fine"': 'https://a.dev/dashboard',
+    'link "Pop dead"': 'https://down.dev/',
+  },
   frames: { 'button "Frame"': 'data:text/html,<p>framed</p>' },
 };
 
@@ -107,7 +112,7 @@ describe('step executor', () => {
       expect(entry.evidence).toEqual(['evidence/01/01-done.png']);
       expect(entry.evidenceNames).toEqual({ 'evidence/01/01-done.png': 'done' });
       // A case that does not start with goto starts at the job URL.
-      expect(log[0]).toBe(`goto ${jobUrl}`);
+      expect(log.filter((line) => !line.startsWith('settle'))[0]).toBe(`goto ${jobUrl}`);
     }),
   );
 
@@ -218,13 +223,13 @@ describe('step executor', () => {
     }),
   );
 
-  it.effect('judges a page still loading after its step before the next step, as that step', () =>
+  it.effect('judges page loads before the next step, as the step during which they started', () =>
     Effect.gen(function* () {
       const log: Array<string> = [];
       const entry = yield* runSteps(
         [
           { action: 'click', target: { role: 'link', name: 'Slow' } },
-          { action: 'expectText', text: 'Welcome' },
+          { action: 'screenshot', name: 'after' },
         ],
         log,
       );
@@ -232,10 +237,14 @@ describe('step executor', () => {
         status: 'failed',
         step: 1,
         reason: 'Step 1 (click link "Slow"): The page it opened returned HTTP 404.',
+        evidence: ['evidence/01/01-step1-failed.png'],
       });
       // Settled before the next step, which never ran.
-      expect(log.indexOf('settle link "Slow"')).toBeGreaterThan(log.indexOf('click link "Slow"'));
-      expect(entry.evidence).toEqual(['evidence/01/01-step1-failed.png']);
+      expect(log.slice(log.indexOf('click link "Slow"'))).toEqual([
+        'click link "Slow"',
+        'settle 2',
+        'screenshot /run/evidence/01/01-step1-failed.png',
+      ]);
 
       // As the last step, it is still judged before the case is.
       const last = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Slow' } }]);
@@ -249,7 +258,33 @@ describe('step executor', () => {
       expect(stuck).toMatchObject({
         status: 'blocked',
         step: 1,
-        reason: 'Step 1 (click link "Stuck"): The page it opened did not finish loading in time.',
+        reason:
+          'Step 1 (click link "Stuck"): The page it opened did not finish loading within 15 s.',
+      });
+
+      // One that starts while an expectation waits is that step's, though it did not cause it.
+      const later = yield* runSteps([
+        { action: 'expectText', text: 'Later' },
+        { action: 'screenshot', name: 'after' },
+      ]);
+      expect(later).toMatchObject({
+        status: 'failed',
+        step: 1,
+        reason:
+          'Step 1 (expectText "Later"): A page load that started during this step returned HTTP 410.',
+        evidence: ['evidence/01/01-step1-failed.png'],
+      });
+
+      // One that cannot be loaded at all blocks the case.
+      const dead = yield* runSteps([
+        { action: 'click', target: { role: 'link', name: 'Pop dead' } },
+        { action: 'expectText', text: 'Welcome' },
+      ]);
+      expect(dead).toMatchObject({
+        status: 'blocked',
+        step: 1,
+        reason:
+          'Step 1 (click link "Pop dead"): The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
       });
     }),
   );
