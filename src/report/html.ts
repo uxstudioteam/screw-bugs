@@ -1,6 +1,12 @@
 import { Layer } from 'effect';
 import { ReportRenderer } from '../core/index.js';
-import type { CaseEntry, CaseSpec, CaseStatus, ReportBundle } from '../schema/index.js';
+import {
+  type CaseEntry,
+  type CaseSpec,
+  type CaseStatus,
+  isWebUrl,
+  type ReportBundle,
+} from '../schema/index.js';
 import {
   type CaseView,
   caseViews,
@@ -52,9 +58,6 @@ const safeRelative = (path: string): string | undefined =>
   /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) && !path.split('/').includes('..')
     ? path
     : undefined;
-
-const isWebUrl = (url: string): boolean =>
-  URL.canParse(url) && ['http:', 'https:'].includes(new URL(url).protocol);
 
 /* One distinct shape per status, so a status never depends on color alone. */
 const icons: Record<CaseStatus | 'done' | 'skipped', Markup> = {

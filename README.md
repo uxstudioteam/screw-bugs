@@ -119,6 +119,11 @@ does not, and neither does a link that only changes the hash. After a click or k
 screw-bugs waits a quarter of a second for a navigation to start, and up to 3 seconds for one in
 progress to get its response.
 
+screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
+URL must be one, and a case is blocked at any step that would leave the web for a local file or a
+`data:`, `blob:`, `javascript:`, `view-source:` or browser page: a `goto` to one is not opened, a
+link to one is not clicked, and a page that ends up on one anyway is not captured.
+
 | Status         | Meaning                                                                |
 | -------------- | ---------------------------------------------------------------------- |
 | `passed`       | Every step ran and every expectation held                              |

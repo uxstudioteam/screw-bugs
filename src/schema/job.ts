@@ -8,6 +8,19 @@ export const JobId = Schema.String.check(
 ).pipe(Schema.brand('JobId'));
 export type JobId = typeof JobId.Type;
 
+/**
+ * The only schemes screw-bugs opens: web pages, including local dev servers. Never local files,
+ * `data:`, `blob:` or `javascript:` URLs, or the browser's own pages (`chrome:`, `view-source:`),
+ * so a job cannot read anything off the machine into its evidence.
+ */
+export const WEB_SCHEMES: ReadonlyArray<string> = ['http:', 'https:'];
+
+/** The scheme of an absolute URL, such as `file:`; undefined when it is not one. */
+export const schemeOf = (url: string): string | undefined =>
+  URL.canParse(url) ? new URL(url).protocol : undefined;
+
+export const isWebUrl = (url: string): boolean => WEB_SCHEMES.includes(schemeOf(url) ?? '');
+
 export const Device = Schema.Literals(['desktop', 'mobile']);
 export type Device = typeof Device.Type;
 
@@ -116,7 +129,13 @@ export type CaseSpec = typeof CaseSpec.Type;
 /** What a run should test. The input to `screw-bugs run` and the `start_run` MCP tool. */
 export const JobSpec = Schema.Struct({
   version: Schema.Literal(1),
-  url: Schema.NonEmptyString.annotate({ description: 'URL of the app to test.' }),
+  url: Schema.NonEmptyString.check(
+    Schema.makeFilter((url) =>
+      isWebUrl(url)
+        ? undefined
+        : 'The URL must start with http:// or https://, such as http://localhost:3000',
+    ),
+  ).annotate({ description: 'http or https URL of the app to test.' }),
   /**
    * What the user asked screw-bugs to do: their original request in their own words, verbatim
    * when possible. Provenance only; screw-bugs stores and displays it but never interprets it or

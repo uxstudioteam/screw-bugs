@@ -89,7 +89,7 @@ export const formatStatus = (ledger: CaseLedger): string =>
 
 const StartRunInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({
-    description: 'URL of the app to test; relative goto URLs resolve against it.',
+    description: 'http or https URL of the app to test; relative goto URLs resolve against it.',
   }),
   summary: Schema.String.annotate({
     description:

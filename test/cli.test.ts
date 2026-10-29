@@ -445,6 +445,26 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('run rejects a job URL that is not http or https, before any run is created', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(spec, JSON.stringify({ url: 'data:text/html,<p>hi</p>' }));
+      for (const args of [
+        ['run', '--url', 'file:///etc/hostname', '--json'],
+        ['run', '--spec', spec, '--json'],
+      ]) {
+        const { printed, run } = capturing();
+        expect(yield* run(exitCodeIn(root, args))).toBe(ExitCode.Usage);
+        expect(JSON.parse(printed.at(-1)!).error).toMatchObject({ reason: 'invalid_job' });
+        expect(printed.at(-1)).toContain('The URL must start with http:// or https://');
+      }
+      expect(yield* exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
+    }),
+  );
+
   it.effect('run says where a spec file is not valid JSON', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

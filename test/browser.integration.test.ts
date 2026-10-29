@@ -26,6 +26,12 @@ const pages: Record<string, string> = {
     <form action="/missing"><label>Search <input name="q"></label></form>
     <p id="more">More below</p>
     <script>fetch('/api/missing')</script>`,
+  // Ways off the web: links, a script and a redirect to a local file, data and script URLs.
+  '/local': `<!doctype html><title>Local</title>
+    <a href="file:///etc/hostname">Hostname</a>
+    <a href="data:text/html,<p>from data</p>">Data</a>
+    <a href="javascript:document.body.textContent='from script'">Script</a>
+    <button onclick="location='file:///etc/hostname'">Open file</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -42,6 +48,10 @@ const serve = () =>
   new Promise<Server>((resolve) => {
     const server = createServer((request, response) => {
       const path = new URL(request.url ?? '/', 'http://x').pathname;
+      if (path === '/to-file') {
+        response.writeHead(302, { location: 'file:///etc/hostname' });
+        return response.end();
+      }
       if (path === '/moved') {
         response.writeHead(302, { location: '/missing' });
         return response.end();
@@ -94,6 +104,115 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   });
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  it.live(
+    'never opens or captures a page that is not http or https',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const hostname = (yield* fs
+          .readFileString('/etc/hostname')
+          .pipe(Effect.orElseSucceed(() => ''))).trim();
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const click = (id: string, name: string) => ({
+            id,
+            title: id,
+            steps: [
+              { action: 'goto', url: '/local' },
+              { action: 'click', target: { role: 'link', name } },
+              { action: 'screenshot', name: 'after' },
+            ] as const,
+          });
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'goto-file',
+                title: 'goto a file',
+                steps: [
+                  { action: 'goto', url: 'file:///etc/hostname' },
+                  { action: 'screenshot', name: 'after' },
+                ],
+              },
+              {
+                id: 'goto-data',
+                title: 'goto data',
+                steps: [{ action: 'goto', url: 'data:text/html,<p>from data</p>' }],
+              },
+              click('link-file', 'Hostname'),
+              click('link-data', 'Data'),
+              click('link-script', 'Script'),
+              {
+                id: 'redirect-file',
+                title: 'A redirect to a file',
+                steps: [{ action: 'goto', url: '/to-file' }],
+              },
+              {
+                // Chromium itself refuses a page's own navigation to a file: nothing happens.
+                id: 'script-file',
+                title: 'A script that opens a file',
+                steps: [
+                  { action: 'goto', url: '/local' },
+                  { action: 'click', target: { role: 'button', name: 'Open file' } },
+                  { action: 'expectUrl', includes: '/local' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          const byId = Object.fromEntries(ledger.cases.map((c) => [c.id, c]));
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+            ['goto-file', 'blocked'],
+            ['goto-data', 'blocked'],
+            ['link-file', 'blocked'],
+            ['link-data', 'blocked'],
+            ['link-script', 'blocked'],
+            ['redirect-file', 'blocked'],
+            ['script-file', 'passed'],
+          ]);
+          expect(byId['goto-file']?.reason).toBe(
+            'Step 1 (goto file:///etc/hostname): Refused to open a file: URL; only http and https pages are tested.',
+          );
+          expect(byId['goto-data']?.reason).toContain('Refused to open a data: URL');
+          expect(byId['link-file']?.reason).toBe(
+            'Step 2 (click link "Hostname"): It links to a file: URL, so it was not clicked; only http and https pages are tested.',
+          );
+          expect(byId['link-data']?.reason).toContain('It links to a data: URL');
+          expect(byId['link-script']?.reason).toContain('It links to a javascript: URL');
+          // No "after" screenshot anywhere: every refused case stopped before it.
+          for (const id of ['goto-file', 'goto-data', 'link-file', 'link-data', 'link-script'])
+            expect(byId[id]?.evidence.some((file) => file.includes('after'))).toBe(false);
+
+          // Nothing in the run folder holds the file's contents.
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          if (hostname !== '') {
+            for (const file of ['job.json', 'ledger.json', 'report.html']) {
+              const text = (yield* fs.readFileString(path.join(dir, file))).replaceAll(
+                'file:///etc/hostname',
+                '',
+              );
+              expect(text).not.toContain(hostname);
+            }
+          }
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 
   it.live(
     'maps outcomes to statuses and saves the ledger and screenshots on disk',
