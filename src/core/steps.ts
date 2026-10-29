@@ -105,11 +105,20 @@ const blocked = (error: PageActionFailed): StepOutcome => ({
   message: error.message,
 });
 
-/** What a step that may load a new document decided: an HTTP error status fails the case. */
-const judged = ({ status, loading }: Navigation, subject: string): StepOutcome => {
+/**
+ * What a step that may load documents decided: an HTTP error status in the page, or in a page it
+ * opened in a new tab or window, fails the case.
+ */
+const judged = (navigation: Navigation, subject: string): StepOutcome => {
+  const { status, popupStatus, loading } = navigation;
   if (status !== undefined && status >= 400)
     return { _tag: 'failed', message: `${subject} returned HTTP ${status}.` };
-  return loading === true ? { _tag: 'ok', loading: true } : ok;
+  if (popupStatus !== undefined && popupStatus >= 400)
+    return {
+      _tag: 'failed',
+      message: `The page it opened in a new tab or window returned HTTP ${popupStatus}.`,
+    };
+  return loading === undefined ? ok : { _tag: 'ok', loading: true };
 };
 
 const runStep = (

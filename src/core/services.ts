@@ -32,10 +32,15 @@ export interface BrowserInfo {
 export interface Navigation {
   readonly status: number | undefined;
   /**
-   * Set when a document the operation started loading had no response yet when it returned.
-   * `BrowserPage.settle` waits for it.
+   * The HTTP error status (400 or above) of a page the operation opened in a new tab or window.
+   * Later steps still act on the case's own page.
    */
-  readonly loading?: boolean;
+  readonly popupStatus?: number;
+  /**
+   * Set when a document the operation started loading had no response yet when it returned:
+   * in the case's page, or in a new tab or window. `BrowserPage.settle` waits for it.
+   */
+  readonly loading?: 'page' | 'window';
 }
 
 /**
@@ -47,7 +52,8 @@ export interface BrowserPage {
   readonly goto: (url: string) => Effect.Effect<Navigation, PageActionFailed>;
   /**
    * click, fill and press resolve with the document the action navigated the main frame to, if
-   * it did; a navigation it started is given a few seconds to get its response before it is reported as still `loading`.
+   * it did, and the status of any page it opened in a new tab or window; a navigation it started
+   * is given a few seconds to get its response before it is reported as still `loading`.
    */
   readonly click: (target: Target) => Effect.Effect<Navigation, PageActionFailed>;
   readonly fill: (target: Target, value: string) => Effect.Effect<Navigation, PageActionFailed>;

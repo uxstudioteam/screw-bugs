@@ -3,6 +3,7 @@ import {
   type BrowserContext,
   devices,
   errors,
+  type Frame,
   type Browser as PlaywrightBrowser,
   type Page,
   type Request,
@@ -93,14 +94,16 @@ const untilTimeout = <A>(wait: Effect.Effect<A, PageActionFailed>) =>
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-/** A document an action loads in the case's page. */
+/** A document an action loads: in the case's page, or in a tab or window it opened. */
 interface Document {
+  readonly popup: boolean;
   inFlight: boolean;
   status: number | undefined;
 }
 
 /**
- * Follows the main-frame document requests of the case's page, to tell what an action loaded. Boundary: Playwright reports them through
+ * Follows the main-frame document requests of the case's page and of any page an action opens
+ * (popups, new tabs), to tell what an action loaded. Boundary: Playwright reports them through
  * plain event callbacks. Same-document navigations (a hash, the history API) send no request, and
  * subresources (images, XHR) and child frames are not documents, so none of them counts; a
  * redirect counts by the document it ends at.
@@ -117,13 +120,18 @@ const watchContext = (context: BrowserContext, page: Page) => {
     for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
     return first;
   };
-  const isDocument = (request: Request) => {
+  /** Whether a request loads a document of the page, of another page, or neither. */
+  const kindOf = (request: Request): 'page' | 'popup' | undefined => {
+    if (!request.isNavigationRequest()) return undefined;
+    let frame: Frame;
     try {
-      return request.isNavigationRequest() && request.frame() === page.mainFrame();
+      frame = request.frame();
     } catch {
-      // Service worker requests have no frame.
-      return false;
+      // No frame yet: a new page's first document, unless it comes from a service worker.
+      return request.serviceWorker() === null ? 'popup' : undefined;
     }
+    if (frame === page.mainFrame()) return 'page';
+    return frame === frame.page().mainFrame() ? 'popup' : undefined;
   };
   const wake = () => {
     const waiting = waiters;
@@ -139,11 +147,12 @@ const watchContext = (context: BrowserContext, page: Page) => {
   };
 
   context.on('request', (request) => {
-    if (!isDocument(request)) return;
+    const kind = kindOf(request);
+    if (kind === undefined) return;
     const first = firstOf(request);
     const document = documents.get(first);
     if (document) document.inFlight = true;
-    else documents.set(first, { inFlight: true, status: undefined });
+    else documents.set(first, { popup: kind === 'popup', inFlight: true, status: undefined });
   });
   context.on('response', (response: Response) => {
     // The redirect's target is requested next; only the document it ends at counts.
@@ -166,11 +175,21 @@ const watchContext = (context: BrowserContext, page: Page) => {
     });
   });
 
-  /** What the documents came to: the last one the page got. */
+  /** What the documents came to: the page's last one, and any error in a page it opened. */
   const outcome = (): Navigation => {
     let status: number | undefined;
-    for (const document of documents.values()) status = document.status ?? status;
-    return { status, ...(loading() !== undefined ? { loading: true } : {}) } satisfies Navigation;
+    let popupStatus: number | undefined;
+    for (const document of documents.values()) {
+      if (!document.popup) status = document.status ?? status;
+      else if (popupStatus === undefined && (document.status ?? 0) >= 400)
+        popupStatus = document.status;
+    }
+    const still = loading();
+    return {
+      status,
+      ...(popupStatus !== undefined ? { popupStatus } : {}),
+      ...(still !== undefined ? { loading: still.popup ? 'window' : 'page' } : {}),
+    } satisfies Navigation;
   };
 
   return {
@@ -207,8 +226,9 @@ const watchContext = (context: BrowserContext, page: Page) => {
         Math.max(0, NAVIGATION_TIMEOUT_MS - elapsed),
       );
       if (Option.isNone(done)) {
+        const where = loading()?.popup ? ' in a new tab or window' : '';
         return yield* new PageActionFailed({
-          message: `The page it opened did not finish loading within ${seconds(NAVIGATION_TIMEOUT_MS)}.`,
+          message: `The page it opened${where} did not finish loading within ${seconds(NAVIGATION_TIMEOUT_MS)}.`,
         });
       }
       return outcome();
@@ -341,7 +361,10 @@ const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
   };
 };
 
-/** A page in a fresh context (no shared cookies or storage), closed with its scope. */
+/**
+ * A page in a fresh context (no shared cookies or storage), closed with its scope. Every tab or
+ * window the case opened is in that context, so they close with it at the end of the case.
+ */
 export const newPage = (browser: PlaywrightBrowser, device: Device) =>
   Effect.acquireRelease(
     attempt(

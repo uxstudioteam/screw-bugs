@@ -43,6 +43,8 @@ export interface FakeSite {
    */
   readonly slow?: ReadonlyArray<string>;
   readonly never?: ReadonlyArray<string>;
+  /** Elements that open a URL in a new tab, which loads with that URL's status. */
+  readonly popups?: Record<string, string>;
 }
 
 /** A scripted page; `log` records every call so tests can see which steps ran. */
@@ -71,12 +73,18 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
       find(target).pipe(
         Effect.map((name): Navigation => {
           log.push(`click ${name}`);
+          const popup = site.popups?.[name];
+          if (popup !== undefined) {
+            return statusOf(popup) >= 400
+              ? { status: undefined, popupStatus: statusOf(popup) }
+              : { status: undefined };
+          }
           const to = site.links?.[name];
           if (to === undefined) return { status: undefined };
           url = to;
           if (site.slow?.includes(name) || site.never?.includes(name)) {
             loading = name;
-            return { status: undefined, loading: true };
+            return { status: undefined, loading: 'page' };
           }
           // A link within the page (only the hash changes) loads no new document.
           return { status: to.includes('#') ? undefined : statusOf(to) };

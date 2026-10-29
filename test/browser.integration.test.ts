@@ -37,6 +37,10 @@ const pages: Record<string, string> = {
   '/late': `<!doctype html><title>Late</title>
     <button onclick="setTimeout(() => { location = '/late-missing'; }, 100)">Late</button>
     <a href="/hang">Hang</a>`,
+  // Links that open new tabs.
+  '/tabs': `<!doctype html><title>Tabs</title><p>The tabs page</p>
+    <a href="/missing" target="_blank">Broken tab</a>
+    <a href="/dashboard" target="_blank">Dashboard tab</a>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -378,7 +382,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
-    'judges a page that answers after its step returned, as part of that step',
+    'judges pages that answer late, and pages opened in new tabs',
     () =>
       Effect.gen(function* () {
         const root = yield* tempRoot;
@@ -414,15 +418,29 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                 { action: 'expectText', text: 'Not found' },
                 { action: 'screenshot', name: 'after' },
               ]),
+              on('broken-tab', '/tabs', [click('Broken tab')]),
+              // Later steps act on the case's own page, not the new tab.
+              on('fine-tab', '/tabs', [
+                click('Dashboard tab'),
+                { action: 'expectText', text: 'The tabs page' },
+                { action: 'expectUrl', includes: '/tabs' },
+              ]),
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
           const byId = Object.fromEntries(ledger.cases.map((c) => [c.id, c]));
-          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([['late', 'failed']]);
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+            ['late', 'failed'],
+            ['broken-tab', 'failed'],
+            ['fine-tab', 'passed'],
+          ]);
           expect(byId['late']?.reason).toBe(
             'Step 2 (click button "Late"): The page it opened returned HTTP 404.',
           );
           expect(byId['late']?.evidence.some((file) => file.includes('after'))).toBe(false);
+          expect(byId['broken-tab']?.reason).toBe(
+            'Step 2 (click link "Broken tab"): The page it opened in a new tab or window returned HTTP 404.',
+          );
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
