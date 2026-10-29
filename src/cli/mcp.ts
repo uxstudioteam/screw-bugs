@@ -4,12 +4,14 @@ import { Effect, Path, Schema } from 'effect';
 import { LEDGER_FILE } from '../store-local/index.js';
 import { CaseSpec, Device, type CaseLedger, type DoctorReport } from '../schema/index.js';
 import type { Failure } from './failure.js';
-import { Operations } from './operations.js';
+import { MAX_WAIT_SECONDS, Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
  * caller is a coding agent with a limited context window, and the details live in the run folder.
+ * The one exception is run_status for an ended run, which lists the cases that did not pass with
+ * their reasons (see `formatNotPassing`).
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -51,14 +53,39 @@ export const formatLedger = (ledger: CaseLedger): string => {
 export const allPassed = (ledger: CaseLedger): boolean =>
   ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
 
-/** The second sentence of a status reply: which cases need a look, without their details. */
-const formatNotPassing = (ledger: CaseLedger): string => {
-  if (ledger.state !== 'finished' && ledger.state !== 'errored') return '';
-  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
-  if (notPassing.length === 0) return '';
-  const list = notPassing.map((c) => `${c.id} (${c.status.replace('_', ' ')})`).join(', ');
-  return ` Not passing: ${list}; reasons and evidence are in ledger.json.`;
+/** A status reply lists at most this many cases that did not pass; the rest are counted. */
+export const LISTED_CASES = 5;
+
+/** Each listed reason is cut to this many characters. */
+export const REASON_MAX = 150;
+
+/** Free text on one line, cut to `max` characters. */
+const oneLine = (text: string, max: number): string => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 };
+
+/**
+ * After the counts of an ended run, one line per case that did not pass, with its reason, since
+ * many agents cannot open ledger.json. At most `LISTED_CASES`; the rest are counted.
+ */
+export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
+  if (ledger.state !== 'finished' && ledger.state !== 'errored') return [];
+  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
+  const lines = notPassing
+    .slice(0, LISTED_CASES)
+    .map(
+      (c) =>
+        `- ${c.id} (${c.status.replace('_', ' ')})` +
+        (c.reason?.trim() ? `: ${oneLine(c.reason, REASON_MAX)}` : ''),
+    );
+  const more = notPassing.length - LISTED_CASES;
+  return more > 0 ? [...lines, `- and ${more} more; see ledger.json.`] : lines;
+};
+
+/** A status reply: the counts, then the cases that did not pass (see `formatNotPassing`). */
+export const formatStatus = (ledger: CaseLedger): string =>
+  [formatLedger(ledger), ...formatNotPassing(ledger)].join('\n');
 
 const StartRunInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({
@@ -92,7 +119,16 @@ const StartRunInput = Schema.Struct({
   device: Schema.optionalKey(Device),
 });
 
-const RunStatusInput = Schema.Struct({ jobId: Schema.NonEmptyString });
+const RunStatusInput = Schema.Struct({
+  jobId: Schema.NonEmptyString,
+  waitSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_WAIT_SECONDS })).annotate({
+      description:
+        `0-${MAX_WAIT_SECONDS}, default 0. If the run is still queued or running, wait up to this ` +
+        'many seconds for it to end before replying, instead of polling run_status yourself.',
+    }),
+  ),
+});
 
 const AnswerQuestionInput = Schema.Struct({
   jobId: Schema.NonEmptyString,
@@ -138,9 +174,9 @@ export const makeMcpServer = Effect.gen(function* () {
       description: 'Get the state and case results of a run by job ID.',
       inputSchema: input(RunStatusInput),
     },
-    ({ jobId }) =>
-      run(ops.runStatus(jobId), ({ ledger, runDir, reportPath }) =>
-        reply(`${formatLedger(ledger)}${formatNotPassing(ledger)}`, [
+    ({ jobId, waitSeconds }) =>
+      run(ops.runStatus(jobId, { waitSeconds }), ({ ledger, runDir, reportPath }) =>
+        reply(formatStatus(ledger), [
           runDir,
           path.join(runDir, LEDGER_FILE),
           ...(reportPath ? [reportPath] : []),

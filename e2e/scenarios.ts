@@ -142,13 +142,23 @@ const isPath = (line: string) => /^(\/|[A-Za-z]:\\)\S*$/.test(line.trim());
 /** Sentences end in . ! or ? followed by a space or the end, so `ledger.json` is not two. */
 const sentences = (text: string) => text.split(/[.!?](?=\s|$)/).filter((s) => s.trim()).length;
 
+/**
+ * run_status lists the cases that did not pass, one `- ` line each: at most 5 plus an
+ * "and N more" line, each reason cut to 150 characters (`formatNotPassing` in src/cli/mcp.ts).
+ */
+const isCaseLine = (line: string) => line.startsWith('- ');
+const MAX_CASE_LINES = 6;
+const MAX_CASE_LINE = 220;
+
 /** Why a reply is not short, or undefined when it is. */
 export const replyProblem = (reply: string): string | undefined => {
-  const text = reply
-    .split('\n')
-    .filter((line) => line.trim() && !isPath(line))
-    .join(' ');
-  if (/<\/?[a-z][^>]*>/i.test(text)) return 'contains HTML';
+  const lines = reply.split('\n').filter((line) => line.trim() && !isPath(line));
+  if (/<\/?[a-z][^>]*>/i.test(lines.join(' '))) return 'contains HTML';
+  const caseLines = lines.filter(isCaseLine);
+  if (caseLines.length > MAX_CASE_LINES) return `${caseLines.length} case lines`;
+  const longCase = caseLines.find((line) => line.length > MAX_CASE_LINE);
+  if (longCase) return `a case line of ${longCase.length} characters`;
+  const text = lines.filter((line) => !isCaseLine(line)).join(' ');
   if (text.length > 400) return `${text.length} characters`;
   const count = sentences(text);
   if (count > 3) return `${count} sentences`;
@@ -187,7 +197,7 @@ export const commonChecks = (
       detail: names.join(' → ') || 'no screw-bugs calls',
     },
     {
-      name: 'Every screw-bugs reply is short (≤ ~2 sentences plus paths, no HTML)',
+      name: 'Every screw-bugs reply is short (≤ ~2 sentences plus paths and case lines, no HTML)',
       ok: long.length === 0,
       detail: long.length ? long.join('; ') : `${calls.length} replies checked`,
     },

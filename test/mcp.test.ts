@@ -1,13 +1,21 @@
 import { NodeServices } from '@effect/platform-node';
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
 import { expect, layer } from '@effect/vitest';
-import { Effect, Layer, Path } from 'effect';
+import { Clock, DateTime, Effect, Fiber, Layer, Path } from 'effect';
+import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
-import { makeMcpServer } from '../src/cli/mcp.js';
-import { Operations } from '../src/cli/operations.js';
+import { formatStatus, LISTED_CASES, makeMcpServer, REASON_MAX } from '../src/cli/mcp.js';
+import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
-import { Engine } from '../src/core/index.js';
+import {
+  Engine,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_STALE_MS,
+  PROCESS_GONE,
+  Storage,
+} from '../src/core/index.js';
+import type { CaseLedger, JobId } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import { browserHangingAfterFirstPage, NotifierSilent, storageAt, tempRoot } from './fakes.js';
@@ -33,7 +41,13 @@ const ops: Operations['Service'] = {
             state: 'finished',
             cases: [
               { id: 'home', title: 'Home', status: 'passed', evidence: [] },
-              { id: 'login', title: 'Login', status: 'failed', reason: 'Step 2 ...', evidence: [] },
+              {
+                id: 'login',
+                title: 'Login',
+                status: 'failed',
+                reason: 'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
+                evidence: [],
+              },
             ],
           },
           job: {
@@ -205,7 +219,7 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it.effect('run_status names the cases that did not pass, without their details', () =>
+  it.effect('run_status lists the cases that did not pass with their reasons', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const response = yield* request('tools/call', {
@@ -213,13 +227,153 @@ layer(platform)('MCP server', (it) => {
         arguments: { jobId: 'job-1' },
       });
       expect(text(response)).toBe(
-        'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified. ' +
-          'Not passing: login (failed); reasons and evidence are in ledger.json.\n' +
+        'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.\n' +
+          '- login (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.\n' +
           '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json\n' +
           '/p/.screw-bugs/runs/job-1/report.html',
       );
+      // Never what was asked: instructions and summary stay in the run folder.
       expect(text(response)).not.toContain('login works');
       expect(text(response)).not.toContain('dashboard');
+    }),
+  );
+
+  it('lists at most five cases, one short line each', () => {
+    const ledger = (count: number, reason?: string): CaseLedger => ({
+      jobId: 'job-1' as never,
+      state: 'errored',
+      cases: Array.from({ length: count }, (_, i) => ({
+        id: `case-${i + 1}`,
+        title: `Case ${i + 1}`,
+        status: i === 0 ? 'passed' : 'not_verified',
+        ...(reason === undefined ? {} : { reason }),
+        evidence: [],
+      })),
+    });
+    expect(formatStatus(ledger(3))).toBe(
+      'Job job-1 is errored: 1 passed, 0 failed, 0 blocked, 2 not verified.\n' +
+        '- case-2 (not verified)\n- case-3 (not verified)',
+    );
+    const long = `Step 1 (expectText "x"):\n${'word '.repeat(60)}`;
+    const lines = formatStatus(ledger(9, long)).split('\n');
+    expect(lines).toHaveLength(1 + LISTED_CASES + 1);
+    expect(lines.at(-1)).toBe('- and 3 more; see ledger.json.');
+    const first = lines[1]!;
+    expect(first.startsWith('- case-2 (not verified): Step 1 (expectText "x"): word word')).toBe(
+      true,
+    );
+    expect(first.endsWith('…')).toBe(true);
+    expect(first.length).toBe('- case-2 (not verified): '.length + REASON_MAX);
+    // A run still going lists nothing yet.
+    expect(formatStatus({ ...ledger(3), state: 'running' }).split('\n')).toHaveLength(1);
+  });
+
+  it.effect('run_status takes waitSeconds from 0 to 60, explained in its schema', () =>
+    Effect.gen(function* () {
+      const request = yield* connect();
+      const { result } = yield* request('tools/list');
+      const schema = result.tools.find((t: any) => t.name === 'run_status').inputSchema;
+      expect(schema.properties.waitSeconds).toMatchObject({ minimum: 0, maximum: 60 });
+      expect(schema.properties.waitSeconds.description).toContain('wait up to');
+      expect(schema.required).toEqual(['jobId']);
+      for (const waitSeconds of [-1, 61, 1.5]) {
+        const response = yield* request('tools/call', {
+          name: 'run_status',
+          arguments: { jobId: 'job-1', waitSeconds },
+        });
+        expect(response.result.isError).toBe(true);
+      }
+      const response = yield* request('tools/call', {
+        name: 'run_status',
+        arguments: { jobId: 'job-1', waitSeconds: 60 },
+      });
+      expect(response.result.isError).toBeFalsy();
+    }),
+  );
+
+  it.effect('run_status waits for a run of another process to end, up to waitSeconds', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const app = Layer.merge(
+        Operations.layer(root).pipe(
+          Layer.provide(Engine.layer),
+          Layer.provide(
+            Layer.mergeAll(
+              browserHangingAfterFirstPage({}),
+              storageAt(root),
+              AccountBookLocal(root),
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+          Layer.provideMerge(platform),
+        ),
+        storageAt(root),
+      );
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const storage = yield* Storage;
+        /** A run as another process leaves it, its heartbeat written now. */
+        const runningElsewhere = Effect.gen(function* () {
+          const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+          yield* beat(jobId);
+          return jobId;
+        });
+        const beat = (jobId: JobId, state: 'running' | 'finished' = 'running') =>
+          Effect.gen(function* () {
+            yield* storage.writeLedger({
+              jobId,
+              state,
+              heartbeatAt: DateTime.formatIso(yield* DateTime.now),
+              cases: [{ id: 'page-loads', title: 'Page loads', status: 'passed', evidence: [] }],
+            });
+          });
+        /** Moves the test clock on, a poll at a time, until the wait is over. */
+        const waited = <E>(fiber: Fiber.Fiber<{ readonly ledger: CaseLedger }, E>) =>
+          Effect.gen(function* () {
+            const start = yield* Clock.currentTimeMillis;
+            while (fiber.pollUnsafe() === undefined) {
+              yield* TestClock.adjust(STATUS_POLL_MS);
+              // Real time for the status call to read the ledger before the clock moves again.
+              yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+            }
+            const { ledger } = yield* Fiber.join(fiber);
+            return { ledger, seconds: ((yield* Clock.currentTimeMillis) - start) / 1000 };
+          });
+
+        // Ends during the wait: the reply comes as soon as the ledger says so.
+        const ends = yield* runningElsewhere;
+        const waiting = yield* ops.runStatus(ends, { waitSeconds: 60 }).pipe(Effect.forkChild);
+        yield* TestClock.adjust(2 * STATUS_POLL_MS);
+        yield* beat(ends, 'finished');
+        const ended = yield* waited(waiting);
+        expect(ended.ledger.state).toBe('finished');
+        expect(ended.seconds).toBeLessThan(5);
+
+        // Still going after waitSeconds (its process keeps its heartbeat fresh): running.
+        const going = yield* runningElsewhere;
+        const keepsBeating = yield* Effect.forever(
+          Effect.sleep(HEARTBEAT_INTERVAL_MS).pipe(Effect.andThen(beat(going))),
+        ).pipe(Effect.forkChild);
+        const timedOut = yield* waited(
+          yield* ops.runStatus(going, { waitSeconds: 10 }).pipe(Effect.forkChild),
+        );
+        expect(timedOut.ledger.state).toBe('running');
+        expect(timedOut.seconds).toBeGreaterThanOrEqual(10);
+        expect(timedOut.seconds).toBeLessThan(11);
+        yield* Fiber.interrupt(keepsBeating);
+
+        // Its process died: the run ends when its heartbeat goes stale, before waitSeconds.
+        const dies = yield* runningElsewhere;
+        const died = yield* waited(
+          yield* ops.runStatus(dies, { waitSeconds: 60 }).pipe(Effect.forkChild),
+        );
+        expect(died.ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
+        expect(died.seconds).toBeLessThan(HEARTBEAT_STALE_MS / 1000 + 2);
+
+        // Without waitSeconds, no wait at all.
+        expect((yield* ops.runStatus(yield* runningElsewhere)).ledger.state).toBe('running');
+      }).pipe(Effect.provide(app));
     }),
   );
 
