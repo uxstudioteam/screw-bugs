@@ -39,7 +39,7 @@ const isMissing = (error: unknown) =>
 
 /**
  * Runs and evidence on disk: `.screw-bugs/runs/<jobId>/` holds `job.json`, `ledger.json` and
- * `evidence/` with the screenshots.
+ * `evidence/<case>/` with each case's screenshots.
  */
 export const StorageLocal = (projectRoot: string) =>
   Layer.effect(

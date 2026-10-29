@@ -106,10 +106,13 @@ const stateOf = (entry: CaseEntry, index: number): StepState => {
   }
 };
 
+/** `evidence/<case>/step3-failed.png`, or `evidence/<case>-step3-failed.png` in older runs. */
 const isFailureShot = (entry: CaseEntry, path: string): boolean =>
   (entry.status === 'failed' || entry.status === 'blocked') &&
   entry.step !== undefined &&
-  path.endsWith(`-step${entry.step}-${entry.status}.png`);
+  [`/step${entry.step}-${entry.status}.png`, `-step${entry.step}-${entry.status}.png`].some(
+    (ending) => path.endsWith(ending),
+  );
 
 export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const specs = new Map(casesOf(bundle.spec).map((spec) => [spec.id, spec]));

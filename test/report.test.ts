@@ -45,7 +45,7 @@ const ledger: CaseLedger = {
       id: 'signup',
       title: 'Signing up reaches the dashboard',
       status: 'passed',
-      evidence: ['evidence/signup-dashboard.png'],
+      evidence: ['evidence/signup/dashboard.png'],
     },
     {
       id: 'taken',
@@ -54,7 +54,7 @@ const ledger: CaseLedger = {
       reason:
         'Step 3 (expectText "already registered"): The text "already registered" did not appear.',
       step: 3,
-      evidence: ['evidence/taken-step3-failed.png'],
+      evidence: ['evidence/taken/step3-failed.png'],
     },
     { id: 'later', title: 'Never reached', status: 'not_verified', evidence: [] },
   ],
@@ -97,10 +97,22 @@ describe('HTML report', () => {
   });
 
   it('references screenshots by paths relative to the run folder', () => {
-    expect(page).toContain('src="evidence/signup-dashboard.png"');
-    expect(page).toContain('src="evidence/taken-step3-failed.png"');
-    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+    expect(page).toContain('src="evidence/signup/dashboard.png"');
+    expect(page).toContain('src="evidence/taken/step3-failed.png"');
+    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/taken\/step3-failed\.png/);
     expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev))/);
+  });
+
+  it('still finds the failure screenshot of a run from before evidence had case folders', () => {
+    const old = renderHtmlReport(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: ledger.cases.map((c) =>
+          c.id === 'taken' ? { ...c, evidence: ['evidence/taken-step3-failed.png'] } : c,
+        ),
+      }),
+    );
+    expect(old).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
   });
 
   it('is self-contained: no scripts, external styles or fonts', () => {
