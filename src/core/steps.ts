@@ -45,7 +45,8 @@ export const evidenceFileName = (caseNumber: number, shot: number, name: string)
 
 /** What a step decided. `ok` continues the case; anything else ends it with that status. */
 type StepOutcome =
-  | { readonly _tag: 'ok' }
+  /** `loading`: the step left a page loading, to be judged before the next step. */
+  | { readonly _tag: 'ok'; readonly loading?: boolean }
   | { readonly _tag: 'failed'; readonly message: string }
   | { readonly _tag: 'blocked'; readonly message: string };
 
@@ -104,6 +105,13 @@ const blocked = (error: PageActionFailed): StepOutcome => ({
   message: error.message,
 });
 
+/** What a step that may load a new document decided: an HTTP error status fails the case. */
+const judged = ({ status, loading }: Navigation, subject: string): StepOutcome => {
+  if (status !== undefined && status >= 400)
+    return { _tag: 'failed', message: `${subject} returned HTTP ${status}.` };
+  return loading === true ? { _tag: 'ok', loading: true } : ok;
+};
+
 const runStep = (
   page: BrowserPage,
   step: Step,
@@ -114,11 +122,7 @@ const runStep = (
   /** An action that may load a new document: an HTTP error status there fails the case. */
   const action = (effect: Effect.Effect<Navigation, PageActionFailed>, subject: string) =>
     effect.pipe(
-      Effect.map(({ status }): StepOutcome =>
-        status !== undefined && status >= 400
-          ? { _tag: 'failed', message: `${subject} returned HTTP ${status}.` }
-          : ok,
-      ),
+      Effect.map((navigation) => judged(navigation, subject)),
       Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
     );
   switch (step.action) {
@@ -230,33 +234,66 @@ export const runCase = (
     /** Set when the page is somewhere it must not be captured, such as a `file:` URL. */
     const offWeb = page.url.pipe(Effect.map(refusedScheme));
 
-    for (const [index, step] of steps.entries()) {
-      // A page can also navigate on its own, later; so the check runs again right before a capture.
-      const before = step.action === 'screenshot' ? yield* offWeb : undefined;
-      const outcome =
-        before === undefined ? yield* runStep(page, step, options.jobUrl, screenshot, saved) : ok;
-      const scheme = before ?? (yield* offWeb);
-      if (scheme !== undefined)
+    /** Ends the case at step `index` with `outcome`, or blocked if it went off the web. */
+    const end = (index: number, outcome: Exclude<StepOutcome, { _tag: 'ok' }> | undefined) =>
+      Effect.gen(function* () {
+        const label = `Step ${index + 1 - offset} (${describeStep(steps[index]!)})`;
+        const scheme = yield* offWeb;
+        if (scheme !== undefined)
+          return done({
+            ...base,
+            status: 'blocked',
+            reason: `${label}: The page went to a ${scheme} URL; ${ONLY_WEB}, so nothing from it was saved.`,
+            step: index + 1 - offset,
+          });
+        if (outcome === undefined) return undefined;
+        // A screenshot of how the page was when the case stopped.
+        const failure = screenshot(`step${index + 1 - offset}-${outcome._tag}`);
+        yield* page.screenshot(failure.path).pipe(
+          Effect.tap(() => Effect.sync(() => saved(failure))),
+          Effect.ignore,
+        );
         return done({
           ...base,
-          status: 'blocked',
-          reason:
-            `Step ${index + 1 - offset} (${describeStep(step)}): The page went to a ${scheme} URL; ` +
-            `${ONLY_WEB}, so nothing from it was saved.`,
+          status: outcome._tag,
+          reason: `${label}: ${outcome.message}`,
           step: index + 1 - offset,
         });
-      if (outcome._tag === 'ok') continue;
-      const failure = screenshot(`step${index + 1 - offset}-${outcome._tag}`);
-      yield* page.screenshot(failure.path).pipe(
-        Effect.tap(() => Effect.sync(() => saved(failure))),
-        Effect.ignore,
-      );
-      return done({
-        ...base,
-        status: outcome._tag,
-        reason: `Step ${index + 1 - offset} (${describeStep(step)}): ${outcome.message}`,
-        step: index + 1 - offset,
       });
+
+    /**
+     * A page that the step at `index` opened and that was still loading when the step returned
+     * is waited for here, before anything else runs or the case is judged; it is judged as part
+     * of that step.
+     */
+    let loadingFrom: number | undefined;
+    const settle = Effect.gen(function* () {
+      if (loadingFrom === undefined) return undefined;
+      const index = loadingFrom;
+      loadingFrom = undefined;
+      const outcome = yield* page.settle.pipe(
+        Effect.map((navigation) => judged(navigation, 'The page it opened')),
+        Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
+      );
+      return yield* end(index, outcome._tag === 'ok' ? undefined : outcome);
+    });
+
+    for (const [index, step] of steps.entries()) {
+      const settled = yield* settle;
+      if (settled !== undefined) return settled;
+      // A page can also navigate on its own, later; so the check runs again right before a capture.
+      if (step.action === 'screenshot') {
+        const before = yield* end(index, undefined);
+        if (before !== undefined) return before;
+      }
+      const outcome = yield* runStep(page, step, options.jobUrl, screenshot, saved);
+      if (outcome._tag === 'ok') {
+        const after = yield* end(index, undefined);
+        if (after !== undefined) return after;
+        if (outcome.loading === true) loadingFrom = index;
+        continue;
+      }
+      return (yield* end(index, outcome))!;
     }
-    return done({ ...base, status: 'passed' });
+    return (yield* settle) ?? done({ ...base, status: 'passed' });
   });

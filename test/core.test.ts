@@ -51,6 +51,8 @@ const site: FakeSite = {
     'link "Secrets"',
     'link "Script"',
     'button "Local"',
+    'link "Slow"',
+    'link "Stuck"',
   ],
   texts: ['Welcome'],
   links: {
@@ -61,8 +63,12 @@ const site: FakeSite = {
     'link "Secrets"': 'file:///etc/hostname',
     'link "Script"': 'javascript:alert(1)',
     'button "Local"': 'data:text/html,<p>local</p>',
+    'link "Slow"': 'https://a.dev/missing',
+    'link "Stuck"': 'https://a.dev/dashboard',
   },
   scripted: ['button "Local"'],
+  slow: ['link "Slow"'],
+  never: ['link "Stuck"'],
 };
 
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
@@ -204,6 +210,42 @@ describe('step executor', () => {
         evidence: [],
       });
       expect(shots()).toEqual([]);
+    }),
+  );
+
+  it.effect('judges a page still loading after its step before the next step, as that step', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(
+        [
+          { action: 'click', target: { role: 'link', name: 'Slow' } },
+          { action: 'expectText', text: 'Welcome' },
+        ],
+        log,
+      );
+      expect(entry).toMatchObject({
+        status: 'failed',
+        step: 1,
+        reason: 'Step 1 (click link "Slow"): The page it opened returned HTTP 404.',
+      });
+      // Settled before the next step, which never ran.
+      expect(log.indexOf('settle link "Slow"')).toBeGreaterThan(log.indexOf('click link "Slow"'));
+      expect(entry.evidence).toEqual(['evidence/01/01-step1-failed.png']);
+
+      // As the last step, it is still judged before the case is.
+      const last = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Slow' } }]);
+      expect(last).toMatchObject({ status: 'failed', step: 1 });
+
+      // One that never loads blocks the case at the step that opened it.
+      const stuck = yield* runSteps([
+        { action: 'click', target: { role: 'link', name: 'Stuck' } },
+        { action: 'expectText', text: 'Welcome' },
+      ]);
+      expect(stuck).toMatchObject({
+        status: 'blocked',
+        step: 1,
+        reason: 'Step 1 (click link "Stuck"): The page it opened did not finish loading in time.',
+      });
     }),
   );
 

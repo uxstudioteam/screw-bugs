@@ -1,5 +1,6 @@
-import { Effect } from 'effect';
+import { Clock, Effect, Option } from 'effect';
 import {
+  type BrowserContext,
   devices,
   errors,
   type Browser as PlaywrightBrowser,
@@ -27,7 +28,10 @@ export const SCREENSHOT_TIMEOUT_MS = 10_000;
  * such as a form that the Enter key submits.
  */
 export const NAVIGATION_START_MS = 250;
-/** How long an action waits for a navigation it started to get its response. */
+/**
+ * How long an action waits for a navigation it started to get its response. One that takes longer
+ * is waited for before the next step, up to `NAVIGATION_TIMEOUT_MS` in all.
+ */
 export const NAVIGATION_SETTLE_MS = 3_000;
 
 const seconds = (ms: number) => `${ms / 1000} s`;
@@ -89,17 +93,30 @@ const untilTimeout = <A>(wait: Effect.Effect<A, PageActionFailed>) =>
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+/** A document an action loads in the case's page. */
+interface Document {
+  inFlight: boolean;
+  status: number | undefined;
+}
+
 /**
- * Follows the main frame's document requests, to tell what an action navigated to. Boundary:
- * Playwright reports them through plain event callbacks. Same-document navigations (a hash, the
- * history API) send no request and subresources (images, XHR) are not navigation requests, so
- * neither counts; a redirect counts by the document it ends at.
+ * Follows the main-frame document requests of the case's page, to tell what an action loaded. Boundary: Playwright reports them through
+ * plain event callbacks. Same-document navigations (a hash, the history API) send no request, and
+ * subresources (images, XHR) and child frames are not documents, so none of them counts; a
+ * redirect counts by the document it ends at.
  */
-const watchNavigations = (page: Page) => {
-  let started = false;
-  let inFlight = false;
-  let status: number | undefined;
+const watchContext = (context: BrowserContext, page: Page) => {
+  /** This action's documents, by the first request of their redirect chain. */
+  let documents = new Map<Request, Document>();
+  /** When the last action started, so loading it began gets `NAVIGATION_TIMEOUT_MS` in all. */
+  let actionStart = 0;
   let waiters: Array<() => void> = [];
+
+  const firstOf = (request: Request) => {
+    let first = request;
+    for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
+    return first;
+  };
   const isDocument = (request: Request) => {
     try {
       return request.isNavigationRequest() && request.frame() === page.mainFrame();
@@ -108,51 +125,95 @@ const watchNavigations = (page: Page) => {
       return false;
     }
   };
-  const land = () => {
-    inFlight = false;
+  const wake = () => {
     const waiting = waiters;
     waiters = [];
-    waiting.forEach((wake) => wake());
+    waiting.forEach((w) => w());
   };
-  page.on('request', (request) => {
+  const landed = (request: Request, status: number | undefined) => {
+    const document = documents.get(firstOf(request));
+    if (document === undefined) return;
+    document.inFlight = false;
+    document.status = status;
+    wake();
+  };
+
+  context.on('request', (request) => {
     if (!isDocument(request)) return;
-    started = true;
-    inFlight = true;
+    const first = firstOf(request);
+    const document = documents.get(first);
+    if (document) document.inFlight = true;
+    else documents.set(first, { inFlight: true, status: undefined });
   });
-  page.on('response', (response: Response) => {
-    if (!isDocument(response.request())) return;
+  context.on('response', (response: Response) => {
     // The redirect's target is requested next; only the document it ends at counts.
     if (REDIRECTS.has(response.status())) return;
-    status = response.status();
-    land();
+    landed(response.request(), response.status());
   });
-  page.on('requestfailed', (request) => {
-    if (isDocument(request)) land();
-  });
+  context.on('requestfailed', (request) => landed(request, undefined));
 
-  /** Waits until no document request is in flight. */
-  const landed = Effect.callback<void>((resume) => {
-    if (!inFlight) return resume(Effect.void);
-    const wake = () => resume(Effect.void);
-    waiters.push(wake);
+  const loading = () => [...documents.values()].find((d) => d.inFlight);
+
+  /** Waits until no document is loading. */
+  const settled = Effect.callback<void>((resume) => {
+    const check = () => {
+      if (loading() === undefined) resume(Effect.void);
+      else waiters.push(check);
+    };
+    check();
     return Effect.sync(() => {
-      waiters = waiters.filter((w) => w !== wake);
+      waiters = waiters.filter((w) => w !== check);
     });
   });
 
-  /**
-   * Runs an action and returns the document it navigated to. `lateStart` is how long a
-   * navigation may take to start after the action returns.
-   */
-  return (action: Effect.Effect<unknown, PageActionFailed>, lateStart: number) =>
-    Effect.gen(function* () {
-      started = false;
-      status = undefined;
-      yield* action;
-      if (!started && lateStart > 0) yield* Effect.sleep(lateStart);
-      yield* Effect.timeoutOption(landed, NAVIGATION_SETTLE_MS);
-      return { status } satisfies Navigation;
-    });
+  /** What the documents came to: the last one the page got. */
+  const outcome = (): Navigation => {
+    let status: number | undefined;
+    for (const document of documents.values()) status = document.status ?? status;
+    return { status, ...(loading() !== undefined ? { loading: true } : {}) } satisfies Navigation;
+  };
+
+  return {
+    /**
+     * Runs an action and returns what it loaded. `lateStart` is how long a navigation may take
+     * to start after the action returns. A document still loading after `NAVIGATION_SETTLE_MS`
+     * is reported as `loading`, and followed until `settle`.
+     */
+    navigating: (action: Effect.Effect<unknown, PageActionFailed>, lateStart: number) =>
+      Effect.gen(function* () {
+        documents = new Map();
+        actionStart = yield* Clock.currentTimeMillis;
+        yield* action.pipe(
+          // Playwright's click and press wait for a navigation they start to commit. A page that
+          // takes longer than the action timeout to answer is still loading, not unclickable.
+          Effect.catchIf(
+            (error) => isTimeout(error.cause) && loading() !== undefined,
+            () => Effect.void,
+          ),
+        );
+        if (documents.size === 0 && lateStart > 0) yield* Effect.sleep(lateStart);
+        yield* Effect.timeoutOption(settled, NAVIGATION_SETTLE_MS);
+        return outcome();
+      }),
+
+    /**
+     * Waits for documents the last action left loading, up to the rest of the page-load timeout.
+     * Fails when one is still loading after that.
+     */
+    settle: Effect.gen(function* () {
+      const elapsed = (yield* Clock.currentTimeMillis) - actionStart;
+      const done = yield* Effect.timeoutOption(
+        settled,
+        Math.max(0, NAVIGATION_TIMEOUT_MS - elapsed),
+      );
+      if (Option.isNone(done)) {
+        return yield* new PageActionFailed({
+          message: `The page it opened did not finish loading within ${seconds(NAVIGATION_TIMEOUT_MS)}.`,
+        });
+      }
+      return outcome();
+    }),
+  };
 };
 
 /** The little of a DOM element `linkUrl` uses; this project is built without DOM types. */
@@ -160,8 +221,8 @@ interface PageElement {
   readonly closest: (selector: string) => { readonly href?: unknown } | null;
 }
 
-const pageOperations = (page: Page): BrowserPage => {
-  const navigating = watchNavigations(page);
+const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
+  const { navigating, settle } = watchContext(context, page);
 
   /** Finds the first visible match, or fails with a plain "not found". */
   const element = (target: Target) =>
@@ -270,6 +331,8 @@ const pageOperations = (page: Page): BrowserPage => {
 
     url: Effect.sync(() => page.url()),
 
+    settle,
+
     screenshot: (path) =>
       attempt(
         () => page.screenshot({ path, fullPage: true, timeout: SCREENSHOT_TIMEOUT_MS }),
@@ -291,7 +354,6 @@ export const newPage = (browser: PlaywrightBrowser, device: Device) =>
       attempt(
         () => context.newPage(),
         (error) => `Could not open a new browser tab: ${firstLine(error)}`,
-      ),
+      ).pipe(Effect.map((page) => pageOperations(context, page))),
     ),
-    Effect.map(pageOperations),
   );

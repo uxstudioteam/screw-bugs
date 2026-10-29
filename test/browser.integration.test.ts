@@ -32,6 +32,11 @@ const pages: Record<string, string> = {
     <a href="data:text/html,<p>from data</p>">Data</a>
     <a href="javascript:document.body.textContent='from script'">Script</a>
     <button onclick="location='file:///etc/hostname'">Open file</button>`,
+  // A button that schedules a navigation whose document answers only after the click's wait is
+  // over, and a link to a page that never answers.
+  '/late': `<!doctype html><title>Late</title>
+    <button onclick="setTimeout(() => { location = '/late-missing'; }, 100)">Late</button>
+    <a href="/hang">Hang</a>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -61,7 +66,10 @@ const serve = () =>
         response.writeHead(html ? 200 : 404, { 'content-type': 'text/html' });
         response.end(html ?? '<p>Not found</p>');
       };
+      if (path === '/hang') return;
       if (path === '/slow-missing') setTimeout(send, 500);
+      // Past NAVIGATION_SETTLE_MS: the click returns before the page answers.
+      else if (path === '/late-missing') setTimeout(send, 4_200);
       else send();
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
@@ -364,6 +372,104 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             }),
           );
           expect(mobile.cases.map((c) => [c.status, c.reason])).toEqual([['passed', undefined]]);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'judges a page that answers after its step returned, as part of that step',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const on = (id: string, page: string, steps: ReadonlyArray<Record<string, unknown>>) => ({
+            id,
+            title: id,
+            steps: [{ action: 'goto', url: page }, ...steps] as never,
+          });
+          const click = (name: string, role = 'link') => ({
+            action: 'click',
+            target: { role, name },
+          });
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              // The 404 comes after the click's 3 s wait; the error page says "Not found".
+              on('late', '/late', [
+                click('Late', 'button'),
+                { action: 'expectText', text: 'Not found' },
+                { action: 'screenshot', name: 'after' },
+              ]),
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          const byId = Object.fromEntries(ledger.cases.map((c) => [c.id, c]));
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([['late', 'failed']]);
+          expect(byId['late']?.reason).toBe(
+            'Step 2 (click button "Late"): The page it opened returned HTTP 404.',
+          );
+          expect(byId['late']?.evidence.some((file) => file.includes('after'))).toBe(false);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'blocks a case whose page never finishes loading, at the step that opened it',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const ledger = yield* engine.awaitRun(
+            yield* engine.startRun({
+              version: 1,
+              url,
+              cases: [
+                {
+                  id: 'hang',
+                  title: 'A link to a page that never answers',
+                  steps: [
+                    { action: 'goto', url: '/late' },
+                    { action: 'click', target: { role: 'link', name: 'Hang' } },
+                    { action: 'expectText', text: 'Late' },
+                  ],
+                },
+              ],
+            }),
+          );
+          expect(ledger.cases.map((c) => [c.status, c.step, c.reason])).toEqual([
+            [
+              'blocked',
+              2,
+              'Step 2 (click link "Hang"): The page it opened did not finish loading within 15 s.',
+            ],
+          ]);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
