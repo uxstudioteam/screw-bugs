@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Effect } from 'effect';
 
 /*
  * A tiny fixture website with two planted, deterministic bugs:
@@ -97,25 +98,30 @@ const notFound = page('Not found', '<h1>404</h1><p>This page does not exist.</p>
 
 export interface FixtureSite {
   readonly url: string;
-  readonly close: () => Promise<void>;
 }
 
-/** Serves the fixture site on 127.0.0.1 on a random free port. */
-export const startSite = async (): Promise<FixtureSite> => {
-  const server: Server = createServer((request, response) => {
-    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-    const html = pages[path];
-    response.writeHead(html ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
-    response.end(html ?? notFound);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    close: () =>
-      new Promise((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
-};
+/**
+ * Serves the fixture site on 127.0.0.1 on a random free port, until the scope closes. The server
+ * is plain `node:http`: its request handler is synchronous and needs nothing from Effect.
+ */
+export const startSite = Effect.acquireRelease(
+  Effect.callback<Server>((resume) => {
+    const server = createServer((request, response) => {
+      const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+      const html = pages[path];
+      response.writeHead(html ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
+      response.end(html ?? notFound);
+    });
+    server.listen(0, '127.0.0.1', () => resume(Effect.succeed(server)));
+  }),
+  (server) =>
+    Effect.callback<void>((resume) => {
+      server.closeAllConnections();
+      server.close(() => resume(Effect.void));
+    }),
+).pipe(
+  Effect.map((server): FixtureSite => {
+    const { port } = server.address() as AddressInfo;
+    return { url: `http://127.0.0.1:${port}` };
+  }),
+);

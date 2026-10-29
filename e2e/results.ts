@@ -1,6 +1,12 @@
-import type { CaseEntry } from '../src/schema/index.js';
-import { TOOL_PREFIX, toolResultText, type Session, type StreamEvent } from './claude.ts';
-import { type Check, REPORT_FILE, type RunOnDisk } from './scenarios.ts';
+import {
+  blocksOf,
+  initInfo,
+  TOOL_PREFIX,
+  toolResultText,
+  type Session,
+  type StreamEvent,
+} from './claude.ts';
+import { type CaseOnDisk, type Check, REPORT_FILE, type RunOnDisk } from './scenarios.ts';
 
 /** A run folder copied into the results folder, so the page keeps working after cleanup. */
 export interface CopiedRun extends RunOnDisk {
@@ -18,7 +24,8 @@ export interface ScenarioResult {
 }
 
 export interface ResultsPage {
-  readonly startedAt: Date;
+  /** ISO 8601, in UTC. */
+  readonly startedAt: string;
   readonly model: string;
   readonly siteUrl: string;
   readonly tarball: string;
@@ -56,15 +63,14 @@ const cost = (session: Session) => {
 /** One stream-json event as HTML; tool replies are shown under their call. */
 const renderEvent = (event: StreamEvent): string => {
   if (event.type === 'system' && event.subtype === 'init') {
-    const tools = (event.tools ?? []) as ReadonlyArray<string>;
-    const servers = (event.mcp_servers ?? []) as ReadonlyArray<{ name: string; status: string }>;
-    return `<div class="meta">Session started: model ${escape(String(event.model))}; MCP ${escape(
+    const info = initInfo(event);
+    const tools = info.tools ?? [];
+    const servers = info.mcp_servers ?? [];
+    return `<div class="meta">Session started: model ${escape(String(info.model))}; MCP ${escape(
       servers.map((s) => `${s.name} ${s.status}`).join(', '),
     )}; tools ${escape(tools.join(', ') || 'none')}</div>`;
   }
-  const content = event.message?.content;
-  if (typeof content !== 'object') return '';
-  return content
+  return blocksOf(event)
     .map((block) => {
       switch (block.type) {
         case 'text':
@@ -85,7 +91,7 @@ const renderEvent = (event: StreamEvent): string => {
     .join('\n');
 };
 
-const renderCase = (run: CopiedRun, entry: CaseEntry) => {
+const renderCase = (run: CopiedRun, entry: CaseOnDisk) => {
   const shots = entry.evidence
     .filter((file) => /\.(png|jpe?g|webp)$/i.test(file))
     .map((file) => {
@@ -187,7 +193,7 @@ export const renderResults = (page: ResultsPage): string => {
 <head><meta charset="utf-8"><title>screw-bugs e2e ${ok ? 'passed' : 'failed'}</title><style>${style}</style></head>
 <body>
 <h1>screw-bugs e2e ${badge(ok, ok ? 'passed' : 'failed')}</h1>
-<p class="muted">Started ${escape(page.startedAt.toISOString())} · model ${escape(page.model)} · fixture site ${escape(page.siteUrl)} (stopped) · package ${escape(page.tarball)}</p>
+<p class="muted">Started ${escape(page.startedAt)} · model ${escape(page.model)} · fixture site ${escape(page.siteUrl)} (stopped) · package ${escape(page.tarball)}</p>
 <ul>${page.scenarios
     .map(
       (s) =>
