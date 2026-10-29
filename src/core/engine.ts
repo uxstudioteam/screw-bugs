@@ -48,6 +48,11 @@ export class Engine extends Context.Service<
     readonly startRun: (spec: JobSpec) => Effect.Effect<JobId, NotImplemented | StorageFailed>;
     /** Waits for a run this process started, then returns its final ledger. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
+    /**
+     * Stops a run this process started, as Ctrl+C does, and waits until its final report and
+     * ledger are written (or their writes time out). Does nothing for any other run.
+     */
+    readonly stopRun: (jobId: JobId) => Effect.Effect<void>;
     readonly status: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, RunNotFound | NotImplemented>;
     /** (Re)writes a run's `report.html` from its current ledger; returns its path and contents. */
@@ -255,6 +260,12 @@ export class Engine extends Context.Service<
             const fiber = running.get(jobId);
             if (fiber) yield* Fiber.await(fiber);
             return yield* status(jobId);
+          }),
+
+        stopRun: (jobId) =>
+          Effect.suspend(() => {
+            const fiber = running.get(jobId);
+            return fiber ? Fiber.interrupt(fiber) : Effect.void;
           }),
 
         status,
