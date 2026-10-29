@@ -78,6 +78,25 @@ describe('store-local', () => {
     }),
   );
 
+  it.effect('keeps instructions in job.json and reads them back', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const instructions = 'Check that signing in reaches the dashboard.';
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun({ ...spec, instructions });
+        const onDisk = JSON.parse(
+          yield* Effect.promise(() => readFile(join(storage.runDir(jobId), 'job.json'), 'utf8')),
+        );
+        expect(onDisk.spec.instructions).toBe(instructions);
+        expect((yield* storage.readJob(jobId)).spec.instructions).toBe(instructions);
+        expect((yield* Effect.flip(storage.readJob('20990101-000000-0000' as JobId)))._tag).toBe(
+          'RunNotFound',
+        );
+      }).pipe(Effect.provide(StorageLocal(root)));
+    }),
+  );
+
   it.effect('reports a missing run as RunNotFound', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

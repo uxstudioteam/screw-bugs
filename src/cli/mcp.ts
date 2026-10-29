@@ -68,6 +68,14 @@ const StartRunInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({
     description: 'URL of the app to test; relative goto URLs resolve against it.',
   }),
+  instructions: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        "The user's original request, or your one-paragraph summary of what you set out to " +
+        'verify. Shown in the report as what was asked for; screw-bugs never acts on it, so ' +
+        'put everything to check in cases.',
+    }),
+  ),
   cases: Schema.optionalKey(
     Schema.Array(CaseSpec).annotate({
       description:

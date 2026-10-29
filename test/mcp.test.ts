@@ -30,6 +30,11 @@ const ops: Operations['Service'] = {
               { id: 'login', title: 'Login', status: 'failed', reason: 'Step 2 ...', evidence: [] },
             ],
           },
+          job: {
+            jobId: 'job-1' as never,
+            spec: { version: 1, url: 'https://a.dev', instructions: 'Check that login works.' },
+            createdAt: '2026-10-29T10:00:00.000Z',
+          },
           runDir: '/p/.screw-bugs/runs/job-1',
         })
       : Effect.fail(
@@ -97,6 +102,27 @@ describe('MCP server', () => {
     expect(started.at(-1)).toEqual(job);
   });
 
+  it('start_run records instructions without echoing them in the reply', async () => {
+    const request = await connect();
+    const instructions = 'Make sure a new user can sign up and lands on the dashboard.';
+    const response = await request('tools/call', {
+      name: 'start_run',
+      arguments: { url: 'https://a.dev', instructions },
+    });
+    expect(response.result.isError).toBeFalsy();
+    expect(started.at(-1)).toEqual({ url: 'https://a.dev', instructions });
+    expect(text(response)).not.toContain(instructions);
+  });
+
+  it('tells the agent what to pass as instructions', async () => {
+    const request = await connect();
+    const { result } = await request('tools/list');
+    const schema = result.tools.find((t: any) => t.name === 'start_run').inputSchema;
+    expect(schema.properties.instructions.type).toBe('string');
+    expect(schema.properties.instructions.description).toContain("user's original request");
+    expect(schema.required ?? []).not.toContain('instructions');
+  });
+
   it('documents the step vocabulary in the start_run input schema', async () => {
     const request = await connect();
     const { result } = await request('tools/list');
@@ -126,6 +152,7 @@ describe('MCP server', () => {
         'Not passing: login (failed); reasons and evidence are in ledger.json.\n' +
         '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json',
     );
+    expect(text(response)).not.toContain('login works');
   });
 
   it('turns failures into short error replies', async () => {

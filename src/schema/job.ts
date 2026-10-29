@@ -111,6 +111,16 @@ export type CaseSpec = typeof CaseSpec.Type;
 export const JobSpec = Schema.Struct({
   version: Schema.Literal(1),
   url: Schema.NonEmptyString.annotate({ description: 'URL of the app to test.' }),
+  /**
+   * What was asked for, in plain language: the request the caller turned into these cases.
+   * Recorded with the run and shown in the report as provenance. screw-bugs never interprets it
+   * or plans from it; only `cases` decide what runs.
+   */
+  instructions: Schema.optionalKey(
+    Schema.String.annotate({
+      description: 'What was asked for, in plain language. Shown in the report; never interpreted.',
+    }),
+  ),
   cases: Schema.optionalKey(
     Schema.Array(CaseSpec)
       .check(
