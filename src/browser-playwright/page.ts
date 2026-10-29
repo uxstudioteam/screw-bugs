@@ -13,8 +13,15 @@ export const SCREENSHOT_TIMEOUT_MS = 10_000;
 
 const seconds = (ms: number) => `${ms / 1000} s`;
 
+/**
+ * The Playwright device profile behind `device: mobile`: an iPhone's viewport, user agent, pixel
+ * ratio and touch. We only launch Chromium-based browsers (never WebKit), so the page is still
+ * rendered by Chromium; this catches layout and touch problems, not Safari engine quirks.
+ */
+export const MOBILE_DEVICE = 'iPhone 17';
+
 const contextOptions = (device: Device) =>
-  device === 'mobile' ? devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } };
+  device === 'mobile' ? devices[MOBILE_DEVICE] : { viewport: { width: 1280, height: 800 } };
 
 const locate = (page: Page, target: Target) => {
   const locator =

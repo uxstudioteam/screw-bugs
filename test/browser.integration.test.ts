@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
-import { BrowserPlaywright } from '../src/browser-playwright/index.js';
+import { devices } from 'playwright-core';
+import { BrowserPlaywright, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
@@ -19,6 +20,16 @@ const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  '/agent': `<!doctype html><title>Agent</title>
+    <meta name="viewport" content="width=device-width">
+    <p id="agent"></p>
+    <script>
+      document.getElementById('agent').textContent = [
+        navigator.userAgent,
+        navigator.maxTouchPoints > 0 ? 'has-touch' : 'no-touch',
+        'width-' + innerWidth,
+      ].join(' ');
+    </script>`,
 };
 
 const serve = () =>
@@ -30,6 +41,15 @@ const serve = () =>
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
+
+describe('mobile device profile', () => {
+  it('is an iPhone Playwright knows', () => {
+    const profile = devices[MOBILE_DEVICE];
+    expect(MOBILE_DEVICE).toMatch(/^iPhone /);
+    expect(profile?.userAgent).toContain('iPhone');
+    expect(profile?.hasTouch).toBe(true);
+  });
+});
 
 // Skipped, not failed, on machines without a browser: doctor is the place that reports that.
 const found = await Effect.runPromise(
@@ -122,6 +142,29 @@ describe.skipIf(!found)('a real run in a real browser', () => {
 
           const loads = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url }));
           expect(loads.cases.map((c) => c.status)).toEqual(['passed']);
+
+          // Chromium with the iPhone's user agent, touch and viewport.
+          const { width } = devices[MOBILE_DEVICE]!.viewport;
+          const mobile = yield* engine.awaitRun(
+            yield* engine.startRun({
+              version: 1,
+              url,
+              device: 'mobile',
+              cases: [
+                {
+                  id: 'iphone',
+                  title: 'Looks like an iPhone',
+                  steps: [
+                    { action: 'goto', url: '/agent' },
+                    { action: 'expectText', text: 'iPhone' },
+                    { action: 'expectText', text: 'has-touch' },
+                    { action: 'expectText', text: `width-${width}` },
+                  ],
+                },
+              ],
+            }),
+          );
+          expect(mobile.cases.map((c) => [c.status, c.reason])).toEqual([['passed', undefined]]);
         }).pipe(Effect.provide(engine));
       }),
     60_000,

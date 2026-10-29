@@ -66,6 +66,12 @@ Two optional free-text fields describe a job. screw-bugs saves both in `job.json
 With `run`, `--instructions <text>` and `--summary <text>` override the same fields in a `--spec`
 file.
 
+`device` is optional: `desktop` (the default, a 1280×800 window) or `mobile`, which emulates an
+iPhone 17 (Playwright's profile: viewport, user agent, pixel ratio and touch). screw-bugs only
+launches Chrome, Edge or Playwright's Chromium, never WebKit, so mobile pages are still rendered by
+Chromium: this catches responsive layout and touch problems, not Safari-only bugs. With `run`,
+`--device desktop|mobile` overrides the value in a `--spec` file.
+
 | Step         | Fields            | What it does                                                    |
 | ------------ | ----------------- | --------------------------------------------------------------- |
 | `goto`       | `url`             | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
