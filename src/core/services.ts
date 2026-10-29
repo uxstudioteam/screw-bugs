@@ -1,6 +1,20 @@
 import { Context, type Effect, type Scope } from 'effect';
-import type { CaseLedger, JobId, JobSpec, JobState } from '../schema/index.js';
-import type { BrowserNotFound, NotImplemented, RunNotFound } from './errors.js';
+import type {
+  CaseLedger,
+  Device,
+  JobId,
+  JobRecord,
+  JobSpec,
+  JobState,
+  Target,
+} from '../schema/index.js';
+import type {
+  BrowserNotFound,
+  NotImplemented,
+  PageActionFailed,
+  RunNotFound,
+  StorageFailed,
+} from './errors.js';
 
 export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium';
 
@@ -9,9 +23,34 @@ export interface BrowserInfo {
   readonly version: string;
 }
 
+/**
+ * One tab in its own browser context, so cases share no cookies or storage. The adapter owns
+ * the timeouts; every operation gives up after a few seconds rather than hanging.
+ */
+export interface BrowserPage {
+  /** Resolves with the HTTP status of the main document, when there is one. */
+  readonly goto: (
+    url: string,
+  ) => Effect.Effect<{ readonly status: number | undefined }, PageActionFailed>;
+  readonly click: (target: Target) => Effect.Effect<void, PageActionFailed>;
+  readonly fill: (target: Target, value: string) => Effect.Effect<void, PageActionFailed>;
+  readonly press: (key: string) => Effect.Effect<void, PageActionFailed>;
+  /** Waits briefly for the text to be visible. False means it never was. */
+  readonly hasText: (text: string) => Effect.Effect<boolean, PageActionFailed>;
+  /** Waits briefly for the URL to contain `includes`. */
+  readonly urlIncludes: (includes: string) => Effect.Effect<boolean, PageActionFailed>;
+  readonly url: Effect.Effect<string>;
+  /** Saves a full-page PNG at `path`, an absolute file path. */
+  readonly screenshot: (path: string) => Effect.Effect<void, PageActionFailed>;
+}
+
 /** An open browser. Closed when its scope closes. */
 export interface BrowserSession {
   readonly info: BrowserInfo;
+  /** A fresh page in a fresh context, closed when its scope closes. */
+  readonly newPage: (options: {
+    readonly device: Device;
+  }) => Effect.Effect<BrowserPage, PageActionFailed, Scope.Scope>;
 }
 
 /** Finds and launches a browser. Headless unless `headed` is set (used for logins). */
@@ -25,14 +64,28 @@ export class Browser extends Context.Service<
   }
 >()('screw-bugs/Browser') {}
 
-/** Runs, ledgers and evidence. Paths it returns are absolute. */
+/** A run as listed by `screw-bugs runs`. */
+export interface RunSummary {
+  readonly job: JobRecord;
+  /** Undefined when the ledger is missing or unreadable. */
+  readonly ledger: CaseLedger | undefined;
+}
+
+/**
+ * Runs, ledgers and evidence. Paths it returns are absolute. Everything is read back from
+ * storage, so a run started by one process can be checked from another.
+ */
 export class Storage extends Context.Service<
   Storage,
   {
-    readonly createRun: (spec: JobSpec) => Effect.Effect<JobId, NotImplemented>;
-    readonly readLedger: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | NotImplemented>;
-    readonly writeLedger: (ledger: CaseLedger) => Effect.Effect<void, NotImplemented>;
+    readonly createRun: (spec: JobSpec) => Effect.Effect<JobId, StorageFailed>;
+    readonly readLedger: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
+    readonly writeLedger: (ledger: CaseLedger) => Effect.Effect<void, StorageFailed>;
+    /** Most recent first. */
+    readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, StorageFailed>;
     readonly runDir: (jobId: JobId) => string;
+    /** Absolute path of an evidence file; the ledger records it as `evidence/<fileName>`. */
+    readonly evidencePath: (jobId: JobId, fileName: string) => string;
   }
 >()('screw-bugs/Storage') {}
 

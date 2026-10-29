@@ -1,21 +1,225 @@
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
-import { Engine } from '../src/core/index.js';
+import { Browser, Engine, runCase, Storage } from '../src/core/index.js';
+import type { CaseSpec, Step } from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
-import { AccountBookEmpty, BrowserFound, NotifierSilent } from './fakes.js';
+import {
+  AccountBookEmpty,
+  BrowserMissing,
+  browserWith,
+  type FakeSite,
+  fakePage,
+  NotifierSilent,
+} from './fakes.js';
 
-const TestEngine = Engine.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(BrowserFound, StorageLocal('/tmp/p'), AccountBookEmpty, NotifierSilent),
-  ),
-);
+const jobUrl = 'https://a.dev/';
+
+const site: FakeSite = {
+  statuses: { 'https://a.dev/missing': 404 },
+  unreachable: ['https://down.dev/'],
+  elements: ['label "Email"', 'button "Sign in"'],
+  texts: ['Welcome'],
+  links: { 'button "Sign in"': 'https://a.dev/dashboard' },
+};
+
+const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
+  runCase(
+    fakePage(site, log),
+    { id: 'c', title: 'C', steps },
+    {
+      jobUrl,
+      evidenceFile: (fileName) => ({
+        path: `/run/evidence/${fileName}`,
+        relative: `evidence/${fileName}`,
+      }),
+    },
+  );
+
+const login: ReadonlyArray<Step> = [
+  { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+  { action: 'click', target: { role: 'button', name: 'Sign in' } },
+  { action: 'expectUrl', includes: '/dashboard' },
+  { action: 'expectText', text: 'Welcome' },
+  { action: 'screenshot', name: 'done' },
+];
+
+describe('step executor', () => {
+  it.effect('passes when every step runs and every expectation holds', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(login, log);
+      expect(entry.status).toBe('passed');
+      expect(entry.evidence).toEqual(['evidence/c-done.png']);
+      // A case that does not start with goto starts at the job URL.
+      expect(log[0]).toBe(`goto ${jobUrl}`);
+    }),
+  );
+
+  it.effect('fails when an expectation does not hold, and stops there', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(
+        [
+          { action: 'expectText', text: 'Goodbye' },
+          { action: 'press', key: 'Enter' },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('failed');
+      expect(entry.step).toBe(1);
+      expect(entry.reason).toBe(
+        'Step 1 (expectText "Goodbye"): The text "Goodbye" did not appear.',
+      );
+      expect(log).not.toContain('press Enter');
+      expect(entry.evidence).toEqual(['evidence/c-step1-failed.png']);
+    }),
+  );
+
+  it.effect('fails on an HTTP error status, with relative URLs resolved', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([{ action: 'goto', url: '/missing' }]);
+      expect(entry.status).toBe('failed');
+      expect(entry.reason).toContain('HTTP 404');
+    }),
+  );
+
+  it.effect('fails on a URL that does not match', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([{ action: 'expectUrl', includes: '/settings' }]);
+      expect(entry.status).toBe('failed');
+      expect(entry.reason).toContain('The URL was https://a.dev/');
+    }),
+  );
+
+  it.effect('is blocked when a target is not found', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([
+        { action: 'fill', target: { label: 'Email' }, value: 'x' },
+        { action: 'click', target: { text: 'Nowhere' } },
+      ]);
+      expect(entry.status).toBe('blocked');
+      expect(entry.step).toBe(2);
+      expect(entry.reason).toMatch(/^Step 2 \(click text "Nowhere"\)/);
+    }),
+  );
+
+  it.effect('is blocked when navigation fails, reported as step 0 for the implicit start', () =>
+    Effect.gen(function* () {
+      const entry = yield* runCase(
+        fakePage(site),
+        { id: 'c', title: 'C', steps: [{ action: 'expectText', text: 'Welcome' }] },
+        {
+          jobUrl: 'https://down.dev/',
+          evidenceFile: (f) => ({ path: f, relative: f }),
+        },
+      );
+      expect(entry.status).toBe('blocked');
+      expect(entry.step).toBe(0);
+    }),
+  );
+
+  it.effect('keeps screenshot names unique within a case', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([
+        { action: 'screenshot', name: 'x' },
+        { action: 'screenshot', name: 'x' },
+      ]);
+      expect(entry.evidence).toEqual(['evidence/c-x.png', 'evidence/c-x-2.png']);
+    }),
+  );
+});
+
+const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
+
+const engineWith = (root: string, browser: Layer.Layer<Browser>) =>
+  Engine.layer.pipe(
+    Layer.provide(Layer.mergeAll(browser, StorageLocal(root), AccountBookEmpty, NotifierSilent)),
+  );
+
+const cases: ReadonlyArray<CaseSpec> = [
+  { id: 'login', title: 'Login works', steps: login },
+  { id: 'broken', title: 'Broken link', steps: [{ action: 'click', target: { text: 'Nope' } }] },
+];
 
 describe('Engine', () => {
-  it.effect('reports starting a run as not implemented', () =>
+  it.effect('records the job, runs it in the background and writes the ledger', () =>
     Effect.gen(function* () {
-      const engine = yield* Engine;
-      const error = yield* Effect.flip(engine.startRun({ version: 1, url: 'https://a.dev' }));
-      expect(error._tag).toBe('NotImplemented');
-    }).pipe(Effect.provide(TestEngine)),
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.state).toBe('finished');
+        expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'blocked']);
+        expect(yield* engine.status(jobId)).toEqual(ledger);
+      }).pipe(Effect.provide(engineWith(root, browserWith(site))));
+    }),
+  );
+
+  it.effect('runs one "page loads" case when the job has none', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const ledger = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url: jobUrl }));
+        expect(ledger.cases).toEqual([
+          {
+            id: 'page-loads',
+            title: 'Page loads',
+            status: 'passed',
+            evidence: ['evidence/page-loads-page.png'],
+          },
+        ]);
+      }).pipe(Effect.provide(engineWith(root, browserWith(site))));
+    }),
+  );
+
+  it.effect('leaves every case not verified when no browser launches', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const ledger = yield* engine.awaitRun(
+          yield* engine.startRun({ version: 1, url: jobUrl, cases }),
+        );
+        expect(ledger.state).toBe('errored');
+        expect(ledger.error).toContain('doctor');
+        expect(ledger.cases.map((c) => c.status)).toEqual(['not_verified', 'not_verified']);
+      }).pipe(Effect.provide(engineWith(root, BrowserMissing)));
+    }),
+  );
+
+  it.effect('marks unfinished cases not verified when the run is stopped', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      let pages = 0;
+      // The second case's page never opens, so the run is still going when the engine shuts down.
+      const hangsOnSecondCase = Layer.succeed(Browser, {
+        detect: Effect.die('unused'),
+        open: () =>
+          Effect.succeed({
+            info: { kind: 'chrome' as const, version: '1' },
+            newPage: () => (++pages === 1 ? Effect.succeed(fakePage(site)) : Effect.never),
+          }),
+      });
+      const jobId = yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* engine
+          .status(jobId)
+          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+        return jobId;
+      }).pipe(Effect.provide(engineWith(root, hangsOnSecondCase)));
+
+      const ledger = yield* Effect.gen(function* () {
+        return yield* (yield* Storage).readLedger(jobId);
+      }).pipe(Effect.provide(StorageLocal(root)));
+      expect(ledger.state).toBe('errored');
+      expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
+      expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
+    }),
   );
 });
