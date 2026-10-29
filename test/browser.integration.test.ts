@@ -337,7 +337,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ...ledger.cases.flatMap((c) => c.evidence),
           ])
             yield* fs.access(path.join(dir, file));
-          expect(ledger.cases[0]?.evidence).toEqual(['evidence/login/dashboard.png']);
+          expect(ledger.cases[0]?.evidence).toEqual(['evidence/01/01-dashboard.png']);
 
           const loads = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url }));
           expect(loads.cases.map((c) => c.status)).toEqual(['passed']);

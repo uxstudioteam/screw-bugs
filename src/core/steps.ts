@@ -16,6 +16,33 @@ export interface EvidenceFile {
   readonly relative: string;
 }
 
+const SLUG_MAX = 40;
+
+/**
+ * A screenshot name as a decorative part of a file name: lowercase letters, digits and dashes,
+ * at most `SLUG_MAX` characters. It never makes a file name unique on its own; see
+ * {@link evidenceFileName}.
+ */
+export const fileSlug = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, SLUG_MAX)
+    .replace(/^-+|-+$/g, '') || 'shot';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Where the `shot`th screenshot of the `caseNumber`th case is stored, relative to the evidence
+ * folder, such as `01/03-after-login.png`. Both numbers are 1-based. The numbers alone make a name
+ * unique, so it does not depend on how a file system compares names: `A` and `a`, or `shot` and
+ * `SHOT`, never land on the same file on Windows or macOS. The name starts with digits and holds
+ * only lowercase letters, digits and dashes, so it is never a reserved Windows name (`CON`,
+ * `LPT1`) and never ends in a dot or space.
+ */
+export const evidenceFileName = (caseNumber: number, shot: number, name: string): string =>
+  `${pad(caseNumber)}/${pad(shot)}-${fileSlug(name)}.png`;
+
 /** What a step decided. `ok` continues the case; anything else ends it with that status. */
 type StepOutcome =
   | { readonly _tag: 'ok' }
@@ -82,7 +109,7 @@ const runStep = (
   step: Step,
   jobUrl: string,
   screenshot: (name: string) => EvidenceFile,
-  evidence: Array<string>,
+  saved: (file: EvidenceFile) => void,
 ): Effect.Effect<StepOutcome> => {
   /** An action that may load a new document: an HTTP error status there fails the case. */
   const action = (effect: Effect.Effect<Navigation, PageActionFailed>, subject: string) =>
@@ -148,7 +175,7 @@ const runStep = (
     case 'screenshot': {
       const file = screenshot(step.name);
       return page.screenshot(file.path).pipe(
-        Effect.tap(() => Effect.sync(() => evidence.push(file.relative))),
+        Effect.tap(() => Effect.sync(() => saved(file))),
         Effect.as(ok),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
       );
@@ -167,24 +194,35 @@ export const runCase = (
   spec: CaseSpec,
   options: {
     readonly jobUrl: string;
+    /** 1-based position of the case in its job; it names the case's evidence folder. */
+    readonly caseNumber: number;
     /**
-     * Maps a screenshot's file name in the evidence folder to where it is stored. Each case gets
-     * its own folder, `<case>/<name>.png`: case IDs are unique within a job and hold no `/`, so no
-     * two cases can name the same file, however their IDs and screenshot names run together.
+     * Maps a screenshot's file name in the evidence folder (see {@link evidenceFileName}) to where
+     * it is stored.
      */
     readonly evidenceFile: (fileName: string) => EvidenceFile;
   },
 ): Effect.Effect<CaseEntry> =>
   Effect.gen(function* () {
     const evidence: Array<string> = [];
-    const used = new Set<string>();
+    const evidenceNames: Record<string, string> = {};
+    let shots = 0;
+    const names = new Map<EvidenceFile, string>();
     const screenshot = (name: string): EvidenceFile => {
-      let fileName = `${spec.id}/${name}.png`;
-      for (let n = 2; used.has(fileName); n++) fileName = `${spec.id}/${name}-${n}.png`;
-      used.add(fileName);
-      return options.evidenceFile(fileName);
+      const file = options.evidenceFile(evidenceFileName(options.caseNumber, ++shots, name));
+      names.set(file, name);
+      return file;
+    };
+    const saved = (file: EvidenceFile) => {
+      evidence.push(file.relative);
+      evidenceNames[file.relative] = names.get(file) ?? file.relative;
     };
     const base = { id: spec.id, title: spec.title };
+    const done = (entry: Omit<CaseEntry, 'evidence' | 'evidenceNames'>): CaseEntry => ({
+      ...entry,
+      evidence,
+      ...(evidence.length > 0 ? { evidenceNames } : {}),
+    });
     const steps = withStartPage(spec.steps, options.jobUrl);
     // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
     const offset = steps.length - spec.steps.length;
@@ -196,33 +234,29 @@ export const runCase = (
       // A page can also navigate on its own, later; so the check runs again right before a capture.
       const before = step.action === 'screenshot' ? yield* offWeb : undefined;
       const outcome =
-        before === undefined
-          ? yield* runStep(page, step, options.jobUrl, screenshot, evidence)
-          : ok;
+        before === undefined ? yield* runStep(page, step, options.jobUrl, screenshot, saved) : ok;
       const scheme = before ?? (yield* offWeb);
       if (scheme !== undefined)
-        return {
+        return done({
           ...base,
           status: 'blocked',
           reason:
             `Step ${index + 1 - offset} (${describeStep(step)}): The page went to a ${scheme} URL; ` +
             `${ONLY_WEB}, so nothing from it was saved.`,
           step: index + 1 - offset,
-          evidence,
-        };
+        });
       if (outcome._tag === 'ok') continue;
       const failure = screenshot(`step${index + 1 - offset}-${outcome._tag}`);
       yield* page.screenshot(failure.path).pipe(
-        Effect.tap(() => Effect.sync(() => evidence.push(failure.relative))),
+        Effect.tap(() => Effect.sync(() => saved(failure))),
         Effect.ignore,
       );
-      return {
+      return done({
         ...base,
         status: outcome._tag,
         reason: `Step ${index + 1 - offset} (${describeStep(step)}): ${outcome.message}`,
         step: index + 1 - offset,
-        evidence,
-      };
+      });
     }
-    return { ...base, status: 'passed', evidence };
+    return done({ ...base, status: 'passed' });
   });

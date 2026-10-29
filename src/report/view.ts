@@ -107,7 +107,10 @@ const stateOf = (entry: CaseEntry, index: number): StepState => {
   }
 };
 
-/** `evidence/<case>/step3-failed.png`, or `evidence/<case>-step3-failed.png` in older runs. */
+/**
+ * `evidence/01/04-step3-failed.png`; in older runs `evidence/<case>/step3-failed.png` or
+ * `evidence/<case>-step3-failed.png`. The last such file is the one taken when the case stopped.
+ */
 const isFailureShot = (entry: CaseEntry, path: string): boolean =>
   (entry.status === 'failed' || entry.status === 'blocked') &&
   entry.step !== undefined &&

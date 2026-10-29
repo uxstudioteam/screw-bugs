@@ -465,6 +465,31 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('run rejects case IDs that differ only in case, before any run is created', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      const steps = [{ action: 'press', key: 'Tab' }];
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          url: 'https://a.dev',
+          cases: [
+            { id: 'Login', title: 'A', steps },
+            { id: 'login', title: 'B', steps },
+          ],
+        }),
+      );
+      const { printed, run } = capturing();
+      expect(yield* run(exitCodeIn(root, ['run', '--spec', spec, '--json']))).toBe(ExitCode.Usage);
+      expect(JSON.parse(printed.at(-1)!).error).toMatchObject({ reason: 'invalid_job' });
+      expect(printed.at(-1)).toContain('Case IDs \\"Login\\" and \\"login\\" differ only in case');
+      expect(yield* exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
+    }),
+  );
+
   it.effect('run says where a spec file is not valid JSON', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

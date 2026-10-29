@@ -46,7 +46,8 @@ const ledger: CaseLedger = {
       id: 'signup',
       title: 'Signing up reaches the dashboard',
       status: 'passed',
-      evidence: ['evidence/signup/dashboard.png'],
+      evidence: ['evidence/01/01-dashboard.png'],
+      evidenceNames: { 'evidence/01/01-dashboard.png': 'Dashboard' },
     },
     {
       id: 'taken',
@@ -55,7 +56,8 @@ const ledger: CaseLedger = {
       reason:
         'Step 3 (expectText "already registered"): The text "already registered" did not appear.',
       step: 3,
-      evidence: ['evidence/taken/step3-failed.png'],
+      evidence: ['evidence/02/01-step3-failed.png'],
+      evidenceNames: { 'evidence/02/01-step3-failed.png': 'step3-failed' },
     },
     { id: 'later', title: 'Never reached', status: 'not_verified', evidence: [] },
   ],
@@ -98,22 +100,39 @@ describe('HTML report', () => {
   });
 
   it('references screenshots by paths relative to the run folder', () => {
-    expect(page).toContain('src="evidence/signup/dashboard.png"');
-    expect(page).toContain('src="evidence/taken/step3-failed.png"');
-    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/taken\/step3-failed\.png/);
+    expect(page).toContain('src="evidence/01/01-dashboard.png"');
+    expect(page).toContain('src="evidence/02/01-step3-failed.png"');
+    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/02\/01-step3-failed\.png/);
+    // Captioned with the name the job gave it, not the file name.
+    expect(page).toContain('<figcaption><span>Dashboard</span>');
     expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev))/);
   });
 
-  it('still finds the failure screenshot of a run from before evidence had case folders', () => {
-    const old = renderHtmlReport(
-      reportBundleOf(job, {
-        ...ledger,
-        cases: ledger.cases.map((c) =>
-          c.id === 'taken' ? { ...c, evidence: ['evidence/taken-step3-failed.png'] } : c,
-        ),
-      }),
-    );
-    expect(old).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+  it('still renders the evidence of runs from before evidence was numbered', () => {
+    const older = (evidence: Record<string, ReadonlyArray<string>>) =>
+      renderHtmlReport(
+        reportBundleOf(job, {
+          ...ledger,
+          cases: ledger.cases.map((c) => {
+            const { evidenceNames, ...old } = c;
+            return { ...old, evidence: evidenceNames ? (evidence[c.id] ?? []) : c.evidence };
+          }),
+        }),
+      );
+    // Case folders named by ID.
+    const folders = older({
+      signup: ['evidence/signup/dashboard.png'],
+      taken: ['evidence/taken/step3-failed.png'],
+    });
+    expect(folders).toMatch(/class="shot prominent"[^]*?evidence\/taken\/step3-failed\.png/);
+    expect(folders).toContain('<figcaption><span>dashboard</span>');
+    // Before that, one flat folder.
+    const flat = older({
+      signup: ['evidence/signup-dashboard.png'],
+      taken: ['evidence/taken-step3-failed.png'],
+    });
+    expect(flat).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+    expect(flat).toContain('<figcaption><span>dashboard</span>');
   });
 
   it('renders exactly the same page for the same run', async () => {

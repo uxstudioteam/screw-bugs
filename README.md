@@ -151,7 +151,11 @@ Every command accepts `--json`. `run --url <url>` alone checks that the page loa
 <url>` saves a default URL, so a bare `run` uses it.
 
 Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
-reason of every case), `evidence/<case-id>/` (screenshots) and `report.html`. The folder ignores itself in git.
+reason of every case), `evidence/` (screenshots) and `report.html`. The folder ignores itself in git.
+Screenshots are numbered by case and shot, such as `evidence/01/02-after-login.png` for the second
+screenshot of the first case, so names never collide on Windows or macOS, where `A` and `a` are the
+same file; `ledger.json` keeps the name each was saved under in `evidenceNames`. Case IDs must be
+unique ignoring case.
 
 Ctrl+C (or SIGTERM) stops a run cleanly: the job is marked `errored`, cases it did not finish are
 `not_verified`, `report.html` is written (`run` prints its path, and `--json` adds `reportPath`),

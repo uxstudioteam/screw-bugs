@@ -24,7 +24,11 @@ export const isWebUrl = (url: string): boolean => WEB_SCHEMES.includes(schemeOf(
 export const Device = Schema.Literals(['desktop', 'mobile']);
 export type Device = typeof Device.Type;
 
-/** Names that end up in file names: letters, digits, dots, dashes and underscores. */
+/**
+ * Case IDs and screenshot names: letters, digits, dots, dashes and underscores. They show up in
+ * replies and reports but never become file names as they are; evidence files are numbered (see
+ * `evidenceFileName` in core), so names such as `CON` or `a.` are harmless.
+ */
 const Slug = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, {
     message:
@@ -177,6 +181,24 @@ export const JobSpec = Schema.Struct({
   account: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type JobSpec = typeof JobSpec.Type;
+
+/**
+ * A job as a caller submits it: a {@link JobSpec} whose case IDs are also unique ignoring case,
+ * since replies and reports name cases by ID, where `Login` and `login` would read as one case.
+ * Only new jobs are checked; a run recorded before this rule still reads as a JobSpec.
+ */
+export const NewJobSpec = JobSpec.check(
+  Schema.makeFilter((spec) => {
+    const seen = new Map<string, string>();
+    for (const { id } of spec.cases ?? []) {
+      const before = seen.get(id.toLowerCase());
+      if (before !== undefined && before !== id)
+        return `Case IDs "${before}" and "${id}" differ only in case; make them unique ignoring case`;
+      seen.set(id.toLowerCase(), id);
+    }
+    return undefined;
+  }),
+);
 
 /** What `job.json` in a run folder holds. */
 export const JobRecord = Schema.Struct({

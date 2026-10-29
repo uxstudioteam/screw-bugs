@@ -124,6 +124,9 @@ const stepRow = (
 };
 
 const shotCaption = (view: CaseView, path: string) => {
+  const name = view.entry.evidenceNames?.[path];
+  if (name !== undefined) return name;
+  // Older runs have no names; their file names were `<name>.png` or `<case>-<name>.png`.
   const file = path.split('/').at(-1) ?? path;
   return file
     .replace(new RegExp(`^${view.entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-`), '')

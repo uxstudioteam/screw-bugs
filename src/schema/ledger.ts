@@ -14,7 +14,17 @@ export const CaseEntry = Schema.Struct({
    * navigation to the job URL that a case gets when its first step is not goto.
    */
   step: Schema.optionalKey(Schema.Int),
+  /**
+   * Paths such as `evidence/01/02-after-login.png`: case and screenshot numbers, so they never
+   * collide on any file system. Runs from older versions have `evidence/<case>/<name>.png` or
+   * `evidence/<case>-<name>.png`.
+   */
   evidence: Schema.Array(Schema.String),
+  /**
+   * The name each evidence path was saved under, as the job gave it (`after-login`), or
+   * `step3-failed` for the screenshot taken when the case stopped. Missing in older runs.
+   */
+  evidenceNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type CaseEntry = typeof CaseEntry.Type;
 

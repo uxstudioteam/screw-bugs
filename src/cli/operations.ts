@@ -28,7 +28,7 @@ import {
   type DoctorReport,
   JobId,
   type JobRecord,
-  JobSpec,
+  NewJobSpec,
   ProjectConfig,
   type ReportBundle,
 } from '../schema/index.js';
@@ -286,7 +286,7 @@ export class Operations extends Context.Service<
                   message: 'No URL to test. Pass a URL, or set baseUrl in screw-bugs.json.',
                 });
               }
-              const spec = yield* Schema.decodeUnknownEffect(JobSpec)({
+              const spec = yield* Schema.decodeUnknownEffect(NewJobSpec)({
                 version: 1,
                 ...fromSpec,
                 url,

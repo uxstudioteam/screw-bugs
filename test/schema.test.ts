@@ -6,6 +6,7 @@ import {
   JobId,
   JobRecord,
   JobSpec,
+  NewJobSpec,
   ReportBundle,
   Step,
   summaryOf,
@@ -127,6 +128,44 @@ describe('schema', () => {
         ),
       ).toBe(true);
       expect(Exit.isFailure(yield* job([{ id: 'a', title: 'A', steps: [] }]))).toBe(true);
+    }),
+  );
+
+  it.effect('rejects new jobs with case IDs that differ only in case, but reads old ones', () =>
+    Effect.gen(function* () {
+      const step = { action: 'press', key: 'Tab' };
+      const job = {
+        version: 1,
+        url: 'https://a.dev',
+        cases: [
+          { id: 'Login', title: 'A', steps: [step] },
+          { id: 'login', title: 'B', steps: [step] },
+        ],
+      };
+      const exit = yield* Effect.exit(Schema.decodeUnknownEffect(NewJobSpec)(job));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain(
+        'Case IDs "Login" and "login" differ only in case; make them unique ignoring case',
+      );
+      // A run recorded before the rule still reads.
+      expect(Exit.isSuccess(yield* decodeJob(job))).toBe(true);
+    }),
+  );
+
+  it.effect('takes reserved Windows names, since they never become file names', () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        Schema.decodeUnknownEffect(NewJobSpec)({
+          version: 1,
+          url: 'https://a.dev',
+          cases: ['CON', 'nul.txt', 'COM1', 'lpt1', 'a.'].map((id) => ({
+            id,
+            title: id,
+            steps: [{ action: 'screenshot', name: id }],
+          })),
+        }),
+      );
+      expect(Exit.isSuccess(exit)).toBe(true);
     }),
   );
 
