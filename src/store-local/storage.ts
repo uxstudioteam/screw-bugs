@@ -1,8 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { access, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect, Layer, Schema } from 'effect';
-import { RunNotFound, type RunSummary, Storage, StorageFailed } from '../core/index.js';
+import { Clock, Effect, Layer, Schema } from 'effect';
+import {
+  RunNotFound,
+  type RunSummary,
+  Storage,
+  StorageFailed,
+  withLiveness,
+} from '../core/index.js';
 import { CaseLedger, JobId, JobRecord, type JobSpec, runFiles } from '../schema/index.js';
 import { ensureDataDir, runsDir } from './paths.js';
 
@@ -58,23 +64,32 @@ const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
   );
 
 /**
+ * A ledger as it should be reported now. A job whose process died (killed, crashed) is reported
+ * errored once its heartbeat goes stale. The file itself is left alone: reads never write, so a
+ * slow but live process (or one woken from sleep) is never overwritten, and its next heartbeat
+ * makes it report as running again.
+ */
+const readLedgerFile = (path: string) =>
+  Effect.all([readJson(path, CaseLedger), Clock.currentTimeMillis]).pipe(
+    Effect.map(([ledger, now]) => withLiveness(ledger, now)),
+  );
+
+/**
  * Runs and evidence on disk: `.screw-bugs/runs/<jobId>/` holds `job.json`, `ledger.json` and
  * `evidence/` with the screenshots.
  */
 export const StorageLocal = (projectRoot: string) => {
   const runDir = (jobId: JobId) => join(runsDir(projectRoot), jobId);
 
-  const readOrNotFound = <S extends Schema.Codec<unknown, unknown, never, never>>(
-    jobId: JobId,
-    file: string,
-    schema: S,
-  ) =>
-    readJson(join(runDir(jobId), file), schema).pipe(
-      Effect.catchIf(
-        (error) => error === 'missing',
-        () => Effect.fail(new RunNotFound({ jobId })),
-      ),
-    );
+  const orNotFound =
+    (jobId: JobId) =>
+    <A, E>(effect: Effect.Effect<A, E | 'missing'>) =>
+      effect.pipe(
+        Effect.catchIf(
+          (error): error is 'missing' => error === 'missing',
+          () => Effect.fail(new RunNotFound({ jobId })),
+        ),
+      );
 
   return Layer.succeed(Storage, {
     createRun: (spec: JobSpec) =>
@@ -97,9 +112,9 @@ export const StorageLocal = (projectRoot: string) => {
         return jobId;
       }),
 
-    readJob: (jobId) => readOrNotFound(jobId, JOB_FILE, JobRecord),
+    readJob: (jobId) => readJson(join(runDir(jobId), JOB_FILE), JobRecord).pipe(orNotFound(jobId)),
 
-    readLedger: (jobId) => readOrNotFound(jobId, LEDGER_FILE, CaseLedger),
+    readLedger: (jobId) => readLedgerFile(join(runDir(jobId), LEDGER_FILE)).pipe(orNotFound(jobId)),
 
     writeLedger: (ledger) => writeJson(join(runDir(ledger.jobId), LEDGER_FILE), ledger),
 
@@ -130,7 +145,7 @@ export const StorageLocal = (projectRoot: string) => {
             Effect.orElseSucceed(() => undefined),
           );
           if (!job) continue;
-          const ledger = yield* readJson(join(dir, LEDGER_FILE), CaseLedger).pipe(
+          const ledger = yield* readLedgerFile(join(dir, LEDGER_FILE)).pipe(
             Effect.orElseSucceed(() => undefined),
           );
           runs.push({ job, ledger });

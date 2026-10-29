@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Fiber, Layer } from 'effect';
+import { Cause, Clock, Context, Effect, Fiber, Layer, Semaphore } from 'effect';
 import {
   type Answer,
   type CaseEntry,
@@ -11,6 +11,7 @@ import {
   reportBundleOf,
 } from '../schema/index.js';
 import { NotImplemented, type RunNotFound, type StorageFailed } from './errors.js';
+import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId } from './liveness.js';
 import { AccountBook, Browser, Notifier, ReportRenderer, Storage } from './services.js';
 import { runCase } from './steps.js';
 
@@ -44,11 +45,22 @@ export class Engine extends Context.Service<
       yield* AccountBook;
       const notifier = yield* Notifier;
       const renderer = yield* ReportRenderer;
+      const pid = yield* ProcessId;
       // Runs live as long as the engine: one command, or the whole MCP server process.
       const scope = yield* Effect.scope;
       const running = new Map<JobId, Fiber.Fiber<void>>();
 
-      const now = Effect.sync(() => new Date().toISOString());
+      const now = Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(ms).toISOString()));
+
+      /** Every ledger write says which process wrote it and that it was alive just now. */
+      const stamped = (ledger: CaseLedger) =>
+        now.pipe(
+          Effect.map((heartbeatAt): CaseLedger => ({
+            ...ledger,
+            heartbeatAt,
+            ...(pid !== undefined ? { pid } : {}),
+          })),
+        );
 
       const renderReport = (job: JobRecord, ledger: CaseLedger) =>
         Effect.suspend(() => {
@@ -97,13 +109,27 @@ export class Engine extends Context.Service<
             startedAt: yield* now,
             cases: notVerified(spec),
           };
-          const save = (next: CaseLedger) =>
-            Effect.suspend(() => {
-              ledger = next;
-              return storage.writeLedger(next);
-            });
-          // The report goes first, so whoever sees the run end in the ledger can open it.
-          const end = (next: CaseLedger) => reportOnEnd(next).pipe(Effect.andThen(save(next)));
+          /**
+           * One write at a time, each finished even when interrupted, so a heartbeat never lands
+           * over a newer ledger such as the final one.
+           */
+          const writes = yield* Semaphore.make(1);
+          const write = (change: (current: CaseLedger) => CaseLedger, ends: boolean) =>
+            writes.withPermits(1)(
+              Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const next = yield* stamped(change(ledger));
+                  // The report goes first, so whoever sees the run end in the ledger can open it.
+                  if (ends) yield* reportOnEnd(next);
+                  ledger = next;
+                  yield* storage.writeLedger(next);
+                }),
+              ),
+            );
+          const update = (change: (current: CaseLedger) => CaseLedger) => write(change, false);
+          const save = (next: CaseLedger) => update(() => next);
+          /** The final write: report.html, then the ended ledger. */
+          const end = (next: CaseLedger) => write(() => next, true);
 
           /** Ends the job early: whatever has not run stays not verified, with this reason. */
           const stop = (error: string) =>
@@ -113,11 +139,7 @@ export class Engine extends Context.Service<
                 state: 'errored',
                 finishedAt: yield* now,
                 error,
-                cases: ledger.cases.map((c) =>
-                  c.status === 'not_verified'
-                    ? { ...c, reason: 'The run stopped before this case.' }
-                    : c,
-                ),
+                cases: markUnreached(ledger.cases),
               });
               yield* notifier.notify({ jobId, state: 'errored', message: error });
             });
@@ -125,6 +147,13 @@ export class Engine extends Context.Service<
           const runAll = Effect.scoped(
             Effect.gen(function* () {
               yield* save(ledger);
+              // Proof of life for other processes reading the ledger; stops with this scope.
+              yield* Effect.sleep(HEARTBEAT_INTERVAL_MS).pipe(
+                Effect.andThen(update((current) => current)),
+                Effect.ignore,
+                Effect.forever,
+                Effect.forkScoped,
+              );
               yield* notifier.notify({ jobId, state: 'running', message: 'Run started.' });
               const session = yield* browser.open({ headed: false });
               for (const [index, caseSpec] of cases.entries()) {
@@ -140,7 +169,10 @@ export class Engine extends Context.Service<
                     });
                   }),
                 );
-                yield* save({ ...ledger, cases: ledger.cases.with(index, entry) });
+                yield* update((current) => ({
+                  ...current,
+                  cases: current.cases.with(index, entry),
+                }));
               }
               yield* end({ ...ledger, state: 'finished', finishedAt: yield* now });
               yield* notifier.notify({ jobId, state: 'finished', message: 'Run finished.' });
@@ -157,7 +189,7 @@ export class Engine extends Context.Service<
               PageActionFailed: (e) => stop(`The browser stopped working: ${e.message}`),
             }),
             Effect.onInterrupt(() =>
-              stop('The run was stopped before it finished.').pipe(Effect.ignore),
+              stop('Stopped before finishing (interrupted).').pipe(Effect.ignore),
             ),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
@@ -175,11 +207,9 @@ export class Engine extends Context.Service<
             if (spec.account !== undefined)
               return yield* new NotImplemented({ feature: 'Logging in with a saved account' });
             const jobId = yield* storage.createRun(spec);
-            yield* storage.writeLedger({
-              jobId,
-              state: 'queued',
-              cases: notVerified(spec),
-            });
+            yield* storage.writeLedger(
+              yield* stamped({ jobId, state: 'queued', cases: notVerified(spec) }),
+            );
             const fiber = yield* execute(jobId, spec).pipe(
               Effect.ensuring(Effect.sync(() => running.delete(jobId))),
               Effect.forkIn(scope),
