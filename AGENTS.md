@@ -8,7 +8,7 @@
 
 ## Effect everywhere it's possible
 
-The codebase does not fully follow this yet; a clean-up pass is planned. New code must:
+All code must:
 
 - Use Effect services over Node APIs: `FileSystem`/`Path` instead of `node:fs`/`node:path`,
   `Clock`/`DateTime` instead of `new Date()`/`Date.now()`, `Config` instead of `process.env`,
@@ -16,7 +16,10 @@ The codebase does not fully follow this yet; a clean-up pass is planned. New cod
 - Parse every outside input (files, flags, MCP arguments, JSON) with `Schema`.
 - Test with `@effect/vitest`.
 - Use plain Node only at unavoidable boundaries, marked with a short comment saying why: the bin
-  launcher (`bin/screw-bugs.js`, which must parse on old Node) and the MCP SDK's promise callbacks.
+  launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
+  Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
+  (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
+  (`src/cli/signals.ts`, the process ID layer).
 
 ## Module boundaries
 
