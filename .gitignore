@@ -2,3 +2,4 @@ node_modules
 dist
 *.tgz
 .screw-bugs
+e2e-results

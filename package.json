@@ -33,6 +33,7 @@
     "format:check": "oxfmt --check",
     "test": "vitest run",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "e2e": "tsc -p e2e && node e2e/run.ts",
     "prepack": "pnpm build"
   },
   "dependencies": {

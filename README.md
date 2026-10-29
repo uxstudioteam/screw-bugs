@@ -181,6 +181,39 @@ pnpm build
 CI never runs automatically; start it by hand from the Actions tab (CI → "Run workflow") or with
 `gh workflow run CI -R uxstudioteam/screw-bugs --ref <branch>`.
 
+### End-to-end test (local only)
+
+`pnpm e2e` checks screw-bugs the way users meet it: the real `claude` CLI gets a plain-language
+request ("test the signup flow") and uses the MCP tools to test a small fixture website with
+planted bugs (a signup form that rejects every real email address, and a Blog link that returns
+404).
+
+Prerequisites: Node 24 (the script runs as TypeScript through Node's type stripping), the `claude`
+CLI logged in, and a browser `doctor` accepts.
+
+```sh
+pnpm e2e                      # all scenarios: signup, navigation, contact
+pnpm e2e --scenario signup    # one scenario
+pnpm e2e --model opus         # another model (default: sonnet)
+pnpm e2e --keep               # also keep the tarball and npm caches in the temp folder
+```
+
+For each scenario it builds and packs screw-bugs, makes an empty project in a temp folder, and
+starts `claude -p` there with only the screw-bugs MCP server, which runs from the tarball through
+`npx -y file:<tarball> mcp` with an empty npm cache. Claude gets no other tools (no shell, files
+or web) and none of your personal settings, hooks or plugins. You see Claude's messages and tool
+calls live. Afterwards it checks that Claude called `start_run` then `run_status`, that every
+reply is short, that every run finished with a `ledger.json`, and that the outcomes are right (the
+signup bug is caught, the working contact form passes). It exits 1 if any check fails.
+
+The results page, `e2e-results/<timestamp>/index.html` (gitignored), shows each prompt, the whole
+session, the case table with screenshots, the checks, duration and tokens, and a
+`claude --resume` command to reopen the session. The project folders stay in the temp folder for
+that; the script prints where.
+
+It uses your Claude subscription: a full run is three Sonnet sessions, about a minute or two and
+roughly 70k input tokens (mostly cached) and a few thousand output tokens. It is never run in CI.
+
 `src/` holds one folder per module, each published as a sub-path (`screw-bugs/core`,
 `screw-bugs/schema`, ...). `schema` and `core` must not import Node, Playwright or other modules'
 internals; `pnpm lint` enforces this.
