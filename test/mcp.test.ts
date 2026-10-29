@@ -10,8 +10,8 @@ import { makeMcpServer } from '../src/cli/mcp.js';
 import { Operations } from '../src/cli/operations.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
-import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
-import { fakeDeviceLabel, fakePage, NotifierSilent } from './fakes.js';
+import { AccountBookLocal } from '../src/store-local/index.js';
+import { fakeDeviceLabel, fakePage, NotifierSilent, storageAt } from './fakes.js';
 
 const started: Array<unknown> = [];
 
@@ -229,7 +229,7 @@ describe('MCP server', () => {
       Layer.provide(
         Layer.mergeAll(
           stallsAfterFirstRun,
-          StorageLocal(root),
+          storageAt(root),
           AccountBookLocal(root),
           NotifierSilent,
           ReportRendererHtml,

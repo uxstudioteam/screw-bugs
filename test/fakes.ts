@@ -1,4 +1,5 @@
-import { Effect, Layer } from 'effect';
+import { NodeServices } from '@effect/platform-node';
+import { Effect, FileSystem, Layer } from 'effect';
 import {
   AccountBook,
   Browser,
@@ -10,6 +11,7 @@ import {
   PageActionFailed,
 } from '../src/core/index.js';
 import type { Device } from '../src/schema/index.js';
+import { StorageLocal } from '../src/store-local/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
 
@@ -97,3 +99,12 @@ export const BrowserMissing = Layer.succeed(Browser, {
 export const AccountBookEmpty = Layer.succeed(AccountBook, { list: Effect.succeed([]) });
 
 export const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
+
+/** A fresh project folder, removed when the test's scope closes. */
+export const tempRoot = FileSystem.FileSystem.use((fs) =>
+  fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-' }),
+);
+
+/** Local storage in `root`, on the real file system. */
+export const storageAt = (root: string) =>
+  StorageLocal(root).pipe(Layer.provide(NodeServices.layer));

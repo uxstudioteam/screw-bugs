@@ -18,12 +18,13 @@ import {
   Storage,
 } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
-import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
+import { AccountBookLocal } from '../src/store-local/index.js';
 import {
   BrowserFound,
   browserHangingAfterFirstPage,
   browserWith,
   NotifierSilent,
+  storageAt,
 } from './fakes.js';
 
 const testApp = (root: string, browser: Layer.Layer<Browser>) =>
@@ -33,7 +34,7 @@ const testApp = (root: string, browser: Layer.Layer<Browser>) =>
       Layer.provide(
         Layer.mergeAll(
           browser,
-          StorageLocal(root),
+          storageAt(root),
           AccountBookLocal(root),
           NotifierSilent,
           ReportRendererHtml,
@@ -297,7 +298,7 @@ describe('cli', () => {
           cases: [{ id: 'page-loads', title: 'Page loads', status: 'not_verified', evidence: [] }],
         });
         return jobId;
-      }).pipe(Effect.provide(StorageLocal(root)));
+      }).pipe(Effect.provide(storageAt(root)));
       yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
 
       const printed: Array<string> = [];

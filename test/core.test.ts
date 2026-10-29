@@ -18,7 +18,6 @@ import {
 } from '../src/core/index.js';
 import type { CaseSpec, Step } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
-import { StorageLocal } from '../src/store-local/index.js';
 import {
   AccountBookEmpty,
   browserHangingAfterFirstPage,
@@ -27,6 +26,7 @@ import {
   type FakeSite,
   fakePage,
   NotifierSilent,
+  storageAt,
 } from './fakes.js';
 
 const jobUrl = 'https://a.dev/';
@@ -160,7 +160,7 @@ const engineWith = (
     Layer.provide(
       Layer.mergeAll(
         browser,
-        StorageLocal(root),
+        storageAt(root),
         AccountBookEmpty,
         extra.notifier ?? NotifierSilent,
         extra.renderer ?? ReportRendererHtml,
@@ -245,7 +245,7 @@ describe('Engine', () => {
 
       const ledger = yield* Effect.gen(function* () {
         return yield* (yield* Storage).readLedger(jobId);
-      }).pipe(Effect.provide(StorageLocal(root)));
+      }).pipe(Effect.provide(storageAt(root)));
       expect(ledger.state).toBe('errored');
       expect(ledger.error).toBe('Stopped before finishing (interrupted).');
       expect(ledger.finishedAt).toBeDefined();
@@ -279,7 +279,7 @@ describe('Engine', () => {
           const html = yield* Effect.promise(() => readFile(storage.reportPath(jobId), 'utf8'));
           expect(html).toContain(label);
         }
-      }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), StorageLocal(root))));
+      }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), storageAt(root))));
     }),
   );
 
@@ -314,7 +314,7 @@ describe('Engine', () => {
             engineWith(root, browserHangingAfterFirstPage(site)).pipe(
               Layer.provide(Layer.succeed(ProcessId, 4242)),
             ),
-            StorageLocal(root),
+            storageAt(root),
           ),
         ),
       );
@@ -334,7 +334,7 @@ describe('Engine', () => {
           expect(storage.reportPath(jobId)).toBe(join(storage.runDir(jobId), 'report.html'));
           expect(html).toContain('Login works');
           expect(html).toContain(`state-${ledger.state}`);
-        }).pipe(Effect.provide(Layer.merge(engineWith(root, browser), StorageLocal(root))));
+        }).pipe(Effect.provide(Layer.merge(engineWith(root, browser), storageAt(root))));
       }
     }),
   );
@@ -366,7 +366,7 @@ describe('Engine', () => {
                 notify: (event) => Effect.sync(() => void events.push(event)),
               }),
             }),
-            StorageLocal(root),
+            storageAt(root),
           ),
         ),
       );
