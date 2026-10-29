@@ -11,7 +11,7 @@ import {
   reportBundleOf,
 } from '../schema/index.js';
 import { NotImplemented, type RunNotFound, type StorageFailed } from './errors.js';
-import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId } from './liveness.js';
+import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId, RUN_INTERRUPTED } from './liveness.js';
 import { AccountBook, Browser, Notifier, ReportRenderer, Storage } from './services.js';
 import { runCase } from './steps.js';
 
@@ -193,9 +193,7 @@ export class Engine extends Context.Service<
               // The browser stopped answering, so later cases cannot run either.
               PageActionFailed: (e) => stop(`The browser stopped working: ${e.message}`),
             }),
-            Effect.onInterrupt(() =>
-              stop('Stopped before finishing (interrupted).').pipe(Effect.ignore),
-            ),
+            Effect.onInterrupt(() => stop(RUN_INTERRUPTED).pipe(Effect.ignore)),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.void
