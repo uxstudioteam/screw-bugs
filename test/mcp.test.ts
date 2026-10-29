@@ -33,6 +33,7 @@ const ops: Operations['Service'] = {
     return Effect.succeed({ jobId: 'job-1' as never, runDir: '/p/.screw-bugs/runs/job-1' });
   },
   awaitRun: () => Effect.die('MCP never waits for a run'),
+  stopRun: () => Effect.die('MCP never stops a run'),
   runStatus: (jobId) =>
     jobId === 'job-1'
       ? Effect.succeed({

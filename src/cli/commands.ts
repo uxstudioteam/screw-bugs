@@ -131,19 +131,28 @@ const run = Command.make(
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
         const { ledger, reportPath } = yield* ops.awaitRun(jobId).pipe(
-          Effect.onInterrupt(() => {
-            const message =
-              `Interrupted. Job ${jobId} is marked errored and cases it did not finish are not ` +
-              `verified; see \`screw-bugs status ${jobId}\`.`;
-            return flags.json
-              ? printJson({
-                  ok: false,
-                  jobId,
-                  runDir,
-                  error: { reason: 'interrupted', message, exitCode: ExitCode.Interrupted },
-                })
-              : Console.error(`screw-bugs: ${message}`);
-          }),
+          // Stops the run here rather than when the engine shuts down, so the message can give
+          // the report path once the final report is written.
+          Effect.onInterrupt(() =>
+            Effect.gen(function* () {
+              const stopped = yield* ops.stopRun(jobId).pipe(Effect.option);
+              const reportPath = Option.getOrUndefined(stopped)?.reportPath;
+              const message =
+                `Interrupted. Job ${jobId} is marked errored and cases it did not finish are not ` +
+                `verified; see \`screw-bugs status ${jobId}\`.`;
+              yield* flags.json
+                ? printJson({
+                    ok: false,
+                    jobId,
+                    runDir,
+                    reportPath,
+                    error: { reason: 'interrupted', message, exitCode: ExitCode.Interrupted },
+                  })
+                : Console.error(
+                    [`screw-bugs: ${message}`, ...(reportPath ? [reportPath] : [])].join('\n'),
+                  );
+            }),
+          ),
         );
         const passed = allPassed(ledger);
         yield* flags.json

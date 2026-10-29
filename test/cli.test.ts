@@ -519,7 +519,8 @@ const fakeProcess = Effect.gen(function* () {
 });
 
 describe('cli signals', () => {
-  it.live('Ctrl+C during run stops the job, writes its final ledger and exits 130', () =>
+  /** Starts `run` on a job whose second case never starts, and presses Ctrl+C once it is stuck. */
+  const interruptRun = (extraArgs: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -541,13 +542,14 @@ describe('cli signals', () => {
       const process = yield* fakeProcess;
       /** What the process says on stderr, in order: its own messages and the command's. */
       const said: Array<string> = [];
+      const printed: Array<string> = [];
       runMain(
-        runCli(['run', '--spec', spec]).pipe(
+        runCli(['run', '--spec', spec, ...extraArgs]).pipe(
           Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
           Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
           Effect.provideService(Console.Console, {
             ...console,
-            log: () => {},
+            log: (...args: Array<unknown>) => void printed.push(args.join(' ')),
             error: (...args: Array<unknown>) => void said.push(args.join(' ')),
           }),
         ),
@@ -579,10 +581,28 @@ describe('cli signals', () => {
       yield* process.raise('SIGINT');
       expect(yield* process.exitCode).toBe(ExitCode.Interrupted);
       expect(process.forced).toEqual([]);
+      const [jobId] = yield* fs.readDirectory(runs);
+      return { said, printed, reportFile: path.join(runs, jobId!, 'report.html') };
+    });
+
+  it.live('Ctrl+C during run stops the job, writes its final ledger and exits 130', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { said, reportFile } = yield* interruptRun([]);
+      // "Stopping" first; then, once the final report is written, the command says where it is.
       expect(said).toEqual([
         'screw-bugs: Stopping. Press Ctrl+C again to quit at once.',
         expect.stringMatching(/^screw-bugs: Interrupted\. Job \S+ is marked errored/),
       ]);
+      expect(said[1]!.split('\n')).toEqual([expect.any(String), reportFile]);
+      const runs = path.dirname(path.dirname(reportFile));
+      const ledgerFile = Effect.gen(function* () {
+        const [jobId] = yield* fs.readDirectory(runs);
+        return yield* readText(path.join(runs, jobId!, 'ledger.json')).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CaseLedger))),
+        );
+      }).pipe(Effect.option);
       const ledger = (yield* ledgerFile).pipe((o) => (o._tag === 'Some' ? o.value : undefined));
       expect(ledger).toMatchObject({
         state: 'errored',
@@ -590,10 +610,21 @@ describe('cli signals', () => {
       });
       expect(ledger?.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       // The report is written before the final ledger, so it is there as soon as the ledger ends.
-      const [jobId] = yield* fs.readDirectory(runs);
-      const html = yield* readText(path.join(runs, jobId!, 'report.html'));
+      const html = yield* readText(reportFile);
       expect(html).toContain('state-errored');
       expect(html).toContain('The run was stopped before it finished.');
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live('Ctrl+C during run --json prints the report path in its JSON', () =>
+    Effect.gen(function* () {
+      const { said, printed, reportFile } = yield* interruptRun(['--json']);
+      expect(said).toEqual(['screw-bugs: Stopping. Press Ctrl+C again to quit at once.']);
+      expect(JSON.parse(printed.at(-1)!)).toMatchObject({
+        ok: false,
+        reportPath: reportFile,
+        error: { reason: 'interrupted', exitCode: ExitCode.Interrupted },
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

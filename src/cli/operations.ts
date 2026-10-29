@@ -93,6 +93,8 @@ export class Operations extends Context.Service<
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
     /** Waits for a run started by this process to end. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<RunResult, Failure>;
+    /** Stops a run started by this process and waits for its final report and ledger. */
+    readonly stopRun: (jobId: JobId) => Effect.Effect<RunResult, Failure>;
     /**
      * The ledger, plus the job record for what was asked (such as its summary and instructions).
      * With `waitSeconds`, a queued or running run is given up to that long to end first; it works
@@ -292,6 +294,9 @@ export class Operations extends Context.Service<
             }),
 
           awaitRun: (jobId) => ledgerOf(jobId, engine.awaitRun),
+
+          stopRun: (jobId) =>
+            ledgerOf(jobId, (id) => engine.stopRun(id).pipe(Effect.andThen(engine.status(id)))),
 
           runStatus: (raw, options) =>
             Effect.gen(function* () {

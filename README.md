@@ -149,7 +149,8 @@ Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.jso
 reason of every case), `evidence/` (screenshots) and `report.html`. The folder ignores itself in git.
 
 Ctrl+C (or SIGTERM) stops a run cleanly: the job is marked `errored`, cases it did not finish are
-`not_verified`, `report.html` is written, the browser closes and the command exits 130. Each write
+`not_verified`, `report.html` is written (`run` prints its path, and `--json` adds `reportPath`),
+the browser closes and the command exits 130. Each write
 of `report.html` or `ledger.json` gets at most 5 seconds, so a hung disk cannot hold up the first
 Ctrl+C for long; writes are atomic, so one that times out leaves the old file whole. Press Ctrl+C
 again to quit at once. `mcp` does the same for its runs when it gets a signal or its client
