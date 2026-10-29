@@ -67,6 +67,19 @@ export const browserWith = (site: FakeSite, log: Array<string> = []) =>
       Effect.succeed({ info: chrome, newPage: () => Effect.succeed(fakePage(site, log)) }),
   });
 
+/** The first page opens; every later one never does, so the run stays busy until interrupted. */
+export const browserHangingAfterFirstPage = (site: FakeSite) => {
+  let pages = 0;
+  return Layer.succeed(Browser, {
+    detect: Effect.succeed(chrome),
+    open: () =>
+      Effect.succeed({
+        info: chrome,
+        newPage: () => (++pages === 1 ? Effect.succeed(fakePage(site)) : Effect.never),
+      }),
+  });
+};
+
 export const BrowserFound = browserWith({});
 
 export const BrowserMissing = Layer.succeed(Browser, {

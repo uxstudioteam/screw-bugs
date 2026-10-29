@@ -27,6 +27,13 @@ export const CaseLedger = Schema.Struct({
   finishedAt: Schema.optionalKey(Schema.String),
   /** Why the job stopped early, when `state` is `errored`. */
   error: Schema.optionalKey(Schema.String),
+  /**
+   * When the process running the job last rewrote the ledger. Refreshed every few seconds while
+   * the job is queued or running; a stale one means that process is gone.
+   */
+  heartbeatAt: Schema.optionalKey(Schema.String),
+  /** ID of the operating-system process running the job, when known. */
+  pid: Schema.optionalKey(Schema.Int),
 });
 export type CaseLedger = typeof CaseLedger.Type;
 

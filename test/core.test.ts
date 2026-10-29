@@ -3,11 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
+import { TestClock } from 'effect/testing';
 import {
-  Browser,
+  type Browser,
   Engine,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_STALE_MS,
   type JobEvent,
   Notifier,
+  ProcessId,
   ReportRenderer,
   runCase,
   Storage,
@@ -17,6 +21,7 @@ import { ReportRendererHtml } from '../src/report/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 import {
   AccountBookEmpty,
+  browserHangingAfterFirstPage,
   BrowserMissing,
   browserWith,
   type FakeSite,
@@ -227,16 +232,8 @@ describe('Engine', () => {
   it.effect('marks unfinished cases not verified when the run is stopped', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
-      let pages = 0;
       // The second case's page never opens, so the run is still going when the engine shuts down.
-      const hangsOnSecondCase = Layer.succeed(Browser, {
-        detect: Effect.die('unused'),
-        open: () =>
-          Effect.succeed({
-            info: { kind: 'chrome' as const, version: '1' },
-            newPage: () => (++pages === 1 ? Effect.succeed(fakePage(site)) : Effect.never),
-          }),
-      });
+      const hangsOnSecondCase = browserHangingAfterFirstPage(site);
       const jobId = yield* Effect.gen(function* () {
         const engine = yield* Engine;
         const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
@@ -250,8 +247,48 @@ describe('Engine', () => {
         return yield* (yield* Storage).readLedger(jobId);
       }).pipe(Effect.provide(StorageLocal(root)));
       expect(ledger.state).toBe('errored');
+      expect(ledger.error).toBe('Stopped before finishing (interrupted).');
+      expect(ledger.finishedAt).toBeDefined();
       expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
+    }),
+  );
+
+  it.effect('keeps the heartbeat and process ID of a running job fresh in its ledger', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const first = yield* storage
+          .readLedger(jobId)
+          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+        expect(first).toMatchObject({ state: 'running', pid: 4242 });
+        expect(first.heartbeatAt).toBe(new Date(0).toISOString());
+
+        // Long past the stale threshold, the job still reads as running: its heartbeat kept up.
+        const beats = 2 * (HEARTBEAT_STALE_MS / HEARTBEAT_INTERVAL_MS);
+        for (let beat = 1; beat <= beats; beat++) {
+          yield* TestClock.adjust(HEARTBEAT_INTERVAL_MS);
+          const expected = new Date(beat * HEARTBEAT_INTERVAL_MS).toISOString();
+          yield* storage
+            .readLedger(jobId)
+            .pipe(Effect.repeat({ until: (ledger) => ledger.heartbeatAt === expected }));
+          // Real time for the heartbeat to go back to sleep before the clock moves again.
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+        }
+        expect((yield* storage.readLedger(jobId)).state).toBe('running');
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            engineWith(root, browserHangingAfterFirstPage(site)).pipe(
+              Layer.provide(Layer.succeed(ProcessId, 4242)),
+            ),
+            StorageLocal(root),
+          ),
+        ),
+      );
     }),
   );
 

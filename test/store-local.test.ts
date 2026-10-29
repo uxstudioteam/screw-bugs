@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, readFile, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
-import { Storage } from '../src/core/index.js';
+import { Clock, Effect } from 'effect';
+import { TestClock } from 'effect/testing';
+import { HEARTBEAT_STALE_MS, Storage } from '../src/core/index.js';
 import type { JobId } from '../src/schema/index.js';
 import { ensureDataDir, newJobId, StorageLocal } from '../src/store-local/index.js';
 
@@ -68,13 +69,66 @@ describe('store-local', () => {
       const jobId = yield* Effect.gen(function* () {
         const storage = yield* Storage;
         const jobId = yield* storage.createRun(spec);
-        yield* storage.writeLedger({ jobId, state: 'running', cases: [] });
+        const heartbeatAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+        yield* storage.writeLedger({ jobId, state: 'running', heartbeatAt, cases: [] });
         return jobId;
       }).pipe(Effect.provide(StorageLocal(root)));
       const ledger = yield* Effect.gen(function* () {
         return yield* (yield* Storage).readLedger(jobId);
       }).pipe(Effect.provide(StorageLocal(root)));
       expect(ledger.state).toBe('running');
+    }),
+  );
+
+  it.effect('reports a job whose heartbeat went stale as errored, and leaves the file alone', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun(spec);
+        yield* storage.writeLedger({
+          jobId,
+          state: 'running',
+          heartbeatAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          pid: 4242,
+          cases: [
+            { id: 'a', title: 'A', status: 'passed', evidence: [] },
+            { id: 'b', title: 'B', status: 'not_verified', evidence: [] },
+          ],
+        });
+
+        yield* TestClock.adjust(HEARTBEAT_STALE_MS);
+        expect((yield* storage.readLedger(jobId)).state).toBe('running');
+
+        yield* TestClock.adjust(1);
+        const ledger = yield* storage.readLedger(jobId);
+        expect(ledger).toMatchObject({
+          state: 'errored',
+          error: 'The process running this job stopped unexpectedly.',
+        });
+        expect(ledger.cases.map((c) => [c.status, c.reason])).toEqual([
+          ['passed', undefined],
+          ['not_verified', 'The run stopped before this case.'],
+        ]);
+        expect((yield* storage.listRuns(10))[0]?.ledger).toEqual(ledger);
+
+        const onDisk = JSON.parse(
+          yield* Effect.promise(() => readFile(join(storage.runDir(jobId), 'ledger.json'), 'utf8')),
+        );
+        expect(onDisk.state).toBe('running');
+      }).pipe(Effect.provide(StorageLocal(root)));
+    }),
+  );
+
+  it.effect('reports a queued or running ledger without a heartbeat as errored', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun(spec);
+        yield* storage.writeLedger({ jobId, state: 'queued', cases: [] });
+        expect((yield* storage.readLedger(jobId)).state).toBe('errored');
+      }).pipe(Effect.provide(StorageLocal(root)));
     }),
   );
 
