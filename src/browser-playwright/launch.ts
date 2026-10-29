@@ -3,7 +3,7 @@ import { Effect, Layer } from 'effect';
 import { chromium } from 'playwright-core';
 import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind } from '../core/index.js';
-import { newPage } from './page.js';
+import { deviceLabel, newPage } from './page.js';
 
 interface Candidate {
   readonly kind: BrowserKind;
@@ -58,6 +58,7 @@ const open = (options: { readonly headed: boolean }) =>
 export const BrowserPlaywright = Layer.succeed(Browser, {
   detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
   open,
+  deviceLabel,
 });
 
 const playwrightVersion = (): string =>

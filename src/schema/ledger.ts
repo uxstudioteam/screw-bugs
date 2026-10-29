@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { JobId, type JobRecord, JobSpec, summaryOf } from './job.js';
+import { Device, JobId, type JobRecord, JobSpec, summaryOf } from './job.js';
 import { CaseStatus, JobState } from './status.js';
 
 /** One row of the case ledger. Evidence entries are paths relative to the run directory. */
@@ -34,6 +34,8 @@ export const CaseLedger = Schema.Struct({
   heartbeatAt: Schema.optionalKey(Schema.String),
   /** ID of the operating-system process running the job, when known. */
   pid: Schema.optionalKey(Schema.Int),
+  /** The device the browser emulated, as people read it, such as `iPhone 17 (Chromium)`. */
+  deviceLabel: Schema.optionalKey(Schema.String),
 });
 export type CaseLedger = typeof CaseLedger.Type;
 
@@ -53,6 +55,11 @@ export const ReportBundle = Schema.Struct({
    * titles when `derived` is true. The caller's own text, if any, is also in `spec.summary`.
    */
   summary: Schema.Struct({ text: Schema.String, derived: Schema.Boolean }),
+  /**
+   * The device the run used: `spec.device` (desktop by default) and its label from the ledger,
+   * or a generic one for runs recorded before ledgers kept it.
+   */
+  device: Schema.Struct({ kind: Device, label: Schema.String }),
   files: Schema.Struct({
     ledger: Schema.String,
     html: Schema.optionalKey(Schema.String),
@@ -69,6 +76,11 @@ export const runFiles = {
   evidenceDir: 'evidence',
 } as const;
 
+const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
+  const kind = spec.device ?? 'desktop';
+  return { kind, label: ledger.deviceLabel ?? (kind === 'mobile' ? 'Mobile' : 'Desktop') };
+};
+
 /** The report bundle of a run, from its job record and (current or final) ledger. */
 export const reportBundleOf = (job: JobRecord, ledger: CaseLedger): ReportBundle => ({
   formatVersion: 1,
@@ -78,5 +90,6 @@ export const reportBundleOf = (job: JobRecord, ledger: CaseLedger): ReportBundle
   startedAt: ledger.startedAt ?? job.createdAt,
   ...(ledger.finishedAt !== undefined ? { finishedAt: ledger.finishedAt } : {}),
   summary: summaryOf(job.spec),
+  device: deviceOf(job.spec, ledger),
   files: { ledger: runFiles.ledger, html: runFiles.html, evidenceDir: runFiles.evidenceDir },
 });

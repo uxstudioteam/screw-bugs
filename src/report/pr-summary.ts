@@ -63,7 +63,7 @@ export const renderPrSummary = (
         ]
       : []),
     '',
-    `Target: ${inline(bundle.spec.url)} (${bundle.spec.device ?? 'desktop'}) · Job \`${bundle.jobId}\``,
+    `Target: ${inline(bundle.spec.url)} (${inline(bundle.device.label)}) · Job \`${bundle.jobId}\``,
     `Full report with steps and screenshots: \`${reportPath.replaceAll('`', '')}\``,
     '',
   ].join('\n');

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { devices } from 'playwright-core';
-import { BrowserPlaywright, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
+import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
@@ -48,6 +48,11 @@ describe('mobile device profile', () => {
     expect(MOBILE_DEVICE).toMatch(/^iPhone /);
     expect(profile?.userAgent).toContain('iPhone');
     expect(profile?.hasTouch).toBe(true);
+  });
+
+  it('is what reports call the mobile device', () => {
+    expect(deviceLabel('mobile')).toBe(`${MOBILE_DEVICE} (Chromium)`);
+    expect(deviceLabel('desktop')).toBe('Desktop');
   });
 });
 

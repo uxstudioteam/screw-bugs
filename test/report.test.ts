@@ -165,6 +165,16 @@ describe('HTML report', () => {
     expect(hostile).toContain('src="evidence/x-step2-failed.png"');
   });
 
+  it('shows the emulated device recorded in the ledger, or a generic one without it', () => {
+    const iphone = { ...job, spec: { ...job.spec, device: 'mobile' as const } };
+    const labelled = reportBundleOf(iphone, { ...ledger, deviceLabel: 'iPhone 17 (Chromium)' });
+    expect(labelled.device).toEqual({ kind: 'mobile', label: 'iPhone 17 (Chromium)' });
+    expect(renderHtmlReport(labelled)).toContain('iPhone 17 (Chromium)');
+    expect(renderPrSummary(labelled)).toContain('(iPhone 17 (Chromium))');
+    expect(reportBundleOf(iphone, ledger).device.label).toBe('Mobile');
+    expect(bundle.device).toEqual({ kind: 'desktop', label: 'Desktop' });
+  });
+
   it('says when a run stopped early, and when it is still going', () => {
     const errored = renderHtmlReport(
       reportBundleOf(job, { ...ledger, state: 'errored', error: 'No browser could be launched.' }),
@@ -192,7 +202,7 @@ describe('PR summary', () => {
         '| A taken email gets an error | ❌ Failed | Step 3 (expectText "already registered"): The text "already registered" did not appear. |',
         '| Never reached | ➖ Not verified | — |',
         '',
-        'Target: https://a.dev/ (desktop) · Job `20261029-104857-3f9a`',
+        'Target: https://a.dev/ (Desktop) · Job `20261029-104857-3f9a`',
         'Full report with steps and screenshots: `.screw-bugs/runs/20261029-104857-3f9a/report.html`',
         '',
       ].join('\n'),

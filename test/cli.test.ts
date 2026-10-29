@@ -4,12 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Console, Effect, Layer } from 'effect';
+import { Clock, Console, Effect, Layer } from 'effect';
+import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
 import { runUntilSignal, type SignalHost } from '../src/cli/signals.js';
-import { type Browser, Engine } from '../src/core/index.js';
+import {
+  type Browser,
+  Engine,
+  HEARTBEAT_STALE_MS,
+  PROCESS_GONE,
+  Storage,
+} from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
 import {
@@ -275,6 +282,43 @@ describe('cli', () => {
     }),
   );
 
+  it.effect('status writes the report of a run whose process died, as status reports it', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      // A ledger left running by a process that is gone: its heartbeat stopped long ago.
+      const jobId = yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+        yield* storage.writeLedger({
+          jobId,
+          state: 'running',
+          heartbeatAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          pid: 4242,
+          cases: [{ id: 'page-loads', title: 'Page loads', status: 'not_verified', evidence: [] }],
+        });
+        return jobId;
+      }).pipe(Effect.provide(StorageLocal(root)));
+      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+
+      const printed: Array<string> = [];
+      const capture = {
+        ...console,
+        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
+      };
+      const code = yield* exitCodeIn(root, ['status', jobId, '--json'], {
+        env: { CI: 'true' },
+      }).pipe(Effect.provideService(Console.Console, capture));
+      expect(code).toBe(ExitCode.Ok);
+      const { ledger, reportPath } = JSON.parse(printed.at(-1)!);
+      expect(ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
+      expect(reportPath).toBe(join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
+      const html = yield* Effect.promise(() => readFile(reportPath, 'utf8'));
+      expect(html).toContain('state-errored');
+      expect(html).toContain(PROCESS_GONE);
+      expect(html).toContain('The run stopped before this case.');
+    }),
+  );
+
   it.effect('run rejects an invalid spec as a usage error', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
@@ -367,6 +411,11 @@ describe('cli signals', () => {
       'passed',
       'not_verified',
     ]);
+    // The report is written before the final ledger, so it is there as soon as the ledger ends.
+    const [jobId] = await readdir(runs);
+    const html = await readFile(join(runs, jobId!, 'report.html'), 'utf8');
+    expect(html).toContain('state-errored');
+    expect(html).toContain('Stopped before finishing (interrupted).');
   });
 
   it('a second signal quits at once, without waiting for cleanup', async () => {

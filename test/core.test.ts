@@ -251,6 +251,35 @@ describe('Engine', () => {
       expect(ledger.finishedAt).toBeDefined();
       expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
+
+      const html = yield* Effect.promise(() =>
+        readFile(join(root, '.screw-bugs', 'runs', jobId, 'report.html'), 'utf8'),
+      );
+      expect(html).toContain('state-errored');
+      expect(html).toContain('Stopped before finishing (interrupted).');
+    }),
+  );
+
+  it.effect('records the emulated device from the browser adapter for the report', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        for (const [device, label] of [
+          ['mobile', 'Fake phone'],
+          [undefined, 'Fake desktop'],
+        ] as const) {
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: jobUrl,
+            ...(device ? { device } : {}),
+          });
+          expect((yield* engine.awaitRun(jobId)).deviceLabel).toBe(label);
+          const html = yield* Effect.promise(() => readFile(storage.reportPath(jobId), 'utf8'));
+          expect(html).toContain(label);
+        }
+      }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), StorageLocal(root))));
     }),
   );
 

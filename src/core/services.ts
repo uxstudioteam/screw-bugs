@@ -62,6 +62,8 @@ export class Browser extends Context.Service<
     readonly open: (options: {
       readonly headed: boolean;
     }) => Effect.Effect<BrowserSession, BrowserNotFound, Scope.Scope>;
+    /** What `device` emulates, for people reading a run: "Desktop", "iPhone 17 (Chromium)". */
+    readonly deviceLabel: (device: Device) => string;
   }
 >()('screw-bugs/Browser') {}
 

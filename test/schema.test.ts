@@ -141,6 +141,7 @@ describe('schema', () => {
         ledger,
         startedAt: job.createdAt,
         summary: summaryOf(job.spec),
+        device: { kind: 'desktop', label: 'Desktop' },
         files: { ledger: 'ledger.json', evidenceDir: 'evidence' },
       });
       expect(bundle.spec.instructions).toBe(spec.instructions);

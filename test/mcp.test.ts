@@ -11,7 +11,7 @@ import { Operations } from '../src/cli/operations.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
-import { fakePage, NotifierSilent } from './fakes.js';
+import { fakeDeviceLabel, fakePage, NotifierSilent } from './fakes.js';
 
 const started: Array<unknown> = [];
 
@@ -222,6 +222,7 @@ describe('MCP server', () => {
           info: { kind: 'chrome' as const, version: '1' },
           newPage: () => (++pages === 1 ? Effect.succeed(fakePage({})) : Effect.never),
         }),
+      deviceLabel: fakeDeviceLabel,
     });
     const app = Operations.layer(root).pipe(
       Layer.provide(Engine.layer),
