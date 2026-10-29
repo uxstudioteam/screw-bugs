@@ -7,7 +7,13 @@ export const CaseEntry = Schema.Struct({
   id: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
   status: CaseStatus,
+  /** Why the case did not pass, in plain language. Never DOM or browser logs. */
   reason: Schema.optionalKey(Schema.String),
+  /**
+   * 1-based index of the step that decided a failed or blocked status; 0 is the opening
+   * navigation to the job URL that a case gets when its first step is not goto.
+   */
+  step: Schema.optionalKey(Schema.Int),
   evidence: Schema.Array(Schema.String),
 });
 export type CaseEntry = typeof CaseEntry.Type;
@@ -17,6 +23,10 @@ export const CaseLedger = Schema.Struct({
   jobId: JobId,
   state: JobState,
   cases: Schema.Array(CaseEntry),
+  startedAt: Schema.optionalKey(Schema.String),
+  finishedAt: Schema.optionalKey(Schema.String),
+  /** Why the job stopped early, when `state` is `errored`. */
+  error: Schema.optionalKey(Schema.String),
 });
 export type CaseLedger = typeof CaseLedger.Type;
 
