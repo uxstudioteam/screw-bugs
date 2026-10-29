@@ -450,13 +450,19 @@ describe('cli signals', () => {
         }),
       );
       const process = yield* fakeProcess;
+      /** What the process says on stderr, in order: its own messages and the command's. */
+      const said: Array<string> = [];
       runMain(
-        runCli(['run', '--spec', spec, '--json']).pipe(
+        runCli(['run', '--spec', spec]).pipe(
           Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
           Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
-          Effect.provideService(Console.Console, { ...console, log: () => {}, error: () => {} }),
+          Effect.provideService(Console.Console, {
+            ...console,
+            log: () => {},
+            error: (...args: Array<unknown>) => void said.push(args.join(' ')),
+          }),
         ),
-        process.host,
+        { ...process.host, tell: (message) => void said.push(message) },
         process.run,
       );
 
@@ -484,6 +490,10 @@ describe('cli signals', () => {
       yield* process.raise('SIGINT');
       expect(yield* process.exitCode).toBe(ExitCode.Interrupted);
       expect(process.forced).toEqual([]);
+      expect(said).toEqual([
+        'screw-bugs: Stopping. Press Ctrl+C again to quit at once.',
+        expect.stringMatching(/^screw-bugs: Interrupted\. Job \S+ is marked errored/),
+      ]);
       const ledger = (yield* ledgerFile).pipe((o) => (o._tag === 'Some' ? o.value : undefined));
       expect(ledger).toMatchObject({
         state: 'errored',

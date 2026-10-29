@@ -72,15 +72,15 @@ export const runMain = (
     if (signals === 1) host.tell('screw-bugs: Stopping. Press Ctrl+C again to quit at once.');
     else host.forceExit(ExitCode.Interrupted);
   };
-  // Released last, after the program's own cleanup, so a second signal can cut that short.
-  const quitOnSecondSignal = Effect.acquireRelease(
-    Effect.sync(() => SIGNALS.forEach((signal) => host.on(signal, onSignal))),
-    () => Effect.sync(() => SIGNALS.forEach((signal) => host.off(signal, onSignal))),
-  );
-  run(Effect.scoped(Effect.andThen(quitOnSecondSignal, reportInternalErrors(program, host))), {
+  // Listening before `runMain` does puts our listener first, so "Stopping" is said before the
+  // interrupted program says anything. It stays until the program's cleanup is done, so a second
+  // signal can cut that short.
+  SIGNALS.forEach((signal) => host.on(signal, onSignal));
+  run(reportInternalErrors(program, host), {
     // Internal errors are reported above, in our own words.
     disableErrorReporting: true,
     teardown: (exit, onExit) => {
+      SIGNALS.forEach((signal) => host.off(signal, onSignal));
       // A signal decides the code, however the program ended while it was being stopped.
       if (signals > 0 || Exit.isFailure(exit)) return onExit(ExitCode.Interrupted);
       host.setExitCode(exit.value as ExitCode);
