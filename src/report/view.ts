@@ -1,3 +1,4 @@
+import { DateTime, Duration, Option } from 'effect';
 import { withStartPage } from '../core/index.js';
 import {
   type CaseEntry,
@@ -139,16 +140,19 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** A timestamp from the ledger, parsed; the clock is never read here. */
+const parse = (iso: string): Option.Option<DateTime.Utc> =>
+  DateTime.make(iso).pipe(Option.map(DateTime.toUtc));
+
 /** `29 Oct 2026, 10:48:57 UTC`: the same for every reader, wherever the report is opened. */
-export const formatTime = (iso: string): string => {
-  // Pure formatting of a timestamp from the ledger; the clock is never read here.
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return (
-    `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ` +
-    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`
-  );
-};
+export const formatTime = (iso: string): string =>
+  Option.match(parse(iso), {
+    onNone: () => iso,
+    onSome: (time) => {
+      const { day, month, year, hour, minute, second } = DateTime.toPartsUtc(time);
+      return `${day} ${months[month - 1]} ${year}, ${pad(hour)}:${pad(minute)}:${pad(second)} UTC`;
+    },
+  });
 
 /** `850 ms`, `4.2 s`, `3 min 05 s`; undefined while the run has not finished. */
 export const durationOf = (
@@ -156,9 +160,10 @@ export const durationOf = (
   finishedAt: string | undefined,
 ): string | undefined => {
   if (finishedAt === undefined) return undefined;
-  // Pure arithmetic on two timestamps from the ledger; the clock is never read here.
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  const [start, end] = [parse(startedAt), parse(finishedAt)];
+  if (Option.isNone(start) || Option.isNone(end)) return undefined;
+  const ms = Duration.toMillis(DateTime.distance(start.value, end.value));
+  if (ms < 0) return undefined;
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   const seconds = Math.round(ms / 1000);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
+import { durationOf, formatTime } from '../src/report/view.js';
 import { type CaseLedger, type JobRecord, reportBundleOf } from '../src/schema/index.js';
 
 const job: JobRecord = {
@@ -113,6 +114,10 @@ describe('HTML report', () => {
       }),
     );
     expect(old).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+  });
+
+  it('renders exactly the same page for the same run', async () => {
+    await expect(page).toMatchFileSnapshot('__snapshots__/report.html');
   });
 
   it('is self-contained: no scripts, external styles or fonts', () => {
@@ -232,5 +237,27 @@ describe('PR summary', () => {
     expect(passed).toContain('Pipes \\| and \\<b\\>tags\\</b\\> stay \\*flat\\*');
     expect(passed).not.toContain('| Case |');
     expect(passed).not.toContain('![');
+  });
+});
+
+describe('times in reports', () => {
+  it('formats a ledger timestamp in UTC, the same for every reader', () => {
+    expect(formatTime('2026-10-29T10:48:57.000Z')).toBe('29 Oct 2026, 10:48:57 UTC');
+    expect(formatTime('2026-01-05T03:04:05.678Z')).toBe('5 Jan 2026, 03:04:05 UTC');
+    expect(formatTime('2026-12-31T23:59:59+02:00')).toBe('31 Dec 2026, 21:59:59 UTC');
+    expect(formatTime('not a time')).toBe('not a time');
+  });
+
+  it('gives how long a run took, once it has finished', () => {
+    const start = '2026-10-29T10:48:58.000Z';
+    expect(durationOf(start, '2026-10-29T10:48:58.850Z')).toBe('850 ms');
+    expect(durationOf(start, '2026-10-29T10:49:02.200Z')).toBe('4.2 s');
+    expect(durationOf(start, '2026-10-29T10:49:57.960Z')).toBe('60.0 s');
+    expect(durationOf(start, '2026-10-29T10:52:03.000Z')).toBe('3 min 05 s');
+    expect(durationOf(start, '2026-10-29T12:00:00.000Z')).toBe('71 min 02 s');
+    expect(durationOf(start, undefined)).toBeUndefined();
+    expect(durationOf(start, '2026-10-29T10:48:57.000Z')).toBeUndefined();
+    expect(durationOf(start, 'not a time')).toBeUndefined();
+    expect(durationOf('not a time', start)).toBeUndefined();
   });
 });
