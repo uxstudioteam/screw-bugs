@@ -10,13 +10,35 @@ import {
   type ReportBundle,
   reportBundleOf,
 } from '../schema/index.js';
-import { NotImplemented, type RunNotFound, type StorageFailed } from './errors.js';
+import { NotImplemented, type RunNotFound, StorageFailed } from './errors.js';
 import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId, RUN_INTERRUPTED } from './liveness.js';
 import { AccountBook, Browser, Notifier, ReportRenderer, Storage } from './services.js';
 import { runCase } from './steps.js';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/**
+ * The longest one write of `report.html` or `ledger.json` (or removing a report) may take. A run's
+ * writes are uninterruptible, so its final state is never half recorded; this bound keeps a hung
+ * disk from holding up the first Ctrl+C forever. A write that times out never leaves a half-written
+ * file: storage writes a temporary file, then renames it.
+ */
+export const WRITE_TIMEOUT_MS = 5_000;
+
+/** `write`, failing with StorageFailed if it takes longer than `WRITE_TIMEOUT_MS`. */
+const bounded = <A>(what: string, write: Effect.Effect<A, StorageFailed>) =>
+  write.pipe(
+    Effect.timeoutOrElse({
+      duration: WRITE_TIMEOUT_MS,
+      orElse: () =>
+        Effect.fail(
+          new StorageFailed({
+            message: `Writing ${what} took longer than ${WRITE_TIMEOUT_MS / 1000} s.`,
+          }),
+        ),
+    }),
+  );
 
 /** Executes runs. The CLI and the MCP server are thin callers of this. */
 export class Engine extends Context.Service<
@@ -65,9 +87,9 @@ export class Engine extends Context.Service<
       const renderReport = (job: JobRecord, ledger: CaseLedger) =>
         Effect.suspend(() => {
           const bundle = reportBundleOf(job, ledger);
-          return storage
-            .writeReport(job.jobId, renderer.html(bundle))
-            .pipe(Effect.map((path) => ({ path, bundle })));
+          return bounded('report.html', storage.writeReport(job.jobId, renderer.html(bundle))).pipe(
+            Effect.map((path) => ({ path, bundle })),
+          );
         });
 
       /**
@@ -83,7 +105,7 @@ export class Engine extends Context.Service<
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.failCause(cause)
-              : storage.removeReport(ledger.jobId).pipe(
+              : bounded('report.html', storage.removeReport(ledger.jobId)).pipe(
                   Effect.ignore,
                   Effect.andThen(
                     notifier.notify({
@@ -122,8 +144,8 @@ export class Engine extends Context.Service<
             ...device(spec),
           };
           /**
-           * One write at a time, each finished even when interrupted, so a heartbeat never lands
-           * over a newer ledger such as the final one.
+           * One write at a time, each finished even when interrupted (but bounded, see
+           * `WRITE_TIMEOUT_MS`), so a heartbeat never lands over a newer ledger such as the final one.
            */
           const writes = yield* Semaphore.make(1);
           const write = (change: (current: CaseLedger) => CaseLedger, ends: boolean) =>
@@ -134,7 +156,7 @@ export class Engine extends Context.Service<
                   // The report goes first, so whoever sees the run end in the ledger can open it.
                   if (ends) yield* reportOnEnd(next);
                   ledger = next;
-                  yield* storage.writeLedger(next);
+                  yield* bounded('ledger.json', storage.writeLedger(next));
                 }),
               ),
             );
