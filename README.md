@@ -170,7 +170,8 @@ is not rewritten. A process that is only paused (a laptop asleep) is still alive
 wakes, so `status` and `run_status` write the run's `report.html` showing it errored only once the
 heartbeat is 10 minutes old. If the process comes back anyway, the report it writes when its run
 ends replaces that one; if it cannot write it, it removes the old one instead of leaving a report
-that contradicts `ledger.json`.
+that contradicts `ledger.json`. A status read marks the report it writes with a revision and only
+ever takes back that exact report, so it never removes one the run wrote meanwhile.
 
 ### Report
 

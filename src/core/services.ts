@@ -106,8 +106,15 @@ export class Storage extends Context.Service<
     /** Writes `report.html` into the run folder and returns its path. */
     readonly writeReport: (jobId: JobId, html: string) => Effect.Effect<string, StorageFailed>;
     readonly hasReport: (jobId: JobId) => Effect.Effect<boolean>;
-    /** Removes `report.html`, if there is one. */
-    readonly removeReport: (jobId: JobId) => Effect.Effect<void, StorageFailed>;
+    /**
+     * Removes `report.html`, if there is one. With `revision`, only when it is that revision (see
+     * `reportRevisionTag`): a report written since, such as the run's final one, is left alone,
+     * however the two writers interleave.
+     */
+    readonly removeReport: (
+      jobId: JobId,
+      options?: { readonly revision?: string },
+    ) => Effect.Effect<void, StorageFailed>;
     readonly runDir: (jobId: JobId) => string;
     /** Absolute path of the run's `report.html`, whether or not it has been written. */
     readonly reportPath: (jobId: JobId) => string;
@@ -126,7 +133,11 @@ export class Storage extends Context.Service<
 export class ReportRenderer extends Context.Service<
   ReportRenderer,
   {
-    readonly html: (bundle: ReportBundle) => string;
+    /** With `revision`, the page is marked with `reportRevisionTag(revision)`. */
+    readonly html: (
+      bundle: ReportBundle,
+      options?: { readonly revision?: string | undefined },
+    ) => string;
   }
 >()('screw-bugs/ReportRenderer') {}
 

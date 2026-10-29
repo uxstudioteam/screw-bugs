@@ -55,9 +55,13 @@ export class Engine extends Context.Service<
     readonly stopRun: (jobId: JobId) => Effect.Effect<void>;
     readonly status: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, RunNotFound | NotImplemented>;
-    /** (Re)writes a run's `report.html` from its current ledger; returns its path and contents. */
+    /**
+     * (Re)writes a run's `report.html` from its current ledger; returns its path and contents.
+     * `revision` marks the page (see `Storage.removeReport`).
+     */
     readonly writeReport: (
       jobId: JobId,
+      options?: { readonly revision?: string },
     ) => Effect.Effect<
       { readonly path: string; readonly bundle: ReportBundle },
       RunNotFound | StorageFailed
@@ -89,10 +93,11 @@ export class Engine extends Context.Service<
           })),
         );
 
-      const renderReport = (job: JobRecord, ledger: CaseLedger) =>
+      const renderReport = (job: JobRecord, ledger: CaseLedger, revision?: string) =>
         Effect.suspend(() => {
           const bundle = reportBundleOf(job, ledger);
-          return bounded('report.html', storage.writeReport(job.jobId, renderer.html(bundle))).pipe(
+          const html = renderer.html(bundle, { revision });
+          return bounded('report.html', storage.writeReport(job.jobId, html)).pipe(
             Effect.map((path) => ({ path, bundle })),
           );
         });
@@ -272,10 +277,10 @@ export class Engine extends Context.Service<
         status,
         answer: () => Effect.fail(new NotImplemented({ feature: 'Answering questions' })),
 
-        writeReport: (jobId) =>
+        writeReport: (jobId, options) =>
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
-            return yield* renderReport(job, yield* status(jobId));
+            return yield* renderReport(job, yield* status(jobId), options?.revision);
           }),
       });
     }),
