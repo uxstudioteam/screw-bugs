@@ -17,6 +17,15 @@ const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  // Links to error pages, and things that must not count as one: a hash link, a missing image
+  // and a failing fetch.
+  '/links': `<!doctype html><title>Links</title>
+    <a href="/missing">Broken</a> <a href="/moved">Moved</a> <a href="/slow-missing">Slow</a>
+    <a href="#more">More</a> <a href="/dashboard">Dashboard</a>
+    <img src="/missing.png" alt="">
+    <form action="/missing"><label>Search <input name="q"></label></form>
+    <p id="more">More below</p>
+    <script>fetch('/api/missing')</script>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -32,9 +41,18 @@ const pages: Record<string, string> = {
 const serve = () =>
   new Promise<Server>((resolve) => {
     const server = createServer((request, response) => {
-      const html = pages[new URL(request.url ?? '/', 'http://x').pathname];
-      response.writeHead(html ? 200 : 404, { 'content-type': 'text/html' });
-      response.end(html ?? '<p>Not found</p>');
+      const path = new URL(request.url ?? '/', 'http://x').pathname;
+      if (path === '/moved') {
+        response.writeHead(302, { location: '/missing' });
+        return response.end();
+      }
+      const html = pages[path];
+      const send = () => {
+        response.writeHead(html ? 200 : 404, { 'content-type': 'text/html' });
+        response.end(html ?? '<p>Not found</p>');
+      };
+      if (path === '/slow-missing') setTimeout(send, 500);
+      else send();
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
@@ -118,6 +136,50 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                 steps: [{ action: 'goto', url: '/missing' }],
               },
               {
+                id: 'broken-link',
+                title: 'A link to a missing page',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'click', target: { role: 'link', name: 'Broken' } },
+                ],
+              },
+              {
+                id: 'redirect',
+                title: 'A link that redirects to a missing page',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'click', target: { role: 'link', name: 'Moved' } },
+                ],
+              },
+              {
+                id: 'slow',
+                title: 'A link to a missing page that is slow to answer',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'click', target: { role: 'link', name: 'Slow' } },
+                ],
+              },
+              {
+                id: 'enter',
+                title: 'A form that Enter submits to a missing page',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'fill', target: { label: 'Search' }, value: 'x' },
+                  { action: 'press', key: 'Enter' },
+                ],
+              },
+              {
+                id: 'fine-links',
+                title: 'A hash link, a missing image and a failing fetch do not fail a case',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'click', target: { role: 'link', name: 'More' } },
+                  { action: 'expectUrl', includes: '#more' },
+                  { action: 'click', target: { role: 'link', name: 'Dashboard' } },
+                  { action: 'expectText', text: 'Signed in' },
+                ],
+              },
+              {
                 id: 'no-button',
                 title: 'A button that does not exist',
                 steps: [{ action: 'click', target: { text: 'Delete everything' } }],
@@ -129,10 +191,24 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
             ['login', 'passed'],
             ['missing', 'failed'],
+            ['broken-link', 'failed'],
+            ['redirect', 'failed'],
+            ['slow', 'failed'],
+            ['enter', 'failed'],
+            ['fine-links', 'passed'],
             ['no-button', 'blocked'],
           ]);
-          expect(ledger.cases[1]?.reason).toContain('HTTP 404');
-          expect(ledger.cases[2]?.reason).toContain('No visible element matched text');
+          const reason = (id: string) => ledger.cases.find((c) => c.id === id)?.reason;
+          expect(reason('missing')).toContain('HTTP 404');
+          expect(reason('broken-link')).toBe(
+            'Step 2 (click link "Broken"): The page it opened returned HTTP 404.',
+          );
+          for (const id of ['redirect', 'slow'])
+            expect(reason(id)).toMatch(/^Step 2 \(click link .*HTTP 404\.$/);
+          expect(reason('enter')).toBe(
+            'Step 3 (press Enter): The page it opened returned HTTP 404.',
+          );
+          expect(reason('no-button')).toContain('No visible element matched text');
 
           const dir = path.join(root, '.screw-bugs', 'runs', jobId);
           expect(yield* engine.status(jobId)).toEqual(ledger);

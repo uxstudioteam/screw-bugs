@@ -1,6 +1,18 @@
 import { Effect } from 'effect';
-import { devices, errors, type Browser as PlaywrightBrowser, type Page } from 'playwright-core';
-import { type BrowserPage, describeTarget, PageActionFailed } from '../core/index.js';
+import {
+  devices,
+  errors,
+  type Browser as PlaywrightBrowser,
+  type Page,
+  type Request,
+  type Response,
+} from 'playwright-core';
+import {
+  type BrowserPage,
+  describeTarget,
+  type Navigation,
+  PageActionFailed,
+} from '../core/index.js';
 import type { Device, Target } from '../schema/index.js';
 
 /** Waiting for an element to appear before acting on it. */
@@ -10,6 +22,13 @@ export const NAVIGATION_TIMEOUT_MS = 15_000;
 /** How long expectText and expectUrl wait for the page to get there. */
 export const EXPECT_TIMEOUT_MS = 5_000;
 export const SCREENSHOT_TIMEOUT_MS = 10_000;
+/**
+ * How long after a click or key press a navigation may still start and count as the action's,
+ * such as a form that the Enter key submits.
+ */
+export const NAVIGATION_START_MS = 250;
+/** How long an action waits for a navigation it started to get its response. */
+export const NAVIGATION_SETTLE_MS = 3_000;
 
 const seconds = (ms: number) => `${ms / 1000} s`;
 
@@ -68,7 +87,77 @@ const untilTimeout = <A>(wait: Effect.Effect<A, PageActionFailed>) =>
     ),
   );
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Follows the main frame's document requests, to tell what an action navigated to. Boundary:
+ * Playwright reports them through plain event callbacks. Same-document navigations (a hash, the
+ * history API) send no request and subresources (images, XHR) are not navigation requests, so
+ * neither counts; a redirect counts by the document it ends at.
+ */
+const watchNavigations = (page: Page) => {
+  let started = false;
+  let inFlight = false;
+  let status: number | undefined;
+  let waiters: Array<() => void> = [];
+  const isDocument = (request: Request) => {
+    try {
+      return request.isNavigationRequest() && request.frame() === page.mainFrame();
+    } catch {
+      // Service worker requests have no frame.
+      return false;
+    }
+  };
+  const land = () => {
+    inFlight = false;
+    const waiting = waiters;
+    waiters = [];
+    waiting.forEach((wake) => wake());
+  };
+  page.on('request', (request) => {
+    if (!isDocument(request)) return;
+    started = true;
+    inFlight = true;
+  });
+  page.on('response', (response: Response) => {
+    if (!isDocument(response.request())) return;
+    // The redirect's target is requested next; only the document it ends at counts.
+    if (REDIRECTS.has(response.status())) return;
+    status = response.status();
+    land();
+  });
+  page.on('requestfailed', (request) => {
+    if (isDocument(request)) land();
+  });
+
+  /** Waits until no document request is in flight. */
+  const landed = Effect.callback<void>((resume) => {
+    if (!inFlight) return resume(Effect.void);
+    const wake = () => resume(Effect.void);
+    waiters.push(wake);
+    return Effect.sync(() => {
+      waiters = waiters.filter((w) => w !== wake);
+    });
+  });
+
+  /**
+   * Runs an action and returns the document it navigated to. `lateStart` is how long a
+   * navigation may take to start after the action returns.
+   */
+  return (action: Effect.Effect<unknown, PageActionFailed>, lateStart: number) =>
+    Effect.gen(function* () {
+      started = false;
+      status = undefined;
+      yield* action;
+      if (!started && lateStart > 0) yield* Effect.sleep(lateStart);
+      yield* Effect.timeoutOption(landed, NAVIGATION_SETTLE_MS);
+      return { status } satisfies Navigation;
+    });
+};
+
 const pageOperations = (page: Page): BrowserPage => {
+  const navigating = watchNavigations(page);
+
   /** Finds the first visible match, or fails with a plain "not found". */
   const element = (target: Target) =>
     Effect.gen(function* () {
@@ -94,35 +183,45 @@ const pageOperations = (page: Page): BrowserPage => {
       ).pipe(Effect.map((response) => ({ status: response?.status() }))),
 
     click: (target) =>
-      element(target).pipe(
-        Effect.flatMap((locator) =>
-          attempt(
-            () => locator.click({ timeout: ACTION_TIMEOUT_MS }),
-            (error) =>
-              isTimeout(error)
-                ? `The element was found but could not be clicked within ${seconds(ACTION_TIMEOUT_MS)}.`
-                : firstLine(error),
+      navigating(
+        element(target).pipe(
+          Effect.flatMap((locator) =>
+            attempt(
+              () => locator.click({ timeout: ACTION_TIMEOUT_MS }),
+              (error) =>
+                isTimeout(error)
+                  ? `The element was found but could not be clicked within ${seconds(ACTION_TIMEOUT_MS)}.`
+                  : firstLine(error),
+            ),
           ),
         ),
+        NAVIGATION_START_MS,
       ),
 
     fill: (target, value) =>
-      element(target).pipe(
-        Effect.flatMap((locator) =>
-          attempt(
-            () => locator.fill(value, { timeout: ACTION_TIMEOUT_MS }),
-            (error) =>
-              isTimeout(error)
-                ? `The element was found but could not be filled within ${seconds(ACTION_TIMEOUT_MS)}.`
-                : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
+      navigating(
+        element(target).pipe(
+          Effect.flatMap((locator) =>
+            attempt(
+              () => locator.fill(value, { timeout: ACTION_TIMEOUT_MS }),
+              (error) =>
+                isTimeout(error)
+                  ? `The element was found but could not be filled within ${seconds(ACTION_TIMEOUT_MS)}.`
+                  : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
+            ),
           ),
         ),
+        // Filling rarely navigates; it is not worth a pause after every field.
+        0,
       ),
 
     press: (key) =>
-      attempt(
-        () => page.keyboard.press(key),
-        (error) => `Could not press ${key}: ${firstLine(error)}`,
+      navigating(
+        attempt(
+          () => page.keyboard.press(key),
+          (error) => `Could not press ${key}: ${firstLine(error)}`,
+        ),
+        NAVIGATION_START_MS,
       ),
 
     hasText: (text) =>

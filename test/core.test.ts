@@ -31,11 +31,21 @@ import {
 const jobUrl = 'https://a.dev/';
 
 const site: FakeSite = {
-  statuses: { 'https://a.dev/missing': 404 },
+  statuses: {
+    'https://a.dev/missing': 404,
+    'https://a.dev/blog': 404,
+    'https://a.dev/gone': 410,
+    'https://a.dev/dashboard': 200,
+  },
   unreachable: ['https://down.dev/'],
-  elements: ['label "Email"', 'button "Sign in"'],
+  elements: ['label "Email"', 'button "Sign in"', 'link "Blog"', 'link "Gone"', 'link "Top"'],
   texts: ['Welcome'],
-  links: { 'button "Sign in"': 'https://a.dev/dashboard' },
+  links: {
+    'button "Sign in"': 'https://a.dev/dashboard',
+    'link "Blog"': 'https://a.dev/blog',
+    'link "Gone"': 'https://a.dev/gone',
+    'link "Top"': 'https://a.dev/#top',
+  },
 };
 
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
@@ -96,6 +106,43 @@ describe('step executor', () => {
       const entry = yield* runSteps([{ action: 'goto', url: '/missing' }]);
       expect(entry.status).toBe('failed');
       expect(entry.reason).toContain('HTTP 404');
+    }),
+  );
+
+  it.effect('fails when a click opens a page with an HTTP error status', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(
+        [
+          { action: 'click', target: { role: 'link', name: 'Top' } },
+          { action: 'click', target: { role: 'link', name: 'Blog' } },
+          { action: 'expectText', text: 'Welcome' },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('failed');
+      expect(entry.step).toBe(2);
+      expect(entry.reason).toBe(
+        'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
+      );
+      expect(entry.evidence).toEqual(['evidence/c-step2-failed.png']);
+
+      const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
+      expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
+    }),
+  );
+
+  it.effect('passes actions that load no new document or a working one', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([
+        // Only the hash changes: no document, no status.
+        { action: 'click', target: { role: 'link', name: 'Top' } },
+        { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+        { action: 'press', key: 'Enter' },
+        { action: 'click', target: { role: 'button', name: 'Sign in' } },
+        { action: 'expectUrl', includes: '/dashboard' },
+      ]);
+      expect(entry).toMatchObject({ status: 'passed' });
     }),
   );
 
