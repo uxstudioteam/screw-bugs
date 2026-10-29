@@ -167,7 +167,11 @@ export const runCase = (
   spec: CaseSpec,
   options: {
     readonly jobUrl: string;
-    /** Maps a screenshot file name (`<case>-<name>.png`) to where it is stored. */
+    /**
+     * Maps a screenshot's file name in the evidence folder to where it is stored. Each case gets
+     * its own folder, `<case>/<name>.png`: case IDs are unique within a job and hold no `/`, so no
+     * two cases can name the same file, however their IDs and screenshot names run together.
+     */
     readonly evidenceFile: (fileName: string) => EvidenceFile;
   },
 ): Effect.Effect<CaseEntry> =>
@@ -175,8 +179,8 @@ export const runCase = (
     const evidence: Array<string> = [];
     const used = new Set<string>();
     const screenshot = (name: string): EvidenceFile => {
-      let fileName = `${spec.id}-${name}.png`;
-      for (let n = 2; used.has(fileName); n++) fileName = `${spec.id}-${name}-${n}.png`;
+      let fileName = `${spec.id}/${name}.png`;
+      for (let n = 2; used.has(fileName); n++) fileName = `${spec.id}/${name}-${n}.png`;
       used.add(fileName);
       return options.evidenceFile(fileName);
     };

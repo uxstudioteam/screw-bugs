@@ -50,7 +50,7 @@ const html = (strings: TemplateStringsArray, ...values: ReadonlyArray<Value>): M
   new Markup(strings.reduce((out, string, i) => out + render(values[i - 1]) + string));
 
 /**
- * Evidence paths come from the ledger and should look like `evidence/<file>.png`. Anything else
+ * Evidence paths come from the ledger and should look like `evidence/<case>/<file>.png`. Anything else
  * (absolute paths, `..`, URL schemes) is not linked, so a damaged ledger cannot point the page
  * elsewhere.
  */
