@@ -8,7 +8,7 @@
     "es2024": true,
     "node": true
   },
-  "ignorePatterns": ["dist/**"],
+  "ignorePatterns": ["dist/**", "e2e-results/**"],
   "overrides": [
     {
       "files": ["src/schema/**"],
