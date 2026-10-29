@@ -5,11 +5,17 @@ import {
   type CaseLedger,
   casesOf,
   type JobId,
+  type JobRecord,
   type JobSpec,
+  type ReportBundle,
+  reportBundleOf,
 } from '../schema/index.js';
 import { NotImplemented, type RunNotFound, type StorageFailed } from './errors.js';
-import { AccountBook, Browser, Notifier, Storage } from './services.js';
+import { AccountBook, Browser, Notifier, ReportRenderer, Storage } from './services.js';
 import { runCase } from './steps.js';
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 /** Executes runs. The CLI and the MCP server are thin callers of this. */
 export class Engine extends Context.Service<
@@ -21,6 +27,13 @@ export class Engine extends Context.Service<
     readonly awaitRun: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly status: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, RunNotFound | NotImplemented>;
+    /** (Re)writes a run's `report.html` from its current ledger; returns its path and contents. */
+    readonly writeReport: (
+      jobId: JobId,
+    ) => Effect.Effect<
+      { readonly path: string; readonly bundle: ReportBundle },
+      RunNotFound | StorageFailed
+    >;
   }
 >()('screw-bugs/Engine') {
   static readonly layer = Layer.effect(
@@ -30,11 +43,41 @@ export class Engine extends Context.Service<
       const storage = yield* Storage;
       yield* AccountBook;
       const notifier = yield* Notifier;
+      const renderer = yield* ReportRenderer;
       // Runs live as long as the engine: one command, or the whole MCP server process.
       const scope = yield* Effect.scope;
       const running = new Map<JobId, Fiber.Fiber<void>>();
 
       const now = Effect.sync(() => new Date().toISOString());
+
+      const renderReport = (job: JobRecord, ledger: CaseLedger) =>
+        Effect.suspend(() => {
+          const bundle = reportBundleOf(job, ledger);
+          return storage
+            .writeReport(job.jobId, renderer.html(bundle))
+            .pipe(Effect.map((path) => ({ path, bundle })));
+        });
+
+      /**
+       * Writes the report of a run that just ended. The report is derived from the ledger and can
+       * be rewritten with `screw-bugs report`, so failing to write it never changes the run's
+       * result: the notifier says so, and the run reports no report path.
+       */
+      const reportOnEnd = (ledger: CaseLedger) =>
+        storage.readJob(ledger.jobId).pipe(
+          Effect.flatMap((job) => renderReport(job, ledger)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause)
+              : notifier.notify({
+                  jobId: ledger.jobId,
+                  state: ledger.state,
+                  message:
+                    `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
+                    `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
+                }),
+          ),
+        );
 
       const notVerified = (spec: JobSpec): Array<CaseEntry> =>
         casesOf(spec).map((c) => ({
@@ -59,11 +102,13 @@ export class Engine extends Context.Service<
               ledger = next;
               return storage.writeLedger(next);
             });
+          // The report goes first, so whoever sees the run end in the ledger can open it.
+          const end = (next: CaseLedger) => reportOnEnd(next).pipe(Effect.andThen(save(next)));
 
           /** Ends the job early: whatever has not run stays not verified, with this reason. */
           const stop = (error: string) =>
             Effect.gen(function* () {
-              yield* save({
+              yield* end({
                 ...ledger,
                 state: 'errored',
                 finishedAt: yield* now,
@@ -97,7 +142,7 @@ export class Engine extends Context.Service<
                 );
                 yield* save({ ...ledger, cases: ledger.cases.with(index, entry) });
               }
-              yield* save({ ...ledger, state: 'finished', finishedAt: yield* now });
+              yield* end({ ...ledger, state: 'finished', finishedAt: yield* now });
               yield* notifier.notify({ jobId, state: 'finished', message: 'Run finished.' });
             }),
           );
@@ -152,6 +197,12 @@ export class Engine extends Context.Service<
 
         status,
         answer: () => Effect.fail(new NotImplemented({ feature: 'Answering questions' })),
+
+        writeReport: (jobId) =>
+          Effect.gen(function* () {
+            const job = yield* storage.readJob(jobId);
+            return yield* renderReport(job, yield* status(jobId));
+          }),
       });
     }),
   );

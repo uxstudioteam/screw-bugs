@@ -6,8 +6,8 @@ screw-bugs has no AI of its own and never calls a model. Your coding agent (or y
 test and writes the cases as structured steps. screw-bugs runs them in a real headless browser,
 saves screenshots, and reports a status for each case.
 
-> **Status: early.** `doctor`, `init`, `run`, `status` and `runs` work. `answer`, `accounts`,
-> `report`, `share` and `analytics on|off` exit with code 5 and say they are not implemented yet.
+> **Status: early.** `doctor`, `init`, `run`, `status`, `report` and `runs` work. `answer`,
+> `accounts`, `share` and `analytics on|off` exit with code 5 and say they are not implemented yet.
 
 ## Requirements
 
@@ -26,7 +26,8 @@ claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
-server), `run_status`, `answer_question`. `start_run` takes the same job as a `--spec` file, without
+server), `run_status` (includes the path of `report.html` once the run has ended),
+`answer_question`. `start_run` takes the same job as a `--spec` file, without
 `version`, and there `summary` is required.
 
 ## Jobs, cases and steps
@@ -102,7 +103,7 @@ page loads after 15.
 | `mcp`                                 | Serve the MCP server over stdio                |
 | `init`                                | Write `screw-bugs.json` for this project       |
 | `accounts`                            | Manage test accounts for logins                |
-| `report <job-id>`                     | Open or export a run's report                  |
+| `report <job-id> [--format markdown]` | Write `report.html`, or print a PR summary     |
 | `share <job-id>`                      | Share a report through screw-bugs Cloud        |
 | `runs`                                | List recent runs                               |
 | `analytics`                           | Show whether analytics are on (off by default) |
@@ -111,7 +112,29 @@ Every command accepts `--json`. `run --url <url>` alone checks that the page loa
 <url>` saves a default URL, so a bare `run` uses it.
 
 Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
-reason of every case) and `evidence/` (screenshots). The folder ignores itself in git.
+reason of every case), `evidence/` (screenshots) and `report.html`. The folder ignores itself in git.
+
+### Report
+
+Every run that ends, finished or errored, writes `report.html` into its folder: the summary, what
+was asked, the target, device and timing, counts per status, and each case with its reason, its
+steps (the one that decided the case highlighted) and its screenshots. It is one self-contained
+file with no scripts, fonts or network requests, and it links screenshots by relative paths, so it
+opens from disk and still works when the run folder is zipped or moved. `run`, `status` and the
+MCP tool `run_status` give its path once the run has ended.
+
+The report is built from `ledger.json`, so it can always be written again. If writing it fails, the
+run's result does not change; `screw-bugs report <job-id>` writes it again.
+
+```sh
+screw-bugs report <job-id>                     # (re)write report.html and print its path
+screw-bugs report <job-id> --format markdown   # print a short summary for a pull request
+```
+
+The Markdown summary has the result, the counts, a table of the cases that did not pass with their
+reasons, and the report's path. It has no images, so it can be pasted into a PR as is. With
+`--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
+`--format markdown`).
 
 ### CI
 

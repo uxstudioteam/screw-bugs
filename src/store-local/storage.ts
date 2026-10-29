@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, Schema } from 'effect';
 import { RunNotFound, type RunSummary, Storage, StorageFailed } from '../core/index.js';
-import { CaseLedger, JobId, JobRecord, type JobSpec } from '../schema/index.js';
+import { CaseLedger, JobId, JobRecord, type JobSpec, runFiles } from '../schema/index.js';
 import { ensureDataDir, runsDir } from './paths.js';
 
-export const JOB_FILE = 'job.json';
-export const LEDGER_FILE = 'ledger.json';
-export const EVIDENCE_DIR = 'evidence';
+export const JOB_FILE = runFiles.job;
+export const LEDGER_FILE = runFiles.ledger;
+export const REPORT_FILE = runFiles.html;
+export const EVIDENCE_DIR = runFiles.evidenceDir;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -27,15 +28,18 @@ const isMissing = (error: unknown) =>
   error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
 /** Writes to a temporary file first, so a reader in another process never sees half a file. */
-const writeJson = (path: string, value: unknown) =>
+const writeAtomic = (path: string, text: string) =>
   Effect.tryPromise({
     try: async () => {
       const temporary = `${path}.${randomBytes(4).toString('hex')}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
+      await writeFile(temporary, text);
       await rename(temporary, path);
     },
     catch: (cause) => new StorageFailed({ message: `Could not write ${path}.`, cause }),
   });
+
+const writeJson = (path: string, value: unknown) =>
+  writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 
 const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
   path: string,
@@ -134,7 +138,21 @@ export const StorageLocal = (projectRoot: string) => {
         return runs;
       }),
 
+    writeReport: (jobId, html) =>
+      Effect.gen(function* () {
+        const path = join(runDir(jobId), REPORT_FILE);
+        yield* writeAtomic(path, html);
+        return path;
+      }),
+
+    hasReport: (jobId) =>
+      Effect.tryPromise(() => access(join(runDir(jobId), REPORT_FILE))).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      ),
+
     runDir,
+    reportPath: (jobId) => join(runDir(jobId), REPORT_FILE),
     evidencePath: (jobId, fileName) => join(runDir(jobId), EVIDENCE_DIR, fileName),
   });
 };

@@ -1,6 +1,7 @@
 import { Console, Data, Effect, Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
+import { renderPrSummary } from '../report/index.js';
 import { readSpecFile } from './config.js';
 import { analyticsEnabled, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
@@ -129,11 +130,18 @@ const run = Command.make(
           { requireConfig: isNonInteractive() },
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
-        const { ledger } = yield* ops.awaitRun(jobId);
+        const { ledger, reportPath } = yield* ops.awaitRun(jobId);
         const passed = allPassed(ledger);
         yield* flags.json
-          ? printJson({ ok: passed, jobId, runDir, ledger })
-          : Console.log(`${formatLedgerHuman(ledger)}\n${runDir}`);
+          ? printJson({ ok: passed, jobId, runDir, reportPath, ledger })
+          : Console.log(
+              [
+                formatLedgerHuman(ledger),
+                runDir,
+                reportPath ??
+                  `report.html could not be written; try \`screw-bugs report ${jobId}\`.`,
+              ].join('\n'),
+            );
         if (!passed) return yield* new ExitWith({ code: ExitCode.TestsFailed });
       }),
     ),
@@ -152,22 +160,57 @@ const oneLine = (text: string, max = 100): string => {
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, job, runDir } = yield* (yield* Operations).runStatus(flags.jobId);
+      const { ledger, job, runDir, reportPath } = yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions } = job.spec;
       const summary = summaryOf(job.spec);
       yield* flags.json
-        ? printJson({ ok: true, summary, instructions, ledger, runDir })
+        ? printJson({ ok: true, summary, instructions, ledger, runDir, reportPath })
         : Console.log(
             [
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
               formatLedgerHuman(ledger),
               runDir,
+              ...(reportPath ? [reportPath] : []),
             ].join('\n'),
           );
     }),
   ),
 ).pipe(Command.withDescription('Show the state and case results of a run'));
+
+const report = Command.make(
+  'report',
+  {
+    json,
+    jobId: Argument.String('job-id'),
+    format: Flag.ChoiceWithValue('format', [
+      ['html', 'html'],
+      ['markdown', 'markdown'],
+    ] as const).pipe(
+      Flag.withDescription(
+        'html prints the path of report.html; markdown prints a pull request summary',
+      ),
+      Flag.withDefault('html' as const),
+    ),
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const { path, bundle } = yield* (yield* Operations).report(flags.jobId);
+        if (flags.format === 'markdown') {
+          const markdown = renderPrSummary(bundle);
+          return yield* flags.json
+            ? printJson({ ok: true, path, markdown })
+            : Console.log(markdown.trimEnd());
+        }
+        yield* flags.json ? printJson({ ok: true, path }) : Console.log(path);
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    "Write a run's report.html and print its path, or print a Markdown summary for a pull request",
+  ),
+);
 
 const init = Command.make(
   'init',
@@ -283,7 +326,7 @@ export const root = Command.make('screw-bugs').pipe(
     mcp,
     init,
     stub('accounts', 'Manage the test accounts runs can log in with'),
-    stub('report', 'Open or export the report of a run'),
+    report,
     stub('share', 'Share a report through screw-bugs Cloud'),
     runs,
     analytics,

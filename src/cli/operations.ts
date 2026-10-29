@@ -17,6 +17,7 @@ import {
   type JobRecord,
   JobSpec,
   ProjectConfig,
+  type ReportBundle,
 } from '../schema/index.js';
 import { CONFIG_FILE, loadConfig, missingConfig } from './config.js';
 import { runDoctor } from './doctor.js';
@@ -47,6 +48,13 @@ export interface InitInput {
   readonly force: boolean;
 }
 
+export interface RunResult {
+  readonly ledger: CaseLedger;
+  readonly runDir: string;
+  /** The run's `report.html`, once the run has ended and the report was written. */
+  readonly reportPath: string | undefined;
+}
+
 /**
  * Everything the CLI and the MCP server can do. Both are thin front ends over these, so the MCP
  * server has no logic of its own.
@@ -61,18 +69,15 @@ export class Operations extends Context.Service<
       options: { readonly requireConfig: boolean },
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
     /** Waits for a run started by this process to end. */
-    readonly awaitRun: (
-      jobId: JobId,
-    ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
+    readonly awaitRun: (jobId: JobId) => Effect.Effect<RunResult, Failure>;
     /** The ledger, plus the job record for what was asked (such as its summary and instructions). */
-    readonly runStatus: (jobId: string) => Effect.Effect<
-      {
-        readonly ledger: CaseLedger;
-        readonly job: JobRecord;
-        readonly runDir: string;
-      },
-      Failure
-    >;
+    readonly runStatus: (
+      jobId: string,
+    ) => Effect.Effect<RunResult & { readonly job: JobRecord }, Failure>;
+    /** (Re)writes `report.html` for a run, from its ledger as it is now. */
+    readonly report: (
+      jobId: string,
+    ) => Effect.Effect<{ readonly path: string; readonly bundle: ReportBundle }, Failure>;
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
     readonly answer: (input: AnswerInput) => Effect.Effect<void, Failure>;
   }
@@ -115,10 +120,13 @@ export class Operations extends Context.Service<
             );
 
         const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
-          read(jobId).pipe(
-            orRunNotFound(jobId),
-            Effect.map((ledger) => ({ ledger, runDir: storage.runDir(jobId) })),
-          );
+          Effect.gen(function* () {
+            const ledger = yield* read(jobId).pipe(orRunNotFound(jobId));
+            const ended = ledger.state === 'finished' || ledger.state === 'errored';
+            const reportPath =
+              ended && (yield* storage.hasReport(jobId)) ? storage.reportPath(jobId) : undefined;
+            return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
+          });
 
         return Operations.of({
           doctor: runDoctor(projectRoot).pipe(Effect.provideService(Browser, browser)),
@@ -197,10 +205,15 @@ export class Operations extends Context.Service<
           runStatus: (raw) =>
             Effect.gen(function* () {
               const jobId = yield* decodeJobId(raw);
-              const { ledger, runDir } = yield* ledgerOf(jobId, engine.status);
+              const result = yield* ledgerOf(jobId, engine.status);
               const job = yield* storage.readJob(jobId).pipe(orRunNotFound(jobId));
-              return { ledger, job, runDir };
+              return { ...result, job };
             }),
+
+          report: (raw) =>
+            decodeJobId(raw).pipe(
+              Effect.flatMap((jobId) => engine.writeReport(jobId).pipe(orRunNotFound(jobId))),
+            ),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 

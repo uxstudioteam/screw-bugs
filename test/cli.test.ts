@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeServices } from '@effect/platform-node';
@@ -8,6 +8,7 @@ import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
 import { type Browser, Engine } from '../src/core/index.js';
+import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
 import { BrowserFound, browserWith, NotifierSilent } from './fakes.js';
 
@@ -16,7 +17,13 @@ const testApp = (root: string, browser: Layer.Layer<Browser>) =>
     Operations.layer(root).pipe(
       Layer.provide(Engine.layer),
       Layer.provide(
-        Layer.mergeAll(browser, StorageLocal(root), AccountBookLocal(root), NotifierSilent),
+        Layer.mergeAll(
+          browser,
+          StorageLocal(root),
+          AccountBookLocal(root),
+          NotifierSilent,
+          ReportRendererHtml,
+        ),
       ),
     ),
     NodeServices.layer,
@@ -53,7 +60,7 @@ describe('cli', () => {
 
   it.effect('stubs exit with the not-implemented code', () =>
     Effect.gen(function* () {
-      for (const command of ['accounts', 'report', 'share']) {
+      for (const command of ['accounts', 'share']) {
         expect(yield* exitCodeOf([command, '--json'])).toBe(ExitCode.NotImplemented);
       }
     }),
@@ -199,6 +206,66 @@ describe('cli', () => {
         expect(bareHuman[0]).toBe('Summary: Checks: page loads');
         expect(bareHuman[1]).not.toMatch(/^Asked:/);
       }),
+  );
+
+  it.effect('report writes report.html and prints its path, or a PR summary', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = join(root, 'job.json');
+      yield* Effect.promise(() =>
+        writeFile(
+          spec,
+          JSON.stringify({
+            version: 1,
+            url: 'https://a.dev/',
+            summary: 'The home page says hello.',
+            cases: [
+              { id: 'loads', title: 'Home loads', steps: [{ action: 'goto', url: '/' }] },
+              { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+            ],
+          }),
+        ),
+      );
+      const printed: Array<string> = [];
+      const capture = {
+        ...console,
+        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
+      };
+      const printedBy = (args: ReadonlyArray<string>) =>
+        exitCodeIn(root, args, { env: { CI: 'true' } }).pipe(
+          Effect.provideService(Console.Console, capture),
+          Effect.map((code) => ({ code, out: printed.at(-1)! })),
+        );
+
+      const ran = yield* printedBy(['run', '--spec', spec, '--json']);
+      expect(ran.code).toBe(ExitCode.TestsFailed);
+      const { jobId, reportPath } = JSON.parse(ran.out);
+      const expected = join(root, '.screw-bugs', 'runs', jobId, 'report.html');
+      expect(reportPath).toBe(expected);
+
+      yield* Effect.promise(() => rm(expected));
+      expect(yield* printedBy(['report', jobId])).toEqual({ code: ExitCode.Ok, out: expected });
+      const html = yield* Effect.promise(() => readFile(expected, 'utf8'));
+      expect(html).toContain('The home page says hello.');
+      expect(JSON.parse((yield* printedBy(['report', jobId, '--json'])).out)).toEqual({
+        ok: true,
+        path: expected,
+      });
+
+      const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
+      expect(markdown.code).toBe(ExitCode.Ok);
+      expect(markdown.out).toMatch(/^### ❌ screw-bugs: 1 of 2 cases passed\n/);
+      expect(markdown.out).toContain('| Says hello | ❌ Failed | Step 1 (expectText "Hi")');
+      expect(markdown.out).toContain(`\`.screw-bugs/runs/${jobId}/report.html\``);
+
+      expect(yield* exitCodeIn(root, ['report', '20990101-000000-0000', '--json'])).toBe(
+        ExitCode.Usage,
+      );
+      expect(yield* exitCodeIn(root, ['report', jobId, '--format', 'pdf', '--json'])).toBe(
+        ExitCode.Usage,
+      );
+    }),
   );
 
   it.effect('run rejects an invalid spec as a usage error', () =>

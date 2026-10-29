@@ -2,6 +2,7 @@ import { Effect, Layer } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { Engine, Notifier } from '../core/index.js';
+import { ReportRendererHtml } from '../report/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
@@ -21,6 +22,7 @@ export const appLayer = (projectRoot: string) =>
         StorageLocal(projectRoot),
         AccountBookLocal(projectRoot),
         NotifierSilent,
+        ReportRendererHtml,
       ),
     ),
   );

@@ -1,10 +1,17 @@
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
-import { Effect } from 'effect';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect, Layer } from 'effect';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
 import { makeMcpServer } from '../src/cli/mcp.js';
-import type { Operations } from '../src/cli/operations.js';
+import { Operations } from '../src/cli/operations.js';
+import { Browser, Engine } from '../src/core/index.js';
+import { ReportRendererHtml } from '../src/report/index.js';
+import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
+import { fakePage, NotifierSilent } from './fakes.js';
 
 const started: Array<unknown> = [];
 
@@ -41,18 +48,20 @@ const ops: Operations['Service'] = {
             createdAt: '2026-10-29T10:00:00.000Z',
           },
           runDir: '/p/.screw-bugs/runs/job-1',
+          reportPath: '/p/.screw-bugs/runs/job-1/report.html',
         })
       : Effect.fail(
           new Failure({ code: ExitCode.Usage, reason: 'run_not_found', message: 'No run.' }),
         ),
+  report: () => Effect.die('MCP has no report tool'),
   listRuns: () => Effect.succeed([]),
   answer: () => Effect.void,
 };
 
 /** Speaks raw JSON-RPC to the server, so the test needs no MCP client package. */
-const connect = async () => {
+const connect = async (with_: Operations['Service'] = ops) => {
   const [client, serverSide] = InMemoryTransport.createLinkedPair();
-  await makeMcpServer(ops).connect(serverSide);
+  await makeMcpServer(with_).connect(serverSide);
   const pending = new Map<number, (message: any) => void>();
   client.onmessage = (message: any) => pending.get(message.id)?.(message);
   await client.start();
@@ -185,7 +194,8 @@ describe('MCP server', () => {
     expect(text(response)).toBe(
       'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified. ' +
         'Not passing: login (failed); reasons and evidence are in ledger.json.\n' +
-        '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json',
+        '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json\n' +
+        '/p/.screw-bugs/runs/job-1/report.html',
     );
     expect(text(response)).not.toContain('login works');
     expect(text(response)).not.toContain('dashboard');
@@ -199,5 +209,59 @@ describe('MCP server', () => {
     });
     expect(response.result.isError).toBe(true);
     expect(text(response)).toBe('No run.');
+  });
+
+  it('run_status adds the report path once a run has ended', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'screw-bugs-'));
+    let pages = 0;
+    // The first run ends; the second never gets a page, so it is still running.
+    const stallsAfterFirstRun = Layer.succeed(Browser, {
+      detect: Effect.die('unused'),
+      open: () =>
+        Effect.succeed({
+          info: { kind: 'chrome' as const, version: '1' },
+          newPage: () => (++pages === 1 ? Effect.succeed(fakePage({})) : Effect.never),
+        }),
+    });
+    const app = Operations.layer(root).pipe(
+      Layer.provide(Engine.layer),
+      Layer.provide(
+        Layer.mergeAll(
+          stallsAfterFirstRun,
+          StorageLocal(root),
+          AccountBookLocal(root),
+          NotifierSilent,
+          ReportRendererHtml,
+        ),
+      ),
+    );
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const real = yield* Operations;
+          const request = yield* Effect.promise(() => connect(real));
+          const status = (jobId: string) =>
+            Effect.promise(() =>
+              request('tools/call', { name: 'run_status', arguments: { jobId } }),
+            ).pipe(Effect.map(text));
+          const start = { spec: { url: 'https://a.dev/' } };
+
+          const done = yield* real.startRun(start, { requireConfig: false });
+          yield* real.awaitRun(done.jobId);
+          expect((yield* status(done.jobId)).split('\n')).toEqual([
+            `Job ${done.jobId} is finished: 1 passed, 0 failed, 0 blocked, 0 not verified.`,
+            done.runDir,
+            join(done.runDir, 'ledger.json'),
+            join(done.runDir, 'report.html'),
+          ]);
+
+          const going = yield* real.startRun(start, { requireConfig: false });
+          const reply = yield* status(going.jobId).pipe(
+            Effect.repeat({ until: (text) => text.includes('is running') }),
+          );
+          expect(reply).not.toContain('report.html');
+        }),
+      ).pipe(Effect.provide(app)),
+    );
   });
 });

@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vitest';
+import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
+import { type CaseLedger, type JobRecord, reportBundleOf } from '../src/schema/index.js';
+
+const job: JobRecord = {
+  jobId: '20261029-104857-3f9a' as never,
+  createdAt: '2026-10-29T10:48:57.000Z',
+  spec: {
+    version: 1,
+    url: 'https://a.dev/',
+    instructions: 'make sure signup still works after my refactor',
+    summary: 'New users can sign up, and a taken email gets a clear error.',
+    cases: [
+      {
+        id: 'signup',
+        title: 'Signing up reaches the dashboard',
+        steps: [
+          { action: 'goto', url: '/signup' },
+          { action: 'fill', target: { label: 'Email' }, value: 'new@example.com' },
+          { action: 'click', target: { role: 'button', name: 'Sign up' } },
+          { action: 'screenshot', name: 'dashboard' },
+        ],
+      },
+      {
+        id: 'taken',
+        title: 'A taken email gets an error',
+        steps: [
+          { action: 'fill', target: { label: 'Email' }, value: 'old@example.com' },
+          { action: 'press', key: 'Enter' },
+          { action: 'expectText', text: 'already registered' },
+        ],
+      },
+      { id: 'later', title: 'Never reached', steps: [{ action: 'press', key: 'Tab' }] },
+    ],
+  },
+};
+
+const ledger: CaseLedger = {
+  jobId: job.jobId,
+  state: 'finished',
+  startedAt: '2026-10-29T10:48:58.000Z',
+  finishedAt: '2026-10-29T10:49:10.500Z',
+  cases: [
+    {
+      id: 'signup',
+      title: 'Signing up reaches the dashboard',
+      status: 'passed',
+      evidence: ['evidence/signup-dashboard.png'],
+    },
+    {
+      id: 'taken',
+      title: 'A taken email gets an error',
+      status: 'failed',
+      reason:
+        'Step 3 (expectText "already registered"): The text "already registered" did not appear.',
+      step: 3,
+      evidence: ['evidence/taken-step3-failed.png'],
+    },
+    { id: 'later', title: 'Never reached', status: 'not_verified', evidence: [] },
+  ],
+};
+
+const bundle = reportBundleOf(job, ledger);
+
+describe('HTML report', () => {
+  const page = renderHtmlReport(bundle);
+
+  it('shows the summary, what was asked, the target and every case with its status', () => {
+    expect(page).toMatch(/^<!doctype html>/);
+    expect(page).toContain('New users can sign up, and a taken email gets a clear error.');
+    expect(page).not.toContain('Summarized from case titles');
+    expect(page).toContain('make sure signup still works after my refactor');
+    expect(page).toContain('https://a.dev/');
+    expect(page).toContain('Desktop');
+    expect(page).toContain('12.5 s');
+    for (const entry of ledger.cases) {
+      const section = page.slice(page.indexOf(`id="case-${entry.id}"`));
+      expect(section).toContain(entry.title);
+      expect(section.slice(0, section.indexOf('</header>'))).toContain(`badge s-${entry.status}`);
+    }
+    expect(page).toContain('Passed');
+    expect(page).toContain('Failed');
+    expect(page).toContain('Not verified');
+  });
+
+  it('writes steps as sentences and marks the one that decided the case', () => {
+    expect(page).toContain('Click button <q class="value">Sign up</q>');
+    expect(page).toContain(
+      'Fill the field labelled <q class="value">Email</q> with <q class="value">new@example.com</q>',
+    );
+    const decided = page.match(
+      /<li\s+class="step st-decided s-failed"[^>]*aria-current="step"[^]*?<\/li>/,
+    );
+    expect(decided?.[0]).toContain('Expect the text <q class="value">already registered</q>');
+    // The engine's implicit opening navigation is shown as step 0.
+    expect(page).toContain('every case starts at the job URL');
+  });
+
+  it('references screenshots by paths relative to the run folder', () => {
+    expect(page).toContain('src="evidence/signup-dashboard.png"');
+    expect(page).toContain('src="evidence/taken-step3-failed.png"');
+    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+    expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev))/);
+  });
+
+  it('is self-contained: no scripts, external styles or fonts', () => {
+    expect(page).not.toContain('<script');
+    expect(page).not.toContain('<link');
+    expect(page).not.toContain('@import');
+    expect(page).not.toContain('url(');
+    expect(page).toContain('prefers-color-scheme: dark');
+  });
+
+  it('labels a summary derived from the case titles', () => {
+    const { summary: _summary, ...spec } = job.spec;
+    const derived = renderHtmlReport(reportBundleOf({ ...job, spec }, ledger));
+    expect(derived).toContain('Checks: signing up reaches the dashboard;');
+    expect(derived).toContain('Summarized from case titles');
+  });
+
+  it('escapes every piece of text from the job and the page', () => {
+    const evil = '<img src=x onerror=alert(1)>"\'&';
+    const hostile = renderHtmlReport(
+      reportBundleOf(
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            url: 'javascript:alert(1)',
+            instructions: evil,
+            summary: evil,
+            cases: [
+              {
+                id: 'x',
+                title: evil,
+                steps: [
+                  { action: 'fill', target: { css: evil }, value: evil },
+                  { action: 'expectText', text: evil },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          ...ledger,
+          error: evil,
+          cases: [
+            {
+              id: 'x',
+              title: evil,
+              status: 'failed',
+              reason: evil,
+              step: 2,
+              evidence: ['evidence/x-step2-failed.png', 'javascript:alert(1)', '../../etc/passwd'],
+            },
+          ],
+        },
+      ),
+    );
+    expect(hostile).not.toContain('<img src=x');
+    expect(hostile).not.toContain('onerror=alert(1)>');
+    expect(hostile).toContain('&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;');
+    expect(hostile).not.toMatch(/(href|src)="javascript:/);
+    expect(hostile).not.toContain('src="../../etc/passwd"');
+    expect(hostile).toContain('src="evidence/x-step2-failed.png"');
+  });
+
+  it('says when a run stopped early, and when it is still going', () => {
+    const errored = renderHtmlReport(
+      reportBundleOf(job, { ...ledger, state: 'errored', error: 'No browser could be launched.' }),
+    );
+    expect(errored).toContain('The run stopped early.');
+    expect(errored).toContain('No browser could be launched.');
+    const { finishedAt: _f, ...rest } = ledger;
+    const running = renderHtmlReport(reportBundleOf(job, { ...rest, state: 'running' }));
+    expect(running).toContain('In progress');
+  });
+});
+
+describe('PR summary', () => {
+  it('has a summary line, the counts, the cases that did not pass and the report path', () => {
+    expect(renderPrSummary(bundle)).toBe(
+      [
+        '### ❌ screw-bugs: 1 of 3 cases passed',
+        '',
+        'New users can sign up, and a taken email gets a clear error.',
+        '',
+        '✅ 1 passed · ❌ 1 failed · ⚠️ 0 blocked · ➖ 1 not verified',
+        '',
+        '| Case | Status | Reason |',
+        '| --- | --- | --- |',
+        '| A taken email gets an error | ❌ Failed | Step 3 (expectText "already registered"): The text "already registered" did not appear. |',
+        '| Never reached | ➖ Not verified | — |',
+        '',
+        'Target: https://a.dev/ (desktop) · Job `20261029-104857-3f9a`',
+        'Full report with steps and screenshots: `.screw-bugs/runs/20261029-104857-3f9a/report.html`',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('is one line of good news when everything passed, and keeps text inert', () => {
+    const passed = renderPrSummary(
+      reportBundleOf(
+        { ...job, spec: { ...job.spec, summary: 'Pipes | and <b>tags</b>\nstay *flat*' } },
+        { ...ledger, cases: [ledger.cases[0]!] },
+      ),
+    );
+    expect(passed).toContain('### ✅ screw-bugs: the case passed');
+    expect(passed).toContain('Pipes \\| and \\<b\\>tags\\</b\\> stay \\*flat\\*');
+    expect(passed).not.toContain('| Case |');
+    expect(passed).not.toContain('![');
+  });
+});

@@ -6,6 +6,7 @@ import type {
   JobRecord,
   JobSpec,
   JobState,
+  ReportBundle,
   Target,
 } from '../schema/index.js';
 import type {
@@ -84,11 +85,27 @@ export class Storage extends Context.Service<
     readonly writeLedger: (ledger: CaseLedger) => Effect.Effect<void, StorageFailed>;
     /** Most recent first. */
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, StorageFailed>;
+    /** Writes `report.html` into the run folder and returns its path. */
+    readonly writeReport: (jobId: JobId, html: string) => Effect.Effect<string, StorageFailed>;
+    readonly hasReport: (jobId: JobId) => Effect.Effect<boolean>;
     readonly runDir: (jobId: JobId) => string;
+    /** Absolute path of the run's `report.html`, whether or not it has been written. */
+    readonly reportPath: (jobId: JobId) => string;
     /** Absolute path of an evidence file; the ledger records it as `evidence/<fileName>`. */
     readonly evidencePath: (jobId: JobId, fileName: string) => string;
   }
 >()('screw-bugs/Storage') {}
+
+/**
+ * Turns a run into its HTML report. Pure: the `report` module provides it, and the engine writes
+ * what it returns through `Storage`.
+ */
+export class ReportRenderer extends Context.Service<
+  ReportRenderer,
+  {
+    readonly html: (bundle: ReportBundle) => string;
+  }
+>()('screw-bugs/ReportRenderer') {}
 
 /** A saved login. Listings never include secrets. */
 export interface AccountSummary {
