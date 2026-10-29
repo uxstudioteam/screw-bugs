@@ -1,7 +1,7 @@
 import { NodeServices } from '@effect/platform-node';
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
 import { expect, layer } from '@effect/vitest';
-import { Clock, DateTime, Effect, Fiber, Layer, Path } from 'effect';
+import { Clock, DateTime, Effect, Fiber, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
@@ -18,7 +18,14 @@ import {
 import type { CaseLedger, JobId } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
-import { browserHangingAfterFirstPage, NotifierSilent, storageAt, tempRoot } from './fakes.js';
+import {
+  AccountBookEmpty,
+  browserHangingAfterFirstPage,
+  NotifierSilent,
+  storageAt,
+  storageInMemory,
+  tempRoot,
+} from './fakes.js';
 
 const started: Array<unknown> = [];
 
@@ -298,22 +305,22 @@ layer(platform)('MCP server', (it) => {
 
   it.effect('run_status waits for a run of another process to end, up to waitSeconds', () =>
     Effect.gen(function* () {
-      const root = yield* tempRoot;
+      const memory = yield* storageInMemory;
       const app = Layer.merge(
-        Operations.layer(root).pipe(
+        Operations.layer('/p').pipe(
           Layer.provide(Engine.layer),
           Layer.provide(
             Layer.mergeAll(
               browserHangingAfterFirstPage({}),
-              storageAt(root),
-              AccountBookLocal(root),
+              memory.layer,
+              AccountBookEmpty,
               NotifierSilent,
               ReportRendererHtml,
             ),
           ),
           Layer.provideMerge(platform),
         ),
-        storageAt(root),
+        memory.layer,
       );
       yield* Effect.gen(function* () {
         const ops = yield* Operations;
@@ -333,48 +340,58 @@ layer(platform)('MCP server', (it) => {
               cases: [{ id: 'page-loads', title: 'Page loads', status: 'passed', evidence: [] }],
             });
           });
-        /** Moves the test clock on, a poll at a time, until the wait is over. */
+        /** Starts a status call and lets it make its first read. */
+        const status = (jobId: JobId, waitSeconds?: number) =>
+          Effect.gen(function* () {
+            yield* Queue.clear(memory.reads);
+            const fiber = yield* ops
+              .runStatus(jobId, waitSeconds === undefined ? {} : { waitSeconds })
+              .pipe(Effect.forkChild);
+            yield* Queue.take(memory.reads);
+            return fiber;
+          });
+        /**
+         * Moves the test clock on a poll at a time until the wait is over. Each step waits for the
+         * poll it woke to have read the ledger. Storage is in memory, so that poll is asleep again
+         * (or done) before `adjust` returns, and the next step never races it.
+         */
         const waited = <E>(fiber: Fiber.Fiber<{ readonly ledger: CaseLedger }, E>) =>
           Effect.gen(function* () {
             const start = yield* Clock.currentTimeMillis;
             while (fiber.pollUnsafe() === undefined) {
+              yield* Queue.clear(memory.reads);
               yield* TestClock.adjust(STATUS_POLL_MS);
-              // Real time for the status call to read the ledger before the clock moves again.
-              yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+              if (fiber.pollUnsafe() === undefined) yield* Queue.take(memory.reads);
             }
             const { ledger } = yield* Fiber.join(fiber);
             return { ledger, seconds: ((yield* Clock.currentTimeMillis) - start) / 1000 };
           });
 
-        // Ends during the wait: the reply comes as soon as the ledger says so.
+        // Ends during the wait: the reply comes with the first poll that sees it.
         const ends = yield* runningElsewhere;
-        const waiting = yield* ops.runStatus(ends, { waitSeconds: 60 }).pipe(Effect.forkChild);
+        const waiting = yield* status(ends, 60);
         yield* TestClock.adjust(2 * STATUS_POLL_MS);
         yield* beat(ends, 'finished');
         const ended = yield* waited(waiting);
         expect(ended.ledger.state).toBe('finished');
-        expect(ended.seconds).toBeLessThan(5);
+        expect(ended.seconds).toBe(STATUS_POLL_MS / 1000);
 
         // Still going after waitSeconds (its process keeps its heartbeat fresh): running.
         const going = yield* runningElsewhere;
         const keepsBeating = yield* Effect.forever(
           Effect.sleep(HEARTBEAT_INTERVAL_MS).pipe(Effect.andThen(beat(going))),
         ).pipe(Effect.forkChild);
-        const timedOut = yield* waited(
-          yield* ops.runStatus(going, { waitSeconds: 10 }).pipe(Effect.forkChild),
-        );
+        const timedOut = yield* waited(yield* status(going, 10));
         expect(timedOut.ledger.state).toBe('running');
-        expect(timedOut.seconds).toBeGreaterThanOrEqual(10);
-        expect(timedOut.seconds).toBeLessThan(11);
+        expect(timedOut.seconds).toBe(10);
         yield* Fiber.interrupt(keepsBeating);
 
         // Its process died: the run ends when its heartbeat goes stale, before waitSeconds.
         const dies = yield* runningElsewhere;
-        const died = yield* waited(
-          yield* ops.runStatus(dies, { waitSeconds: 60 }).pipe(Effect.forkChild),
-        );
+        const died = yield* waited(yield* status(dies, 60));
         expect(died.ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
-        expect(died.seconds).toBeLessThan(HEARTBEAT_STALE_MS / 1000 + 2);
+        expect(died.seconds).toBeGreaterThan(HEARTBEAT_STALE_MS / 1000);
+        expect(died.seconds).toBeLessThanOrEqual(HEARTBEAT_STALE_MS / 1000 + STATUS_POLL_MS / 1000);
 
         // Without waitSeconds, no wait at all.
         expect((yield* ops.runStatus(yield* runningElsewhere)).ledger.state).toBe('running');
