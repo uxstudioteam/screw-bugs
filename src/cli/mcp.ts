@@ -68,12 +68,16 @@ const StartRunInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({
     description: 'URL of the app to test; relative goto URLs resolve against it.',
   }),
+  summary: Schema.String.annotate({
+    description:
+      'Your high-level summary of what these cases test and why, for a human reader; not steps. ' +
+      'Example: "New users can sign up, and a taken email gets a clear error."',
+  }).check(Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank'))),
   instructions: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "The user's original request, or your one-paragraph summary of what you set out to " +
-        'verify. Shown in the report as what was asked for; screw-bugs never acts on it, so ' +
-        'put everything to check in cases.',
+        "The user's request in their own words; pass it verbatim if there was one. " +
+        'Example: "make sure signup still works after my refactor".',
     }),
   ),
   cases: Schema.optionalKey(

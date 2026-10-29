@@ -31,6 +31,8 @@ export interface StartRunInput {
   readonly device?: Device | undefined;
   /** Overrides the spec's instructions. */
   readonly instructions?: string | undefined;
+  /** Overrides the spec's summary. */
+  readonly summary?: string | undefined;
 }
 
 export interface AnswerInput {
@@ -62,7 +64,7 @@ export class Operations extends Context.Service<
     readonly awaitRun: (
       jobId: JobId,
     ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
-    /** The ledger, plus the job record for what was asked (such as its instructions). */
+    /** The ledger, plus the job record for what was asked (such as its summary and instructions). */
     readonly runStatus: (jobId: string) => Effect.Effect<
       {
         readonly ledger: CaseLedger;
@@ -179,6 +181,7 @@ export class Operations extends Context.Service<
                 url,
                 ...(input.device ? { device: input.device } : {}),
                 ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+                ...(input.summary !== undefined ? { summary: input.summary } : {}),
               }).pipe(Effect.mapError(invalidInput));
               const jobId = yield* engine.startRun(spec).pipe(
                 Effect.catchTags({

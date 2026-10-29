@@ -8,6 +8,7 @@ import {
   JobSpec,
   ReportBundle,
   Step,
+  summaryOf,
 } from '../src/schema/index.js';
 
 const decodeJob = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(JobSpec)(input));
@@ -120,12 +121,13 @@ describe('schema', () => {
     ]);
   });
 
-  it.effect('carries instructions from the job record into the report bundle', () =>
+  it.effect('carries instructions and summary from the job record into the report bundle', () =>
     Effect.gen(function* () {
       const spec = {
         version: 1,
         url: 'https://a.dev',
-        instructions: 'Check that signing in reaches the dashboard.',
+        instructions: 'make sure login still works',
+        summary: 'Signing in with a test account reaches the dashboard.',
       };
       const record = { jobId: '20261029-104857-3f9a', spec, createdAt: '2026-10-29T10:48:57Z' };
       const job = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(JobRecord))(
@@ -138,17 +140,51 @@ describe('schema', () => {
         spec: job.spec,
         ledger,
         startedAt: job.createdAt,
-        summary: 'No cases.',
+        summary: summaryOf(job.spec),
         files: { ledger: 'ledger.json', evidenceDir: 'evidence' },
       });
       expect(bundle.spec.instructions).toBe(spec.instructions);
+      expect(bundle.summary).toEqual({ text: spec.summary, derived: false });
       expect(yield* Schema.encodeEffect(ReportBundle)(bundle)).toMatchObject({ spec });
     }),
   );
 
-  it('never plans from instructions: they add no cases', () => {
+  it('derives a summary from the case titles when none is given', () => {
+    const step = { action: 'expectText', text: 'Hi' } as const;
+    expect(summaryOf({ version: 1, url: 'https://a.dev' })).toEqual({
+      text: 'Checks: page loads',
+      derived: true,
+    });
     expect(
-      casesOf({ version: 1, url: 'https://a.dev', instructions: 'Test checkout and the cart.' }),
+      summaryOf({
+        version: 1,
+        url: 'https://a.dev',
+        summary: '  ',
+        cases: [
+          { id: 'home', title: 'Page loads', steps: [step] },
+          { id: 'signup', title: 'Signup with a valid email.', steps: [step] },
+          { id: 'taken', title: 'Error  on a\ntaken email', steps: [step] },
+          { id: 'url', title: 'URL keeps the query', steps: [step] },
+        ],
+      }),
+    ).toEqual({
+      text: 'Checks: page loads; signup with a valid email; error on a taken email; URL keeps the query',
+      derived: true,
+    });
+    expect(summaryOf({ version: 1, url: 'https://a.dev', summary: 'Signup works.' })).toEqual({
+      text: 'Signup works.',
+      derived: false,
+    });
+  });
+
+  it('never plans from instructions or summary: they add no cases', () => {
+    expect(
+      casesOf({
+        version: 1,
+        url: 'https://a.dev',
+        instructions: 'Test checkout and the cart.',
+        summary: 'Checkout and the cart work.',
+      }),
     ).toEqual(casesOf({ version: 1, url: 'https://a.dev' }));
   });
 });

@@ -27,7 +27,7 @@ claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
 server), `run_status`, `answer_question`. `start_run` takes the same job as a `--spec` file, without
-`version`.
+`version`, and there `summary` is required.
 
 ## Jobs, cases and steps
 
@@ -35,7 +35,8 @@ server), `run_status`, `answer_question`. `start_run` takes the same job as a `-
 {
   "version": 1,
   "url": "http://localhost:3000",
-  "instructions": "Make sure signing in with a test account reaches the dashboard.",
+  "instructions": "check that login still works after my refactor",
+  "summary": "Signing in with a test account still reaches the dashboard and greets the user.",
   "cases": [
     {
       "id": "login-works",
@@ -53,10 +54,16 @@ server), `run_status`, `answer_question`. `start_run` takes the same job as a `-
 }
 ```
 
-`instructions` is optional: the plain-language request these cases were written from (the user's
-words, or the agent's one-paragraph summary of what it set out to verify). It is saved in `job.json`,
-shown by `status` and in the report, and never interpreted: only `cases` decide what runs. With
-`run`, `--instructions <text>` overrides the value in a `--spec` file.
+Two optional free-text fields describe a job. screw-bugs saves both in `job.json` and shows them in
+`status` and the report, but never reads or interprets them: only `cases` decide what runs.
+
+- `instructions`: what the user asked for, in their own words (verbatim when possible). Provenance.
+- `summary`: what these cases test and why, written by whoever wrote the cases, for a reader who
+  never sees the steps. Not a list of steps. Without one, screw-bugs derives a summary from the case
+  titles, such as `Checks: page loads; signup with a valid email`.
+
+With `run`, `--instructions <text>` and `--summary <text>` override the same fields in a `--spec`
+file.
 
 | Step         | Fields            | What it does                                                    |
 | ------------ | ----------------- | --------------------------------------------------------------- |

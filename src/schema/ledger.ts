@@ -41,7 +41,11 @@ export const ReportBundle = Schema.Struct({
   ledger: CaseLedger,
   startedAt: Schema.String,
   finishedAt: Schema.optionalKey(Schema.String),
-  summary: Schema.String,
+  /**
+   * What the run tests, from `summaryOf(spec)`: the caller's summary, or one derived from the case
+   * titles when `derived` is true. The caller's own text, if any, is also in `spec.summary`.
+   */
+  summary: Schema.Struct({ text: Schema.String, derived: Schema.Boolean }),
   files: Schema.Struct({
     ledger: Schema.String,
     html: Schema.optionalKey(Schema.String),
