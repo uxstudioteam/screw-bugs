@@ -35,11 +35,11 @@ ledger, so it also works for runs started by another process. Its reply is the c
 the run has ended, one line per case that did not pass with its reason, then paths:
 
 ```text
-Job 20261029-104857-3f9a is finished: 2 passed, 1 failed, 0 blocked, 0 not verified.
+Job 20261029-104857-3f9a01c2 is finished: 2 passed, 1 failed, 0 blocked, 0 not verified.
 - blog-link (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a/ledger.json
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a/report.html
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/ledger.json
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/report.html
 ```
 
 Each reason is cut to 150 characters, and at most 5 cases are listed, then `- and N more; see

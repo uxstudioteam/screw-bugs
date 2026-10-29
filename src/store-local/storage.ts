@@ -20,9 +20,14 @@ const randomHex = (bytes: number) =>
     Effect.map((n) => n.toString(16).padStart(2 * bytes, '0')),
   );
 
+/** Random bytes in a job ID: 8 hex digits, so two jobs in the same second rarely draw the same. */
+const SUFFIX_BYTES = 4;
+/** How many fresh IDs `createRun` tries when the folder of the one it drew already exists. */
+const CREATE_ATTEMPTS = 5;
+
 /**
- * `YYYYMMDD-HHMMSS-xxxx` in UTC: sorts by creation time as plain text, and is a valid folder
- * name on every OS. The random suffix keeps IDs unique within the same second.
+ * `YYYYMMDD-HHMMSS-xxxxxxxx` in UTC: sorts by creation time as plain text, and is a valid folder
+ * name on every OS. The random suffix tells apart jobs created in the same second.
  */
 export const formatJobId = (at: DateTime.DateTime, suffix: string): JobId =>
   JobId.make(
@@ -30,12 +35,15 @@ export const formatJobId = (at: DateTime.DateTime, suffix: string): JobId =>
   );
 
 /** A fresh job ID for the current time. */
-export const newJobId = Effect.all([DateTime.now, randomHex(2)]).pipe(
+export const newJobId = Effect.all([DateTime.now, randomHex(SUFFIX_BYTES)]).pipe(
   Effect.map(([now, suffix]) => formatJobId(now, suffix)),
 );
 
 const isMissing = (error: unknown) =>
   error instanceof PlatformError.PlatformError && error.reason._tag === 'NotFound';
+
+const isTaken = (error: unknown) =>
+  error instanceof PlatformError.PlatformError && error.reason._tag === 'AlreadyExists';
 
 /**
  * Runs and evidence on disk: `.screw-bugs/runs/<jobId>/` holds `job.json`, `ledger.json` and
@@ -111,16 +119,34 @@ export const StorageLocal = (projectRoot: string) =>
                 (cause) => new StorageFailed({ message: `Could not create ${runs}.`, cause }),
               ),
             );
-            const now = yield* DateTime.now;
-            const jobId = formatJobId(now, yield* randomHex(2));
+            const failed = (dir: string) => (cause: unknown) =>
+              new StorageFailed({ message: `Could not create ${dir}.`, cause });
+            yield* fs.makeDirectory(runs, { recursive: true }).pipe(Effect.mapError(failed(runs)));
+            /**
+             * Claims a fresh run folder. Creating it without `recursive` fails when it exists, and
+             * the OS does that atomically, so of two jobs that drew the same ID (in this process or
+             * another, such as the CLI and the MCP server) only one gets the folder; the other draws
+             * again rather than writing over the first one's run.
+             */
+            const claim = (attempt: number): Effect.Effect<[DateTime.Utc, JobId], StorageFailed> =>
+              Effect.gen(function* () {
+                const now = yield* DateTime.now;
+                const jobId = formatJobId(now, yield* randomHex(SUFFIX_BYTES));
+                const dir = runDir(jobId);
+                return yield* fs.makeDirectory(dir).pipe(
+                  Effect.as<[DateTime.Utc, JobId]>([now, jobId]),
+                  Effect.catch((cause) =>
+                    isTaken(cause) && attempt < CREATE_ATTEMPTS
+                      ? claim(attempt + 1)
+                      : Effect.fail(failed(dir)(cause)),
+                  ),
+                );
+              });
+            const [now, jobId] = yield* claim(1);
             const dir = runDir(jobId);
             yield* fs
-              .makeDirectory(path.join(dir, EVIDENCE_DIR), { recursive: true })
-              .pipe(
-                Effect.mapError(
-                  (cause) => new StorageFailed({ message: `Could not create ${dir}.`, cause }),
-                ),
-              );
+              .makeDirectory(path.join(dir, EVIDENCE_DIR))
+              .pipe(Effect.mapError(failed(dir)));
             const record: JobRecord = { jobId, spec, createdAt: DateTime.formatIso(now) };
             yield* writeJson(path.join(dir, JOB_FILE), record);
             return jobId;

@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-/** Sortable by creation time and safe as a folder name, for example `20261029-104857-3f9a`. */
+/** Sortable by creation time and safe as a folder name, for example `20261029-104857-3f9a01c2`. */
 export const JobId = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]*$/, {
     message: 'A job ID has only letters, digits and dashes',
