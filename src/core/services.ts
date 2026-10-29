@@ -25,17 +25,28 @@ export interface BrowserInfo {
 }
 
 /**
+ * The main-frame document an operation loaded. `status` is the HTTP status of the final document
+ * (after redirects); undefined when the operation loaded no new document, such as a click that
+ * changed nothing, or only the URL's hash.
+ */
+export interface Navigation {
+  readonly status: number | undefined;
+}
+
+/**
  * One tab in its own browser context, so cases share no cookies or storage. The adapter owns
  * the timeouts; every operation gives up after a few seconds rather than hanging.
  */
 export interface BrowserPage {
   /** Resolves with the HTTP status of the main document, when there is one. */
-  readonly goto: (
-    url: string,
-  ) => Effect.Effect<{ readonly status: number | undefined }, PageActionFailed>;
-  readonly click: (target: Target) => Effect.Effect<void, PageActionFailed>;
-  readonly fill: (target: Target, value: string) => Effect.Effect<void, PageActionFailed>;
-  readonly press: (key: string) => Effect.Effect<void, PageActionFailed>;
+  readonly goto: (url: string) => Effect.Effect<Navigation, PageActionFailed>;
+  /**
+   * click, fill and press resolve with the document the action navigated the main frame to, if
+   * it did; a navigation it started is given a few seconds to get its response.
+   */
+  readonly click: (target: Target) => Effect.Effect<Navigation, PageActionFailed>;
+  readonly fill: (target: Target, value: string) => Effect.Effect<Navigation, PageActionFailed>;
+  readonly press: (key: string) => Effect.Effect<Navigation, PageActionFailed>;
   /** Waits briefly for the text to be visible. False means it never was. */
   readonly hasText: (text: string) => Effect.Effect<boolean, PageActionFailed>;
   /** Waits briefly for the URL to contain `includes`. */

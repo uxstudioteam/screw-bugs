@@ -23,7 +23,7 @@ export interface FakeSite {
   readonly unreachable?: ReadonlyArray<string>;
   readonly elements?: ReadonlyArray<string>;
   readonly texts?: ReadonlyArray<string>;
-  /** Where clicking an element takes the page. */
+  /** Where clicking an element takes the page; a URL with a hash stays on the same document. */
   readonly links?: Record<string, string>;
 }
 
@@ -51,11 +51,25 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
       find(target).pipe(
         Effect.map((name) => {
           log.push(`click ${name}`);
-          url = site.links?.[name] ?? url;
+          const to = site.links?.[name];
+          if (to === undefined) return { status: undefined };
+          url = to;
+          // A link within the page (only the hash changes) loads no new document.
+          return { status: to.includes('#') ? undefined : (site.statuses?.[to] ?? 200) };
         }),
       ),
-    fill: (target) => find(target).pipe(Effect.map((name) => void log.push(`fill ${name}`))),
-    press: (key) => Effect.sync(() => void log.push(`press ${key}`)),
+    fill: (target) =>
+      find(target).pipe(
+        Effect.map((name) => {
+          log.push(`fill ${name}`);
+          return { status: undefined };
+        }),
+      ),
+    press: (key) =>
+      Effect.sync(() => {
+        log.push(`press ${key}`);
+        return { status: undefined };
+      }),
     hasText: (text) => Effect.succeed(site.texts?.includes(text) ?? false),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),

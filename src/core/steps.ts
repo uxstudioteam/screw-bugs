@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { CaseEntry, CaseSpec, Step, Target } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
-import type { BrowserPage } from './services.js';
+import type { BrowserPage, Navigation } from './services.js';
 
 /** Where a screenshot goes: `path` is absolute, `relative` is what the ledger records. */
 export interface EvidenceFile {
@@ -67,27 +67,25 @@ const runStep = (
   screenshot: (name: string) => EvidenceFile,
   evidence: Array<string>,
 ): Effect.Effect<StepOutcome> => {
-  const action = (effect: Effect.Effect<void, PageActionFailed>) =>
+  /** An action that may load a new document: an HTTP error status there fails the case. */
+  const action = (effect: Effect.Effect<Navigation, PageActionFailed>, subject: string) =>
     effect.pipe(
-      Effect.as(ok),
+      Effect.map(({ status }): StepOutcome =>
+        status !== undefined && status >= 400
+          ? { _tag: 'failed', message: `${subject} returned HTTP ${status}.` }
+          : ok,
+      ),
       Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
     );
   switch (step.action) {
     case 'goto':
-      return page.goto(resolveUrl(step.url, jobUrl)).pipe(
-        Effect.map(({ status }): StepOutcome =>
-          status !== undefined && status >= 400
-            ? { _tag: 'failed', message: `The page returned HTTP ${status}.` }
-            : ok,
-        ),
-        Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
-      );
+      return action(page.goto(resolveUrl(step.url, jobUrl)), 'The page');
     case 'click':
-      return action(page.click(step.target));
+      return action(page.click(step.target), 'The page it opened');
     case 'fill':
-      return action(page.fill(step.target, step.value));
+      return action(page.fill(step.target, step.value), 'The page it opened');
     case 'press':
-      return action(page.press(step.key));
+      return action(page.press(step.key), 'The page it opened');
     case 'expectText':
       return page.hasText(step.text).pipe(
         Effect.map((found): StepOutcome =>

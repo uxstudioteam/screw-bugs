@@ -91,6 +91,14 @@ URL. A job without cases gets one "page loads" case: it opens the URL, passes wh
 error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
 page loads after 15.
 
+An HTTP error status (400 or above) fails the case after any step that loads a new page, not only
+`goto`: a `click`, `fill` or `press` that opens a page answering with an error fails at that step,
+such as `Step 2 (click link "Blog"): The page it opened returned HTTP 404.` A redirect counts by
+the page it ends at. Only the page itself counts: a missing image or a failing request inside it
+does not, and neither does a link that only changes the hash. After a click or key press,
+screw-bugs waits a quarter of a second for a navigation to start, and up to 3 seconds for one in
+progress to get its response.
+
 | Status         | Meaning                                                                |
 | -------------- | ---------------------------------------------------------------------- |
 | `passed`       | Every step ran and every expectation held                              |
