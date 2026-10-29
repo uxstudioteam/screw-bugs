@@ -155,6 +155,11 @@ const watchNavigations = (page: Page) => {
     });
 };
 
+/** The little of a DOM element `linkUrl` uses; this project is built without DOM types. */
+interface PageElement {
+  readonly closest: (selector: string) => { readonly href?: unknown } | null;
+}
+
 const pageOperations = (page: Page): BrowserPage => {
   const navigating = watchNavigations(page);
 
@@ -222,6 +227,24 @@ const pageOperations = (page: Page): BrowserPage => {
           (error) => `Could not press ${key}: ${firstLine(error)}`,
         ),
         NAVIGATION_START_MS,
+      ),
+
+    linkUrl: (target) =>
+      element(target).pipe(
+        Effect.flatMap((locator) =>
+          attempt(
+            // Runs in the page. `href` there is already resolved against the page's URL.
+            () =>
+              locator.evaluate(
+                (element): unknown =>
+                  (element as unknown as PageElement).closest('a[href], area[href]')?.href,
+                undefined,
+                { timeout: ACTION_TIMEOUT_MS },
+              ),
+            firstLine,
+          ),
+        ),
+        Effect.map((href) => (typeof href === 'string' ? href : undefined)),
       ),
 
     hasText: (text) =>

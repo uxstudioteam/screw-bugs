@@ -1,5 +1,12 @@
 import { Effect } from 'effect';
-import type { CaseEntry, CaseSpec, Step, Target } from '../schema/index.js';
+import {
+  type CaseEntry,
+  type CaseSpec,
+  isWebUrl,
+  schemeOf,
+  type Step,
+  type Target,
+} from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
 import type { BrowserPage, Navigation } from './services.js';
 
@@ -49,6 +56,16 @@ export const resolveUrl = (url: string, base: string): string =>
   URL.canParse(url, base) ? new URL(url, base).href : url;
 
 /**
+ * The scheme of a URL screw-bugs must not open or capture, such as `file:`; undefined for http
+ * and https (see `WEB_SCHEMES`). `about:blank` holds nothing, so it passes too: it is where a
+ * page starts, and where it stays when a load fails.
+ */
+export const refusedScheme = (url: string): string | undefined =>
+  url === 'about:blank' || isWebUrl(url) ? undefined : (schemeOf(url) ?? 'non-web');
+
+const ONLY_WEB = 'only http and https pages are tested';
+
+/**
  * The first step of every case is a navigation, so each case starts from a known page: a case
  * that does not begin with goto starts at the job URL.
  */
@@ -78,10 +95,31 @@ const runStep = (
       Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
     );
   switch (step.action) {
-    case 'goto':
-      return action(page.goto(resolveUrl(step.url, jobUrl)), 'The page');
+    case 'goto': {
+      const url = resolveUrl(step.url, jobUrl);
+      const scheme = refusedScheme(url);
+      return scheme === undefined
+        ? action(page.goto(url), 'The page')
+        : Effect.succeed({
+            _tag: 'blocked',
+            message: `Refused to open a ${scheme} URL; ${ONLY_WEB}.`,
+          });
+    }
     case 'click':
-      return action(page.click(step.target), 'The page it opened');
+      // A link is checked before it is followed, rather than after the page has gone there.
+      return page.linkUrl(step.target).pipe(
+        Effect.map((href) => (href === undefined ? undefined : refusedScheme(href))),
+        Effect.matchEffect({
+          onFailure: (e) => Effect.succeed(blocked(e)),
+          onSuccess: (scheme) =>
+            scheme === undefined
+              ? action(page.click(step.target), 'The page it opened')
+              : Effect.succeed<StepOutcome>({
+                  _tag: 'blocked',
+                  message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
+                }),
+        }),
+      );
     case 'fill':
       return action(page.fill(step.target, step.value), 'The page it opened');
     case 'press':
@@ -147,8 +185,27 @@ export const runCase = (
     // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
     const offset = steps.length - spec.steps.length;
 
+    /** Set when the page is somewhere it must not be captured, such as a `file:` URL. */
+    const offWeb = page.url.pipe(Effect.map(refusedScheme));
+
     for (const [index, step] of steps.entries()) {
-      const outcome = yield* runStep(page, step, options.jobUrl, screenshot, evidence);
+      // A page can also navigate on its own, later; so the check runs again right before a capture.
+      const before = step.action === 'screenshot' ? yield* offWeb : undefined;
+      const outcome =
+        before === undefined
+          ? yield* runStep(page, step, options.jobUrl, screenshot, evidence)
+          : ok;
+      const scheme = before ?? (yield* offWeb);
+      if (scheme !== undefined)
+        return {
+          ...base,
+          status: 'blocked',
+          reason:
+            `Step ${index + 1 - offset} (${describeStep(step)}): The page went to a ${scheme} URL; ` +
+            `${ONLY_WEB}, so nothing from it was saved.`,
+          step: index + 1 - offset,
+          evidence,
+        };
       if (outcome._tag === 'ok') continue;
       const failure = screenshot(`step${index + 1 - offset}-${outcome._tag}`);
       yield* page.screenshot(failure.path).pipe(

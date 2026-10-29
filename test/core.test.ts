@@ -39,14 +39,27 @@ const site: FakeSite = {
     'https://a.dev/dashboard': 200,
   },
   unreachable: ['https://down.dev/'],
-  elements: ['label "Email"', 'button "Sign in"', 'link "Blog"', 'link "Gone"', 'link "Top"'],
+  elements: [
+    'label "Email"',
+    'button "Sign in"',
+    'link "Blog"',
+    'link "Gone"',
+    'link "Top"',
+    'link "Secrets"',
+    'link "Script"',
+    'button "Local"',
+  ],
   texts: ['Welcome'],
   links: {
     'button "Sign in"': 'https://a.dev/dashboard',
     'link "Blog"': 'https://a.dev/blog',
     'link "Gone"': 'https://a.dev/gone',
     'link "Top"': 'https://a.dev/#top',
+    'link "Secrets"': 'file:///etc/hostname',
+    'link "Script"': 'javascript:alert(1)',
+    'button "Local"': 'data:text/html,<p>local</p>',
   },
+  scripted: ['button "Local"'],
 };
 
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
@@ -130,6 +143,62 @@ describe('step executor', () => {
 
       const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
       expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
+    }),
+  );
+
+  it.effect('refuses to open anything but http and https, and saves nothing from it', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const opened = (steps: ReadonlyArray<Step>) => runSteps(steps, log);
+      const shots = () => log.filter((line) => line.startsWith('screenshot'));
+
+      for (const [url, scheme] of [
+        ['file:///etc/hostname', 'file:'],
+        ['data:text/html,<p>hi</p>', 'data:'],
+        ['javascript:alert(1)', 'javascript:'],
+        ['view-source:https://a.dev/', 'view-source:'],
+        ['chrome://version', 'chrome:'],
+        ['blob:https://a.dev/1234', 'blob:'],
+      ] as const) {
+        log.length = 0;
+        const entry = yield* opened([
+          { action: 'goto', url },
+          { action: 'screenshot', name: 'after' },
+        ]);
+        expect(entry).toMatchObject({
+          status: 'blocked',
+          step: 1,
+          reason: `Step 1 (goto ${url}): Refused to open a ${scheme} URL; only http and https pages are tested.`,
+        });
+        expect(log.some((line) => line.startsWith(`goto ${url}`))).toBe(false);
+        expect(shots()).toEqual(['screenshot /run/evidence/c-step1-blocked.png']);
+      }
+
+      // A link is not followed at all.
+      log.length = 0;
+      const link = yield* opened([{ action: 'click', target: { role: 'link', name: 'Secrets' } }]);
+      expect(link.reason).toBe(
+        'Step 1 (click link "Secrets"): It links to a file: URL, so it was not clicked; only http and https pages are tested.',
+      );
+      expect(log).not.toContain('click link "Secrets"');
+      const script = yield* opened([{ action: 'click', target: { role: 'link', name: 'Script' } }]);
+      expect(script.reason).toContain('It links to a javascript: URL, so it was not clicked');
+
+      // Anything else that ends up off the web (here a button) blocks the case, and no screenshot
+      // is taken of where it went.
+      log.length = 0;
+      const button = yield* opened([
+        { action: 'click', target: { role: 'button', name: 'Local' } },
+        { action: 'screenshot', name: 'after' },
+      ]);
+      expect(button).toMatchObject({
+        status: 'blocked',
+        step: 1,
+        reason:
+          'Step 1 (click button "Local"): The page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+        evidence: [],
+      });
+      expect(shots()).toEqual([]);
     }),
   );
 

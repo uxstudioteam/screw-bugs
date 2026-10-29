@@ -32,6 +32,28 @@ describe('schema', () => {
     }),
   );
 
+  it.effect('takes only http and https job URLs, local servers included', () =>
+    Effect.gen(function* () {
+      for (const url of ['http://localhost:3000', 'http://192.168.1.20:8080/app', 'https://a.dev'])
+        expect(Exit.isSuccess(yield* decodeJob({ version: 1, url }))).toBe(true);
+      for (const url of [
+        'file:///etc/hostname',
+        'data:text/html,<p>hi</p>',
+        'javascript:alert(1)',
+        'view-source:https://a.dev',
+        'chrome://version',
+        'blob:https://a.dev/1234',
+        'about:blank',
+        'localhost:3000',
+        '/relative',
+      ]) {
+        const exit = yield* decodeJob({ version: 1, url });
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(String(exit)).toContain('The URL must start with http:// or https://');
+      }
+    }),
+  );
+
   it.effect('decodes every step in the vocabulary', () =>
     Effect.gen(function* () {
       const steps = [

@@ -25,6 +25,8 @@ export interface FakeSite {
   readonly texts?: ReadonlyArray<string>;
   /** Where clicking an element takes the page; a URL with a hash stays on the same document. */
   readonly links?: Record<string, string>;
+  /** Elements in `links` that go there by script (a button), not as a link with an href. */
+  readonly scripted?: ReadonlyArray<string>;
 }
 
 /** A scripted page; `log` records every call so tests can see which steps ran. */
@@ -70,6 +72,13 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
         log.push(`press ${key}`);
         return { status: undefined };
       }),
+    linkUrl: (target) =>
+      find(target).pipe(
+        Effect.map((name) => {
+          const to = site.links?.[name];
+          return to === undefined || site.scripted?.includes(name) ? undefined : to;
+        }),
+      ),
     hasText: (text) => Effect.succeed(site.texts?.includes(text) ?? false),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),

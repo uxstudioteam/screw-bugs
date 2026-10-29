@@ -47,6 +47,11 @@ export interface BrowserPage {
   readonly click: (target: Target) => Effect.Effect<Navigation, PageActionFailed>;
   readonly fill: (target: Target, value: string) => Effect.Effect<Navigation, PageActionFailed>;
   readonly press: (key: string) => Effect.Effect<Navigation, PageActionFailed>;
+  /**
+   * The absolute URL the element links to, when it is (or is inside) a link with an `href`, so
+   * a click can be refused before it goes anywhere. Waits for the element like `click` does.
+   */
+  readonly linkUrl: (target: Target) => Effect.Effect<string | undefined, PageActionFailed>;
   /** Waits briefly for the text to be visible. False means it never was. */
   readonly hasText: (text: string) => Effect.Effect<boolean, PageActionFailed>;
   /** Waits briefly for the URL to contain `includes`. */
