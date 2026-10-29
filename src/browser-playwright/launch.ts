@@ -19,6 +19,7 @@ const candidates: ReadonlyArray<Candidate> = [
 
 const LAUNCH_TIMEOUT_MS = 30_000;
 
+/** Boundary: Playwright's launch is a promise; failures are collected into BrowserNotFound. */
 const launch = (candidate: Candidate, headed: boolean) =>
   Effect.tryPromise(() =>
     chromium.launch({
