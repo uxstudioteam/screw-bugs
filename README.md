@@ -97,6 +97,11 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
 | `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
 
+Expectations must prove the behavior: expect what only shows when it worked (or failed), such as
+the exact success or error message or a URL change. `{"action": "expectText", "text": "Welcome,
+Ada! Your account is ready."}` after signing up proves something; `{"action": "expectText",
+"text": "Email"}` does not, since a field label is on the page before and after.
+
 A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` optional),
 `{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`. When several elements match, the
 first visible one is used.

@@ -113,7 +113,12 @@ const StartRunInput = Schema.Struct({
         '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
         '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
         '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}. ' +
-        'A case is failed when an expectation does not hold, blocked when a step cannot run.',
+        'A case is failed when an expectation does not hold, blocked when a step cannot run. ' +
+        'Expectations must prove the behavior: assert what only shows when it worked (or failed), ' +
+        'such as the exact success or error message or a URL change, never text that is always ' +
+        'on the page. Good, after clicking "Create account": ' +
+        '{"action":"expectText","text":"Welcome, Ada! Your account is ready."}. ' +
+        'Bad: {"action":"expectText","text":"Email"} (a field label, there before and after).',
     }),
   ),
   device: Schema.optionalKey(Device),
