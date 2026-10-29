@@ -247,7 +247,7 @@ describe('Engine', () => {
         return yield* (yield* Storage).readLedger(jobId);
       }).pipe(Effect.provide(storageAt(root)));
       expect(ledger.state).toBe('errored');
-      expect(ledger.error).toBe('Stopped before finishing (interrupted).');
+      expect(ledger.error).toBe('The run was stopped before it finished.');
       expect(ledger.finishedAt).toBeDefined();
       expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
@@ -256,7 +256,7 @@ describe('Engine', () => {
         readFile(join(root, '.screw-bugs', 'runs', jobId, 'report.html'), 'utf8'),
       );
       expect(html).toContain('state-errored');
-      expect(html).toContain('Stopped before finishing (interrupted).');
+      expect(html).toContain('The run was stopped before it finished.');
     }),
   );
 

@@ -487,14 +487,14 @@ describe('cli signals', () => {
       const ledger = (yield* ledgerFile).pipe((o) => (o._tag === 'Some' ? o.value : undefined));
       expect(ledger).toMatchObject({
         state: 'errored',
-        error: 'Stopped before finishing (interrupted).',
+        error: 'The run was stopped before it finished.',
       });
       expect(ledger?.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       // The report is written before the final ledger, so it is there as soon as the ledger ends.
       const [jobId] = yield* fs.readDirectory(runs);
       const html = yield* readText(path.join(runs, jobId!, 'report.html'));
       expect(html).toContain('state-errored');
-      expect(html).toContain('Stopped before finishing (interrupted).');
+      expect(html).toContain('The run was stopped before it finished.');
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

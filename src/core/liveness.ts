@@ -14,6 +14,9 @@ export const HEARTBEAT_STALE_MS = 6 * HEARTBEAT_INTERVAL_MS;
 /** The job error of a run whose process disappeared without finishing it. */
 export const PROCESS_GONE = 'The process running this job stopped unexpectedly.';
 
+/** The job error of a run that was interrupted, such as by Ctrl+C or SIGTERM. */
+export const RUN_INTERRUPTED = 'The run was stopped before it finished.';
+
 /** The reason a case gets when its run ended before reaching it. */
 export const STOPPED_BEFORE_CASE = 'The run stopped before this case.';
 
