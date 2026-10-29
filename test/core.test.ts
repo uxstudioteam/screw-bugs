@@ -28,6 +28,7 @@ import {
   fakePage,
   NotifierSilent,
   storageAt,
+  storageInMemory,
   tempRoot,
 } from './fakes.js';
 
@@ -470,36 +471,49 @@ layer(NodeServices.layer)('Engine', (it) => {
 
   it.effect('keeps the heartbeat and process ID of a running job fresh in its ledger', () =>
     Effect.gen(function* () {
-      const root = yield* tempRoot;
+      const memory = yield* storageInMemory;
       yield* Effect.gen(function* () {
         const engine = yield* Engine;
         const storage = yield* Storage;
         const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
-        const first = yield* storage
-          .readLedger(jobId)
-          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+        // Barrier: wait for the ledger write that records the first case.
+        let first = yield* storage.readLedger(jobId);
+        while (first.cases[0]?.status !== 'passed') {
+          yield* Queue.take(memory.writes);
+          first = yield* storage.readLedger(jobId);
+        }
         expect(first).toMatchObject({ state: 'running', pid: 4242 });
         expect(first.heartbeatAt).toBe(new Date(0).toISOString());
 
         // Long past the stale threshold, the job still reads as running: its heartbeat kept up.
+        // Storage is in memory, so each beat is written, and the heartbeat asleep again, by the
+        // time `adjust` returns; the write barrier makes sure of the first half.
         const beats = 2 * (HEARTBEAT_STALE_MS / HEARTBEAT_INTERVAL_MS);
         for (let beat = 1; beat <= beats; beat++) {
+          yield* Queue.clear(memory.writes);
           yield* TestClock.adjust(HEARTBEAT_INTERVAL_MS);
-          const expected = new Date(beat * HEARTBEAT_INTERVAL_MS).toISOString();
-          yield* storage
-            .readLedger(jobId)
-            .pipe(Effect.repeat({ until: (ledger) => ledger.heartbeatAt === expected }));
-          // Real time for the heartbeat to go back to sleep before the clock moves again.
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+          yield* Queue.take(memory.writes);
+          expect((yield* storage.readLedger(jobId)).heartbeatAt).toBe(
+            new Date(beat * HEARTBEAT_INTERVAL_MS).toISOString(),
+          );
         }
         expect((yield* storage.readLedger(jobId)).state).toBe('running');
       }).pipe(
         Effect.provide(
           Layer.merge(
-            engineWith(root, browserHangingAfterFirstPage(site)).pipe(
+            Engine.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  browserHangingAfterFirstPage(site),
+                  memory.layer,
+                  AccountBookEmpty,
+                  NotifierSilent,
+                  ReportRendererHtml,
+                ),
+              ),
               Layer.provide(Layer.succeed(ProcessId, 4242)),
             ),
-            storageAt(root),
+            memory.layer,
           ),
         ),
       );

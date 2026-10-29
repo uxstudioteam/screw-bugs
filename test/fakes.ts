@@ -1,5 +1,5 @@
 import { NodeServices } from '@effect/platform-node';
-import { Effect, FileSystem, Layer } from 'effect';
+import { DateTime, Effect, FileSystem, Layer, Queue } from 'effect';
 import {
   AccountBook,
   Browser,
@@ -9,8 +9,17 @@ import {
   describeTarget,
   Notifier,
   PageActionFailed,
+  RunNotFound,
+  Storage,
+  withLiveness,
 } from '../src/core/index.js';
-import type { Device } from '../src/schema/index.js';
+import {
+  type CaseLedger,
+  type Device,
+  type JobId,
+  type JobRecord,
+  reportRevisionTag,
+} from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
@@ -131,3 +140,63 @@ export const tempRoot = FileSystem.FileSystem.use((fs) =>
 /** Local storage in `root`, on the real file system. */
 export const storageAt = (root: string) =>
   StorageLocal(root).pipe(Layer.provide(NodeServices.layer));
+
+/**
+ * Storage in memory, for tests that move a TestClock. Every operation completes without real I/O,
+ * so a fiber the clock wakes runs until it sleeps again before `TestClock.adjust` returns; with the
+ * file system it could still be waiting on a read, and race the next adjust. `reads` and `writes`
+ * get the job ID of every ledger read and write as it completes: barriers a test can wait on.
+ */
+export const storageInMemory = Effect.gen(function* () {
+  const reads = yield* Queue.unbounded<JobId>();
+  const writes = yield* Queue.unbounded<JobId>();
+  const jobs = new Map<JobId, JobRecord>();
+  const ledgers = new Map<JobId, CaseLedger>();
+  const reports = new Map<JobId, string>();
+  let created = 0;
+  const found = <A>(jobId: JobId, get: () => A | undefined) =>
+    Effect.suspend(() => {
+      const value = get();
+      return value === undefined ? Effect.fail(new RunNotFound({ jobId })) : Effect.succeed(value);
+    });
+  const live = (ledger: CaseLedger) =>
+    DateTime.now.pipe(Effect.map((now) => withLiveness(ledger, DateTime.toEpochMillis(now))));
+  const storage = Storage.of({
+    createRun: (spec) =>
+      DateTime.now.pipe(
+        Effect.map((now) => {
+          const jobId = `job-${++created}` as JobId;
+          jobs.set(jobId, { jobId, spec, createdAt: DateTime.formatIso(now) });
+          return jobId;
+        }),
+      ),
+    readJob: (jobId) => found(jobId, () => jobs.get(jobId)),
+    readLedger: (jobId) =>
+      found(jobId, () => ledgers.get(jobId)).pipe(
+        Effect.flatMap(live),
+        Effect.tap(() => Queue.offer(reads, jobId)),
+      ),
+    writeLedger: (ledger) =>
+      Effect.sync(() => void ledgers.set(ledger.jobId, ledger)).pipe(
+        Effect.andThen(Queue.offer(writes, ledger.jobId)),
+        Effect.asVoid,
+      ),
+    listRuns: () => Effect.succeed([]),
+    writeReport: (jobId, html) =>
+      Effect.sync(() => {
+        reports.set(jobId, html);
+        return `/memory/${jobId}/report.html`;
+      }),
+    hasReport: (jobId) => Effect.sync(() => reports.has(jobId)),
+    removeReport: (jobId, options) =>
+      Effect.sync(() => {
+        const html = reports.get(jobId);
+        if (options?.revision === undefined || html?.includes(reportRevisionTag(options.revision)))
+          reports.delete(jobId);
+      }),
+    runDir: (jobId) => `/memory/${jobId}`,
+    reportPath: (jobId) => `/memory/${jobId}/report.html`,
+    evidencePath: (jobId, fileName) => `/memory/${jobId}/evidence/${fileName}`,
+  });
+  return { layer: Layer.succeed(Storage, storage), reads, writes };
+});
