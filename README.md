@@ -70,6 +70,9 @@ pnpm check   # format check, lint (including module boundaries), typecheck, test
 pnpm build
 ```
 
+CI never runs automatically; start it by hand from the Actions tab (CI → "Run workflow") or with
+`gh workflow run CI -R uxstudioteam/screw-bugs --ref <branch>`.
+
 `src/` holds one folder per module, each published as a sub-path (`screw-bugs/core`,
 `screw-bugs/schema`, ...). `schema` and `core` must not import Node, Playwright or other modules'
 internals; `pnpm lint` enforces this.

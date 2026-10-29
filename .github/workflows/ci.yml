@@ -1,9 +1,10 @@
 name: CI
 
+# Never runs automatically: the macOS and Windows runners are expensive. Start it by hand from
+# the Actions tab (CI -> "Run workflow") or with
+# `gh workflow run CI -R uxstudioteam/screw-bugs --ref <branch>`.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
