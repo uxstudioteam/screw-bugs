@@ -31,6 +31,8 @@ import {
   NewJobSpec,
   ProjectConfig,
   type ReportBundle,
+  reportBundleOf,
+  runFiles,
 } from '../schema/index.js';
 import { CONFIG_FILE, loadConfig, missingConfig } from './config.js';
 import { runDoctor } from './doctor.js';
@@ -111,7 +113,8 @@ export class Operations extends Context.Service<
     ) => Effect.Effect<RunResult & { readonly job: JobRecord }, Failure>;
     /**
      * (Re)writes a run's report from its ledger as it is now: `report.html` for a run that ended,
-     * `report-interrupted.html` for one whose process is gone. Fails for a run still going.
+     * `report-interrupted.html` for one whose process has been gone for `REPORT_STALE_MS`, and
+     * returns the report that takes precedence. Fails for a run still going or gone for less.
      */
     readonly report: (
       jobId: string,
@@ -188,21 +191,57 @@ export class Operations extends Context.Service<
         /** Runs whose report a status read failed to write; reads in this process don't retry. */
         const reportFailed = new Set<JobId>();
 
+        const ownReport = (jobId: JobId) => path.join(storage.runDir(jobId), runFiles.html);
+
+        /** The run's own `report.html`, with its bundle from the ledger as it is now. */
+        const ownReportNow = (jobId: JobId) =>
+          Effect.gen(function* () {
+            const job = yield* storage.readJob(jobId);
+            return {
+              path: ownReport(jobId),
+              bundle: reportBundleOf(job, yield* engine.status(jobId)),
+            };
+          });
+
+        /**
+         * How long ago the process of a run reported errored stopped beating (see `staleFor`),
+         * and whether that is past `REPORT_STALE_MS`, so its `report-interrupted.html` may be
+         * written. Before that it may only be paused, and come back to write its own report.
+         */
+        const goneFor = (ledger: CaseLedger) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              const stale = staleFor(ledger, now);
+              return { stale, due: stale !== undefined && stale > REPORT_STALE_MS };
+            }),
+          );
+
+        /**
+         * Writes `report-interrupted.html` from the ledger as it is now, then returns the report
+         * that takes precedence on disk (see `Storage.findReport`) and its bundle: the run's own
+         * `report.html` may have landed meanwhile, and deleted the interrupted one.
+         */
+        const writeInterrupted = (jobId: JobId) =>
+          Effect.gen(function* () {
+            const written = yield* engine.writeReport(jobId, { interrupted: true });
+            const found = yield* storage.findReport(jobId);
+            if (found === written.path) return written;
+            return found === ownReport(jobId) ? yield* ownReportNow(jobId) : undefined;
+          });
+
         /**
          * The report of an ended run (see `Storage.findReport`). `report.html` is the run's own:
-         * only its process writes it. A run whose process has been gone for `REPORT_STALE_MS` and
-         * that has no report gets `report-interrupted.html` written now, unless `write` is false.
-         * A heartbeat that is merely stale may be a process that is only paused and comes back;
-         * its own report then takes precedence anyway. Best effort, once per process.
+         * only its process writes it. A run that `goneFor` says is due and that has no report gets
+         * `report-interrupted.html` written now, unless `write` is false. Best effort, once per
+         * process.
          */
         const reportOf = (jobId: JobId, ledger: CaseLedger, write: boolean) =>
           Effect.gen(function* () {
             const found = yield* storage.findReport(jobId);
             if (found !== undefined || !write || reportFailed.has(jobId)) return found;
-            const stale = staleFor(ledger, yield* Clock.currentTimeMillis);
-            if (stale === undefined || stale <= REPORT_STALE_MS) return undefined;
-            return yield* engine.writeReport(jobId, { interrupted: true }).pipe(
-              Effect.map(({ path }): string | undefined => path),
+            if (!(yield* goneFor(ledger)).due) return undefined;
+            return yield* writeInterrupted(jobId).pipe(
+              Effect.map((report) => report?.path),
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause)
                   ? Effect.interrupt
@@ -317,19 +356,39 @@ export class Operations extends Context.Service<
             }),
 
           // The same ownership as status reads: `report.html` only for a run that ended by
-          // itself, `report-interrupted.html` for one whose process is gone.
+          // itself, `report-interrupted.html` for one whose process is gone (see `goneFor`).
           report: (raw) =>
             Effect.gen(function* () {
               const jobId = yield* decodeJobId(raw);
               const ledger = yield* engine.status(jobId).pipe(orRunNotFound(jobId));
-              const interrupted = staleFor(ledger, yield* Clock.currentTimeMillis) !== undefined;
-              if (!interrupted && !isOver(ledger))
+              const { stale, due } = yield* goneFor(ledger);
+              if (stale === undefined) {
+                if (!isOver(ledger))
+                  return yield* new Failure({
+                    code: ExitCode.Usage,
+                    reason: 'run_not_ended',
+                    message: `Run ${jobId} has not ended yet; it writes its report.html when it does.`,
+                  });
+                return yield* engine.writeReport(jobId).pipe(orRunNotFound(jobId));
+              }
+              // The run's own report, written once it came back, is never replaced.
+              if ((yield* storage.findReport(jobId)) === ownReport(jobId))
+                return yield* ownReportNow(jobId).pipe(orRunNotFound(jobId));
+              if (!due)
                 return yield* new Failure({
                   code: ExitCode.Usage,
-                  reason: 'run_not_ended',
-                  message: `Run ${jobId} has not ended yet; it writes its report.html when it does.`,
+                  reason: 'run_not_responding',
+                  message:
+                    `Run ${jobId} stopped responding ${Math.round(stale / 1000)} s ago; ` +
+                    `an interrupted report is written after ${REPORT_STALE_MS / 60_000} minutes.`,
                 });
-              return yield* engine.writeReport(jobId, { interrupted }).pipe(orRunNotFound(jobId));
+              const report = yield* writeInterrupted(jobId).pipe(orRunNotFound(jobId));
+              if (report) return report;
+              return yield* new Failure({
+                code: ExitCode.Internal,
+                reason: 'report_missing',
+                message: `The report of run ${jobId} was removed while it was being written.`,
+              });
             }),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),

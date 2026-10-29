@@ -214,8 +214,9 @@ path they give is `report.html` when it exists, otherwise `report-interrupted.ht
 
 The report is built from `ledger.json`, so it can always be written again. If writing it fails, the
 run's result does not change; `screw-bugs report <job-id>` writes it again. It follows the same
-rule: `report.html` for a run that ended by itself, `report-interrupted.html` for one whose process
-is gone, and nothing (exit code 2) for a run that is still going.
+rules: `report.html` for a run that ended by itself, `report-interrupted.html` for one whose
+heartbeat is 10 minutes old (unless its own `report.html` exists, which it then prints), and nothing
+(exit code 2) for a run that is still going or stopped responding less than 10 minutes ago.
 
 ```sh
 screw-bugs report <job-id>                     # (re)write the report and print its path
