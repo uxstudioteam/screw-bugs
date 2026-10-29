@@ -1,5 +1,6 @@
 import {
   Cause,
+  Clock,
   Context,
   Duration,
   Effect,
@@ -14,8 +15,10 @@ import {
 import {
   Browser,
   Engine,
+  REPORT_STALE_MS,
   type RunNotFound,
   type RunSummary,
+  staleFor,
   Storage,
   type StorageFailed,
 } from '../core/index.js';
@@ -172,22 +175,52 @@ export class Operations extends Context.Service<
               ),
             );
 
+        /** Runs whose report a status read failed to write; reads in this process don't retry. */
+        const reportFailed = new Set<JobId>();
+
+        /** Writes the report from the ledger as it is now; undefined when that fails. */
+        const tryWriteReport = (jobId: JobId) =>
+          engine.writeReport(jobId).pipe(
+            Effect.map(({ path }): string | undefined => path),
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => {
+                    reportFailed.add(jobId);
+                    return undefined;
+                  }),
+            ),
+          );
+
+        /**
+         * The report of an ended run, written now if its process did not: the write failed, or the
+         * process is gone. A process whose heartbeat is merely stale may only be paused, so its
+         * report waits until the heartbeat is `REPORT_STALE_MS` old. Best effort, once per process.
+         */
+        const reportOf = (jobId: JobId, ledger: CaseLedger) =>
+          Effect.gen(function* () {
+            if (yield* storage.hasReport(jobId)) return storage.reportPath(jobId);
+            if (reportFailed.has(jobId)) return undefined;
+            const stale = staleFor(ledger, yield* Clock.currentTimeMillis);
+            if (stale !== undefined && stale <= REPORT_STALE_MS) return undefined;
+            const written = yield* tryWriteReport(jobId);
+            if (written === undefined || stale === undefined) return written;
+            // The process may have come back while the report was being written. If it did, the
+            // report it writes when its run ends is the right one: put back its ended state, or
+            // leave report.html to it.
+            const now = yield* engine.status(jobId).pipe(Effect.option);
+            if (Option.isNone(now) || now.value.heartbeatAt === ledger.heartbeatAt) return written;
+            if (now.value.state === 'finished' || now.value.state === 'errored')
+              return yield* tryWriteReport(jobId);
+            yield* storage.removeReport(jobId).pipe(Effect.ignore);
+            return undefined;
+          });
+
         const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
           Effect.gen(function* () {
             const ledger = yield* read(jobId).pipe(orRunNotFound(jobId));
             const ended = ledger.state === 'finished' || ledger.state === 'errored';
-            const reportPath = !ended
-              ? undefined
-              : (yield* storage.hasReport(jobId))
-                ? storage.reportPath(jobId)
-                : // The run ended without one: its process died (stale heartbeat) or the write
-                  // failed. Write it now, from the ledger as status reports it; best effort.
-                  yield* engine.writeReport(jobId).pipe(
-                    Effect.map(({ path }): string | undefined => path),
-                    Effect.catchCause((cause) =>
-                      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined),
-                    ),
-                  );
+            const reportPath = ended ? yield* reportOf(jobId, ledger) : undefined;
             return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
           });
 

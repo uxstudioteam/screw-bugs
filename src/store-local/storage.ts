@@ -176,6 +176,17 @@ export const StorageLocal = (projectRoot: string) =>
         hasReport: (jobId) =>
           fs.exists(path.join(runDir(jobId), REPORT_FILE)).pipe(Effect.orElseSucceed(() => false)),
 
+        removeReport: (jobId) => {
+          const file = path.join(runDir(jobId), REPORT_FILE);
+          return fs
+            .remove(file, { force: true })
+            .pipe(
+              Effect.mapError(
+                (cause) => new StorageFailed({ message: `Could not remove ${file}.`, cause }),
+              ),
+            );
+        },
+
         runDir,
         reportPath: (jobId) => path.join(runDir(jobId), REPORT_FILE),
         evidencePath: (jobId, fileName) => path.join(runDir(jobId), EVIDENCE_DIR, fileName),

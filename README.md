@@ -154,7 +154,11 @@ again to quit at once. `mcp` does the same for its runs when it gets a signal or
 disconnects. While a run is going, its process refreshes `heartbeatAt` (and records its `pid`) in
 `ledger.json` every 5 seconds. If the process is killed or crashes, `status`, `runs` and
 `run_status` report the run as `errored` once the heartbeat is 30 seconds old; `ledger.json` itself
-is not rewritten, but `status` and `run_status` write the run's `report.html` showing it that way.
+is not rewritten. A process that is only paused (a laptop asleep) is still alive and goes on when it
+wakes, so `status` and `run_status` write the run's `report.html` showing it errored only once the
+heartbeat is 10 minutes old. If the process comes back anyway, the report it writes when its run
+ends replaces that one; if it cannot write it, it removes the old one instead of leaving a report
+that contradicts `ledger.json`.
 
 ### Report
 
@@ -168,7 +172,7 @@ once the run has ended.
 
 The report is built from `ledger.json`, so it can always be written again. If writing it fails, the
 run's result does not change; `screw-bugs report <job-id>` writes it again, and so do `status` and
-`run_status` for an ended run that has none.
+`run_status` for an ended run that has none (each process tries that once per run).
 
 ```sh
 screw-bugs report <job-id>                     # (re)write report.html and print its path
