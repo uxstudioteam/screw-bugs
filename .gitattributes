@@ -1,0 +1,2 @@
+# LF everywhere, including Windows checkouts: a CRLF shebang breaks the bin on macOS and Linux.
+* text=auto eol=lf
