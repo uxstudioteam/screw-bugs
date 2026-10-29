@@ -26,6 +26,11 @@ const launch = (candidate: Candidate, headed: boolean) =>
       ...(candidate.channel ? { channel: candidate.channel } : {}),
       headless: !headed,
       timeout: LAUNCH_TIMEOUT_MS,
+      // The CLI handles SIGINT and SIGTERM (src/cli/signals.ts) and closes the browser with its
+      // scope. Playwright's own handlers would close it at once (and exit with 130 on Ctrl+C),
+      // racing the run's final report and ledger and the message that says where they are.
+      handleSIGINT: false,
+      handleSIGTERM: false,
     }),
   );
 

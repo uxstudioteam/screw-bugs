@@ -218,11 +218,21 @@ export class Operations extends Context.Service<
             return undefined;
           });
 
-        const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
+        /**
+         * The ledger read by `read`, and the report path of an ended run. Unless `writeReport` is
+         * false, a missing report is written now (see `reportOf`).
+         */
+        const ledgerOf = (jobId: JobId, read: typeof engine.status, writeReport = true) =>
           Effect.gen(function* () {
             const ledger = yield* read(jobId).pipe(orRunNotFound(jobId));
             const ended = ledger.state === 'finished' || ledger.state === 'errored';
-            const reportPath = ended ? yield* reportOf(jobId, ledger) : undefined;
+            const reportPath = !ended
+              ? undefined
+              : writeReport
+                ? yield* reportOf(jobId, ledger)
+                : (yield* storage.hasReport(jobId))
+                  ? storage.reportPath(jobId)
+                  : undefined;
             return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
           });
 
@@ -295,8 +305,14 @@ export class Operations extends Context.Service<
 
           awaitRun: (jobId) => ledgerOf(jobId, engine.awaitRun),
 
+          // The run has just tried to write its report; when that failed, trying again here
+          // would only hold up Ctrl+C.
           stopRun: (jobId) =>
-            ledgerOf(jobId, (id) => engine.stopRun(id).pipe(Effect.andThen(engine.status(id)))),
+            ledgerOf(
+              jobId,
+              (id) => engine.stopRun(id).pipe(Effect.andThen(engine.status(id))),
+              false,
+            ),
 
           runStatus: (raw, options) =>
             Effect.gen(function* () {
