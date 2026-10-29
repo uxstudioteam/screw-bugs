@@ -7,7 +7,7 @@ import {
   BrowserNotFound,
   type BrowserPage,
   describeTarget,
-  type Navigation,
+  type LoadProblem,
   Notifier,
   PageActionFailed,
   type Refusal,
@@ -31,7 +31,7 @@ const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
 export interface FakeSite {
   /** HTTP status per absolute URL; 200 when not listed. */
   readonly statuses?: Record<string, number>;
-  /** URLs that fail to load at all. */
+  /** URLs that fail to load at all: goto fails, and a new tab with one cannot be loaded. */
   readonly unreachable?: ReadonlyArray<string>;
   readonly elements?: ReadonlyArray<string>;
   readonly texts?: ReadonlyArray<string>;
@@ -39,12 +39,10 @@ export interface FakeSite {
   readonly links?: Record<string, string>;
   /** Elements in `links` that go there by script (a button), not as a link with an href. */
   readonly scripted?: ReadonlyArray<string>;
-  /**
-   * Elements in `links` whose page is still loading when the click returns: it settles later
-   * with the URL's status, or never.
-   */
-  readonly slow?: ReadonlyArray<string>;
+  /** Elements in `links` whose page never finishes loading. */
   readonly never?: ReadonlyArray<string>;
+  /** Texts whose wait sees the page load a URL on its own, by the page's own script. */
+  readonly loadsWhileWaiting?: Record<string, string>;
   /** Elements that open a URL in a new tab, which loads with that URL's status. */
   readonly popups?: Record<string, string>;
   /** Elements that point a frame in the page at a URL. */
@@ -54,9 +52,19 @@ export interface FakeSite {
 /** A scripted page; `log` records every call so tests can see which steps ran. */
 export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage => {
   let url = 'about:blank';
-  let loading: string | undefined;
+  /** The step `settle` last named; loads started since are that step's. */
+  let step = 0;
+  let loads: Array<LoadProblem> = [];
   let refused: Refusal | undefined;
   const statusOf = (to: string) => site.statuses?.[to] ?? 200;
+  /** Records a document load of `to`, as `settle` would judge it. */
+  const load = (to: string, inNewTab: boolean, never = false) => {
+    if (never) loads.push({ step, inNewTab, _tag: 'Unfinished', timeoutMs: 15_000 });
+    else if (site.unreachable?.includes(to))
+      loads.push({ step, inNewTab, _tag: 'LoadFailed', error: 'net::ERR_CONNECTION_REFUSED' });
+    else if (statusOf(to) >= 400)
+      loads.push({ step, inNewTab, _tag: 'HttpError', status: statusOf(to) });
+  };
   const find = (
     target: Parameters<BrowserPage['click']>[0],
   ): Effect.Effect<string, PageActionFailed> => {
@@ -72,48 +80,41 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
         if (site.unreachable?.includes(to))
           return Effect.fail(new PageActionFailed({ message: `Could not open ${to}.` }));
         url = to;
-        return Effect.succeed({ status: site.statuses?.[to] ?? 200 });
+        load(to, false);
+        return Effect.void;
       }),
     click: (target) =>
       find(target).pipe(
-        Effect.map((name): Navigation => {
+        Effect.map((name) => {
           log.push(`click ${name}`);
           const popup = site.popups?.[name];
           if (popup !== undefined) {
             const scheme = refusedScheme(popup);
             if (scheme !== undefined) refused ??= { scheme, where: 'window' };
-            return statusOf(popup) >= 400
-              ? { status: undefined, popupStatus: statusOf(popup) }
-              : { status: undefined };
+            return load(popup, true);
           }
           const frame = site.frames?.[name];
           if (frame !== undefined) {
             const scheme = refusedScheme(frame);
             if (scheme !== undefined) refused ??= { scheme, where: 'frame' };
-            return { status: undefined };
+            return;
           }
           const to = site.links?.[name];
-          if (to === undefined) return { status: undefined };
+          if (to === undefined) return;
           url = to;
-          if (site.slow?.includes(name) || site.never?.includes(name)) {
-            loading = name;
-            return { status: undefined, loading: 'page' };
-          }
           // A link within the page (only the hash changes) loads no new document.
-          return { status: to.includes('#') ? undefined : statusOf(to) };
+          if (!to.includes('#')) load(to, false, site.never?.includes(name));
         }),
       ),
     fill: (target) =>
       find(target).pipe(
         Effect.map((name) => {
           log.push(`fill ${name}`);
-          return { status: undefined };
         }),
       ),
     press: (key) =>
       Effect.sync(() => {
         log.push(`press ${key}`);
-        return { status: undefined };
       }),
     linkUrl: (target) =>
       find(target).pipe(
@@ -122,19 +123,22 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
           return to === undefined || site.scripted?.includes(name) ? undefined : to;
         }),
       ),
-    hasText: (text) => Effect.succeed(site.texts?.includes(text) ?? false),
+    hasText: (text) =>
+      Effect.sync(() => {
+        const to = site.loadsWhileWaiting?.[text];
+        if (to !== undefined) load(to, false);
+        return site.texts?.includes(text) ?? false;
+      }),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),
-    settle: Effect.suspend(() => {
-      const name = loading;
-      loading = undefined;
-      log.push(`settle ${name ?? ''}`.trim());
-      if (name !== undefined && site.never?.includes(name))
-        return Effect.fail(
-          new PageActionFailed({ message: 'The page it opened did not finish loading in time.' }),
-        );
-      return Effect.succeed({ status: name === undefined ? undefined : statusOf(url) });
-    }),
+    settle: (next) =>
+      Effect.sync(() => {
+        log.push(`settle ${next}`);
+        const first = loads.toSorted((a, b) => a.step - b.step)[0];
+        loads = [];
+        step = next;
+        return first;
+      }),
     refused: Effect.sync(() => refused),
     screenshot: (path) => Effect.sync(() => void log.push(`screenshot ${path}`)),
   };
