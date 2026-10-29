@@ -1,10 +1,19 @@
-import { mkdtemp } from 'node:fs/promises';
+import { access, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
-import { Browser, Engine, runCase, Storage } from '../src/core/index.js';
+import {
+  Browser,
+  Engine,
+  type JobEvent,
+  Notifier,
+  ReportRenderer,
+  runCase,
+  Storage,
+} from '../src/core/index.js';
 import type { CaseSpec, Step } from '../src/schema/index.js';
+import { ReportRendererHtml } from '../src/report/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 import {
   AccountBookEmpty,
@@ -134,9 +143,32 @@ describe('step executor', () => {
 
 const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
 
-const engineWith = (root: string, browser: Layer.Layer<Browser>) =>
+const engineWith = (
+  root: string,
+  browser: Layer.Layer<Browser>,
+  extra: {
+    readonly renderer?: Layer.Layer<ReportRenderer>;
+    readonly notifier?: Layer.Layer<Notifier>;
+  } = {},
+) =>
   Engine.layer.pipe(
-    Layer.provide(Layer.mergeAll(browser, StorageLocal(root), AccountBookEmpty, NotifierSilent)),
+    Layer.provide(
+      Layer.mergeAll(
+        browser,
+        StorageLocal(root),
+        AccountBookEmpty,
+        extra.notifier ?? NotifierSilent,
+        extra.renderer ?? ReportRendererHtml,
+      ),
+    ),
+  );
+
+const exists = (path: string) =>
+  Effect.promise(() =>
+    access(path).then(
+      () => true,
+      () => false,
+    ),
   );
 
 const cases: ReadonlyArray<CaseSpec> = [
@@ -220,6 +252,58 @@ describe('Engine', () => {
       expect(ledger.state).toBe('errored');
       expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
+    }),
+  );
+
+  it.effect('writes report.html when a run ends, finished or errored', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      for (const browser of [browserWith(site), BrowserMissing]) {
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const storage = yield* Storage;
+          const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+          const ledger = yield* engine.awaitRun(jobId);
+          const html = yield* Effect.promise(() => readFile(storage.reportPath(jobId), 'utf8'));
+          expect(storage.reportPath(jobId)).toBe(join(storage.runDir(jobId), 'report.html'));
+          expect(html).toContain('Login works');
+          expect(html).toContain(`state-${ledger.state}`);
+        }).pipe(Effect.provide(Layer.merge(engineWith(root, browser), StorageLocal(root))));
+      }
+    }),
+  );
+
+  it.effect('a report that cannot be written changes nothing about the run', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const events: Array<JobEvent> = [];
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.state).toBe('finished');
+        expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'blocked']);
+        expect(yield* exists(storage.reportPath(jobId))).toBe(false);
+        expect(events.at(-2)?.message).toContain('report.html could not be written: disk full');
+        expect(events.at(-1)?.message).toBe('Run finished.');
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            engineWith(root, browserWith(site), {
+              renderer: Layer.succeed(ReportRenderer, {
+                html: () => {
+                  throw new Error('disk full');
+                },
+              }),
+              notifier: Layer.succeed(Notifier, {
+                notify: (event) => Effect.sync(() => void events.push(event)),
+              }),
+            }),
+            StorageLocal(root),
+          ),
+        ),
+      );
     }),
   );
 });

@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { JobId, JobSpec } from './job.js';
+import { JobId, type JobRecord, JobSpec, summaryOf } from './job.js';
 import { CaseStatus, JobState } from './status.js';
 
 /** One row of the case ledger. Evidence entries are paths relative to the run directory. */
@@ -53,3 +53,23 @@ export const ReportBundle = Schema.Struct({
   }),
 });
 export type ReportBundle = typeof ReportBundle.Type;
+
+/** Where things are inside a run folder, relative to it. */
+export const runFiles = {
+  job: 'job.json',
+  ledger: 'ledger.json',
+  html: 'report.html',
+  evidenceDir: 'evidence',
+} as const;
+
+/** The report bundle of a run, from its job record and (current or final) ledger. */
+export const reportBundleOf = (job: JobRecord, ledger: CaseLedger): ReportBundle => ({
+  formatVersion: 1,
+  jobId: job.jobId,
+  spec: job.spec,
+  ledger,
+  startedAt: ledger.startedAt ?? job.createdAt,
+  ...(ledger.finishedAt !== undefined ? { finishedAt: ledger.finishedAt } : {}),
+  summary: summaryOf(job.spec),
+  files: { ledger: runFiles.ledger, html: runFiles.html, evidenceDir: runFiles.evidenceDir },
+});

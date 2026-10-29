@@ -134,10 +134,11 @@ export const makeMcpServer = (ops: Operations['Service']): McpServer => {
       inputSchema: input(RunStatusInput),
     },
     ({ jobId }) =>
-      run(ops.runStatus(jobId), ({ ledger, runDir }) =>
+      run(ops.runStatus(jobId), ({ ledger, runDir, reportPath }) =>
         reply(`${formatLedger(ledger)}${formatNotPassing(ledger)}`, [
           runDir,
           join(runDir, LEDGER_FILE),
+          ...(reportPath ? [reportPath] : []),
         ]),
       ),
   );

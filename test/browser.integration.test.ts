@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { BrowserPlaywright } from '../src/browser-playwright/index.js';
 import { Browser, Engine } from '../src/core/index.js';
+import { ReportRendererHtml } from '../src/report/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 import { AccountBookEmpty, NotifierSilent } from './fakes.js';
 
@@ -61,7 +62,13 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
         const engine = Engine.layer.pipe(
           Layer.provide(
-            Layer.mergeAll(BrowserPlaywright, StorageLocal(root), AccountBookEmpty, NotifierSilent),
+            Layer.mergeAll(
+              BrowserPlaywright,
+              StorageLocal(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
           ),
         );
         yield* Effect.gen(function* () {
