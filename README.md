@@ -2,8 +2,12 @@
 
 Local browser QA. Coding agents use it through its MCP server; people and CI use the CLI. MIT licensed.
 
-> **Status: early scaffold.** Only `doctor` works. Every other command exits with code 5 and says it
-> is not implemented yet.
+screw-bugs has no AI of its own and never calls a model. Your coding agent (or you) decides what to
+test and writes the cases as structured steps. screw-bugs runs them in a real headless browser,
+saves screenshots, and reports a status for each case.
+
+> **Status: early.** `doctor`, `init`, `run`, `status` and `runs` work. `answer`, `accounts`,
+> `report`, `share` and `analytics on|off` exit with code 5 and say they are not implemented yet.
 
 ## Requirements
 
@@ -21,26 +25,80 @@ npx screw-bugs@latest doctor
 claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
-Tools: `doctor`, `start_run` (returns a job ID right away), `run_status`, `answer_question`.
+Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
+server), `run_status`, `answer_question`. `start_run` takes the same job as a `--spec` file, without
+`version`.
+
+## Jobs, cases and steps
+
+```json
+{
+  "version": 1,
+  "url": "http://localhost:3000",
+  "cases": [
+    {
+      "id": "login-works",
+      "title": "Signing in reaches the dashboard",
+      "steps": [
+        { "action": "goto", "url": "/login" },
+        { "action": "fill", "target": { "label": "Email" }, "value": "test@example.com" },
+        { "action": "click", "target": { "role": "button", "name": "Sign in" } },
+        { "action": "expectUrl", "includes": "/dashboard" },
+        { "action": "expectText", "text": "Welcome" },
+        { "action": "screenshot", "name": "dashboard" }
+      ]
+    }
+  ]
+}
+```
+
+| Step         | Fields            | What it does                                                    |
+| ------------ | ----------------- | --------------------------------------------------------------- |
+| `goto`       | `url`             | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
+| `click`      | `target`          | Click an element                                                |
+| `fill`       | `target`, `value` | Replace the value of an input                                   |
+| `press`      | `key`             | Press a key, such as `Enter`, `Tab` or `Control+A`              |
+| `expectText` | `text`            | Expect the text to become visible (case-insensitive substring)  |
+| `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
+| `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
+
+A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` optional),
+`{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`. When several elements match, the
+first visible one is used.
+
+Each case runs in a fresh browser context. A case whose first step is not `goto` starts at the job
+URL. A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
+error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
+page loads after 15.
+
+| Status         | Meaning                                                                |
+| -------------- | ---------------------------------------------------------------------- |
+| `passed`       | Every step ran and every expectation held                              |
+| `failed`       | An expectation did not hold (including an HTTP error status)           |
+| `blocked`      | A step could not run, such as a target not found or a failed page load |
+| `not_verified` | Never reached: no browser, or the run was stopped                      |
 
 ## CLI
 
-| Command                         | What it does                                   |
-| ------------------------------- | ---------------------------------------------- |
-| `doctor`                        | Check Node, browser and disk space             |
-| `run --url <url>`               | Start a QA run                                 |
-| `status <job-id>`               | State and case results of a run                |
-| `answer <job-id> <question-id>` | Answer a question a waiting run asked          |
-| `mcp`                           | Serve the MCP server over stdio                |
-| `init`                          | Write `screw-bugs.json` for this project       |
-| `accounts`                      | Manage test accounts for logins                |
-| `report <job-id>`               | Open or export a run's report                  |
-| `share <job-id>`                | Share a report through screw-bugs Cloud        |
-| `runs`                          | List recent runs                               |
-| `analytics`                     | Show whether analytics are on (off by default) |
+| Command                               | What it does                                   |
+| ------------------------------------- | ---------------------------------------------- |
+| `doctor`                              | Check Node, browser and disk space             |
+| `run [--spec job.json] [--url <url>]` | Run cases and wait; exit 1 unless all passed   |
+| `status <job-id>`                     | State and case results of a run                |
+| `answer <job-id> <question-id>`       | Answer a question a waiting run asked          |
+| `mcp`                                 | Serve the MCP server over stdio                |
+| `init`                                | Write `screw-bugs.json` for this project       |
+| `accounts`                            | Manage test accounts for logins                |
+| `report <job-id>`                     | Open or export a run's report                  |
+| `share <job-id>`                      | Share a report through screw-bugs Cloud        |
+| `runs`                                | List recent runs                               |
+| `analytics`                           | Show whether analytics are on (off by default) |
 
-Every command accepts `--json`. Runs and evidence go to `.screw-bugs/` in your project, which
-ignores itself in git.
+Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
+<url>` saves a default URL, so a bare `run` uses it.
+
+Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
+reason of every case) and `evidence/` (screenshots). The folder ignores itself in git.
 
 ### CI
 
@@ -50,7 +108,7 @@ error, not a prompt. Exit codes:
 | Code | Meaning                              |
 | ---- | ------------------------------------ |
 | 0    | OK                                   |
-| 1    | Run finished with failed cases       |
+| 1    | A case did not pass                  |
 | 2    | Bad arguments                        |
 | 3    | `screw-bugs.json` missing or invalid |
 | 4    | `doctor` found something missing     |
