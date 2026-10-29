@@ -1,13 +1,46 @@
-import type { CaseLedger, CaseStatus, JobRecord } from '../src/schema/index.js';
+import { Schema } from 'effect';
 import { TOOL_PREFIX, type Session, type ToolCall } from './claude.ts';
+
+/*
+ * The parts of a run folder's JSON files the harness reads. e2e runs plain .ts on Node and cannot
+ * import src at runtime, so these mirror `CaseLedger` and `JobRecord` in src/schema.
+ */
+
+export const CaseStatus = Schema.Literals(['passed', 'failed', 'blocked', 'not_verified']);
+export type CaseStatus = typeof CaseStatus.Type;
+
+export const CaseOnDisk = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: CaseStatus,
+  reason: Schema.optionalKey(Schema.String),
+  step: Schema.optionalKey(Schema.Number),
+  evidence: Schema.Array(Schema.String),
+});
+export type CaseOnDisk = typeof CaseOnDisk.Type;
+
+export const LedgerOnDisk = Schema.Struct({
+  jobId: Schema.String,
+  state: Schema.String,
+  cases: Schema.Array(CaseOnDisk),
+  error: Schema.optionalKey(Schema.String),
+});
+export type LedgerOnDisk = typeof LedgerOnDisk.Type;
+
+export const JobOnDisk = Schema.Struct({
+  jobId: Schema.String,
+  createdAt: Schema.String,
+  spec: Schema.Struct({ url: Schema.String }),
+});
+export type JobOnDisk = typeof JobOnDisk.Type;
 
 /** A run folder found in the scenario's project after the session. */
 export interface RunOnDisk {
   readonly jobId: string;
   /** Absolute path of `.screw-bugs/runs/<jobId>/` in the scenario's project. */
   readonly dir: string;
-  readonly job: JobRecord | undefined;
-  readonly ledger: CaseLedger | undefined;
+  readonly job: JobOnDisk | undefined;
+  readonly ledger: LedgerOnDisk | undefined;
   /** Whether the run folder has `report.html`, which every ended run writes. */
   readonly hasReport: boolean;
 }
