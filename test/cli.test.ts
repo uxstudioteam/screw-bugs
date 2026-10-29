@@ -9,6 +9,7 @@ import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
+import { PackageInfo } from '../src/cli/package-info.js';
 import { runUntilSignal, type SignalHost } from '../src/cli/signals.js';
 import {
   type Browser,
@@ -28,20 +29,19 @@ import {
 } from './fakes.js';
 
 const testApp = (root: string, browser: Layer.Layer<Browser>) =>
-  Layer.mergeAll(
-    Operations.layer(root).pipe(
-      Layer.provide(Engine.layer),
-      Layer.provide(
-        Layer.mergeAll(
-          browser,
-          storageAt(root),
-          AccountBookLocal(root),
-          NotifierSilent,
-          ReportRendererHtml,
-        ),
+  Operations.layer(root).pipe(
+    Layer.provide(Engine.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        browser,
+        storageAt(root),
+        AccountBookLocal(root),
+        NotifierSilent,
+        ReportRendererHtml,
       ),
     ),
-    NodeServices.layer,
+    Layer.provideMerge(PackageInfo.layer),
+    Layer.provideMerge(NodeServices.layer),
   );
 
 const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));

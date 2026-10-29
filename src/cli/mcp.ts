@@ -1,12 +1,11 @@
-import { join } from 'node:path';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { Effect, Schema } from 'effect';
+import { Effect, Path, Schema } from 'effect';
 import { LEDGER_FILE } from '../store-local/index.js';
 import { CaseSpec, Device, type CaseLedger, type DoctorReport } from '../schema/index.js';
 import type { Failure } from './failure.js';
 import { Operations } from './operations.js';
-import { packageInfo } from './package-info.js';
+import { PackageInfo } from './package-info.js';
 
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
@@ -24,9 +23,6 @@ const replyFailure = (failure: Failure): CallToolResult => ({
   ...reply(failure.message),
   isError: true,
 });
-
-const run = <A>(effect: Effect.Effect<A, Failure>, onSuccess: (a: A) => CallToolResult) =>
-  Effect.runPromise(effect.pipe(Effect.match({ onFailure: replyFailure, onSuccess })));
 
 const trimPeriod = (text: string) => text.replace(/\.$/, '');
 
@@ -105,8 +101,17 @@ const AnswerQuestionInput = Schema.Struct({
 });
 
 /** The MCP server: exactly four tools, each a thin call into `Operations`. */
-export const makeMcpServer = (ops: Operations['Service']): McpServer => {
-  const server = new McpServer({ name: packageInfo.name, version: packageInfo.version });
+export const makeMcpServer = Effect.gen(function* () {
+  const ops = yield* Operations;
+  const path = yield* Path.Path;
+  const { name, version } = yield* PackageInfo;
+  // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
+  // server was made with (clock, config, logger), not a fresh default runtime.
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const run = <A>(effect: Effect.Effect<A, Failure>, onSuccess: (a: A) => CallToolResult) =>
+    runPromise(effect.pipe(Effect.match({ onFailure: replyFailure, onSuccess })));
+
+  const server = new McpServer({ name, version });
 
   server.registerTool(
     'doctor',
@@ -137,7 +142,7 @@ export const makeMcpServer = (ops: Operations['Service']): McpServer => {
       run(ops.runStatus(jobId), ({ ledger, runDir, reportPath }) =>
         reply(`${formatLedger(ledger)}${formatNotPassing(ledger)}`, [
           runDir,
-          join(runDir, LEDGER_FILE),
+          path.join(runDir, LEDGER_FILE),
           ...(reportPath ? [reportPath] : []),
         ]),
       ),
@@ -156,12 +161,13 @@ export const makeMcpServer = (ops: Operations['Service']): McpServer => {
   );
 
   return server;
-};
+});
 
 /** Serves MCP over stdio until the client disconnects. Nothing else may write to stdout. */
 export const serveMcp = Effect.gen(function* () {
-  const ops = yield* Operations;
-  const server = makeMcpServer(ops);
+  const server = yield* makeMcpServer;
+  // Boundary: the SDK's connect and close are promises; this waits for the client to hang up,
+  // and closes the server when interrupted (Ctrl+C, SIGTERM).
   yield* Effect.callback<void>((resume) => {
     server.server.onclose = () => resume(Effect.void);
     server.connect(new StdioServerTransport()).catch((error) => resume(Effect.die(error)));

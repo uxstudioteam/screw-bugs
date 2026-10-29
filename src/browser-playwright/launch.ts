@@ -1,5 +1,4 @@
-import { createRequire } from 'node:module';
-import { Effect, Layer } from 'effect';
+import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium } from 'playwright-core';
 import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind } from '../core/index.js';
@@ -61,12 +60,22 @@ export const BrowserPlaywright = Layer.succeed(Browser, {
   deviceLabel,
 });
 
-const playwrightVersion = (): string =>
-  (createRequire(import.meta.url)('playwright-core/package.json') as { version: string }).version;
+const PlaywrightPackage = Schema.Struct({ version: Schema.String });
 
 /**
  * Downloads the Chromium build that matches the bundled Playwright. Pinned to our version so the
  * browser revision is the one we look for.
  */
-export const installBrowserCommand = (): string =>
-  `npx -y playwright-core@${playwrightVersion()} install chromium`;
+export const installBrowserCommand = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = yield* path.fromFileUrl(
+    new URL(import.meta.resolve('playwright-core/package.json')),
+  );
+  const text = yield* fs.readFileString(file);
+  const { version } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlaywrightPackage))(
+    text,
+  );
+  return `npx -y playwright-core@${version} install chromium`;
+  // Playwright's own package.json is part of the install; failing to read it is a defect.
+}).pipe(Effect.orDie);
