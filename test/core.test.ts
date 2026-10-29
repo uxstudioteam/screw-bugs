@@ -11,6 +11,8 @@ import {
   WRITE_TIMEOUT_MS,
   Notifier,
   ProcessId,
+  evidenceFileName,
+  fileSlug,
   ReportRenderer,
   runCase,
   Storage,
@@ -68,6 +70,7 @@ const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
     { id: 'c', title: 'C', steps },
     {
       jobUrl,
+      caseNumber: 1,
       evidenceFile: (fileName) => ({
         path: `/run/evidence/${fileName}`,
         relative: `evidence/${fileName}`,
@@ -89,7 +92,8 @@ describe('step executor', () => {
       const log: Array<string> = [];
       const entry = yield* runSteps(login, log);
       expect(entry.status).toBe('passed');
-      expect(entry.evidence).toEqual(['evidence/c/done.png']);
+      expect(entry.evidence).toEqual(['evidence/01/01-done.png']);
+      expect(entry.evidenceNames).toEqual({ 'evidence/01/01-done.png': 'done' });
       // A case that does not start with goto starts at the job URL.
       expect(log[0]).toBe(`goto ${jobUrl}`);
     }),
@@ -111,7 +115,7 @@ describe('step executor', () => {
         'Step 1 (expectText "Goodbye"): The text "Goodbye" did not appear.',
       );
       expect(log).not.toContain('press Enter');
-      expect(entry.evidence).toEqual(['evidence/c/step1-failed.png']);
+      expect(entry.evidence).toEqual(['evidence/01/01-step1-failed.png']);
     }),
   );
 
@@ -139,7 +143,7 @@ describe('step executor', () => {
       expect(entry.reason).toBe(
         'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
       );
-      expect(entry.evidence).toEqual(['evidence/c/step2-failed.png']);
+      expect(entry.evidence).toEqual(['evidence/01/01-step2-failed.png']);
 
       const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
       expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
@@ -171,7 +175,7 @@ describe('step executor', () => {
           reason: `Step 1 (goto ${url}): Refused to open a ${scheme} URL; only http and https pages are tested.`,
         });
         expect(log.some((line) => line.startsWith(`goto ${url}`))).toBe(false);
-        expect(shots()).toEqual(['screenshot /run/evidence/c/step1-blocked.png']);
+        expect(shots()).toEqual(['screenshot /run/evidence/01/01-step1-blocked.png']);
       }
 
       // A link is not followed at all.
@@ -243,6 +247,7 @@ describe('step executor', () => {
         { id: 'c', title: 'C', steps: [{ action: 'expectText', text: 'Welcome' }] },
         {
           jobUrl: 'https://down.dev/',
+          caseNumber: 1,
           evidenceFile: (f) => ({ path: f, relative: f }),
         },
       );
@@ -251,15 +256,47 @@ describe('step executor', () => {
     }),
   );
 
-  it.effect('keeps screenshot names unique within a case', () =>
+  it.effect('numbers screenshots, so names differing only in case never share a file', () =>
     Effect.gen(function* () {
       const entry = yield* runSteps([
-        { action: 'screenshot', name: 'x' },
-        { action: 'screenshot', name: 'x' },
+        { action: 'screenshot', name: 'shot' },
+        { action: 'screenshot', name: 'SHOT' },
+        { action: 'screenshot', name: 'shot' },
+        { action: 'screenshot', name: 'CON' },
+        { action: 'screenshot', name: 'a.' },
+        { action: 'expectText', text: 'Nope' },
       ]);
-      expect(entry.evidence).toEqual(['evidence/c/x.png', 'evidence/c/x-2.png']);
+      const files = [
+        'evidence/01/01-shot.png',
+        'evidence/01/02-shot.png',
+        'evidence/01/03-shot.png',
+        'evidence/01/04-con.png',
+        'evidence/01/05-a.png',
+        'evidence/01/06-step6-failed.png',
+      ];
+      expect(entry.evidence).toEqual(files);
+      // Unique ignoring case, as on Windows and macOS.
+      expect(new Set(files.map((f) => f.toLowerCase())).size).toBe(files.length);
+      // The names as the job gave them, for the report.
+      expect(entry.evidenceNames).toEqual({
+        [files[0]!]: 'shot',
+        [files[1]!]: 'SHOT',
+        [files[2]!]: 'shot',
+        [files[3]!]: 'CON',
+        [files[4]!]: 'a.',
+        [files[5]!]: 'step6-failed',
+      });
     }),
   );
+
+  it('makes file names that are safe on every file system', () => {
+    expect(evidenceFileName(1, 2, 'After Login')).toBe('01/02-after-login.png');
+    expect(evidenceFileName(12, 345, 'x')).toBe('12/345-x.png');
+    expect(evidenceFileName(1, 1, 'NUL')).toBe('01/01-nul.png');
+    expect(evidenceFileName(1, 1, '...')).toBe('01/01-shot.png');
+    expect(fileSlug('a'.repeat(100))).toHaveLength(40);
+    expect(fileSlug(`${'a'.repeat(39)}.b`)).toBe('a'.repeat(39));
+  });
 });
 
 const engineWith = (
@@ -316,41 +353,49 @@ layer(NodeServices.layer)('Engine', (it) => {
             id: 'page-loads',
             title: 'Page loads',
             status: 'passed',
-            evidence: ['evidence/page-loads/page.png'],
+            evidence: ['evidence/01/01-page.png'],
+            evidenceNames: { 'evidence/01/01-page.png': 'page' },
           },
         ]);
       }).pipe(Effect.provide(engineWith(root, browserWith(site))));
     }),
   );
 
-  it.effect('keeps screenshots of different cases apart, however their names run together', () =>
+  it.effect('keeps screenshots of different cases apart, even IDs that differ only in case', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
       const path = yield* Path.Path;
       const log: Array<string> = [];
       yield* Effect.gen(function* () {
         const engine = yield* Engine;
+        // Decoding a job rejects `a-b` next to `A-B`; the engine keeps them apart regardless.
         const jobId = yield* engine.startRun({
           version: 1,
           url: jobUrl,
           cases: [
             { id: 'a-b', title: 'First', steps: [{ action: 'screenshot', name: 'c' }] },
             { id: 'a', title: 'Second', steps: [{ action: 'screenshot', name: 'b-c' }] },
+            { id: 'A-B', title: 'Third', steps: [{ action: 'screenshot', name: 'C' }] },
           ],
         });
         const ledger = yield* engine.awaitRun(jobId);
         expect(ledger.cases.map((c) => c.evidence)).toEqual([
-          ['evidence/a-b/c.png'],
-          ['evidence/a/b-c.png'],
+          ['evidence/01/01-c.png'],
+          ['evidence/02/01-b-c.png'],
+          ['evidence/03/01-c.png'],
         ]);
         const dir = path.join(root, '.screw-bugs', 'runs', jobId);
         expect(log.filter((line) => line.startsWith('screenshot'))).toEqual([
-          `screenshot ${path.join(dir, 'evidence', 'a-b', 'c.png')}`,
-          `screenshot ${path.join(dir, 'evidence', 'a', 'b-c.png')}`,
+          `screenshot ${path.join(dir, 'evidence', '01', '01-c.png')}`,
+          `screenshot ${path.join(dir, 'evidence', '02', '01-b-c.png')}`,
+          `screenshot ${path.join(dir, 'evidence', '03', '01-c.png')}`,
         ]);
         const report = yield* readText(path.join(dir, 'report.html'));
-        expect(report).toContain('src="evidence/a-b/c.png"');
-        expect(report).toContain('src="evidence/a/b-c.png"');
+        expect(report).toContain('src="evidence/01/01-c.png"');
+        expect(report).toContain('src="evidence/02/01-b-c.png"');
+        expect(report).toContain('src="evidence/03/01-c.png"');
+        // Captions keep the names as given.
+        expect(report).toContain('<span>C</span>');
       }).pipe(Effect.provide(engineWith(root, browserWith(site, log))));
     }),
   );

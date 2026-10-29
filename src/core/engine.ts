@@ -201,6 +201,7 @@ export class Engine extends Context.Service<
                     const page = yield* session.newPage({ device: spec.device ?? 'desktop' });
                     return yield* runCase(page, caseSpec, {
                       jobUrl: spec.url,
+                      caseNumber: index + 1,
                       evidenceFile: (fileName) => ({
                         path: storage.evidencePath(jobId, fileName),
                         relative: `evidence/${fileName}`,

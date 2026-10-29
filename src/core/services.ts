@@ -112,7 +112,7 @@ export class Storage extends Context.Service<
     /** Absolute path of the run's `report.html`, whether or not it has been written. */
     readonly reportPath: (jobId: JobId) => string;
     /**
-     * Absolute path of an evidence file, such as `<case>/<name>.png`; the ledger records it as
+     * Absolute path of an evidence file, such as `01/02-after-login.png`; the ledger records it as
      * `evidence/<fileName>`. Missing folders on the way are created by whoever writes the file.
      */
     readonly evidencePath: (jobId: JobId, fileName: string) => string;

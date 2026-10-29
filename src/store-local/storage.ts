@@ -47,7 +47,7 @@ const isTaken = (error: unknown) =>
 
 /**
  * Runs and evidence on disk: `.screw-bugs/runs/<jobId>/` holds `job.json`, `ledger.json` and
- * `evidence/<case>/` with each case's screenshots.
+ * `evidence/<NN>/` with the screenshots of the NNth case.
  */
 export const StorageLocal = (projectRoot: string) =>
   Layer.effect(
