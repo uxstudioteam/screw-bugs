@@ -55,6 +55,7 @@ const site: FakeSite = {
     'link "Stuck"',
     'link "Pop"',
     'link "Pop fine"',
+    'button "Frame"',
   ],
   texts: ['Welcome'],
   links: {
@@ -72,6 +73,7 @@ const site: FakeSite = {
   slow: ['link "Slow"'],
   never: ['link "Stuck"'],
   popups: { 'link "Pop"': 'https://a.dev/blog', 'link "Pop fine"': 'https://a.dev/dashboard' },
+  frames: { 'button "Frame"': 'data:text/html,<p>framed</p>' },
 };
 
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
@@ -265,6 +267,27 @@ describe('step executor', () => {
         reason:
           'Step 2 (click link "Pop"): The page it opened in a new tab or window returned HTTP 404.',
       });
+    }),
+  );
+
+  it.effect('blocks a case whose frame or new tab goes off the web, and captures nothing', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(
+        [
+          { action: 'click', target: { role: 'button', name: 'Frame' } },
+          { action: 'screenshot', name: 'after' },
+        ],
+        log,
+      );
+      expect(entry).toMatchObject({
+        status: 'blocked',
+        step: 1,
+        reason:
+          'Step 1 (click button "Frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+        evidence: [],
+      });
+      expect(log.filter((line) => line.startsWith('screenshot'))).toEqual([]);
     }),
   );
 

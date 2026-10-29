@@ -14,6 +14,8 @@ import {
   describeTarget,
   type Navigation,
   PageActionFailed,
+  type Refusal,
+  refusedScheme,
 } from '../core/index.js';
 import type { Device, Target } from '../schema/index.js';
 
@@ -94,6 +96,23 @@ const untilTimeout = <A>(wait: Effect.Effect<A, PageActionFailed>) =>
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+/**
+ * Chromium's placeholder for a page or frame whose load failed, such as a port that refused the
+ * connection. It holds only Chromium's own error text, never anything off the machine, so it is
+ * not a refused URL.
+ */
+const LOAD_ERROR_URL = 'chrome-error://chromewebdata/';
+
+/**
+ * The scheme of a URL a page or frame must not show, or undefined when it may: http and https,
+ * `about:blank` (where every page and frame starts), Chromium's load-error placeholder, and, for
+ * a frame inside a page, `about:srcdoc` (an iframe whose HTML the page itself wrote).
+ */
+const refusedIn = (url: string, child: boolean): string | undefined =>
+  url === '' || url === LOAD_ERROR_URL || (child && url === 'about:srcdoc')
+    ? undefined
+    : refusedScheme(url);
+
 /** A document an action loads: in the case's page, or in a tab or window it opened. */
 interface Document {
   readonly popup: boolean;
@@ -102,17 +121,28 @@ interface Document {
 }
 
 /**
- * Follows the main-frame document requests of the case's page and of any page an action opens
- * (popups, new tabs), to tell what an action loaded. Boundary: Playwright reports them through
- * plain event callbacks. Same-document navigations (a hash, the history API) send no request, and
- * subresources (images, XHR) and child frames are not documents, so none of them counts; a
- * redirect counts by the document it ends at.
+ * Follows everything that navigates in the case's browser context: the page's main frame, every
+ * page the case opens (popups, new tabs), and every frame in them. Boundary: Playwright reports
+ * these through plain event callbacks.
+ *
+ * Documents: the main-frame document requests of the page and of any page an action opens, to
+ * tell what an action loaded. Same-document navigations (a hash, the history API) send no
+ * request, and subresources (images, XHR) and child frames are not documents, so none of them
+ * counts; a redirect counts by the document it ends at.
+ *
+ * Refusals: every navigation of every frame in every page is checked against `refusedIn`. The
+ * scheme check of links before a click gives clearer reasons, but a page can change a link as
+ * it is clicked, navigate by script, or load a frame, so this is the check that holds. `javascript:`
+ * URLs never show up here: a link or frame with one runs it as the page's own script, without
+ * navigating, the same as any other script the page runs. That is not a way off the web, so it is
+ * not blocked.
  */
 const watchContext = (context: BrowserContext, page: Page) => {
   /** This action's documents, by the first request of their redirect chain. */
   let documents = new Map<Request, Document>();
   /** When the last action started, so loading it began gets `NAVIGATION_TIMEOUT_MS` in all. */
   let actionStart = 0;
+  let refused: Refusal | undefined;
   let waiters: Array<() => void> = [];
 
   const firstOf = (request: Request) => {
@@ -160,6 +190,22 @@ const watchContext = (context: BrowserContext, page: Page) => {
     landed(response.request(), response.status());
   });
   context.on('requestfailed', (request) => landed(request, undefined));
+
+  const check = (frame: Frame, where: Refusal['where']) => {
+    if (refused !== undefined) return;
+    const child = frame.parentFrame() !== null;
+    const scheme = refusedIn(frame.url(), child);
+    if (scheme !== undefined) refused = { scheme, where: child ? 'frame' : where };
+  };
+  const watchPage = (watched: Page, where: Refusal['where']) => {
+    watched.on('framenavigated', (frame) => check(frame, where));
+    // A new page may have navigated before it was handed over.
+    for (const frame of watched.frames()) check(frame, where);
+  };
+  watchPage(page, 'page');
+  context.on('page', (opened) => {
+    if (opened !== page) watchPage(opened, 'window');
+  });
 
   const loading = () => [...documents.values()].find((d) => d.inFlight);
 
@@ -233,6 +279,8 @@ const watchContext = (context: BrowserContext, page: Page) => {
       }
       return outcome();
     }),
+
+    refused: Effect.sync(() => refused),
   };
 };
 
@@ -242,7 +290,7 @@ interface PageElement {
 }
 
 const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
-  const { navigating, settle } = watchContext(context, page);
+  const { navigating, settle, refused } = watchContext(context, page);
 
   /** Finds the first visible match, or fails with a plain "not found". */
   const element = (target: Target) =>
@@ -352,6 +400,8 @@ const pageOperations = (context: BrowserContext, page: Page): BrowserPage => {
     url: Effect.sync(() => page.url()),
 
     settle,
+
+    refused,
 
     screenshot: (path) =>
       attempt(

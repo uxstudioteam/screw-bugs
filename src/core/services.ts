@@ -43,6 +43,14 @@ export interface Navigation {
   readonly loading?: 'page' | 'window';
 }
 
+/** Where a case's browser went that screw-bugs must not capture, such as a `data:` frame. */
+export interface Refusal {
+  /** Such as `data:`. */
+  readonly scheme: string;
+  /** The case's page, a frame inside a page, or a page the case opened in a new tab or window. */
+  readonly where: 'page' | 'frame' | 'window';
+}
+
 /**
  * One tab in its own browser context, so cases share no cookies or storage. The adapter owns
  * the timeouts; every operation gives up after a few seconds rather than hanging.
@@ -73,6 +81,12 @@ export interface BrowserPage {
    * in all, and resolves with what was loaded. Fails when it did not finish loading in time.
    */
   readonly settle: Effect.Effect<Navigation, PageActionFailed>;
+  /**
+   * The first navigation of the case to a URL that is not http or https, in any frame of any of
+   * its pages (popups included); undefined while there was none. From then on nothing of the
+   * case's pages may be captured.
+   */
+  readonly refused: Effect.Effect<Refusal | undefined>;
   /** Saves a full-page PNG at `path`, an absolute file path. */
   readonly screenshot: (path: string) => Effect.Effect<void, PageActionFailed>;
 }

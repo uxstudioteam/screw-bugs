@@ -8,7 +8,7 @@ import {
   type Target,
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
-import type { BrowserPage, Navigation } from './services.js';
+import type { BrowserPage, Navigation, Refusal } from './services.js';
 
 /** Where a screenshot goes: `path` is absolute, `relative` is what the ledger records. */
 export interface EvidenceFile {
@@ -92,6 +92,12 @@ export const refusedScheme = (url: string): string | undefined =>
   url === 'about:blank' || isWebUrl(url) ? undefined : (schemeOf(url) ?? 'non-web');
 
 const ONLY_WEB = 'only http and https pages are tested';
+
+const wentOff: Record<Refusal['where'], string> = {
+  page: 'The page went to',
+  frame: 'A frame in the page went to',
+  window: 'A new tab or window went to',
+};
 
 /**
  * The first step of every case is a navigation, so each case starts from a known page: a case
@@ -240,19 +246,29 @@ export const runCase = (
     // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
     const offset = steps.length - spec.steps.length;
 
-    /** Set when the page is somewhere it must not be captured, such as a `file:` URL. */
-    const offWeb = page.url.pipe(Effect.map(refusedScheme));
+    /**
+     * Set once the case's browser went somewhere it must not be captured, such as a `file:` page
+     * or a `data:` frame. The adapter watches every navigation; the page's URL is checked too.
+     */
+    const offWeb = Effect.gen(function* () {
+      const refused = yield* page.refused;
+      if (refused !== undefined) return refused;
+      const scheme = refusedScheme(yield* page.url);
+      return scheme === undefined ? undefined : ({ scheme, where: 'page' } satisfies Refusal);
+    });
 
     /** Ends the case at step `index` with `outcome`, or blocked if it went off the web. */
     const end = (index: number, outcome: Exclude<StepOutcome, { _tag: 'ok' }> | undefined) =>
       Effect.gen(function* () {
         const label = `Step ${index + 1 - offset} (${describeStep(steps[index]!)})`;
-        const scheme = yield* offWeb;
-        if (scheme !== undefined)
+        const refused = yield* offWeb;
+        if (refused !== undefined)
           return done({
             ...base,
             status: 'blocked',
-            reason: `${label}: The page went to a ${scheme} URL; ${ONLY_WEB}, so nothing from it was saved.`,
+            reason:
+              `${label}: ${wentOff[refused.where]} a ${refused.scheme} URL; ` +
+              `${ONLY_WEB}, so nothing from it was saved.`,
             step: index + 1 - offset,
           });
         if (outcome === undefined) return undefined;
