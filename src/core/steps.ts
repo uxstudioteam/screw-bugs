@@ -45,13 +45,8 @@ export const describeStep = (step: Step): string => {
 };
 
 /** Relative URLs (`/login`) are resolved against the job URL. */
-export const resolveUrl = (url: string, base: string): string => {
-  try {
-    return new URL(url, base).href;
-  } catch {
-    return url;
-  }
-};
+export const resolveUrl = (url: string, base: string): string =>
+  URL.canParse(url, base) ? new URL(url, base).href : url;
 
 /**
  * The first step of every case is a navigation, so each case starts from a known page: a case

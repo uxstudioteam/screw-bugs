@@ -53,13 +53,8 @@ const safeRelative = (path: string): string | undefined =>
     ? path
     : undefined;
 
-const isWebUrl = (url: string): boolean => {
-  try {
-    return ['http:', 'https:'].includes(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-};
+const isWebUrl = (url: string): boolean =>
+  URL.canParse(url) && ['http:', 'https:'].includes(new URL(url).protocol);
 
 /* One distinct shape per status, so a status never depends on color alone. */
 const icons: Record<CaseStatus | 'done' | 'skipped', Markup> = {

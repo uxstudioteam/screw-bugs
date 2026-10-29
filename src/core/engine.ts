@@ -1,4 +1,4 @@
-import { Cause, Clock, Context, Effect, Fiber, Layer, Semaphore } from 'effect';
+import { Cause, Context, DateTime, Effect, Fiber, Layer, Semaphore } from 'effect';
 import {
   type Answer,
   type CaseEntry,
@@ -50,7 +50,7 @@ export class Engine extends Context.Service<
       const scope = yield* Effect.scope;
       const running = new Map<JobId, Fiber.Fiber<void>>();
 
-      const now = Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(ms).toISOString()));
+      const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
       /** Every ledger write says which process wrote it and that it was alive just now. */
       const stamped = (ledger: CaseLedger) =>

@@ -138,6 +138,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /** `29 Oct 2026, 10:48:57 UTC`: the same for every reader, wherever the report is opened. */
 export const formatTime = (iso: string): string => {
+  // Pure formatting of a timestamp from the ledger; the clock is never read here.
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return (
@@ -152,6 +153,7 @@ export const durationOf = (
   finishedAt: string | undefined,
 ): string | undefined => {
   if (finishedAt === undefined) return undefined;
+  // Pure arithmetic on two timestamps from the ledger; the clock is never read here.
   const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
   if (!Number.isFinite(ms) || ms < 0) return undefined;
   if (ms < 1000) return `${ms} ms`;

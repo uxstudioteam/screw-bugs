@@ -51,11 +51,22 @@ const firstLine = (error: unknown): string =>
 
 const isTimeout = (error: unknown) => error instanceof errors.TimeoutError;
 
+/** Boundary: Playwright's API is promises; every call goes through here, as a PageActionFailed. */
 const attempt = <A>(run: () => Promise<A>, describe: (error: unknown) => string) =>
   Effect.tryPromise({
     try: run,
     catch: (error) => new PageActionFailed({ message: describe(error), cause: error }),
   });
+
+/** True when the wait succeeded, false when it timed out; any other failure stays a failure. */
+const untilTimeout = <A>(wait: Effect.Effect<A, PageActionFailed>) =>
+  wait.pipe(
+    Effect.as(true),
+    Effect.catchIf(
+      (error) => isTimeout(error.cause),
+      () => Effect.succeed(false),
+    ),
+  );
 
 const pageOperations = (page: Page): BrowserPage => {
   /** Finds the first visible match, or fails with a plain "not found". */
@@ -121,34 +132,19 @@ const pageOperations = (page: Page): BrowserPage => {
             .getByText(text)
             .visible()
             .first()
-            .waitFor({ state: 'visible', timeout: EXPECT_TIMEOUT_MS })
-            .then(
-              () => true,
-              (error: unknown) => {
-                if (isTimeout(error)) return false;
-                throw error;
-              },
-            ),
+            .waitFor({ state: 'visible', timeout: EXPECT_TIMEOUT_MS }),
         firstLine,
-      ),
+      ).pipe(untilTimeout),
 
     urlIncludes: (includes) =>
       attempt(
         () =>
-          page
-            .waitForURL((url) => url.href.includes(includes), {
-              timeout: EXPECT_TIMEOUT_MS,
-              waitUntil: 'commit',
-            })
-            .then(
-              () => true,
-              (error: unknown) => {
-                if (isTimeout(error)) return false;
-                throw error;
-              },
-            ),
+          page.waitForURL((url) => url.href.includes(includes), {
+            timeout: EXPECT_TIMEOUT_MS,
+            waitUntil: 'commit',
+          }),
         firstLine,
-      ),
+      ).pipe(untilTimeout),
 
     url: Effect.sync(() => page.url()),
 
