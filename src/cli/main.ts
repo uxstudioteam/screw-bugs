@@ -1,10 +1,13 @@
 import { NodeServices } from '@effect/platform-node';
-import { Effect, Layer } from 'effect';
+import { Effect, Path, Stdio } from 'effect';
 import { appLayer, runCli } from './app.js';
-import { runUntilSignal } from './signals.js';
+import { runMain } from './signals.js';
 
-const program = runCli(process.argv.slice(2)).pipe(
-  Effect.provide(appLayer(process.cwd()).pipe(Layer.provideMerge(NodeServices.layer))),
+runMain(
+  Effect.gen(function* () {
+    const args = yield* Stdio.Stdio.use((stdio) => stdio.args);
+    // With no arguments, `resolve` is the working directory: the project screw-bugs runs in.
+    const projectRoot = yield* Path.Path.useSync((path) => path.resolve());
+    return yield* runCli(args).pipe(Effect.provide(appLayer(projectRoot)));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
-
-process.exitCode = await runUntilSignal(program);

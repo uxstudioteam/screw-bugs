@@ -1,16 +1,25 @@
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { NodeServices } from '@effect/platform-node';
-import { describe, expect, it } from '@effect/vitest';
-import { Clock, Console, Effect, Layer } from 'effect';
+import { describe, expect, it, layer } from '@effect/vitest';
+import {
+  ConfigProvider,
+  Console,
+  DateTime,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Runtime,
+  Schedule,
+  Schema,
+} from 'effect';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
-import { runUntilSignal, type SignalHost } from '../src/cli/signals.js';
+import { type ProcessHost, runMain } from '../src/cli/signals.js';
 import {
   type Browser,
   Engine,
@@ -26,7 +35,9 @@ import {
   browserWith,
   NotifierSilent,
   storageAt,
+  tempRoot,
 } from './fakes.js';
+import { CaseLedger, JobRecord } from '../src/schema/index.js';
 
 const testApp = (root: string, browser: Layer.Layer<Browser>) =>
   Operations.layer(root).pipe(
@@ -44,29 +55,43 @@ const testApp = (root: string, browser: Layer.Layer<Browser>) =>
     Layer.provideMerge(NodeServices.layer),
   );
 
-const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
-
 const exitCodeIn = (
   root: string,
   args: ReadonlyArray<string>,
   options: { readonly env?: Record<string, string>; readonly browser?: Layer.Layer<Browser> } = {},
 ) =>
-  Effect.gen(function* () {
-    const saved = { ...process.env };
-    Object.assign(process.env, options.env ?? {});
-    try {
-      return yield* runCli(args).pipe(
-        Effect.provide(testApp(root, options.browser ?? BrowserFound)),
-      );
-    } finally {
-      process.env = saved;
-    }
-  });
+  runCli(args).pipe(
+    Effect.provide(testApp(root, options.browser ?? BrowserFound)),
+    // Exactly these environment variables, whatever the environment of the test process.
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({ env: options.env ?? {} }),
+    ),
+  );
 
 const exitCodeOf = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
   tempRoot.pipe(Effect.flatMap((root) => exitCodeIn(root, args, { env })));
 
-describe('cli', () => {
+const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));
+const writeText = (file: string, text: string) =>
+  FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
+const readJson = (file: string) =>
+  readText(file).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))),
+  );
+
+/** Captures what a command prints with `Console.log`; the last line is what it printed last. */
+const capturing = () => {
+  const printed: Array<string> = [];
+  const capture = { ...console, log: (...args: Array<unknown>) => printed.push(args.join(' ')) };
+  return {
+    printed,
+    run: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(Effect.provideService(Console.Console, capture)),
+  };
+};
+
+layer(NodeServices.layer)('cli', (it) => {
   it.effect('doctor exits 0 when ready', () =>
     Effect.gen(function* () {
       expect(yield* exitCodeOf(['doctor', '--json'])).toBe(ExitCode.Ok);
@@ -91,14 +116,15 @@ describe('cli', () => {
 
   it.effect('init writes a minimal screw-bugs.json and will not overwrite it', () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       expect(yield* exitCodeIn(root, ['init', '--url', 'https://a.dev', '--json'])).toBe(
         ExitCode.Ok,
       );
-      const config = JSON.parse(
-        yield* Effect.promise(() => readFile(join(root, 'screw-bugs.json'), 'utf8')),
-      );
-      expect(config).toEqual({ version: 1, baseUrl: 'https://a.dev' });
+      expect(yield* readJson(path.join(root, 'screw-bugs.json'))).toEqual({
+        version: 1,
+        baseUrl: 'https://a.dev',
+      });
       expect(yield* exitCodeIn(root, ['init', '--json'])).toBe(ExitCode.Usage);
       expect(yield* exitCodeIn(root, ['init', '--force', '--json'])).toBe(ExitCode.Ok);
     }),
@@ -106,28 +132,27 @@ describe('cli', () => {
 
   it.effect('run waits for the result: 0 when every case passed, 1 otherwise', () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       const env = { CI: 'true' };
       yield* exitCodeIn(root, ['init', '--url', 'https://a.dev/', '--json']);
       // With baseUrl in screw-bugs.json, a bare `run` checks that the page loads.
       expect(yield* exitCodeIn(root, ['run', '--json'], { env })).toBe(ExitCode.Ok);
 
-      const spec = join(root, 'job.json');
-      yield* Effect.promise(() =>
-        writeFile(
-          spec,
-          JSON.stringify({
-            version: 1,
-            url: 'https://a.dev/',
-            cases: [
-              {
-                id: 'hello',
-                title: 'Says hello',
-                steps: [{ action: 'expectText', text: 'Hello' }],
-              },
-            ],
-          }),
-        ),
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            {
+              id: 'hello',
+              title: 'Says hello',
+              steps: [{ action: 'expectText', text: 'Hello' }],
+            },
+          ],
+        }),
       );
       expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(
         ExitCode.TestsFailed,
@@ -142,44 +167,48 @@ describe('cli', () => {
     }),
   );
 
+  it.effect('run without a terminal needs screw-bugs.json even when CI is not set', () =>
+    Effect.gen(function* () {
+      // Tests have no TTY on stdin, so they are non-interactive without CI too.
+      expect(yield* exitCodeOf(['run', '--url', 'https://a.dev', '--json'])).toBe(ExitCode.Config);
+      expect(yield* exitCodeOf(['run', '--url', 'https://a.dev', '--json'], { CI: '0' })).toBe(
+        ExitCode.Config,
+      );
+    }),
+  );
+
   it.effect(
     'records summary and instructions; the flags beat the spec file; status shows them',
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const root = yield* tempRoot;
         const env = { CI: 'true' };
         yield* exitCodeIn(root, ['init', '--json']);
-        const spec = join(root, 'job.json');
-        yield* Effect.promise(() =>
-          writeFile(
-            spec,
-            JSON.stringify({
-              version: 1,
-              url: 'https://a.dev/',
-              instructions: 'From the file.',
-              summary: 'Summary from the file.',
-            }),
-          ),
+        const spec = path.join(root, 'job.json');
+        yield* writeText(
+          spec,
+          JSON.stringify({
+            version: 1,
+            url: 'https://a.dev/',
+            instructions: 'From the file.',
+            summary: 'Summary from the file.',
+          }),
         );
-        const runsDir = join(root, '.screw-bugs', 'runs');
+        const runsDir = path.join(root, '.screw-bugs', 'runs');
         const newRun = (seen: ReadonlyArray<string>) =>
-          Effect.promise(() => readdir(runsDir)).pipe(
-            Effect.map((ids) => ids.find((id) => !seen.includes(id))!),
-          );
+          fs
+            .readDirectory(runsDir)
+            .pipe(Effect.map((ids) => ids.find((id) => !seen.includes(id))!));
         const specOnDisk = (jobId: string) =>
-          Effect.promise(() => readFile(join(runsDir, jobId, 'job.json'), 'utf8')).pipe(
-            Effect.map((text) => JSON.parse(text).spec),
+          readText(path.join(runsDir, jobId, 'job.json')).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(JobRecord))),
+            Effect.map((job) => job.spec),
           );
-        const printed: Array<string> = [];
-        const capture = {
-          ...console,
-          log: (...args: Array<unknown>) => printed.push(args.join(' ')),
-        };
+        const { printed, run } = capturing();
         const statusOf = (args: ReadonlyArray<string>) =>
-          exitCodeIn(root, ['status', ...args]).pipe(
-            Effect.provideService(Console.Console, capture),
-            Effect.map(() => printed.at(-1)!),
-          );
+          run(exitCodeIn(root, ['status', ...args])).pipe(Effect.map(() => printed.at(-1)!));
 
         expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(
           ExitCode.Ok,
@@ -210,6 +239,8 @@ describe('cli', () => {
           'Asked: From the flag.',
         ]);
 
+        // IDs have one-second resolution; move the clock on so this run gets a new one.
+        yield* TestClock.adjust('1 second');
         expect(yield* exitCodeIn(root, ['run', '--url', 'https://a.dev/', '--json'], { env })).toBe(
           ExitCode.Ok,
         );
@@ -225,44 +256,38 @@ describe('cli', () => {
 
   it.effect('report writes report.html and prints its path, or a PR summary', () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       yield* exitCodeIn(root, ['init', '--json']);
-      const spec = join(root, 'job.json');
-      yield* Effect.promise(() =>
-        writeFile(
-          spec,
-          JSON.stringify({
-            version: 1,
-            url: 'https://a.dev/',
-            summary: 'The home page says hello.',
-            cases: [
-              { id: 'loads', title: 'Home loads', steps: [{ action: 'goto', url: '/' }] },
-              { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
-            ],
-          }),
-        ),
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          summary: 'The home page says hello.',
+          cases: [
+            { id: 'loads', title: 'Home loads', steps: [{ action: 'goto', url: '/' }] },
+            { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+          ],
+        }),
       );
-      const printed: Array<string> = [];
-      const capture = {
-        ...console,
-        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
-      };
+      const { printed, run } = capturing();
       const printedBy = (args: ReadonlyArray<string>) =>
-        exitCodeIn(root, args, { env: { CI: 'true' } }).pipe(
-          Effect.provideService(Console.Console, capture),
+        run(exitCodeIn(root, args, { env: { CI: 'true' } })).pipe(
           Effect.map((code) => ({ code, out: printed.at(-1)! })),
         );
 
       const ran = yield* printedBy(['run', '--spec', spec, '--json']);
       expect(ran.code).toBe(ExitCode.TestsFailed);
       const { jobId, reportPath } = JSON.parse(ran.out);
-      const expected = join(root, '.screw-bugs', 'runs', jobId, 'report.html');
+      const expected = path.join(root, '.screw-bugs', 'runs', jobId, 'report.html');
       expect(reportPath).toBe(expected);
 
-      yield* Effect.promise(() => rm(expected));
+      yield* fs.remove(expected);
       expect(yield* printedBy(['report', jobId])).toEqual({ code: ExitCode.Ok, out: expected });
-      const html = yield* Effect.promise(() => readFile(expected, 'utf8'));
-      expect(html).toContain('The home page says hello.');
+      expect(yield* readText(expected)).toContain('The home page says hello.');
       expect(JSON.parse((yield* printedBy(['report', jobId, '--json'])).out)).toEqual({
         ok: true,
         path: expected,
@@ -285,6 +310,7 @@ describe('cli', () => {
 
   it.effect('status writes the report of a run whose process died, as status reports it', () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       // A ledger left running by a process that is gone: its heartbeat stopped long ago.
       const jobId = yield* Effect.gen(function* () {
@@ -293,7 +319,7 @@ describe('cli', () => {
         yield* storage.writeLedger({
           jobId,
           state: 'running',
-          heartbeatAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          heartbeatAt: DateTime.formatIso(yield* DateTime.now),
           pid: 4242,
           cases: [{ id: 'page-loads', title: 'Page loads', status: 'not_verified', evidence: [] }],
         });
@@ -301,19 +327,15 @@ describe('cli', () => {
       }).pipe(Effect.provide(storageAt(root)));
       yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
 
-      const printed: Array<string> = [];
-      const capture = {
-        ...console,
-        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
-      };
-      const code = yield* exitCodeIn(root, ['status', jobId, '--json'], {
-        env: { CI: 'true' },
-      }).pipe(Effect.provideService(Console.Console, capture));
+      const { printed, run } = capturing();
+      const code = yield* run(
+        exitCodeIn(root, ['status', jobId, '--json'], { env: { CI: 'true' } }),
+      );
       expect(code).toBe(ExitCode.Ok);
       const { ledger, reportPath } = JSON.parse(printed.at(-1)!);
       expect(ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
-      expect(reportPath).toBe(join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
-      const html = yield* Effect.promise(() => readFile(reportPath, 'utf8'));
+      expect(reportPath).toBe(path.join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
+      const html = yield* readText(reportPath);
       expect(html).toContain('state-errored');
       expect(html).toContain(PROCESS_GONE);
       expect(html).toContain('The run stopped before this case.');
@@ -322,16 +344,32 @@ describe('cli', () => {
 
   it.effect('run rejects an invalid spec as a usage error', () =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const root = yield* tempRoot;
       yield* exitCodeIn(root, ['init', '--json']);
-      const spec = join(root, 'job.json');
-      yield* Effect.promise(() =>
-        writeFile(spec, JSON.stringify({ url: 'https://a.dev', cases: [{ id: 'x' }] })),
-      );
+      const spec = path.join(root, 'job.json');
+      yield* writeText(spec, JSON.stringify({ url: 'https://a.dev', cases: [{ id: 'x' }] }));
       expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'])).toBe(ExitCode.Usage);
-      expect(yield* exitCodeIn(root, ['run', '--spec', join(root, 'nope.json'), '--json'])).toBe(
-        ExitCode.Usage,
-      );
+      expect(
+        yield* exitCodeIn(root, ['run', '--spec', path.join(root, 'nope.json'), '--json']),
+      ).toBe(ExitCode.Usage);
+    }),
+  );
+
+  it.effect('run says where a spec file is not valid JSON', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(spec, '{"url": }');
+      const { printed, run } = capturing();
+      expect(yield* run(exitCodeIn(root, ['run', '--spec', spec, '--json']))).toBe(ExitCode.Usage);
+      expect(JSON.parse(printed.at(-1)!).error).toEqual({
+        reason: 'invalid_job',
+        message: `${spec} is not valid JSON: Unexpected token '}', "{"url": }" is not valid JSON`,
+        exitCode: ExitCode.Usage,
+      });
     }),
   );
 
@@ -349,89 +387,158 @@ describe('cli', () => {
   );
 });
 
-/** Signals the test raises by hand; force exits are recorded instead of ending the process. */
-const fakeSignals = () => {
+/**
+ * A process the test controls: signals are raised by hand, and quitting is recorded instead of
+ * ending the test process. `run` is `NodeRuntime.runMain`, rebuilt with `Runtime.makeRunMain` on
+ * the fake signals exactly the way `@effect/platform-node` builds it on `process`.
+ */
+const fakeProcess = Effect.gen(function* () {
   const emitter = new EventEmitter();
   const forced: Array<number> = [];
-  const host: SignalHost = {
+  /** The code the process ends with: set by the teardown, or by `process.exit`. */
+  const exitCode = yield* Deferred.make<number>();
+  const host: ProcessHost = {
     on: (signal, listener) => emitter.on(signal, listener),
     off: (signal, listener) => emitter.off(signal, listener),
     forceExit: (code) => void forced.push(code),
+    setExitCode: (code) => Deferred.doneUnsafe(exitCode, Effect.succeed(code)),
     tell: () => {},
   };
-  return { host, forced, raise: (signal: 'SIGINT' | 'SIGTERM') => emitter.emit(signal) };
-};
+  const run = Runtime.makeRunMain(({ fiber, teardown }) => {
+    let receivedSignal = false;
+    const onSignal = () => {
+      receivedSignal = true;
+      fiber.interruptUnsafe(fiber.id);
+    };
+    fiber.addObserver((exit) => {
+      emitter.off('SIGINT', onSignal);
+      emitter.off('SIGTERM', onSignal);
+      teardown(exit, (code) => {
+        if (receivedSignal || code !== 0) Deferred.doneUnsafe(exitCode, Effect.succeed(code));
+      });
+    });
+    emitter.on('SIGINT', onSignal);
+    emitter.on('SIGTERM', onSignal);
+  });
+  return {
+    host,
+    run,
+    forced,
+    exitCode: Deferred.await(exitCode),
+    raise: (signal: 'SIGINT' | 'SIGTERM') => Effect.sync(() => emitter.emit(signal)),
+  };
+});
 
 describe('cli signals', () => {
-  it('Ctrl+C during run stops the job, writes its final ledger and exits 130', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'screw-bugs-'));
-    // Without a terminal, run needs screw-bugs.json.
-    await writeFile(join(root, 'screw-bugs.json'), JSON.stringify({ version: 1 }));
-    const spec = join(root, 'job.json');
-    await writeFile(
-      spec,
-      JSON.stringify({
-        version: 1,
-        url: 'https://a.dev/',
-        cases: [
-          { id: 'first', title: 'First', steps: [{ action: 'expectText', text: 'Hello' }] },
-          { id: 'second', title: 'Second', steps: [{ action: 'expectText', text: 'Hello' }] },
-        ],
-      }),
-    );
-    const signals = fakeSignals();
-    let ended = false;
-    const code = runUntilSignal(
-      runCli(['run', '--spec', spec, '--json']).pipe(
-        Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
-      ),
-      signals.host,
-    ).finally(() => (ended = true));
+  it.live('Ctrl+C during run stops the job, writes its final ledger and exits 130', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      // Without a terminal, run needs screw-bugs.json.
+      yield* writeText(path.join(root, 'screw-bugs.json'), JSON.stringify({ version: 1 }));
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            { id: 'first', title: 'First', steps: [{ action: 'expectText', text: 'Hello' }] },
+            { id: 'second', title: 'Second', steps: [{ action: 'expectText', text: 'Hello' }] },
+          ],
+        }),
+      );
+      const process = yield* fakeProcess;
+      runMain(
+        runCli(['run', '--spec', spec, '--json']).pipe(
+          Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
+          Effect.provideService(Console.Console, { ...console, log: () => {}, error: () => {} }),
+        ),
+        process.host,
+        process.run,
+      );
 
-    // Once the first case has its result, the run is stuck opening the second one.
-    const runs = join(root, '.screw-bugs', 'runs');
-    const ledgerFile = async () => {
-      const [jobId] = await readdir(runs).catch(() => []);
-      if (!jobId) return undefined;
-      return JSON.parse(await readFile(join(runs, jobId, 'ledger.json'), 'utf8').catch(() => '{}'));
-    };
-    while ((await ledgerFile())?.cases?.[0]?.status !== 'passed') {
-      if (ended) throw new Error(`run ended early with exit code ${await code}`);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+      // Once the first case has its result, the run is stuck opening the second one.
+      const runs = path.join(root, '.screw-bugs', 'runs');
+      const ledgerFile = Effect.gen(function* () {
+        const [jobId] = yield* fs.readDirectory(runs);
+        return yield* readText(path.join(runs, jobId!, 'ledger.json')).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CaseLedger))),
+        );
+      }).pipe(Effect.option);
+      yield* ledgerFile.pipe(
+        Effect.repeat({
+          until: (ledger) => ledger._tag === 'Some' && ledger.value.cases[0]?.status === 'passed',
+          schedule: Schedule.spaced('5 millis'),
+        }),
+        // The run must still be going when the signal comes.
+        Effect.raceFirst(
+          process.exitCode.pipe(
+            Effect.flatMap((code) => Effect.die(`run ended early with exit code ${code}`)),
+          ),
+        ),
+      );
 
-    signals.raise('SIGINT');
-    expect(await code).toBe(ExitCode.Interrupted);
-    expect(signals.forced).toEqual([]);
-    const ledger = await ledgerFile();
-    expect(ledger).toMatchObject({
-      state: 'errored',
-      error: 'Stopped before finishing (interrupted).',
-    });
-    expect(ledger.cases.map((c: { status: string }) => c.status)).toEqual([
-      'passed',
-      'not_verified',
-    ]);
-    // The report is written before the final ledger, so it is there as soon as the ledger ends.
-    const [jobId] = await readdir(runs);
-    const html = await readFile(join(runs, jobId!, 'report.html'), 'utf8');
-    expect(html).toContain('state-errored');
-    expect(html).toContain('Stopped before finishing (interrupted).');
-  });
+      yield* process.raise('SIGINT');
+      expect(yield* process.exitCode).toBe(ExitCode.Interrupted);
+      expect(process.forced).toEqual([]);
+      const ledger = (yield* ledgerFile).pipe((o) => (o._tag === 'Some' ? o.value : undefined));
+      expect(ledger).toMatchObject({
+        state: 'errored',
+        error: 'Stopped before finishing (interrupted).',
+      });
+      expect(ledger?.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
+      // The report is written before the final ledger, so it is there as soon as the ledger ends.
+      const [jobId] = yield* fs.readDirectory(runs);
+      const html = yield* readText(path.join(runs, jobId!, 'report.html'));
+      expect(html).toContain('state-errored');
+      expect(html).toContain('Stopped before finishing (interrupted).');
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
-  it('a second signal quits at once, without waiting for cleanup', async () => {
-    const signals = fakeSignals();
-    let finishCleanup = () => {};
-    const cleanup = new Promise<void>((resolve) => (finishCleanup = resolve));
-    const code = runUntilSignal(
-      Effect.never.pipe(Effect.onInterrupt(() => Effect.promise(() => cleanup))),
-      signals.host,
-    );
-    signals.raise('SIGTERM');
-    expect(signals.forced).toEqual([]);
-    signals.raise('SIGINT');
-    expect(signals.forced).toEqual([ExitCode.Interrupted]);
-    finishCleanup();
-    expect(await code).toBe(ExitCode.Interrupted);
-  });
+  it.live('a second signal quits at once, without waiting for cleanup', () =>
+    Effect.gen(function* () {
+      const process = yield* fakeProcess;
+      const cleanup = yield* Deferred.make<void>();
+      runMain(
+        Effect.never.pipe(Effect.onInterrupt(() => Deferred.await(cleanup))),
+        process.host,
+        process.run,
+      );
+      yield* process.raise('SIGTERM');
+      expect(process.forced).toEqual([]);
+      yield* process.raise('SIGINT');
+      expect(process.forced).toEqual([ExitCode.Interrupted]);
+      yield* Deferred.succeed(cleanup, undefined);
+      expect(yield* process.exitCode).toBe(ExitCode.Interrupted);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live('a program that ends on its own sets its exit code without quitting', () =>
+    Effect.gen(function* () {
+      for (const code of [ExitCode.Ok, ExitCode.TestsFailed, ExitCode.Config]) {
+        const process = yield* fakeProcess;
+        runMain(Effect.succeed(code), process.host, process.run);
+        expect(yield* process.exitCode).toBe(code);
+        expect(process.forced).toEqual([]);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live('an internal error is reported and exits 70', () =>
+    Effect.gen(function* () {
+      const process = yield* fakeProcess;
+      const told: Array<string> = [];
+      runMain(
+        Effect.die(new Error('boom')),
+        { ...process.host, tell: (m) => told.push(m) },
+        process.run,
+      );
+      expect(yield* process.exitCode).toBe(ExitCode.Internal);
+      expect(told[0]).toMatch(/^screw-bugs hit an internal error\. Please report it\.\n/);
+      expect(told[0]).toContain('boom');
+    }),
+  );
 });
