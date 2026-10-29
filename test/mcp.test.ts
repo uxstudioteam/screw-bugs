@@ -216,6 +216,10 @@ layer(platform)('MCP server', (it) => {
         'screenshot',
       ])
         expect(schema).toContain(`"${action}"`);
+      // How to write expectations that prove something, with one good and one bad example.
+      expect(schema).toContain('Expectations must prove the behavior');
+      expect(schema).toContain('Good, after clicking');
+      expect(schema).toContain('Bad: {');
     }),
   );
 

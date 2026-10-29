@@ -86,7 +86,11 @@ export const Step = Schema.Union([
   Schema.Struct({
     action: Schema.Literal('expectText'),
     text: Schema.NonEmptyString.annotate({ description: 'Case-insensitive substring.' }),
-  }).annotate({ description: 'Expect this text to become visible on the page.' }),
+  }).annotate({
+    description:
+      'Expect this text to become visible on the page. Use text that proves the behavior, such ' +
+      'as the exact success or error message, not a label that is always there.',
+  }),
   Schema.Struct({
     action: Schema.Literal('expectUrl'),
     includes: Schema.NonEmptyString.annotate({ description: 'Substring of the full URL.' }),
