@@ -142,6 +142,13 @@ reasons, and the report's path. It has no images, so it can be pasted into a PR 
 `--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
 `--format markdown`).
 
+Ctrl+C (or SIGTERM) stops a run cleanly: the job is marked `errored`, cases it did not finish are
+`not_verified`, the browser closes and the command exits 130. Press Ctrl+C again to quit at once.
+`mcp` does the same for its runs when it gets a signal or its client disconnects. While a run is
+going, its process refreshes `heartbeatAt` (and records its `pid`) in `ledger.json` every 5
+seconds. If the process is killed or crashes, `status`, `runs` and `run_status` report the run as
+`errored` once the heartbeat is 30 seconds old; `ledger.json` itself is not rewritten.
+
 ### CI
 
 With `CI=true` or no terminal, screw-bugs never waits for input. A missing `screw-bugs.json` is an
@@ -156,6 +163,7 @@ error, not a prompt. Exit codes:
 | 4    | `doctor` found something missing     |
 | 5    | Not implemented yet                  |
 | 70   | Internal error (please report it)    |
+| 130  | Stopped by Ctrl+C or SIGTERM         |
 
 ### Analytics
 

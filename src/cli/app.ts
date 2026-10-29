@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
-import { Engine, Notifier } from '../core/index.js';
+import { Engine, Notifier, ProcessId } from '../core/index.js';
 import { ReportRendererHtml } from '../report/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
@@ -23,6 +23,7 @@ export const appLayer = (projectRoot: string) =>
         AccountBookLocal(projectRoot),
         NotifierSilent,
         ReportRendererHtml,
+        Layer.succeed(ProcessId, process.pid),
       ),
     ),
   );

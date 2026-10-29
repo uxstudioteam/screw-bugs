@@ -13,5 +13,10 @@ export const ExitCode = {
   NotImplemented: 5,
   /** A bug in screw-bugs. */
   Internal: 70,
+  /**
+   * Stopped by Ctrl+C or SIGTERM (128 + SIGINT, as shells report it). Runs in progress were
+   * marked errored, with unfinished cases not verified.
+   */
+  Interrupted: 130,
 } as const;
 export type ExitCode = (typeof ExitCode)[keyof typeof ExitCode];

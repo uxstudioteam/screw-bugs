@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,10 +8,16 @@ import { Console, Effect, Layer } from 'effect';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
+import { runUntilSignal, type SignalHost } from '../src/cli/signals.js';
 import { type Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal, StorageLocal } from '../src/store-local/index.js';
-import { BrowserFound, browserWith, NotifierSilent } from './fakes.js';
+import {
+  BrowserFound,
+  browserHangingAfterFirstPage,
+  browserWith,
+  NotifierSilent,
+} from './fakes.js';
 
 const testApp = (root: string, browser: Layer.Layer<Browser>) =>
   Layer.mergeAll(
@@ -295,4 +302,86 @@ describe('cli', () => {
       expect(yield* exitCodeOf(['bogus'])).toBe(ExitCode.Usage);
     }),
   );
+});
+
+/** Signals the test raises by hand; force exits are recorded instead of ending the process. */
+const fakeSignals = () => {
+  const emitter = new EventEmitter();
+  const forced: Array<number> = [];
+  const host: SignalHost = {
+    on: (signal, listener) => emitter.on(signal, listener),
+    off: (signal, listener) => emitter.off(signal, listener),
+    forceExit: (code) => void forced.push(code),
+    tell: () => {},
+  };
+  return { host, forced, raise: (signal: 'SIGINT' | 'SIGTERM') => emitter.emit(signal) };
+};
+
+describe('cli signals', () => {
+  it('Ctrl+C during run stops the job, writes its final ledger and exits 130', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'screw-bugs-'));
+    // Without a terminal, run needs screw-bugs.json.
+    await writeFile(join(root, 'screw-bugs.json'), JSON.stringify({ version: 1 }));
+    const spec = join(root, 'job.json');
+    await writeFile(
+      spec,
+      JSON.stringify({
+        version: 1,
+        url: 'https://a.dev/',
+        cases: [
+          { id: 'first', title: 'First', steps: [{ action: 'expectText', text: 'Hello' }] },
+          { id: 'second', title: 'Second', steps: [{ action: 'expectText', text: 'Hello' }] },
+        ],
+      }),
+    );
+    const signals = fakeSignals();
+    let ended = false;
+    const code = runUntilSignal(
+      runCli(['run', '--spec', spec, '--json']).pipe(
+        Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
+      ),
+      signals.host,
+    ).finally(() => (ended = true));
+
+    // Once the first case has its result, the run is stuck opening the second one.
+    const runs = join(root, '.screw-bugs', 'runs');
+    const ledgerFile = async () => {
+      const [jobId] = await readdir(runs).catch(() => []);
+      if (!jobId) return undefined;
+      return JSON.parse(await readFile(join(runs, jobId, 'ledger.json'), 'utf8').catch(() => '{}'));
+    };
+    while ((await ledgerFile())?.cases?.[0]?.status !== 'passed') {
+      if (ended) throw new Error(`run ended early with exit code ${await code}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    signals.raise('SIGINT');
+    expect(await code).toBe(ExitCode.Interrupted);
+    expect(signals.forced).toEqual([]);
+    const ledger = await ledgerFile();
+    expect(ledger).toMatchObject({
+      state: 'errored',
+      error: 'Stopped before finishing (interrupted).',
+    });
+    expect(ledger.cases.map((c: { status: string }) => c.status)).toEqual([
+      'passed',
+      'not_verified',
+    ]);
+  });
+
+  it('a second signal quits at once, without waiting for cleanup', async () => {
+    const signals = fakeSignals();
+    let finishCleanup = () => {};
+    const cleanup = new Promise<void>((resolve) => (finishCleanup = resolve));
+    const code = runUntilSignal(
+      Effect.never.pipe(Effect.onInterrupt(() => Effect.promise(() => cleanup))),
+      signals.host,
+    );
+    signals.raise('SIGTERM');
+    expect(signals.forced).toEqual([]);
+    signals.raise('SIGINT');
+    expect(signals.forced).toEqual([ExitCode.Interrupted]);
+    finishCleanup();
+    expect(await code).toBe(ExitCode.Interrupted);
+  });
 });
