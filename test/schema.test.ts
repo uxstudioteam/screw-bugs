@@ -1,6 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { CaseStatus, JobSpec } from '../src/schema/index.js';
+import { CaseStatus, casesOf, JobId, JobSpec, Step } from '../src/schema/index.js';
+
+const decodeJob = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(JobSpec)(input));
+const decodeStep = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(Step)(input));
 
 describe('schema', () => {
   it('has exactly the four case statuses', () => {
@@ -16,8 +19,96 @@ describe('schema', () => {
 
   it.effect('rejects a job spec without a URL', () =>
     Effect.gen(function* () {
-      const exit = yield* Effect.exit(Schema.decodeUnknownEffect(JobSpec)({ version: 1 }));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expect(Exit.isFailure(yield* decodeJob({ version: 1 }))).toBe(true);
     }),
   );
+
+  it.effect('decodes every step in the vocabulary', () =>
+    Effect.gen(function* () {
+      const steps = [
+        { action: 'goto', url: '/login' },
+        { action: 'click', target: { role: 'button', name: 'Sign in' } },
+        { action: 'click', target: { text: 'More' } },
+        { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+        { action: 'fill', target: { css: '#password' }, value: '' },
+        { action: 'press', key: 'Enter' },
+        { action: 'expectText', text: 'Welcome' },
+        { action: 'expectUrl', includes: '/dashboard' },
+        { action: 'screenshot', name: 'after-login' },
+      ];
+      const spec = yield* Schema.decodeUnknownEffect(JobSpec)({
+        version: 1,
+        url: 'https://a.dev',
+        cases: [{ id: 'login', title: 'Login works', steps }],
+      });
+      expect(spec.cases?.[0]?.steps).toEqual(steps);
+    }),
+  );
+
+  it.effect('rejects unknown actions and missing fields', () =>
+    Effect.gen(function* () {
+      expect(Exit.isFailure(yield* decodeStep({ action: 'hover', target: { text: 'x' } }))).toBe(
+        true,
+      );
+      expect(Exit.isFailure(yield* decodeStep({ action: 'fill', target: { text: 'x' } }))).toBe(
+        true,
+      );
+      expect(Exit.isFailure(yield* decodeStep({ action: 'goto' }))).toBe(true);
+    }),
+  );
+
+  it.effect('needs exactly one way of finding a target', () =>
+    Effect.gen(function* () {
+      const click = (target: unknown) => decodeStep({ action: 'click', target });
+      expect(Exit.isFailure(yield* click({}))).toBe(true);
+      expect(Exit.isFailure(yield* click({ text: 'a', css: 'b' }))).toBe(true);
+      expect(Exit.isFailure(yield* click({ name: 'Save' }))).toBe(true);
+      expect(Exit.isSuccess(yield* click({ role: 'link' }))).toBe(true);
+    }),
+  );
+
+  it.effect('keeps names that become file names safe', () =>
+    Effect.gen(function* () {
+      expect(Exit.isFailure(yield* decodeStep({ action: 'screenshot', name: '../x' }))).toBe(true);
+      const caseWith = (id: string) =>
+        decodeJob({
+          version: 1,
+          url: 'https://a.dev',
+          cases: [{ id, title: 'T', steps: [{ action: 'press', key: 'Tab' }] }],
+        });
+      expect(Exit.isFailure(yield* caseWith('a/b'))).toBe(true);
+      expect(Exit.isSuccess(yield* caseWith('a.b_c-1'))).toBe(true);
+      expect(Schema.is(JobId)('../etc')).toBe(false);
+      expect(Schema.is(JobId)('20261029-104857-3f9a')).toBe(true);
+    }),
+  );
+
+  it.effect('rejects duplicate case IDs and cases without steps', () =>
+    Effect.gen(function* () {
+      const step = { action: 'press', key: 'Tab' };
+      const job = (cases: unknown) => decodeJob({ version: 1, url: 'https://a.dev', cases });
+      expect(
+        Exit.isFailure(
+          yield* job([
+            { id: 'a', title: 'A', steps: [step] },
+            { id: 'a', title: 'B', steps: [step] },
+          ]),
+        ),
+      ).toBe(true);
+      expect(Exit.isFailure(yield* job([{ id: 'a', title: 'A', steps: [] }]))).toBe(true);
+    }),
+  );
+
+  it('gives a job without cases one "page loads" case', () => {
+    expect(casesOf({ version: 1, url: 'https://a.dev' })).toEqual([
+      {
+        id: 'page-loads',
+        title: 'Page loads',
+        steps: [
+          { action: 'goto', url: 'https://a.dev' },
+          { action: 'screenshot', name: 'page' },
+        ],
+      },
+    ]);
+  });
 });
