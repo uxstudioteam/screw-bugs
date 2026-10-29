@@ -117,7 +117,10 @@ such as `Step 2 (click link "Blog"): The page it opened returned HTTP 404.` A re
 the page it ends at. Only the page itself counts: a missing image or a failing request inside it
 does not, and neither does a link that only changes the hash. After a click or key press,
 screw-bugs waits a quarter of a second for a navigation to start, and up to 3 seconds for one in
-progress to get its response.
+progress to get its response. A page that takes longer is waited for before the next step runs (and
+before the case is judged), up to 15 seconds from the step in all, and judged as part of the step
+that opened it: an error status fails that step, and a page that never finishes loading blocks it
+(`The page it opened did not finish loading within 15 s.`).
 
 screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
 URL must be one, and a case is blocked at any step that would leave the web for a local file or a

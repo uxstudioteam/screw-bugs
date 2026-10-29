@@ -7,6 +7,7 @@ import {
   BrowserNotFound,
   type BrowserPage,
   describeTarget,
+  type Navigation,
   Notifier,
   PageActionFailed,
   RunNotFound,
@@ -36,11 +37,19 @@ export interface FakeSite {
   readonly links?: Record<string, string>;
   /** Elements in `links` that go there by script (a button), not as a link with an href. */
   readonly scripted?: ReadonlyArray<string>;
+  /**
+   * Elements in `links` whose page is still loading when the click returns: it settles later
+   * with the URL's status, or never.
+   */
+  readonly slow?: ReadonlyArray<string>;
+  readonly never?: ReadonlyArray<string>;
 }
 
 /** A scripted page; `log` records every call so tests can see which steps ran. */
 export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage => {
   let url = 'about:blank';
+  let loading: string | undefined;
+  const statusOf = (to: string) => site.statuses?.[to] ?? 200;
   const find = (
     target: Parameters<BrowserPage['click']>[0],
   ): Effect.Effect<string, PageActionFailed> => {
@@ -60,13 +69,17 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
       }),
     click: (target) =>
       find(target).pipe(
-        Effect.map((name) => {
+        Effect.map((name): Navigation => {
           log.push(`click ${name}`);
           const to = site.links?.[name];
           if (to === undefined) return { status: undefined };
           url = to;
+          if (site.slow?.includes(name) || site.never?.includes(name)) {
+            loading = name;
+            return { status: undefined, loading: true };
+          }
           // A link within the page (only the hash changes) loads no new document.
-          return { status: to.includes('#') ? undefined : (site.statuses?.[to] ?? 200) };
+          return { status: to.includes('#') ? undefined : statusOf(to) };
         }),
       ),
     fill: (target) =>
@@ -91,6 +104,16 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
     hasText: (text) => Effect.succeed(site.texts?.includes(text) ?? false),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),
+    settle: Effect.suspend(() => {
+      const name = loading;
+      loading = undefined;
+      log.push(`settle ${name ?? ''}`.trim());
+      if (name !== undefined && site.never?.includes(name))
+        return Effect.fail(
+          new PageActionFailed({ message: 'The page it opened did not finish loading in time.' }),
+        );
+      return Effect.succeed({ status: name === undefined ? undefined : statusOf(url) });
+    }),
     screenshot: (path) => Effect.sync(() => void log.push(`screenshot ${path}`)),
   };
 };

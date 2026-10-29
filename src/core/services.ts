@@ -31,6 +31,11 @@ export interface BrowserInfo {
  */
 export interface Navigation {
   readonly status: number | undefined;
+  /**
+   * Set when a document the operation started loading had no response yet when it returned.
+   * `BrowserPage.settle` waits for it.
+   */
+  readonly loading?: boolean;
 }
 
 /**
@@ -42,7 +47,7 @@ export interface BrowserPage {
   readonly goto: (url: string) => Effect.Effect<Navigation, PageActionFailed>;
   /**
    * click, fill and press resolve with the document the action navigated the main frame to, if
-   * it did; a navigation it started is given a few seconds to get its response.
+   * it did; a navigation it started is given a few seconds to get its response before it is reported as still `loading`.
    */
   readonly click: (target: Target) => Effect.Effect<Navigation, PageActionFailed>;
   readonly fill: (target: Target, value: string) => Effect.Effect<Navigation, PageActionFailed>;
@@ -57,6 +62,11 @@ export interface BrowserPage {
   /** Waits briefly for the URL to contain `includes`. */
   readonly urlIncludes: (includes: string) => Effect.Effect<boolean, PageActionFailed>;
   readonly url: Effect.Effect<string>;
+  /**
+   * After an operation that left a document `loading`: waits for it, up to the page-load timeout
+   * in all, and resolves with what was loaded. Fails when it did not finish loading in time.
+   */
+  readonly settle: Effect.Effect<Navigation, PageActionFailed>;
   /** Saves a full-page PNG at `path`, an absolute file path. */
   readonly screenshot: (path: string) => Effect.Effect<void, PageActionFailed>;
 }
