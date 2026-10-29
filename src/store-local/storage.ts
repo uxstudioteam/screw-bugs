@@ -6,7 +6,14 @@ import {
   StorageFailed,
   withLiveness,
 } from '../core/index.js';
-import { CaseLedger, JobId, JobRecord, type JobSpec, runFiles } from '../schema/index.js';
+import {
+  CaseLedger,
+  JobId,
+  JobRecord,
+  type JobSpec,
+  reportRevisionTag,
+  runFiles,
+} from '../schema/index.js';
 import { ensureDataDir, runsDir } from './paths.js';
 
 export const JOB_FILE = runFiles.job;
@@ -202,15 +209,50 @@ export const StorageLocal = (projectRoot: string) =>
         hasReport: (jobId) =>
           fs.exists(path.join(runDir(jobId), REPORT_FILE)).pipe(Effect.orElseSucceed(() => false)),
 
-        removeReport: (jobId) => {
+        removeReport: (jobId, options) => {
           const file = path.join(runDir(jobId), REPORT_FILE);
-          return fs
-            .remove(file, { force: true })
-            .pipe(
-              Effect.mapError(
-                (cause) => new StorageFailed({ message: `Could not remove ${file}.`, cause }),
-              ),
-            );
+          const revision = options?.revision;
+          return (
+            revision === undefined
+              ? fs.remove(file, { force: true })
+              : Effect.gen(function* () {
+                  /**
+                   * Takes the report out of the way first: a rename is atomic, so what is read
+                   * next is exactly what was taken, and a report written meanwhile lands as a new
+                   * file. Ours is deleted. Anyone else's goes back with a hard link, which fails
+                   * rather than replace a report written since (that one is newer, so it stays).
+                   */
+                  const taken = `${file}.${yield* randomHex(4)}.taken`;
+                  const took = yield* fs.rename(file, taken).pipe(
+                    Effect.as(true),
+                    Effect.catchIf(isMissing, () => Effect.succeed(false)),
+                  );
+                  if (!took) return;
+                  const text = yield* fs.readFileString(taken);
+                  if (!text.includes(reportRevisionTag(revision))) {
+                    yield* fs.link(taken, file).pipe(
+                      Effect.catchIf(isTaken, () => Effect.void),
+                      // A file system without hard links: put it back unless one was written.
+                      Effect.catchIf(
+                        (error) => !isTaken(error),
+                        () =>
+                          fs
+                            .exists(file)
+                            .pipe(
+                              Effect.flatMap((exists) =>
+                                exists ? Effect.void : fs.rename(taken, file),
+                              ),
+                            ),
+                      ),
+                    );
+                  }
+                  yield* fs.remove(taken, { force: true });
+                })
+          ).pipe(
+            Effect.mapError(
+              (cause) => new StorageFailed({ message: `Could not remove ${file}.`, cause }),
+            ),
+          );
         },
 
         runDir,

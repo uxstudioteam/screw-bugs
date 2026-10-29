@@ -3,7 +3,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { DateTime, Effect, FileSystem, Path, Random, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HEARTBEAT_STALE_MS, Storage } from '../src/core/index.js';
-import { CaseLedger, JobRecord, type JobId } from '../src/schema/index.js';
+import { CaseLedger, JobRecord, type JobId, reportRevisionTag } from '../src/schema/index.js';
 import { ensureDataDir, newJobId } from '../src/store-local/index.js';
 import { storageAt, tempRoot } from './fakes.js';
 
@@ -237,6 +237,37 @@ describe('store-local', () => {
         expect(runs[0]?.ledger?.state).toBe('finished');
         expect(runs[1]?.ledger).toBeUndefined();
         expect((yield* storage.listRuns(1)).length).toBe(1);
+      }).pipe(Effect.provide(storageAt(root)));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+  it.effect('removes a report by revision only when it is that revision', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun(spec);
+        const file = storage.reportPath(jobId);
+        const ours = `<html><head>${reportRevisionTag('0ab1')}</head></html>`;
+        const theirs = `<html><head>${reportRevisionTag('ff00')}</head></html>`;
+
+        yield* storage.writeReport(jobId, ours);
+        yield* storage.removeReport(jobId, { revision: '0ab1' });
+        expect(yield* storage.hasReport(jobId)).toBe(false);
+
+        // Another revision, or a report without one (the run's own), stays as it was.
+        for (const html of [theirs, '<p>final</p>']) {
+          yield* storage.writeReport(jobId, html);
+          yield* storage.removeReport(jobId, { revision: '0ab1' });
+          expect(yield* readText(file)).toBe(html);
+        }
+        // Nothing is left behind, and a missing report is fine.
+        expect(yield* fs.readDirectory(storage.runDir(jobId))).not.toContainEqual(
+          expect.stringContaining('.taken'),
+        );
+        yield* storage.removeReport(jobId);
+        yield* storage.removeReport(jobId, { revision: '0ab1' });
+        expect(yield* storage.hasReport(jobId)).toBe(false);
       }).pipe(Effect.provide(storageAt(root)));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

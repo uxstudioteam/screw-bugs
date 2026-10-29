@@ -9,6 +9,7 @@ import {
   Option,
   Path,
   Predicate,
+  Random,
   Schedule,
   Schema,
 } from 'effect';
@@ -181,8 +182,8 @@ export class Operations extends Context.Service<
         const reportFailed = new Set<JobId>();
 
         /** Writes the report from the ledger as it is now; undefined when that fails. */
-        const tryWriteReport = (jobId: JobId) =>
-          engine.writeReport(jobId).pipe(
+        const tryWriteReport = (jobId: JobId, revision?: string) =>
+          engine.writeReport(jobId, revision === undefined ? {} : { revision }).pipe(
             Effect.map(({ path }): string | undefined => path),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
@@ -205,17 +206,21 @@ export class Operations extends Context.Service<
             if (reportFailed.has(jobId)) return undefined;
             const stale = staleFor(ledger, yield* Clock.currentTimeMillis);
             if (stale !== undefined && stale <= REPORT_STALE_MS) return undefined;
-            const written = yield* tryWriteReport(jobId);
-            if (written === undefined || stale === undefined) return written;
-            // The process may have come back while the report was being written. If it did, the
-            // report it writes when its run ends is the right one: put back its ended state, or
-            // leave report.html to it.
+            if (stale === undefined) return yield* tryWriteReport(jobId);
+            // The process may come back while this report is written, and write its own final
+            // report at any moment. Marking ours lets us take back exactly ours, never its.
+            const revision = (yield* Random.nextIntBetween(0, 2 ** 32 - 1)).toString(16);
+            const written = yield* tryWriteReport(jobId, revision);
+            if (written === undefined) return undefined;
             const now = yield* engine.status(jobId).pipe(Effect.option);
             if (Option.isNone(now) || now.value.heartbeatAt === ledger.heartbeatAt) return written;
-            if (now.value.state === 'finished' || now.value.state === 'errored')
-              return yield* tryWriteReport(jobId);
-            yield* storage.removeReport(jobId).pipe(Effect.ignore);
-            return undefined;
+            // It came back: our report says it errored, which is no longer true.
+            yield* storage.removeReport(jobId, { revision }).pipe(Effect.ignore);
+            if (now.value.state !== 'finished' && now.value.state !== 'errored') return undefined;
+            // It has ended since. It writes its report before its ledger, so its report is there
+            // unless writing it failed; then the report is written from its final ledger.
+            if (yield* storage.hasReport(jobId)) return storage.reportPath(jobId);
+            return yield* tryWriteReport(jobId);
           });
 
         /**

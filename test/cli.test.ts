@@ -405,6 +405,60 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('status never removes the final report a process that came back wrote', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const jobId = yield* runLeftBehind(root);
+      yield* TestClock.adjust(REPORT_STALE_MS + 1);
+      const final = '<p>The run finished.</p>';
+      /**
+       * The worst interleaving, step by step: the reader writes its report; the process beats
+       * again, so the reader sees the run going; then, just before the reader removes its report,
+       * the process ends the run, writing its final report and ledger.
+       */
+      const interleaved = Layer.effect(
+        Storage,
+        Effect.gen(function* () {
+          const real = yield* Storage;
+          const process = (state: 'running' | 'finished') =>
+            Effect.gen(function* () {
+              const ledger = yield* real.readLedger(jobId);
+              const now = DateTime.formatIso(yield* DateTime.now);
+              if (state === 'finished') yield* real.writeReport(jobId, final);
+              yield* real.writeLedger({
+                ...ledger,
+                state,
+                heartbeatAt: now,
+                ...(state === 'finished' ? { finishedAt: now } : {}),
+              });
+            }).pipe(Effect.orDie);
+          return Storage.of({
+            ...real,
+            writeReport: (id, html) =>
+              real.writeReport(id, html).pipe(Effect.tap(() => process('running'))),
+            removeReport: (id, options) =>
+              process('finished').pipe(Effect.andThen(real.removeReport(id, options))),
+          });
+        }),
+      ).pipe(Layer.provide(storageAt(root)));
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const storage = yield* Storage;
+        yield* ops.runStatus(jobId);
+        expect(yield* readText(storage.reportPath(jobId))).toBe(final);
+        // A later read finds the run finished, with its own report.
+        const later = yield* ops.runStatus(jobId);
+        expect(later.ledger.state).toBe('finished');
+        expect(later.reportPath).toBe(storage.reportPath(jobId));
+        expect(yield* readText(storage.reportPath(jobId))).toBe(final);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(testApp(root, BrowserFound, { storage: interleaved }), interleaved),
+        ),
+      );
+    }),
+  );
+
   it.effect('status does not retry a report it failed to write', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

@@ -78,6 +78,14 @@ export const ReportBundle = Schema.Struct({
 });
 export type ReportBundle = typeof ReportBundle.Type;
 
+/**
+ * The tag that marks one revision of a `report.html`, such as `3f9a01c2`. A status read that
+ * writes a report for a run that looked dead marks it, so it can later take back that report and
+ * never one the run wrote since. Revisions are lowercase hex, so the tag needs no escaping.
+ */
+export const reportRevisionTag = (revision: string): string =>
+  `<meta name="screw-bugs-revision" content="${revision}" />`;
+
 /** Where things are inside a run folder, relative to it. */
 export const runFiles = {
   job: 'job.json',
