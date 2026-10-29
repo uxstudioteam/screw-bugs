@@ -129,7 +129,15 @@ case's own page, never the new one, and every tab the case opened closes when th
 screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
 URL must be one, and a case is blocked at any step that would leave the web for a local file or a
 `data:`, `blob:`, `javascript:`, `view-source:` or browser page: a `goto` to one is not opened, a
-link to one is not clicked, and a page that ends up on one anyway is not captured.
+link to one is not clicked, and a case whose browser ends up on one anyway is blocked and nothing
+more is captured from it. That last check watches every navigation of every frame in every page of
+the case, new tabs included, however it happened (a link changed as it was clicked, a script, a
+redirect, an iframe): `A frame in the page went to a data: URL`. Frames may also be `about:blank`
+or `about:srcdoc` (HTML the page wrote itself), and a frame that failed to load shows Chromium's
+own error page. A `javascript:` link that a page swaps in at the last moment is not a navigation:
+it runs as the page's own script, like any other script on the page, so it is not blocked.
+Chromium itself refuses an `http` page's navigation to a `file:` URL, and a page's own top-level
+navigation to a `data:` URL; nothing happens then.
 
 | Status         | Meaning                                                                |
 | -------------- | ---------------------------------------------------------------------- |

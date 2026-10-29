@@ -10,6 +10,8 @@ import {
   type Navigation,
   Notifier,
   PageActionFailed,
+  type Refusal,
+  refusedScheme,
   RunNotFound,
   Storage,
   withLiveness,
@@ -45,12 +47,15 @@ export interface FakeSite {
   readonly never?: ReadonlyArray<string>;
   /** Elements that open a URL in a new tab, which loads with that URL's status. */
   readonly popups?: Record<string, string>;
+  /** Elements that point a frame in the page at a URL. */
+  readonly frames?: Record<string, string>;
 }
 
 /** A scripted page; `log` records every call so tests can see which steps ran. */
 export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage => {
   let url = 'about:blank';
   let loading: string | undefined;
+  let refused: Refusal | undefined;
   const statusOf = (to: string) => site.statuses?.[to] ?? 200;
   const find = (
     target: Parameters<BrowserPage['click']>[0],
@@ -75,9 +80,17 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
           log.push(`click ${name}`);
           const popup = site.popups?.[name];
           if (popup !== undefined) {
+            const scheme = refusedScheme(popup);
+            if (scheme !== undefined) refused ??= { scheme, where: 'window' };
             return statusOf(popup) >= 400
               ? { status: undefined, popupStatus: statusOf(popup) }
               : { status: undefined };
+          }
+          const frame = site.frames?.[name];
+          if (frame !== undefined) {
+            const scheme = refusedScheme(frame);
+            if (scheme !== undefined) refused ??= { scheme, where: 'frame' };
+            return { status: undefined };
           }
           const to = site.links?.[name];
           if (to === undefined) return { status: undefined };
@@ -122,6 +135,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
         );
       return Effect.succeed({ status: name === undefined ? undefined : statusOf(url) });
     }),
+    refused: Effect.sync(() => refused),
     screenshot: (path) => Effect.sync(() => void log.push(`screenshot ${path}`)),
   };
 };

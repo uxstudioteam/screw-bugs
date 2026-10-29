@@ -41,6 +41,17 @@ const pages: Record<string, string> = {
   '/tabs': `<!doctype html><title>Tabs</title><p>The tabs page</p>
     <a href="/missing" target="_blank">Broken tab</a>
     <a href="/dashboard" target="_blank">Dashboard tab</a>`,
+  // A link that changes where it goes as it is pressed.
+  '/swap': `<!doctype html><title>Swap</title>
+    <a href="/dashboard" onmousedown="this.href='javascript:document.body.textContent=&quot;from script&quot;'">Script swap</a>
+    <a href="/dashboard" onmousedown="this.href='data:text/html,<p>from data</p>'">Data swap</a>`,
+  // Frames: one the page points at a data: URL, one at a local file, and harmless ones.
+  '/frames': `<!doctype html><title>Frames</title><p>The frames page</p>
+    <iframe id="f" src="/dashboard"></iframe>
+    <iframe srcdoc="<p>inline</p>"></iframe><iframe></iframe>
+    <iframe src="http://127.0.0.1:1/"></iframe>
+    <button onclick="document.getElementById('f').src='data:text/html,<p>from data</p>'">Data frame</button>
+    <button onclick="document.getElementById('f').src='file:///etc/hostname'">File frame</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -382,7 +393,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
-    'judges pages that answer late, and pages opened in new tabs',
+    'judges pages that answer late, new tabs and every frame, wherever they navigate',
     () =>
       Effect.gen(function* () {
         const root = yield* tempRoot;
@@ -425,6 +436,25 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                 { action: 'expectText', text: 'The tabs page' },
                 { action: 'expectUrl', includes: '/tabs' },
               ]),
+              // javascript: runs as the page's own script: no navigation, nothing refused.
+              on('script-swap', '/swap', [
+                click('Script swap'),
+                { action: 'expectText', text: 'from script' },
+              ]),
+              // Chromium refuses a page's own top-level navigation to data:; the page stays.
+              on('data-swap', '/swap', [
+                click('Data swap'),
+                { action: 'expectUrl', includes: '/swap' },
+              ]),
+              on('data-frame', '/frames', [
+                click('Data frame', 'button'),
+                { action: 'screenshot', name: 'after' },
+              ]),
+              // Chromium refuses a file: frame in an http page; the frame stays empty.
+              on('file-frame', '/frames', [
+                click('File frame', 'button'),
+                { action: 'expectText', text: 'The frames page' },
+              ]),
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
@@ -433,6 +463,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['late', 'failed'],
             ['broken-tab', 'failed'],
             ['fine-tab', 'passed'],
+            ['script-swap', 'passed'],
+            ['data-swap', 'passed'],
+            ['data-frame', 'blocked'],
+            ['file-frame', 'passed'],
           ]);
           expect(byId['late']?.reason).toBe(
             'Step 2 (click button "Late"): The page it opened returned HTTP 404.',
@@ -441,6 +475,12 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(byId['broken-tab']?.reason).toBe(
             'Step 2 (click link "Broken tab"): The page it opened in a new tab or window returned HTTP 404.',
           );
+          expect(byId['data-frame']).toMatchObject({
+            step: 2,
+            reason:
+              'Step 2 (click button "Data frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+            evidence: [],
+          });
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
