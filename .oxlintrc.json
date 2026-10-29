@@ -29,7 +29,7 @@
                   "@effect/platform-node/*",
                   "@modelcontextprotocol/*"
                 ],
-                "message": "schema and core must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
+                "message": "schema, core and report must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
               },
               {
                 "group": ["../*", "../*/*"],
@@ -59,7 +59,7 @@
                   "@effect/platform-node/*",
                   "@modelcontextprotocol/*"
                 ],
-                "message": "schema and core must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
+                "message": "schema, core and report must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
               },
               {
                 "group": ["../*", "../*/*", "!../schema/index.js"],
@@ -71,7 +71,37 @@
       }
     },
     {
-      "files": ["src/browser-playwright/**", "src/store-local/**", "src/report/**"],
+      "files": ["src/report/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "playwright",
+                  "playwright/*",
+                  "playwright-core",
+                  "playwright-core/*",
+                  "@playwright/*",
+                  "@effect/platform-node",
+                  "@effect/platform-node/*",
+                  "@modelcontextprotocol/*"
+                ],
+                "message": "schema, core and report must stay platform-free: no Playwright, Node platform layers or the MCP SDK. Put this in an adapter module."
+              },
+              {
+                "group": ["../*", "../*/*", "!../schema/index.js", "!../core/index.js"],
+                "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/browser-playwright/**", "src/store-local/**"],
       "rules": {
         "no-restricted-imports": [
           "error",
