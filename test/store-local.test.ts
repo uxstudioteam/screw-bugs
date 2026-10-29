@@ -1,17 +1,113 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
-import { ensureDataDir } from '../src/store-local/index.js';
+import { Storage } from '../src/core/index.js';
+import type { JobId } from '../src/schema/index.js';
+import { ensureDataDir, newJobId, StorageLocal } from '../src/store-local/index.js';
+
+const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
+const spec = { version: 1, url: 'https://a.dev' } as const;
 
 describe('store-local', () => {
   it.effect('creates a data directory that ignores itself', () =>
     Effect.gen(function* () {
-      const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
+      const root = yield* tempRoot;
       const dir = yield* ensureDataDir(root);
       expect(dir).toBe(join(root, '.screw-bugs'));
       expect(yield* Effect.promise(() => readFile(join(dir, '.gitignore'), 'utf8'))).toBe('*\n');
+    }),
+  );
+
+  it('makes job IDs that sort by time and are safe folder names', () => {
+    const early = newJobId(new Date('2026-10-29T09:05:07Z'));
+    const late = newJobId(new Date('2026-10-29T10:00:00Z'));
+    expect(early).toMatch(/^20261029-090507-[0-9a-f]{4}$/);
+    expect([late, early].sort()).toEqual([early, late]);
+  });
+
+  it.effect('keeps a run in its own folder: job.json, ledger.json and evidence/', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun(spec);
+        const dir = storage.runDir(jobId);
+        expect(dir).toBe(join(root, '.screw-bugs', 'runs', jobId));
+        expect(
+          yield* Effect.promise(() => readFile(join(root, '.screw-bugs', '.gitignore'), 'utf8')),
+        ).toBe('*\n');
+        const job = JSON.parse(
+          yield* Effect.promise(() => readFile(join(dir, 'job.json'), 'utf8')),
+        );
+        expect(job).toMatchObject({ jobId, spec });
+        expect((yield* Effect.promise(() => stat(join(dir, 'evidence')))).isDirectory()).toBe(true);
+        expect(storage.evidencePath(jobId, 'a.png')).toBe(join(dir, 'evidence', 'a.png'));
+
+        const ledger = {
+          jobId,
+          state: 'finished',
+          cases: [{ id: 'a', title: 'A', status: 'passed', evidence: ['evidence/a.png'] }],
+        } as const;
+        yield* storage.writeLedger(ledger);
+        expect(yield* storage.readLedger(jobId)).toEqual(ledger);
+        // No temporary files are left behind by the atomic write.
+        expect((yield* Effect.promise(() => readdir(dir))).sort()).toEqual([
+          'evidence',
+          'job.json',
+          'ledger.json',
+        ]);
+      }).pipe(Effect.provide(StorageLocal(root)));
+    }),
+  );
+
+  it.effect('reads ledgers written by another storage instance, as another process would', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const jobId = yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun(spec);
+        yield* storage.writeLedger({ jobId, state: 'running', cases: [] });
+        return jobId;
+      }).pipe(Effect.provide(StorageLocal(root)));
+      const ledger = yield* Effect.gen(function* () {
+        return yield* (yield* Storage).readLedger(jobId);
+      }).pipe(Effect.provide(StorageLocal(root)));
+      expect(ledger.state).toBe('running');
+    }),
+  );
+
+  it.effect('reports a missing run as RunNotFound', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const error = yield* Effect.gen(function* () {
+        return yield* Effect.flip((yield* Storage).readLedger('20990101-000000-0000' as JobId));
+      }).pipe(Effect.provide(StorageLocal(root)));
+      expect(error._tag).toBe('RunNotFound');
+    }),
+  );
+
+  it.live('lists runs newest first and skips folders that are not runs', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        expect(yield* storage.listRuns(10)).toEqual([]);
+        const first = yield* storage.createRun(spec);
+        // IDs have one-second resolution; wait so the order is decided by time.
+        yield* Effect.sleep('1100 millis');
+        const second = yield* storage.createRun({ ...spec, url: 'https://b.dev' });
+        yield* storage.writeLedger({ jobId: second, state: 'finished', cases: [] });
+        yield* Effect.promise(() =>
+          mkdir(join(root, '.screw-bugs', 'runs', 'stray'), { recursive: true }),
+        );
+        const runs = yield* storage.listRuns(10);
+        expect(runs.map((r) => r.job.jobId)).toEqual([second, first]);
+        expect(runs[0]?.ledger?.state).toBe('finished');
+        expect(runs[1]?.ledger).toBeUndefined();
+        expect((yield* storage.listRuns(1)).length).toBe(1);
+      }).pipe(Effect.provide(StorageLocal(root)));
     }),
   );
 });

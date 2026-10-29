@@ -1,7 +1,9 @@
 import { createRequire } from 'node:module';
 import { Effect, Layer } from 'effect';
 import { chromium } from 'playwright-core';
+import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind } from '../core/index.js';
+import { newPage } from './page.js';
 
 interface Candidate {
   readonly kind: BrowserKind;
@@ -37,7 +39,12 @@ const open = (options: { readonly headed: boolean }) =>
         ),
       );
       if (result._tag === 'Success') {
-        return { info: { kind: candidate.kind, version: result.success.version() } };
+        const browser = result.success;
+        return {
+          info: { kind: candidate.kind, version: browser.version() },
+          newPage: (pageOptions: { readonly device: Device }) =>
+            newPage(browser, pageOptions.device),
+        };
       }
       errors.push(result.failure);
     }

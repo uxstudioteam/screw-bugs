@@ -4,15 +4,70 @@ import {
   Browser,
   type BrowserInfo,
   BrowserNotFound,
+  type BrowserPage,
+  describeTarget,
   Notifier,
+  PageActionFailed,
 } from '../src/core/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
 
-export const BrowserFound = Layer.succeed(Browser, {
-  detect: Effect.succeed(chrome),
-  open: () => Effect.succeed({ info: chrome }),
-});
+/** What a fake site looks like. Elements are named the way `describeTarget` prints them. */
+export interface FakeSite {
+  /** HTTP status per absolute URL; 200 when not listed. */
+  readonly statuses?: Record<string, number>;
+  /** URLs that fail to load at all. */
+  readonly unreachable?: ReadonlyArray<string>;
+  readonly elements?: ReadonlyArray<string>;
+  readonly texts?: ReadonlyArray<string>;
+  /** Where clicking an element takes the page. */
+  readonly links?: Record<string, string>;
+}
+
+/** A scripted page; `log` records every call so tests can see which steps ran. */
+export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage => {
+  let url = 'about:blank';
+  const find = (
+    target: Parameters<BrowserPage['click']>[0],
+  ): Effect.Effect<string, PageActionFailed> => {
+    const name = describeTarget(target);
+    return site.elements?.includes(name)
+      ? Effect.succeed(name)
+      : Effect.fail(new PageActionFailed({ message: `No visible element matched ${name}.` }));
+  };
+  return {
+    goto: (to) =>
+      Effect.suspend(() => {
+        log.push(`goto ${to}`);
+        if (site.unreachable?.includes(to))
+          return Effect.fail(new PageActionFailed({ message: `Could not open ${to}.` }));
+        url = to;
+        return Effect.succeed({ status: site.statuses?.[to] ?? 200 });
+      }),
+    click: (target) =>
+      find(target).pipe(
+        Effect.map((name) => {
+          log.push(`click ${name}`);
+          url = site.links?.[name] ?? url;
+        }),
+      ),
+    fill: (target) => find(target).pipe(Effect.map((name) => void log.push(`fill ${name}`))),
+    press: (key) => Effect.sync(() => void log.push(`press ${key}`)),
+    hasText: (text) => Effect.succeed(site.texts?.includes(text) ?? false),
+    urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
+    url: Effect.sync(() => url),
+    screenshot: (path) => Effect.sync(() => void log.push(`screenshot ${path}`)),
+  };
+};
+
+export const browserWith = (site: FakeSite, log: Array<string> = []) =>
+  Layer.succeed(Browser, {
+    detect: Effect.succeed(chrome),
+    open: () =>
+      Effect.succeed({ info: chrome, newPage: () => Effect.succeed(fakePage(site, log)) }),
+  });
+
+export const BrowserFound = browserWith({});
 
 export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
