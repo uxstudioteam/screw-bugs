@@ -379,6 +379,43 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('a run that ends without writing its report removes an outdated one', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      // The run is still going when a reader, taking its process for dead, writes a report.
+      const jobId = yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* engine
+          .status(jobId)
+          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+        yield* storage.writeReport(jobId, '<p>The process running this job stopped</p>');
+        return jobId;
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            engineWith(root, browserHangingAfterFirstPage(site), {
+              renderer: Layer.succeed(ReportRenderer, {
+                html: () => {
+                  throw new Error('disk full');
+                },
+              }),
+            }),
+            storageAt(root),
+          ),
+        ),
+      );
+      // The run ended (stopped here) and could not write its own report: none is better than one
+      // that contradicts the ledger.
+      yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        expect((yield* storage.readLedger(jobId)).state).toBe('errored');
+        expect(yield* storage.hasReport(jobId)).toBe(false);
+      }).pipe(Effect.provide(storageAt(root)));
+    }),
+  );
+
   it.effect('a report that cannot be written changes nothing about the run', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

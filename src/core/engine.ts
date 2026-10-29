@@ -73,7 +73,9 @@ export class Engine extends Context.Service<
       /**
        * Writes the report of a run that just ended. The report is derived from the ledger and can
        * be rewritten with `screw-bugs report`, so failing to write it never changes the run's
-       * result: the notifier says so, and the run reports no report path.
+       * result: the notifier says so, and the run reports no report path. A report already there
+       * describes the run as it was before (one a status read wrote while this process looked
+       * gone), so it is removed rather than left to contradict the ledger.
        */
       const reportOnEnd = (ledger: CaseLedger) =>
         storage.readJob(ledger.jobId).pipe(
@@ -81,13 +83,18 @@ export class Engine extends Context.Service<
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.failCause(cause)
-              : notifier.notify({
-                  jobId: ledger.jobId,
-                  state: ledger.state,
-                  message:
-                    `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
-                    `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
-                }),
+              : storage.removeReport(ledger.jobId).pipe(
+                  Effect.ignore,
+                  Effect.andThen(
+                    notifier.notify({
+                      jobId: ledger.jobId,
+                      state: ledger.state,
+                      message:
+                        `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
+                        `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
+                    }),
+                  ),
+                ),
           ),
         );
 

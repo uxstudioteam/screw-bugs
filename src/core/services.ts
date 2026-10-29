@@ -101,6 +101,8 @@ export class Storage extends Context.Service<
     /** Writes `report.html` into the run folder and returns its path. */
     readonly writeReport: (jobId: JobId, html: string) => Effect.Effect<string, StorageFailed>;
     readonly hasReport: (jobId: JobId) => Effect.Effect<boolean>;
+    /** Removes `report.html`, if there is one. */
+    readonly removeReport: (jobId: JobId) => Effect.Effect<void, StorageFailed>;
     readonly runDir: (jobId: JobId) => string;
     /** Absolute path of the run's `report.html`, whether or not it has been written. */
     readonly reportPath: (jobId: JobId) => string;

@@ -11,6 +11,13 @@ export const HEARTBEAT_INTERVAL_MS = 5_000;
  */
 export const HEARTBEAT_STALE_MS = 6 * HEARTBEAT_INTERVAL_MS;
 
+/**
+ * How long a run's heartbeat must have been stale before a status read writes its `report.html`,
+ * showing it errored. Far beyond `HEARTBEAT_STALE_MS`: a process that is only paused (a laptop
+ * asleep) is still alive, and its report must not say otherwise while it may resume.
+ */
+export const REPORT_STALE_MS = 10 * 60_000;
+
 /** The job error of a run whose process disappeared without finishing it. */
 export const PROCESS_GONE = 'The process running this job stopped unexpectedly.';
 
@@ -42,4 +49,21 @@ export const withLiveness = (ledger: CaseLedger, nowMs: number): CaseLedger => {
   const beat = ledger.heartbeatAt === undefined ? Number.NaN : Date.parse(ledger.heartbeatAt);
   if (nowMs - beat <= HEARTBEAT_STALE_MS) return ledger;
   return { ...ledger, state: 'errored', error: PROCESS_GONE, cases: markUnreached(ledger.cases) };
+};
+
+/**
+ * How long ago the heartbeat of a ledger that `withLiveness` reports errored was written; its
+ * process may only be paused. Undefined for a ledger that its own process ended (or never ended).
+ */
+export const staleFor = (ledger: CaseLedger, nowMs: number): number | undefined => {
+  if (
+    ledger.state !== 'errored' ||
+    ledger.error !== PROCESS_GONE ||
+    ledger.finishedAt !== undefined
+  )
+    return undefined;
+  // A ledger without a heartbeat counts as stale forever, as `withLiveness` treats it.
+  return ledger.heartbeatAt === undefined
+    ? Number.POSITIVE_INFINITY
+    : nowMs - Date.parse(ledger.heartbeatAt);
 };

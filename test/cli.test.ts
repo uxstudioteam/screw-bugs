@@ -25,6 +25,8 @@ import {
   Engine,
   HEARTBEAT_STALE_MS,
   PROCESS_GONE,
+  REPORT_STALE_MS,
+  ReportRenderer,
   Storage,
 } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
@@ -39,16 +41,23 @@ import {
 } from './fakes.js';
 import { CaseLedger, JobRecord } from '../src/schema/index.js';
 
-const testApp = (root: string, browser: Layer.Layer<Browser>) =>
+const testApp = (
+  root: string,
+  browser: Layer.Layer<Browser>,
+  options: {
+    readonly storage?: Layer.Layer<Storage>;
+    readonly renderer?: Layer.Layer<ReportRenderer>;
+  } = {},
+) =>
   Operations.layer(root).pipe(
     Layer.provide(Engine.layer),
     Layer.provide(
       Layer.mergeAll(
         browser,
-        storageAt(root),
+        options.storage ?? storageAt(root),
         AccountBookLocal(root),
         NotifierSilent,
-        ReportRendererHtml,
+        options.renderer ?? ReportRendererHtml,
       ),
     ),
     Layer.provideMerge(PackageInfo.layer),
@@ -73,6 +82,7 @@ const exitCodeOf = (args: ReadonlyArray<string>, env: Record<string, string> = {
   tempRoot.pipe(Effect.flatMap((root) => exitCodeIn(root, args, { env })));
 
 const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));
+const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
 const writeText = (file: string, text: string) =>
   FileSystem.FileSystem.use((fs) => fs.writeFileString(file, text));
 const readJson = (file: string) =>
@@ -308,37 +318,116 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
-  it.effect('status writes the report of a run whose process died, as status reports it', () =>
+  /** A run left running by a process that stopped beating at the current test time. */
+  const runLeftBehind = (root: string) =>
+    Effect.gen(function* () {
+      const storage = yield* Storage;
+      const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+      yield* storage.writeLedger({
+        jobId,
+        state: 'running',
+        heartbeatAt: DateTime.formatIso(yield* DateTime.now),
+        pid: 4242,
+        cases: [{ id: 'page-loads', title: 'Page loads', status: 'not_verified', evidence: [] }],
+      });
+      return jobId;
+    }).pipe(Effect.provide(storageAt(root)));
+
+  it.effect('status writes the report of a dead run only once it has been stale for long', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const root = yield* tempRoot;
-      // A ledger left running by a process that is gone: its heartbeat stopped long ago.
-      const jobId = yield* Effect.gen(function* () {
-        const storage = yield* Storage;
-        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
-        yield* storage.writeLedger({
-          jobId,
-          state: 'running',
-          heartbeatAt: DateTime.formatIso(yield* DateTime.now),
-          pid: 4242,
-          cases: [{ id: 'page-loads', title: 'Page loads', status: 'not_verified', evidence: [] }],
-        });
-        return jobId;
-      }).pipe(Effect.provide(storageAt(root)));
-      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+      const jobId = yield* runLeftBehind(root);
+      const reportFile = path.join(root, '.screw-bugs', 'runs', jobId, 'report.html');
+      const status = Effect.gen(function* () {
+        const { printed, run } = capturing();
+        const code = yield* run(
+          exitCodeIn(root, ['status', jobId, '--json'], { env: { CI: 'true' } }),
+        );
+        expect(code).toBe(ExitCode.Ok);
+        return JSON.parse(printed.at(-1)!);
+      });
 
-      const { printed, run } = capturing();
-      const code = yield* run(
-        exitCodeIn(root, ['status', jobId, '--json'], { env: { CI: 'true' } }),
-      );
-      expect(code).toBe(ExitCode.Ok);
-      const { ledger, reportPath } = JSON.parse(printed.at(-1)!);
+      // Stale: reported errored, but its process may only be paused, so no report yet.
+      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+      const early = yield* status;
+      expect(early.ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
+      expect(early.reportPath).toBeUndefined();
+      expect(yield* exists(reportFile)).toBe(false);
+
+      // Long gone: the report is written, showing the run as status reports it.
+      yield* TestClock.adjust(REPORT_STALE_MS);
+      const { ledger, reportPath } = yield* status;
       expect(ledger).toMatchObject({ state: 'errored', error: PROCESS_GONE });
-      expect(reportPath).toBe(path.join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
+      expect(reportPath).toBe(reportFile);
       const html = yield* readText(reportPath);
       expect(html).toContain('state-errored');
       expect(html).toContain(PROCESS_GONE);
       expect(html).toContain('The run stopped before this case.');
+    }),
+  );
+
+  it.effect('status leaves the report to a process that comes back while it writes one', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const jobId = yield* runLeftBehind(root);
+      yield* TestClock.adjust(REPORT_STALE_MS + 1);
+      // The process beats again just as the reader writes the report.
+      const comesBack = Layer.effect(
+        Storage,
+        Effect.gen(function* () {
+          const real = yield* Storage;
+          return Storage.of({
+            ...real,
+            writeReport: (id, html) =>
+              real.writeReport(id, html).pipe(
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    const ledger = yield* real.readLedger(id);
+                    const heartbeatAt = DateTime.formatIso(yield* DateTime.now);
+                    yield* real.writeLedger({ ...ledger, state: 'running', heartbeatAt });
+                  }).pipe(Effect.orDie),
+                ),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(storageAt(root)));
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const storage = yield* Storage;
+        const { ledger, reportPath } = yield* ops.runStatus(jobId);
+        expect(ledger.state).toBe('errored');
+        expect(reportPath).toBeUndefined();
+        expect(yield* storage.hasReport(jobId)).toBe(false);
+      }).pipe(
+        Effect.provide(Layer.merge(testApp(root, BrowserFound, { storage: comesBack }), comesBack)),
+      );
+    }),
+  );
+
+  it.effect('status does not retry a report it failed to write', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      let renders = 0;
+      const failing = Layer.succeed(ReportRenderer, {
+        html: () => {
+          renders += 1;
+          throw new Error('disk full');
+        },
+      });
+      // A run whose own process could not write its report.
+      const jobId = yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+        yield* storage.writeLedger({ jobId, state: 'finished', cases: [] });
+        return jobId;
+      }).pipe(Effect.provide(storageAt(root)));
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        for (let read = 0; read < 3; read++)
+          expect((yield* ops.runStatus(jobId)).reportPath).toBeUndefined();
+        expect(renders).toBe(1);
+      }).pipe(Effect.provide(testApp(root, BrowserFound, { renderer: failing })));
     }),
   );
 
