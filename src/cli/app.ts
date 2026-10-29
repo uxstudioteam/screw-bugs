@@ -7,12 +7,18 @@ import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
 import { Operations } from './operations.js';
-import { packageInfo } from './package-info.js';
+import { PackageInfo } from './package-info.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
 
-/** The production wiring: the engine on top of the local adapters, for one project folder. */
+/** Boundary: the ID of this operating-system process, read here and nowhere else. */
+const ProcessIdLive = Layer.sync(ProcessId, () => process.pid);
+
+/**
+ * The production wiring: the engine on top of the local adapters, for one project folder. It
+ * needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
+ */
 export const appLayer = (projectRoot: string) =>
   Operations.layer(projectRoot).pipe(
     Layer.provide(Engine.layer),
@@ -23,14 +29,15 @@ export const appLayer = (projectRoot: string) =>
         AccountBookLocal(projectRoot),
         NotifierSilent,
         ReportRendererHtml,
-        Layer.succeed(ProcessId, process.pid),
+        ProcessIdLive,
       ),
     ),
+    Layer.provideMerge(PackageInfo.layer),
   );
 
 /** Runs the CLI and resolves to the process exit code. */
 export const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(root, { version: packageInfo.version })(args).pipe(
+  PackageInfo.use(({ version }) => Command.runWith(root, { version })(args)).pipe(
     Effect.as<ExitCode>(ExitCode.Ok),
     Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
     // Effect CLI has already printed the problem and the relevant help.

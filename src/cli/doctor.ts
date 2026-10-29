@@ -1,10 +1,11 @@
+// Boundary: Effect's FileSystem has no statfs, so free disk space is read with node:fs.
 import { statfs } from 'node:fs/promises';
-import { Effect } from 'effect';
+import { Effect, type FileSystem, type Path } from 'effect';
 import { installBrowserCommand } from '../browser-playwright/index.js';
 import { Browser, type BrowserInfo, type BrowserKind } from '../core/index.js';
 import type { DoctorCheck, DoctorReport } from '../schema/index.js';
 import { isAtLeast, minimumNode } from './node-version.js';
-import { packageInfo } from './package-info.js';
+import { PackageInfo } from './package-info.js';
 
 /** Room for a few runs' screenshots, traces and videos. */
 export const MIN_FREE_BYTES = 1024 ** 3;
@@ -31,7 +32,8 @@ export const checkNode = (current: string, range: string): DoctorCheck => {
       };
 };
 
-export const checkBrowser = (found: BrowserInfo | undefined): DoctorCheck =>
+/** `installCommand` is what downloads a browser when none is found. */
+export const checkBrowser = (found: BrowserInfo | undefined, installCommand: string): DoctorCheck =>
   found
     ? { id: 'browser', ok: true, detail: `${browserNames[found.kind]} ${found.version}` }
     : {
@@ -40,7 +42,7 @@ export const checkBrowser = (found: BrowserInfo | undefined): DoctorCheck =>
         detail: "No browser found: tried Google Chrome, Microsoft Edge and Playwright's Chromium.",
         fix: {
           action: "Install Google Chrome, or download Playwright's Chromium with the command.",
-          command: installBrowserCommand(),
+          command: installCommand,
           why: 'screw-bugs tests your app in a real browser.',
         },
       };
@@ -72,6 +74,7 @@ export const checkDisk = (path: string, freeBytes: number | undefined): DoctorCh
 
 const formatGb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
+/** The statfs boundary: the only Node file system call left (see the import). */
 const freeBytes = (path: string) =>
   Effect.tryPromise(() => statfs(path)).pipe(
     Effect.map((stats) => stats.bavail * stats.bsize),
@@ -79,16 +82,21 @@ const freeBytes = (path: string) =>
   );
 
 /** Checks the machine without changing it: nothing is installed or downloaded. */
-export const runDoctor = (projectRoot: string): Effect.Effect<DoctorReport, never, Browser> =>
+export const runDoctor = (
+  projectRoot: string,
+): Effect.Effect<DoctorReport, never, Browser | PackageInfo | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const browser = yield* Browser;
+    const { engines } = yield* PackageInfo;
     const [found, free] = yield* Effect.all(
       [browser.detect.pipe(Effect.orElseSucceed(() => undefined)), freeBytes(projectRoot)],
       { concurrency: 'unbounded' },
     );
+    const installCommand = found ? '' : yield* installBrowserCommand;
     const checks = [
-      checkNode(process.versions.node, packageInfo.engines.node),
-      checkBrowser(found),
+      // Boundary: the version of the Node running us; there is no Effect service for it.
+      checkNode(process.versions.node, engines.node),
+      checkBrowser(found, installCommand),
       checkDisk(projectRoot, free),
     ];
     return { ok: checks.every((check) => check.ok), checks };

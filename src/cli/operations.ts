@@ -1,6 +1,4 @@
-import { access, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { Cause, Context, Effect, Layer, Predicate, Schema } from 'effect';
+import { Cause, Context, Effect, FileSystem, Layer, Path, Predicate, Schema } from 'effect';
 import {
   Browser,
   Engine,
@@ -23,6 +21,7 @@ import { CONFIG_FILE, loadConfig, missingConfig } from './config.js';
 import { runDoctor } from './doctor.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, fromNotImplemented } from './failure.js';
+import { PackageInfo } from './package-info.js';
 
 export interface StartRunInput {
   /** A JobSpec, or part of one, as parsed JSON (from `--spec` or the MCP tool input). */
@@ -89,6 +88,18 @@ export class Operations extends Context.Service<
         const engine = yield* Engine;
         const storage = yield* Storage;
         const browser = yield* Browser;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const packageInfo = yield* PackageInfo;
+        /** What the operations below read and write the project with. */
+        const platform = <A, E>(
+          effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | PackageInfo>,
+        ) =>
+          effect.pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(PackageInfo, packageInfo),
+          );
 
         const decodeJobId = (raw: string) =>
           Schema.decodeUnknownEffect(JobId)(raw).pipe(
@@ -139,44 +150,39 @@ export class Operations extends Context.Service<
           });
 
         return Operations.of({
-          doctor: runDoctor(projectRoot).pipe(Effect.provideService(Browser, browser)),
+          doctor: runDoctor(projectRoot).pipe(Effect.provideService(Browser, browser), platform),
 
           init: (input) =>
             Effect.gen(function* () {
-              const path = join(projectRoot, CONFIG_FILE);
-              const exists = yield* Effect.tryPromise(() => access(path)).pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              );
+              const file = path.join(projectRoot, CONFIG_FILE);
+              const exists = yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false));
               if (exists && !input.force) {
                 return yield* new Failure({
                   code: ExitCode.Usage,
                   reason: 'config_exists',
-                  message: `${path} already exists. Pass --force to overwrite it.`,
+                  message: `${file} already exists. Pass --force to overwrite it.`,
                 });
               }
               const config = yield* Schema.decodeUnknownEffect(ProjectConfig)({
                 version: 1,
                 ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
               }).pipe(Effect.mapError(invalidInput));
-              yield* Effect.tryPromise(() =>
-                writeFile(path, `${JSON.stringify(config, null, 2)}\n`),
-              ).pipe(
+              yield* fs.writeFileString(file, `${JSON.stringify(config, null, 2)}\n`).pipe(
                 Effect.mapError(
                   () =>
                     new Failure({
                       code: ExitCode.Config,
                       reason: 'config_not_written',
-                      message: `Could not write ${path}.`,
+                      message: `Could not write ${file}.`,
                     }),
                 ),
               );
-              return { path };
+              return { path: file };
             }),
 
           startRun: (input, options) =>
             Effect.gen(function* () {
-              const config = yield* loadConfig(projectRoot);
+              const config = yield* platform(loadConfig(projectRoot));
               if (!config && options.requireConfig) return yield* missingConfig(projectRoot);
               const fromSpec = Predicate.isObject(input.spec) ? input.spec : {};
               if (input.spec !== undefined && !Predicate.isObject(input.spec)) {
