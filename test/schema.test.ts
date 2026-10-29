@@ -1,6 +1,14 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
-import { CaseStatus, casesOf, JobId, JobSpec, Step } from '../src/schema/index.js';
+import {
+  CaseStatus,
+  casesOf,
+  JobId,
+  JobRecord,
+  JobSpec,
+  ReportBundle,
+  Step,
+} from '../src/schema/index.js';
 
 const decodeJob = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(JobSpec)(input));
 const decodeStep = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(Step)(input));
@@ -110,5 +118,37 @@ describe('schema', () => {
         ],
       },
     ]);
+  });
+
+  it.effect('carries instructions from the job record into the report bundle', () =>
+    Effect.gen(function* () {
+      const spec = {
+        version: 1,
+        url: 'https://a.dev',
+        instructions: 'Check that signing in reaches the dashboard.',
+      };
+      const record = { jobId: '20261029-104857-3f9a', spec, createdAt: '2026-10-29T10:48:57Z' };
+      const job = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(JobRecord))(
+        JSON.stringify(record),
+      );
+      const ledger = { jobId: job.jobId, state: 'finished', cases: [] };
+      const bundle = yield* Schema.decodeUnknownEffect(ReportBundle)({
+        formatVersion: 1,
+        jobId: job.jobId,
+        spec: job.spec,
+        ledger,
+        startedAt: job.createdAt,
+        summary: 'No cases.',
+        files: { ledger: 'ledger.json', evidenceDir: 'evidence' },
+      });
+      expect(bundle.spec.instructions).toBe(spec.instructions);
+      expect(yield* Schema.encodeEffect(ReportBundle)(bundle)).toMatchObject({ spec });
+    }),
+  );
+
+  it('never plans from instructions: they add no cases', () => {
+    expect(
+      casesOf({ version: 1, url: 'https://a.dev', instructions: 'Test checkout and the cart.' }),
+    ).toEqual(casesOf({ version: 1, url: 'https://a.dev' }));
   });
 });

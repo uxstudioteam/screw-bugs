@@ -1,12 +1,20 @@
 import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Context, Effect, Layer, Predicate, Schema } from 'effect';
-import { Browser, Engine, type RunSummary, Storage, type StorageFailed } from '../core/index.js';
+import {
+  Browser,
+  Engine,
+  type RunNotFound,
+  type RunSummary,
+  Storage,
+  type StorageFailed,
+} from '../core/index.js';
 import {
   type CaseLedger,
   type Device,
   type DoctorReport,
   JobId,
+  type JobRecord,
   JobSpec,
   ProjectConfig,
 } from '../schema/index.js';
@@ -21,6 +29,8 @@ export interface StartRunInput {
   /** Overrides the spec's URL. */
   readonly url?: string | undefined;
   readonly device?: Device | undefined;
+  /** Overrides the spec's instructions. */
+  readonly instructions?: string | undefined;
 }
 
 export interface AnswerInput {
@@ -52,9 +62,15 @@ export class Operations extends Context.Service<
     readonly awaitRun: (
       jobId: JobId,
     ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
-    readonly runStatus: (
-      jobId: string,
-    ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
+    /** The ledger, plus the job record for what was asked (such as its instructions). */
+    readonly runStatus: (jobId: string) => Effect.Effect<
+      {
+        readonly ledger: CaseLedger;
+        readonly job: JobRecord;
+        readonly runDir: string;
+      },
+      Failure
+    >;
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
     readonly answer: (input: AnswerInput) => Effect.Effect<void, Failure>;
   }
@@ -86,12 +102,19 @@ export class Operations extends Context.Service<
             message: `No run with job ID ${jobId} in ${projectRoot}.`,
           });
 
+        const orRunNotFound =
+          (jobId: JobId) =>
+          <A, R>(effect: Effect.Effect<A, RunNotFound | StorageFailed, R>) =>
+            effect.pipe(
+              Effect.catchTags({
+                RunNotFound: () => Effect.fail(runNotFound(jobId)),
+                StorageFailed: (e) => Effect.fail(storageFailure(e)),
+              }),
+            );
+
         const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
           read(jobId).pipe(
-            Effect.catchTags({
-              RunNotFound: () => Effect.fail(runNotFound(jobId)),
-              StorageFailed: (e) => Effect.fail(storageFailure(e)),
-            }),
+            orRunNotFound(jobId),
             Effect.map((ledger) => ({ ledger, runDir: storage.runDir(jobId) })),
           );
 
@@ -155,6 +178,7 @@ export class Operations extends Context.Service<
                 ...fromSpec,
                 url,
                 ...(input.device ? { device: input.device } : {}),
+                ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
               }).pipe(Effect.mapError(invalidInput));
               const jobId = yield* engine.startRun(spec).pipe(
                 Effect.catchTags({
@@ -168,7 +192,12 @@ export class Operations extends Context.Service<
           awaitRun: (jobId) => ledgerOf(jobId, engine.awaitRun),
 
           runStatus: (raw) =>
-            decodeJobId(raw).pipe(Effect.flatMap((jobId) => ledgerOf(jobId, engine.status))),
+            Effect.gen(function* () {
+              const jobId = yield* decodeJobId(raw);
+              const { ledger, runDir } = yield* ledgerOf(jobId, engine.status);
+              const job = yield* storage.readJob(jobId).pipe(orRunNotFound(jobId));
+              return { ledger, job, runDir };
+            }),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 

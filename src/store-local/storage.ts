@@ -60,6 +60,18 @@ const readJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
 export const StorageLocal = (projectRoot: string) => {
   const runDir = (jobId: JobId) => join(runsDir(projectRoot), jobId);
 
+  const readOrNotFound = <S extends Schema.Codec<unknown, unknown, never, never>>(
+    jobId: JobId,
+    file: string,
+    schema: S,
+  ) =>
+    readJson(join(runDir(jobId), file), schema).pipe(
+      Effect.catchIf(
+        (error) => error === 'missing',
+        () => Effect.fail(new RunNotFound({ jobId })),
+      ),
+    );
+
   return Layer.succeed(Storage, {
     createRun: (spec: JobSpec) =>
       Effect.gen(function* () {
@@ -81,13 +93,9 @@ export const StorageLocal = (projectRoot: string) => {
         return jobId;
       }),
 
-    readLedger: (jobId) =>
-      readJson(join(runDir(jobId), LEDGER_FILE), CaseLedger).pipe(
-        Effect.catchIf(
-          (error) => error === 'missing',
-          () => Effect.fail(new RunNotFound({ jobId })),
-        ),
-      ),
+    readJob: (jobId) => readOrNotFound(jobId, JOB_FILE, JobRecord),
+
+    readLedger: (jobId) => readOrNotFound(jobId, LEDGER_FILE, CaseLedger),
 
     writeLedger: (ledger) => writeJson(join(runDir(ledger.jobId), LEDGER_FILE), ledger),
 

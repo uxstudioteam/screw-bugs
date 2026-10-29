@@ -35,6 +35,7 @@ server), `run_status`, `answer_question`. `start_run` takes the same job as a `-
 {
   "version": 1,
   "url": "http://localhost:3000",
+  "instructions": "Make sure signing in with a test account reaches the dashboard.",
   "cases": [
     {
       "id": "login-works",
@@ -51,6 +52,11 @@ server), `run_status`, `answer_question`. `start_run` takes the same job as a `-
   ]
 }
 ```
+
+`instructions` is optional: the plain-language request these cases were written from (the user's
+words, or the agent's one-paragraph summary of what it set out to verify). It is saved in `job.json`,
+shown by `status` and in the report, and never interpreted: only `cases` decide what runs. With
+`run`, `--instructions <text>` overrides the value in a `--spec` file.
 
 | Step         | Fields            | What it does                                                    |
 | ------------ | ----------------- | --------------------------------------------------------------- |

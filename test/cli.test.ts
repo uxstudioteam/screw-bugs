@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
+import { Console, Effect, Layer } from 'effect';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Operations } from '../src/cli/operations.js';
@@ -117,6 +117,56 @@ describe('cli', () => {
         }),
       ).toBe(ExitCode.Ok);
       expect(yield* exitCodeIn(root, ['runs', '--json'])).toBe(ExitCode.Ok);
+    }),
+  );
+
+  it.effect('records instructions; --instructions beats the spec file; status shows them', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const env = { CI: 'true' };
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = join(root, 'job.json');
+      yield* Effect.promise(() =>
+        writeFile(
+          spec,
+          JSON.stringify({ version: 1, url: 'https://a.dev/', instructions: 'From the file.' }),
+        ),
+      );
+      const runsDir = join(root, '.screw-bugs', 'runs');
+      const instructionsOnDisk = (jobId: string) =>
+        Effect.promise(() => readFile(join(runsDir, jobId, 'job.json'), 'utf8')).pipe(
+          Effect.map((text) => JSON.parse(text).spec.instructions),
+        );
+
+      expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(ExitCode.Ok);
+      const [fromFile] = yield* Effect.promise(() => readdir(runsDir));
+      expect(yield* instructionsOnDisk(fromFile!)).toBe('From the file.');
+
+      expect(
+        yield* exitCodeIn(
+          root,
+          ['run', '--spec', spec, '--instructions', 'From the flag.', '--json'],
+          { env },
+        ),
+      ).toBe(ExitCode.Ok);
+      const fromFlag = (yield* Effect.promise(() => readdir(runsDir))).find(
+        (id) => id !== fromFile,
+      );
+      expect(yield* instructionsOnDisk(fromFlag!)).toBe('From the flag.');
+
+      const printed: Array<string> = [];
+      const capture = {
+        ...console,
+        log: (...args: Array<unknown>) => printed.push(args.join(' ')),
+      };
+      expect(
+        yield* exitCodeIn(root, ['status', fromFlag!, '--json']).pipe(
+          Effect.provideService(Console.Console, capture),
+        ),
+      ).toBe(ExitCode.Ok);
+      const status = JSON.parse(printed.at(-1)!);
+      expect(status.instructions).toBe('From the flag.');
+      expect(status.ledger.state).toBe('finished');
     }),
   );
 

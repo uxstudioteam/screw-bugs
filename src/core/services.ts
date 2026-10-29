@@ -79,6 +79,7 @@ export class Storage extends Context.Service<
   Storage,
   {
     readonly createRun: (spec: JobSpec) => Effect.Effect<JobId, StorageFailed>;
+    readonly readJob: (jobId: JobId) => Effect.Effect<JobRecord, RunNotFound | StorageFailed>;
     readonly readLedger: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     readonly writeLedger: (ledger: CaseLedger) => Effect.Effect<void, StorageFailed>;
     /** Most recent first. */

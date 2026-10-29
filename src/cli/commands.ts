@@ -100,6 +100,12 @@ const run = Command.make(
       ['desktop', 'desktop'],
       ['mobile', 'mobile'],
     ] as const).pipe(Flag.optional),
+    instructions: Flag.String('instructions').pipe(
+      Flag.withDescription(
+        'What was asked for, in plain language; recorded and shown in the report, never interpreted (overrides instructions in --spec)',
+      ),
+      Flag.optional,
+    ),
   },
   (flags) =>
     handle(flags.json)(
@@ -111,6 +117,7 @@ const run = Command.make(
             spec,
             url: Option.getOrUndefined(flags.url),
             device: Option.getOrUndefined(flags.device),
+            instructions: Option.getOrUndefined(flags.instructions),
           },
           { requireConfig: isNonInteractive() },
         );
@@ -129,13 +136,26 @@ const run = Command.make(
   ),
 );
 
+/** Instructions on one line, cut to a length that fits a terminal row. */
+const oneLine = (text: string, max = 100): string => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+};
+
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, runDir } = yield* (yield* Operations).runStatus(flags.jobId);
+      const { ledger, job, runDir } = yield* (yield* Operations).runStatus(flags.jobId);
+      const { instructions } = job.spec;
       yield* flags.json
-        ? printJson({ ok: true, ledger, runDir })
-        : Console.log(`${formatLedgerHuman(ledger)}\n${runDir}`);
+        ? printJson({ ok: true, instructions, ledger, runDir })
+        : Console.log(
+            [
+              ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
+              formatLedgerHuman(ledger),
+              runDir,
+            ].join('\n'),
+          );
     }),
   ),
 ).pipe(Command.withDescription('Show the state and case results of a run'));
