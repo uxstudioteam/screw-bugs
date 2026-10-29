@@ -6,14 +6,36 @@ import { Failure } from '../src/cli/failure.js';
 import { makeMcpServer } from '../src/cli/mcp.js';
 import type { Operations } from '../src/cli/operations.js';
 
+const started: Array<unknown> = [];
+
 const ops: Operations['Service'] = {
   doctor: Effect.succeed({
     ok: true,
     checks: [{ id: 'node', ok: true, detail: 'Node 24.0.0' }],
   }),
-  startRun: () => Effect.succeed({ jobId: 'job-1' as never, runDir: '/p/.screw-bugs/runs/job-1' }),
-  runStatus: () =>
-    Effect.fail(new Failure({ code: ExitCode.Usage, reason: 'run_not_found', message: 'No run.' })),
+  init: () => Effect.succeed({ path: '/p/screw-bugs.json' }),
+  startRun: (input) => {
+    started.push(input.spec);
+    return Effect.succeed({ jobId: 'job-1' as never, runDir: '/p/.screw-bugs/runs/job-1' });
+  },
+  awaitRun: () => Effect.die('MCP never waits for a run'),
+  runStatus: (jobId) =>
+    jobId === 'job-1'
+      ? Effect.succeed({
+          ledger: {
+            jobId: 'job-1' as never,
+            state: 'finished',
+            cases: [
+              { id: 'home', title: 'Home', status: 'passed', evidence: [] },
+              { id: 'login', title: 'Login', status: 'failed', reason: 'Step 2 ...', evidence: [] },
+            ],
+          },
+          runDir: '/p/.screw-bugs/runs/job-1',
+        })
+      : Effect.fail(
+          new Failure({ code: ExitCode.Usage, reason: 'run_not_found', message: 'No run.' }),
+        ),
+  listRuns: () => Effect.succeed([]),
   answer: () => Effect.void,
 };
 
@@ -62,6 +84,47 @@ describe('MCP server', () => {
     });
     expect(text(response)).toBe(
       'Started job job-1; check it with run_status.\n/p/.screw-bugs/runs/job-1',
+    );
+  });
+
+  it('start_run passes the whole job, cases and steps included, to the run', async () => {
+    const request = await connect();
+    const job = {
+      url: 'https://a.dev',
+      cases: [{ id: 'home', title: 'Home', steps: [{ action: 'expectText', text: 'Hello' }] }],
+    };
+    await request('tools/call', { name: 'start_run', arguments: job });
+    expect(started.at(-1)).toEqual(job);
+  });
+
+  it('documents the step vocabulary in the start_run input schema', async () => {
+    const request = await connect();
+    const { result } = await request('tools/list');
+    const schema = JSON.stringify(
+      result.tools.find((t: any) => t.name === 'start_run').inputSchema,
+    );
+    for (const action of [
+      'goto',
+      'click',
+      'fill',
+      'press',
+      'expectText',
+      'expectUrl',
+      'screenshot',
+    ])
+      expect(schema).toContain(`"${action}"`);
+  });
+
+  it('run_status names the cases that did not pass, without their details', async () => {
+    const request = await connect();
+    const response = await request('tools/call', {
+      name: 'run_status',
+      arguments: { jobId: 'job-1' },
+    });
+    expect(text(response)).toBe(
+      'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified. ' +
+        'Not passing: login (failed); reasons and evidence are in ledger.json.\n' +
+        '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json',
     );
   });
 

@@ -1,20 +1,25 @@
-import { Context, Effect, Layer, Schema } from 'effect';
-import { Browser, Engine, Storage } from '../core/index.js';
+import { access, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Context, Effect, Layer, Predicate, Schema } from 'effect';
+import { Browser, Engine, type RunSummary, Storage, type StorageFailed } from '../core/index.js';
 import {
   type CaseLedger,
   type Device,
   type DoctorReport,
   JobId,
   JobSpec,
+  ProjectConfig,
 } from '../schema/index.js';
-import { loadConfig, missingConfig } from './config.js';
+import { CONFIG_FILE, loadConfig, missingConfig } from './config.js';
 import { runDoctor } from './doctor.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, fromNotImplemented } from './failure.js';
 
 export interface StartRunInput {
+  /** A JobSpec, or part of one, as parsed JSON (from `--spec` or the MCP tool input). */
+  readonly spec?: unknown;
+  /** Overrides the spec's URL. */
   readonly url?: string | undefined;
-  readonly instructions?: string | undefined;
   readonly device?: Device | undefined;
 }
 
@@ -22,6 +27,12 @@ export interface AnswerInput {
   readonly jobId: string;
   readonly questionId: string;
   readonly text: string;
+}
+
+export interface InitInput {
+  readonly baseUrl?: string | undefined;
+  /** Overwrite an existing screw-bugs.json. */
+  readonly force: boolean;
 }
 
 /**
@@ -32,13 +43,19 @@ export class Operations extends Context.Service<
   Operations,
   {
     readonly doctor: Effect.Effect<DoctorReport>;
+    readonly init: (input: InitInput) => Effect.Effect<{ readonly path: string }, Failure>;
     readonly startRun: (
       input: StartRunInput,
       options: { readonly requireConfig: boolean },
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
+    /** Waits for a run started by this process to end. */
+    readonly awaitRun: (
+      jobId: JobId,
+    ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
     readonly runStatus: (
       jobId: string,
     ) => Effect.Effect<{ readonly ledger: CaseLedger; readonly runDir: string }, Failure>;
+    readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
     readonly answer: (input: AnswerInput) => Effect.Effect<void, Failure>;
   }
 >()('screw-bugs/Operations') {
@@ -62,14 +79,70 @@ export class Operations extends Context.Service<
             ),
           );
 
+        const runNotFound = (jobId: string) =>
+          new Failure({
+            code: ExitCode.Usage,
+            reason: 'run_not_found',
+            message: `No run with job ID ${jobId} in ${projectRoot}.`,
+          });
+
+        const ledgerOf = (jobId: JobId, read: typeof engine.status) =>
+          read(jobId).pipe(
+            Effect.catchTags({
+              RunNotFound: () => Effect.fail(runNotFound(jobId)),
+              StorageFailed: (e) => Effect.fail(storageFailure(e)),
+            }),
+            Effect.map((ledger) => ({ ledger, runDir: storage.runDir(jobId) })),
+          );
+
         return Operations.of({
           doctor: runDoctor(projectRoot).pipe(Effect.provideService(Browser, browser)),
+
+          init: (input) =>
+            Effect.gen(function* () {
+              const path = join(projectRoot, CONFIG_FILE);
+              const exists = yield* Effect.tryPromise(() => access(path)).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              );
+              if (exists && !input.force) {
+                return yield* new Failure({
+                  code: ExitCode.Usage,
+                  reason: 'config_exists',
+                  message: `${path} already exists. Pass --force to overwrite it.`,
+                });
+              }
+              const config = yield* Schema.decodeUnknownEffect(ProjectConfig)({
+                version: 1,
+                ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
+              }).pipe(Effect.mapError(invalidInput));
+              yield* Effect.tryPromise(() =>
+                writeFile(path, `${JSON.stringify(config, null, 2)}\n`),
+              ).pipe(
+                Effect.mapError(
+                  () =>
+                    new Failure({
+                      code: ExitCode.Config,
+                      reason: 'config_not_written',
+                      message: `Could not write ${path}.`,
+                    }),
+                ),
+              );
+              return { path };
+            }),
 
           startRun: (input, options) =>
             Effect.gen(function* () {
               const config = yield* loadConfig(projectRoot);
               if (!config && options.requireConfig) return yield* missingConfig(projectRoot);
-              const url = input.url ?? config?.baseUrl;
+              const fromSpec = Predicate.isObject(input.spec) ? input.spec : {};
+              if (input.spec !== undefined && !Predicate.isObject(input.spec)) {
+                return yield* invalidInput({ message: 'The job spec must be a JSON object.' });
+              }
+              const url =
+                input.url ??
+                (Predicate.hasProperty(fromSpec, 'url') ? fromSpec.url : undefined) ??
+                config?.baseUrl;
               if (!url) {
                 return yield* new Failure({
                   code: ExitCode.Usage,
@@ -79,43 +152,25 @@ export class Operations extends Context.Service<
               }
               const spec = yield* Schema.decodeUnknownEffect(JobSpec)({
                 version: 1,
+                ...fromSpec,
                 url,
-                ...(input.instructions ? { instructions: input.instructions } : {}),
                 ...(input.device ? { device: input.device } : {}),
-              }).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new Failure({
-                      code: ExitCode.Usage,
-                      reason: 'invalid_job',
-                      message: error.message,
-                    }),
-                ),
+              }).pipe(Effect.mapError(invalidInput));
+              const jobId = yield* engine.startRun(spec).pipe(
+                Effect.catchTags({
+                  NotImplemented: (e) => Effect.fail(fromNotImplemented(e)),
+                  StorageFailed: (e) => Effect.fail(storageFailure(e)),
+                }),
               );
-              const jobId = yield* engine
-                .startRun(spec)
-                .pipe(Effect.catchTag('NotImplemented', (e) => Effect.fail(fromNotImplemented(e))));
               return { jobId, runDir: storage.runDir(jobId) };
             }),
 
+          awaitRun: (jobId) => ledgerOf(jobId, engine.awaitRun),
+
           runStatus: (raw) =>
-            Effect.gen(function* () {
-              const jobId = yield* decodeJobId(raw);
-              const ledger = yield* engine.status(jobId).pipe(
-                Effect.catchTags({
-                  NotImplemented: (e) => Effect.fail(fromNotImplemented(e)),
-                  RunNotFound: () =>
-                    Effect.fail(
-                      new Failure({
-                        code: ExitCode.Usage,
-                        reason: 'run_not_found',
-                        message: `No run with job ID ${jobId}.`,
-                      }),
-                    ),
-                }),
-              );
-              return { ledger, runDir: storage.runDir(jobId) };
-            }),
+            decodeJobId(raw).pipe(Effect.flatMap((jobId) => ledgerOf(jobId, engine.status))),
+
+          listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 
           answer: (input) =>
             Effect.gen(function* () {
@@ -123,14 +178,7 @@ export class Operations extends Context.Service<
               yield* engine.answer({ jobId, questionId: input.questionId, text: input.text }).pipe(
                 Effect.catchTags({
                   NotImplemented: (e) => Effect.fail(fromNotImplemented(e)),
-                  RunNotFound: () =>
-                    Effect.fail(
-                      new Failure({
-                        code: ExitCode.Usage,
-                        reason: 'run_not_found',
-                        message: `No run with job ID ${jobId}.`,
-                      }),
-                    ),
+                  RunNotFound: () => Effect.fail(runNotFound(jobId)),
                 }),
               );
             }),
@@ -138,3 +186,9 @@ export class Operations extends Context.Service<
       }),
     );
 }
+
+const invalidInput = (error: { readonly message: string }) =>
+  new Failure({ code: ExitCode.Usage, reason: 'invalid_job', message: error.message });
+
+const storageFailure = (error: StorageFailed) =>
+  new Failure({ code: ExitCode.Internal, reason: 'storage_failed', message: error.message });
