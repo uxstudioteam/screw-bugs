@@ -1,0 +1,443 @@
+<!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
+        <meta
+          http-equiv="Content-Security-Policy"
+          content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'"
+        />
+        <title>1 of 3 cases passed · screw-bugs report 20261029-104857-3f9a</title>
+        <style>
+          
+:root {
+  --bg: #f6f5f1; --paper: #fffefb; --ink: #1c1b18; --ink-2: #57544d; --ink-3: #8b877d;
+  --rule: #e4e1d8; --rule-2: #d3cfc3; --accent: #2b4bdb;
+  --passed: #1d7a45; --passed-bg: #e6f3ea;
+  --failed: #c0322b; --failed-bg: #fbe9e6;
+  --blocked: #9a5b00; --blocked-bg: #fbf0dc;
+  --not_verified: #6b6a66; --not_verified-bg: #ecebe6;
+  --serif: ui-serif, "Iowan Old Style", "Charter", "Palatino Linotype", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141412; --paper: #1c1c19; --ink: #ecebe6; --ink-2: #b2afa6; --ink-3: #7f7c74;
+    --rule: #2c2b27; --rule-2: #3a3934; --accent: #8fa6ff;
+    --passed: #5fcf8a; --passed-bg: #16291d;
+    --failed: #ff7a6e; --failed-bg: #331a17;
+    --blocked: #f0b44c; --blocked-bg: #30250f;
+    --not_verified: #a3a199; --not_verified-bg: #262622;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+.page { max-width: 920px; margin: 0 auto; padding: 32px 28px 64px; }
+a { color: var(--accent); text-underline-offset: 2px; }
+code { font: 0.86em var(--mono); }
+q.value { quotes: "\201C" "\201D"; font-weight: 600; }
+.note { color: var(--ink-3); }
+.label { margin: 0 0 10px; font: 600 11px/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+
+.masthead { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--ink); }
+.brand { font-weight: 700; letter-spacing: -0.01em; }
+.brand-sub { font-weight: 400; color: var(--ink-3); margin-left: 6px; }
+.job code { color: var(--ink-2); }
+
+.intro { padding: 44px 0 28px; }
+.verdict { margin: 0 0 14px; font-weight: 600; font-size: 13px; letter-spacing: 0.02em; color: var(--ink-2); }
+.verdict.good { color: var(--passed); }
+.verdict.bad { color: var(--failed); }
+.summary { margin: 0; font: 400 clamp(26px, 4vw, 36px)/1.2 var(--serif); letter-spacing: -0.012em; text-wrap: balance; overflow-wrap: anywhere; }
+.derived { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-3); font-style: italic; }
+.asked { margin: 28px 0 0; padding: 2px 0 2px 18px; border-left: 2px solid var(--rule-2); }
+.asked .label { margin-bottom: 4px; }
+.asked-text { margin: 0; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+.meta div { padding: 12px 14px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); min-width: 0; }
+.meta dt { font: 600 11px/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+.meta dd { margin: 3px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.meta div:first-child { grid-column: span 3; }
+.state { text-transform: capitalize; }
+.state-errored { color: var(--failed); font-weight: 600; }
+.state-finished { font-weight: 600; }
+
+.alert { margin: 24px 0 0; padding: 12px 16px; border: 1px solid var(--failed); border-left-width: 4px; background: var(--failed-bg); border-radius: 4px; overflow-wrap: anywhere; }
+
+.overview { margin-top: 44px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tile { padding: 14px 16px 12px; background: var(--paper); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 4px; }
+.tile.zero { border-top-color: var(--rule-2); }
+.tile.zero .tile-count { color: var(--ink-3); }
+.tile-count { display: block; font: 400 34px/1 var(--serif); font-variant-numeric: tabular-nums; }
+.tile-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+.tile .icon { color: var(--c); }
+.tile.zero .icon { color: var(--ink-3); }
+.bar { display: flex; gap: 2px; height: 6px; margin: 14px 0 0; border-radius: 3px; overflow: hidden; }
+.seg { background: var(--c); min-width: 6px; }
+.seg.s-not_verified { background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 5px); }
+.index { list-style: none; margin: 18px 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.index li { border-bottom: 1px solid var(--rule); }
+.index a { display: flex; align-items: center; gap: 12px; padding: 9px 2px; color: inherit; text-decoration: none; }
+.index a:hover .index-title { text-decoration: underline; text-underline-offset: 3px; }
+.index-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.s-passed { --c: var(--passed); --c-bg: var(--passed-bg); }
+.s-failed { --c: var(--failed); --c-bg: var(--failed-bg); }
+.s-blocked { --c: var(--blocked); --c-bg: var(--blocked-bg); }
+.s-not_verified { --c: var(--not_verified); --c-bg: var(--not_verified-bg); }
+
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 6px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: var(--c); background: var(--c-bg); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
+.badge .icon { width: 14px; height: 14px; }
+.s-not_verified.badge { border-style: dashed; }
+
+.case-n { font: 500 12px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.cases { margin-top: 52px; }
+.case { position: relative; margin: 0 0 18px; padding: 22px 24px 24px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; }
+.case::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; border-radius: 6px 0 0 6px; background: var(--c); }
+.case.s-not_verified::before { background: repeating-linear-gradient(180deg, var(--c) 0 6px, transparent 6px 10px); }
+.case-head { display: flex; align-items: baseline; gap: 12px; }
+.case-head h3 { flex: 1; min-width: 0; margin: 0; font: 600 18px/1.35 var(--sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.case-head .badge { align-self: center; }
+.case-id { margin: 4px 0 0 32px; font-size: 12.5px; color: var(--ink-3); }
+.reason { margin: 16px 0 0; padding: 12px 14px; background: var(--c-bg); border-radius: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.case .label { margin-top: 22px; }
+
+.steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.step { display: grid; grid-template-columns: 26px 18px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--rule); }
+.step:first-child { border-top: 0; }
+.step-n { font: 500 12px var(--mono); color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
+.step-mark { align-self: start; display: flex; padding-top: 3px; color: var(--passed); }
+.step-mark .icon { width: 14px; height: 14px; }
+.step-text { overflow-wrap: anywhere; }
+.step-text code { padding: 1px 5px; border-radius: 3px; background: var(--bg); }
+.step-state { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.step.st-not-run .step-text, .step.st-not-run .step-n { color: var(--ink-3); }
+.step.st-not-run .step-mark { color: var(--ink-3); }
+.step.st-decided { background: var(--c-bg); box-shadow: inset 3px 0 0 var(--c); }
+.step.st-decided .step-mark, .step.st-decided .step-state { color: var(--c); font-weight: 600; }
+.steps-toggle { margin-top: 18px; }
+.steps-toggle summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; margin-bottom: 10px; }
+
+.shot { margin: 0; }
+.shot a { display: block; border: 1px solid var(--rule-2); border-radius: 4px; overflow: hidden; background: var(--bg); }
+.shot img { display: block; width: 100%; height: auto; }
+.shot figcaption { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
+.shot .file { font: 11.5px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; text-align: right; }
+.shot.prominent { margin-top: 16px; }
+.shot.prominent a { border: 1px solid var(--c); box-shadow: 0 0 0 3px var(--c-bg); max-height: 480px; }
+.shot.missing figcaption { color: var(--ink-3); }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.shots .shot a { aspect-ratio: 16 / 10; }
+.shots .shot img { height: 100%; object-fit: cover; object-position: top left; }
+
+.foot { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 12.5px; color: var(--ink-3); }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 48px; }
+  .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .meta div:first-child { grid-column: span 2; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .case { padding: 18px 16px 20px; }
+  .case-id { margin-left: 0; }
+  .step { grid-template-columns: 22px 16px minmax(0, 1fr); }
+  .step-state { grid-column: 3; }
+}
+@media print {
+  html { background: #fff; }
+  .case { break-inside: avoid; }
+  .steps-toggle:not([open]) > *:not(summary) { display: block; }
+}
+
+        </style>
+      </head>
+      <body>
+        <div class="page">
+          <header class="masthead">
+            <span class="brand">screw-bugs <span class="brand-sub">QA report</span></span>
+            <span class="job"><code>20261029-104857-3f9a</code></span>
+          </header>
+
+          <section class="intro">
+            <p
+              class="verdict bad"
+            >
+              1 of 3 cases passed
+            </p>
+            <h1 class="summary">New users can sign up, and a taken email gets a clear error.</h1>
+            
+            <blockquote class="asked">
+                    <p class="label">Asked</p>
+                    <p class="asked-text">make sure signup still works after my refactor</p>
+                  </blockquote>
+          </section>
+
+          <dl class="meta">
+            <div>
+    <dt>Target</dt>
+    <dd><a href="https://a.dev/" rel="noopener noreferrer">https://a.dev/</a></dd>
+  </div>
+            <div>
+    <dt>Job state</dt>
+    <dd><span class="state state-finished">finished</span></dd>
+  </div>
+            <div>
+    <dt>Started</dt>
+    <dd><time datetime="2026-10-29T10:48:58.000Z">29 Oct 2026, 10:48:58 UTC</time></dd>
+  </div>
+            <div>
+    <dt>Finished</dt>
+    <dd><time datetime="2026-10-29T10:49:10.500Z"
+                    >29 Oct 2026, 10:49:10 UTC</time
+                  ></dd>
+  </div>
+            <div>
+    <dt>Duration</dt>
+    <dd>12.5 s</dd>
+  </div>
+            <div>
+    <dt>Device</dt>
+    <dd>Desktop</dd>
+  </div>
+          </dl>
+
+          
+          <section class="overview" aria-labelledby="results-title">
+    <h2 id="results-title" class="label">Results</h2>
+    <div class="tiles">
+      <div class="tile s-passed">
+            <span class="tile-count">1</span>
+            <span class="tile-label"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg>Passed</span>
+          </div><div class="tile s-failed">
+            <span class="tile-count">1</span>
+            <span class="tile-label"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5l6 6M11 5l-6 6" /></svg>Failed</span>
+          </div><div class="tile s-blocked zero">
+            <span class="tile-count">0</span>
+            <span class="tile-label"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" /></svg>Blocked</span>
+          </div><div class="tile s-not_verified">
+            <span class="tile-count">1</span>
+            <span class="tile-label"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" /></svg>Not verified</span>
+          </div>
+    </div>
+    <div class="bar" aria-hidden="true"><span class="seg s-passed" style="flex-grow:1"></span><span class="seg s-failed" style="flex-grow:1"></span><span class="seg s-not_verified" style="flex-grow:1"></span></div>
+    <ol class="index">
+      <li class="s-passed">
+            <a href="#case-signup"
+              ><span class="case-n">01</span
+              ><span class="index-title">Signing up reaches the dashboard</span><span class="badge s-passed"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg><span>Passed</span></span></a
+            >
+          </li><li class="s-failed">
+            <a href="#case-taken"
+              ><span class="case-n">02</span
+              ><span class="index-title">A taken email gets an error</span><span class="badge s-failed"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5l6 6M11 5l-6 6" /></svg><span>Failed</span></span></a
+            >
+          </li><li class="s-not_verified">
+            <a href="#case-later"
+              ><span class="case-n">03</span
+              ><span class="index-title">Never reached</span><span class="badge s-not_verified"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" /></svg><span>Not verified</span></span></a
+            >
+          </li>
+    </ol>
+  </section>
+
+          <section class="cases" aria-labelledby="cases-title">
+            <h2 id="cases-title" class="label">Cases</h2>
+            <section
+    class="case s-passed"
+    id="case-signup"
+    aria-labelledby="case-signup-title"
+  >
+    <header class="case-head">
+      <span class="case-n">01</span>
+      <h3 id="case-signup-title">Signing up reaches the dashboard</h3>
+      <span class="badge s-passed"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg><span>Passed</span></span>
+    </header>
+    <p class="case-id">
+      <code>signup</code
+      >
+    </p>
+    
+    
+    <details class="steps-toggle">
+              <summary>
+                4 steps, all ran
+              </summary>
+              <ol class="steps">
+    <li
+    class="step st-done"
+    
+  >
+    <span class="step-n">1</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Go to <code>/signup</code></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-done"
+    
+  >
+    <span class="step-n">2</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Fill the field labelled <q class="value">Email</q> with <q class="value">new@example.com</q></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-done"
+    
+  >
+    <span class="step-n">3</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Click button <q class="value">Sign up</q></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-done"
+    
+  >
+    <span class="step-n">4</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Take a screenshot <q class="value">dashboard</q></span
+    >
+    <span class="step-state">Ran</span>
+  </li>
+  </ol>
+            </details>
+    <h4 class="label">Screenshots</h4>
+            <div class="shots"><figure class="shot">
+    <a href="evidence/signup/dashboard.png" target="_blank" rel="noopener"
+      ><img src="evidence/signup/dashboard.png" alt="Screenshot: dashboard" loading="lazy"
+    /></a>
+    <figcaption><span>dashboard</span><span class="file">evidence/signup/dashboard.png</span></figcaption>
+  </figure></div>
+  </section><section
+    class="case s-failed"
+    id="case-taken"
+    aria-labelledby="case-taken-title"
+  >
+    <header class="case-head">
+      <span class="case-n">02</span>
+      <h3 id="case-taken-title">A taken email gets an error</h3>
+      <span class="badge s-failed"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5l6 6M11 5l-6 6" /></svg><span>Failed</span></span>
+    </header>
+    <p class="case-id">
+      <code>taken</code
+      >
+    </p>
+    <p class="reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+    <figure class="shot prominent">
+    <a href="evidence/taken/step3-failed.png" target="_blank" rel="noopener"
+      ><img src="evidence/taken/step3-failed.png" alt="Screenshot: The page when the case stopped" loading="lazy"
+    /></a>
+    <figcaption><span>The page when the case stopped</span><span class="file">evidence/taken/step3-failed.png</span></figcaption>
+  </figure>
+    <h4 class="label">Steps</h4>
+              <ol class="steps">
+    <li
+    class="step st-done"
+    
+  >
+    <span class="step-n">0</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Go to <code>https://a.dev/</code> <span class="note">(added: every case starts at the job URL)</span></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-done"
+    
+  >
+    <span class="step-n">1</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Fill the field labelled <q class="value">Email</q> with <q class="value">old@example.com</q></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-done"
+    
+  >
+    <span class="step-n">2</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span>
+    <span class="step-text"
+      >Press <code>Enter</code></span
+    >
+    <span class="step-state">Ran</span>
+  </li><li
+    class="step st-decided s-failed"
+     aria-current="step"
+  >
+    <span class="step-n">3</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><path d="M5 5l6 6M11 5l-6 6" /></svg></span>
+    <span class="step-text"
+      >Expect the text <q class="value">already registered</q> to appear</span
+    >
+    <span class="step-state">Decided the result</span>
+  </li>
+  </ol>
+    
+  </section><section
+    class="case s-not_verified"
+    id="case-later"
+    aria-labelledby="case-later-title"
+  >
+    <header class="case-head">
+      <span class="case-n">03</span>
+      <h3 id="case-later-title">Never reached</h3>
+      <span class="badge s-not_verified"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" /></svg><span>Not verified</span></span>
+    </header>
+    <p class="case-id">
+      <code>later</code
+      >
+    </p>
+    
+    
+    <h4 class="label">Steps</h4>
+              <ol class="steps">
+    <li
+    class="step st-not-run"
+    
+  >
+    <span class="step-n">0</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"></svg></span>
+    <span class="step-text"
+      >Go to <code>https://a.dev/</code> <span class="note">(added: every case starts at the job URL)</span></span
+    >
+    <span class="step-state">Not run</span>
+  </li><li
+    class="step st-not-run"
+    
+  >
+    <span class="step-n">1</span>
+    <span class="step-mark"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"></svg></span>
+    <span class="step-text"
+      >Press <code>Tab</code></span
+    >
+    <span class="step-state">Not run</span>
+  </li>
+  </ol>
+    
+  </section>
+          </section>
+
+          <footer class="foot">
+            <p>
+              Statuses come from the steps above, run in a real browser; no AI judged them. Raw
+              data: <a href="ledger.json">ledger.json</a> ·
+              <a href="job.json">job.json</a>
+            </p>
+          </footer>
+        </div>
+      </body>
+    </html> 
