@@ -1,6 +1,6 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Effect, FileSystem, Layer, Path } from 'effect';
+import { Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import {
   type Browser,
@@ -8,6 +8,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_STALE_MS,
   type JobEvent,
+  WRITE_TIMEOUT_MS,
   Notifier,
   ProcessId,
   ReportRenderer,
@@ -413,6 +414,63 @@ layer(NodeServices.layer)('Engine', (it) => {
         expect((yield* storage.readLedger(jobId)).state).toBe('errored');
         expect(yield* storage.hasReport(jobId)).toBe(false);
       }).pipe(Effect.provide(storageAt(root)));
+    }),
+  );
+
+  it.effect('a hung disk holds up stopping a run for a bounded time only', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const events: Array<JobEvent> = [];
+      /** Signals each write that hangs: the final report, then the final ledger. */
+      const hangs = yield* Queue.unbounded<string>();
+      const hangingDisk = Layer.effect(
+        Storage,
+        Effect.gen(function* () {
+          const real = yield* Storage;
+          const hang = (what: string) =>
+            Queue.offer(hangs, what).pipe(Effect.andThen(Effect.never));
+          return Storage.of({
+            ...real,
+            writeReport: () => hang('report.html'),
+            writeLedger: (ledger) =>
+              ledger.state === 'errored' ? hang('ledger.json') : real.writeLedger(ledger),
+          });
+        }),
+      ).pipe(Layer.provide(storageAt(root)));
+      const engine = Engine.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            browserHangingAfterFirstPage(site),
+            hangingDisk,
+            AccountBookEmpty,
+            Layer.succeed(Notifier, {
+              notify: (event) => Effect.sync(() => void events.push(event)),
+            }),
+            ReportRendererHtml,
+          ),
+        ),
+      );
+      // Leaving the engine's scope stops the run, as the first Ctrl+C does.
+      const stopping = yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* engine
+          .status(jobId)
+          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+      }).pipe(Effect.provide(engine), Effect.forkChild);
+
+      expect(yield* Queue.take(hangs)).toBe('report.html');
+      yield* TestClock.adjust(WRITE_TIMEOUT_MS - 1);
+      expect(stopping.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(1);
+      expect(yield* Queue.take(hangs)).toBe('ledger.json');
+      yield* TestClock.adjust(WRITE_TIMEOUT_MS);
+      yield* Fiber.join(stopping);
+      expect(events.map((e) => e.message)).toContainEqual(
+        expect.stringContaining(
+          `report.html could not be written: Writing report.html took longer than ${WRITE_TIMEOUT_MS / 1000} s`,
+        ),
+      );
     }),
   );
 
