@@ -1,8 +1,6 @@
-import { access, mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, expect, it } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
+import { NodeServices } from '@effect/platform-node';
+import { describe, expect, it, layer } from '@effect/vitest';
+import { Effect, FileSystem, Layer, Path } from 'effect';
 import { TestClock } from 'effect/testing';
 import {
   type Browser,
@@ -27,6 +25,7 @@ import {
   fakePage,
   NotifierSilent,
   storageAt,
+  tempRoot,
 } from './fakes.js';
 
 const jobUrl = 'https://a.dev/';
@@ -146,8 +145,6 @@ describe('step executor', () => {
   );
 });
 
-const tempRoot = Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
-
 const engineWith = (
   root: string,
   browser: Layer.Layer<Browser>,
@@ -168,20 +165,15 @@ const engineWith = (
     ),
   );
 
-const exists = (path: string) =>
-  Effect.promise(() =>
-    access(path).then(
-      () => true,
-      () => false,
-    ),
-  );
+const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
+const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));
 
 const cases: ReadonlyArray<CaseSpec> = [
   { id: 'login', title: 'Login works', steps: login },
   { id: 'broken', title: 'Broken link', steps: [{ action: 'click', target: { text: 'Nope' } }] },
 ];
 
-describe('Engine', () => {
+layer(NodeServices.layer)('Engine', (it) => {
   it.effect('records the job, runs it in the background and writes the ledger', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
@@ -252,9 +244,8 @@ describe('Engine', () => {
       expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'not_verified']);
       expect(ledger.cases[1]?.reason).toBe('The run stopped before this case.');
 
-      const html = yield* Effect.promise(() =>
-        readFile(join(root, '.screw-bugs', 'runs', jobId, 'report.html'), 'utf8'),
-      );
+      const path = yield* Path.Path;
+      const html = yield* readText(path.join(root, '.screw-bugs', 'runs', jobId, 'report.html'));
       expect(html).toContain('state-errored');
       expect(html).toContain('The run was stopped before it finished.');
     }),
@@ -276,7 +267,7 @@ describe('Engine', () => {
             ...(device ? { device } : {}),
           });
           expect((yield* engine.awaitRun(jobId)).deviceLabel).toBe(label);
-          const html = yield* Effect.promise(() => readFile(storage.reportPath(jobId), 'utf8'));
+          const html = yield* readText(storage.reportPath(jobId));
           expect(html).toContain(label);
         }
       }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), storageAt(root))));
@@ -330,8 +321,10 @@ describe('Engine', () => {
           const storage = yield* Storage;
           const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
           const ledger = yield* engine.awaitRun(jobId);
-          const html = yield* Effect.promise(() => readFile(storage.reportPath(jobId), 'utf8'));
-          expect(storage.reportPath(jobId)).toBe(join(storage.runDir(jobId), 'report.html'));
+          const html = yield* readText(storage.reportPath(jobId));
+          expect(storage.reportPath(jobId)).toBe(
+            (yield* Path.Path).join(storage.runDir(jobId), 'report.html'),
+          );
           expect(html).toContain('Login works');
           expect(html).toContain(`state-${ledger.state}`);
         }).pipe(Effect.provide(Layer.merge(engineWith(root, browser), storageAt(root))));

@@ -1,15 +1,13 @@
-import { access, mkdtemp } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
+import { NodeServices } from '@effect/platform-node';
+import { Effect, FileSystem, Layer, Path } from 'effect';
 import { devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { Browser, Engine } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
-import { AccountBookEmpty, NotifierSilent, storageAt } from './fakes.js';
+import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const pages: Record<string, string> = {
   '/': `<!doctype html><title>Fixture</title>
@@ -83,7 +81,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     'maps outcomes to statuses and saves the ledger and screenshots on disk',
     () =>
       Effect.gen(function* () {
-        const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), 'screw-bugs-')));
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
         const engine = Engine.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -134,14 +134,14 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(ledger.cases[1]?.reason).toContain('HTTP 404');
           expect(ledger.cases[2]?.reason).toContain('No visible element matched text');
 
-          const dir = join(root, '.screw-bugs', 'runs', jobId);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
           expect(yield* engine.status(jobId)).toEqual(ledger);
           for (const file of [
             'job.json',
             'ledger.json',
             ...ledger.cases.flatMap((c) => c.evidence),
           ])
-            yield* Effect.promise(() => access(join(dir, file)));
+            yield* fs.access(path.join(dir, file));
           expect(ledger.cases[0]?.evidence).toEqual(['evidence/login-dashboard.png']);
 
           const loads = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url }));
@@ -170,7 +170,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           );
           expect(mobile.cases.map((c) => [c.status, c.reason])).toEqual([['passed', undefined]]);
         }).pipe(Effect.provide(engine));
-      }),
+      }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
   );
 });
