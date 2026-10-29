@@ -1,8 +1,6 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { CaseEntry } from '../src/schema/index.js';
 import { TOOL_PREFIX, toolResultText, type Session, type StreamEvent } from './claude.ts';
-import type { Check, RunOnDisk } from './scenarios.ts';
+import { type Check, REPORT_FILE, type RunOnDisk } from './scenarios.ts';
 
 /** A run folder copied into the results folder, so the page keeps working after cleanup. */
 export interface CopiedRun extends RunOnDisk {
@@ -104,23 +102,17 @@ const renderCase = (run: CopiedRun, entry: CaseEntry) => {
 ${shots ? `<tr class="shots"><td colspan="4">${shots}</td></tr>` : ''}`;
 };
 
-/*
- * REPORT.HTML: once screw-bugs renders its own HTML report into the run folder, it is linked
- * here automatically (the file name is the only thing to adjust if it differs).
- */
-const REPORT_FILE = 'report.html';
-
-const reportLink = (resultsDir: string, run: CopiedRun) =>
-  existsSync(join(resultsDir, run.href, REPORT_FILE))
+const reportLink = (run: CopiedRun) =>
+  run.hasReport
     ? `<a href="${escape(`${run.href}/${REPORT_FILE}`)}">${REPORT_FILE}</a>`
-    : `<span class="muted">${REPORT_FILE}: not rendered yet (the HTML report renderer is coming)</span>`;
+    : `<span class="bad-text">no ${REPORT_FILE}</span>`;
 
-const renderRun = (resultsDir: string, run: CopiedRun) => `<div class="run">
+const renderRun = (run: CopiedRun) => `<div class="run">
   <h4>Run ${escape(run.jobId)} — ${escape(run.ledger?.state ?? 'no ledger.json')}</h4>
   <p class="links">
     <a href="${escape(`${run.href}/ledger.json`)}">ledger.json</a> ·
     <a href="${escape(`${run.href}/job.json`)}">job.json</a> ·
-    ${reportLink(resultsDir, run)} ·
+    ${reportLink(run)} ·
     <span class="muted">original: ${escape(run.dir)}</span>
   </p>
   ${run.ledger?.error ? `<p class="error">Error: ${escape(run.ledger.error)}</p>` : ''}
@@ -154,7 +146,7 @@ const renderScenario = (page: ResultsPage, scenario: ScenarioResult) => {
     )
     .join('')}</ul>
   <h3>Runs</h3>
-  ${scenario.runs.map((run) => renderRun(page.resultsDir, run)).join('\n') || '<p class="muted">No runs were started.</p>'}
+  ${scenario.runs.map(renderRun).join('\n') || '<p class="muted">No runs were started.</p>'}
   <h3>Final answer</h3>
   <div class="answer">${escape(session.result?.result ?? '(none)')}</div>
   <details class="session">
@@ -180,7 +172,7 @@ pre { background: #f6f8fa; padding: .75rem; border-radius: 6px; overflow-x: auto
 table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #eee; vertical-align: top; }
 .status { font-weight: 600; } .status.passed { color: #1a7f37; } .status.failed { color: #cf222e; } .status.blocked { color: #9a6700; } .status.not_verified { color: #777; }
 .shots img { max-height: 220px; max-width: 320px; border: 1px solid #ddd; margin: 0 .5rem .5rem 0; }
-.run { margin-bottom: 1.5rem; } .error { color: #cf222e; }
+.run { margin-bottom: 1.5rem; } .error, .bad-text { color: #cf222e; }
 .session > * { margin-left: 1rem; } .session summary { margin-left: 0; cursor: pointer; font-weight: 600; }
 .msg, .call, .reply { margin: .75rem 0 .75rem 1rem; } .who { font-weight: 600; font-size: 13px; }
 .call .who { color: #0969da; } .reply .who { color: #555; } .reply.error .who { color: #cf222e; }

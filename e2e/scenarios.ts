@@ -8,7 +8,12 @@ export interface RunOnDisk {
   readonly dir: string;
   readonly job: JobRecord | undefined;
   readonly ledger: CaseLedger | undefined;
+  /** Whether the run folder has `report.html`, which every ended run writes. */
+  readonly hasReport: boolean;
 }
+
+/** The report file name in a run folder (`runFiles.html` in src/schema; e2e runs plain .ts). */
+export const REPORT_FILE = 'report.html';
 
 export interface Check {
   readonly name: string;
@@ -130,6 +135,7 @@ export const commonChecks = (
     return problem ? [`${toolName(call)}: ${problem}`] : [];
   });
   const unfinished = runs.filter((run) => !run.ledger || run.ledger.state !== 'finished');
+  const unreported = runs.filter((run) => !run.hasReport);
   return [
     {
       name: 'Claude finished and answered',
@@ -159,6 +165,16 @@ export const commonChecks = (
         runs.length === 0
           ? 'no run folders'
           : runs.map((run) => `${run.jobId}: ${run.ledger?.state ?? 'no ledger.json'}`).join(', '),
+    },
+    {
+      name: `Every run wrote ${REPORT_FILE}`,
+      ok: runs.length > 0 && unreported.length === 0,
+      detail:
+        runs.length === 0
+          ? 'no run folders'
+          : unreported.length
+            ? `missing in ${unreported.map((run) => run.jobId).join(', ')}`
+            : `${runs.length} reports`,
     },
   ];
 };

@@ -120,17 +120,27 @@ Every command accepts `--json`. `run --url <url>` alone checks that the page loa
 Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
 reason of every case), `evidence/` (screenshots) and `report.html`. The folder ignores itself in git.
 
+Ctrl+C (or SIGTERM) stops a run cleanly: the job is marked `errored`, cases it did not finish are
+`not_verified`, `report.html` is written, the browser closes and the command exits 130. Press Ctrl+C
+again to quit at once. `mcp` does the same for its runs when it gets a signal or its client
+disconnects. While a run is going, its process refreshes `heartbeatAt` (and records its `pid`) in
+`ledger.json` every 5 seconds. If the process is killed or crashes, `status`, `runs` and
+`run_status` report the run as `errored` once the heartbeat is 30 seconds old; `ledger.json` itself
+is not rewritten, but `status` and `run_status` write the run's `report.html` showing it that way.
+
 ### Report
 
 Every run that ends, finished or errored, writes `report.html` into its folder: the summary, what
-was asked, the target, device and timing, counts per status, and each case with its reason, its
-steps (the one that decided the case highlighted) and its screenshots. It is one self-contained
-file with no scripts, fonts or network requests, and it links screenshots by relative paths, so it
-opens from disk and still works when the run folder is zipped or moved. `run`, `status` and the
-MCP tool `run_status` give its path once the run has ended.
+was asked, the target, the device (`Desktop`, or the emulated phone such as `iPhone 17 (Chromium)`)
+and timing, counts per status, and each case with its reason, its steps (the one that decided the
+case highlighted) and its screenshots. It is one self-contained file with no scripts, fonts or
+network requests, and it links screenshots by relative paths, so it opens from disk and still works
+when the run folder is zipped or moved. `run`, `status` and the MCP tool `run_status` give its path
+once the run has ended.
 
 The report is built from `ledger.json`, so it can always be written again. If writing it fails, the
-run's result does not change; `screw-bugs report <job-id>` writes it again.
+run's result does not change; `screw-bugs report <job-id>` writes it again, and so do `status` and
+`run_status` for an ended run that has none.
 
 ```sh
 screw-bugs report <job-id>                     # (re)write report.html and print its path
@@ -141,13 +151,6 @@ The Markdown summary has the result, the counts, a table of the cases that did n
 reasons, and the report's path. It has no images, so it can be pasted into a PR as is. With
 `--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
 `--format markdown`).
-
-Ctrl+C (or SIGTERM) stops a run cleanly: the job is marked `errored`, cases it did not finish are
-`not_verified`, the browser closes and the command exits 130. Press Ctrl+C again to quit at once.
-`mcp` does the same for its runs when it gets a signal or its client disconnects. While a run is
-going, its process refreshes `heartbeatAt` (and records its `pid`) in `ledger.json` every 5
-seconds. If the process is killed or crashes, `status`, `runs` and `run_status` report the run as
-`errored` once the heartbeat is 30 seconds old; `ledger.json` itself is not rewritten.
 
 ### CI
 
@@ -203,11 +206,11 @@ starts `claude -p` there with only the screw-bugs MCP server, which runs from th
 `npx -y file:<tarball> mcp` with an empty npm cache. Claude gets no other tools (no shell, files
 or web) and none of your personal settings, hooks or plugins. You see Claude's messages and tool
 calls live. Afterwards it checks that Claude called `start_run` then `run_status`, that every
-reply is short, that every run finished with a `ledger.json`, and that the outcomes are right (the
+reply is short, that every run finished with a `ledger.json` and wrote `report.html`, and that the outcomes are right (the
 signup bug is caught, the working contact form passes). It exits 1 if any check fails.
 
 The results page, `e2e-results/<timestamp>/index.html` (gitignored), shows each prompt, the whole
-session, the case table with screenshots, the checks, duration and tokens, and a
+session, the case table with screenshots and a link to each run's `report.html`, the checks, duration and tokens, and a
 `claude --resume` command to reopen the session. The project folders stay in the temp folder for
 that; the script prints where.
 
@@ -215,5 +218,5 @@ It uses your Claude subscription: a full run is three Sonnet sessions, about a m
 roughly 70k input tokens (mostly cached) and a few thousand output tokens. It is never run in CI.
 
 `src/` holds one folder per module, each published as a sub-path (`screw-bugs/core`,
-`screw-bugs/schema`, ...). `schema` and `core` must not import Node, Playwright or other modules'
-internals; `pnpm lint` enforces this.
+`screw-bugs/schema`, ...). `schema`, `core` and `report` must not import Node, Playwright or other
+modules' internals; `pnpm lint` enforces this.
