@@ -20,6 +20,10 @@ const seconds = (ms: number) => `${ms / 1000} s`;
  */
 export const MOBILE_DEVICE = 'iPhone 17';
 
+/** The device as reports show it; the engine is named because mobile is not real Safari. */
+export const deviceLabel = (device: Device): string =>
+  device === 'mobile' ? `${MOBILE_DEVICE} (Chromium)` : 'Desktop';
+
 const contextOptions = (device: Device) =>
   device === 'mobile' ? devices[MOBILE_DEVICE] : { viewport: { width: 1280, height: 800 } };
 

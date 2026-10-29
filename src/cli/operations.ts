@@ -1,6 +1,6 @@
 import { access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Context, Effect, Layer, Predicate, Schema } from 'effect';
+import { Cause, Context, Effect, Layer, Predicate, Schema } from 'effect';
 import {
   Browser,
   Engine,
@@ -123,8 +123,18 @@ export class Operations extends Context.Service<
           Effect.gen(function* () {
             const ledger = yield* read(jobId).pipe(orRunNotFound(jobId));
             const ended = ledger.state === 'finished' || ledger.state === 'errored';
-            const reportPath =
-              ended && (yield* storage.hasReport(jobId)) ? storage.reportPath(jobId) : undefined;
+            const reportPath = !ended
+              ? undefined
+              : (yield* storage.hasReport(jobId))
+                ? storage.reportPath(jobId)
+                : // The run ended without one: its process died (stale heartbeat) or the write
+                  // failed. Write it now, from the ledger as status reports it; best effort.
+                  yield* engine.writeReport(jobId).pipe(
+                    Effect.map(({ path }): string | undefined => path),
+                    Effect.catchCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(undefined),
+                    ),
+                  );
             return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
           });
 

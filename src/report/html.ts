@@ -303,7 +303,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
                 : html`<span class="note">not yet</span>`,
             )}
             ${metaItem('Duration', duration ?? html`<span class="note">n/a</span>`)}
-            ${metaItem('Device', (spec.device ?? 'desktop') === 'mobile' ? 'Mobile' : 'Desktop')}
+            ${metaItem('Device', bundle.device.label)}
           </dl>
 
           ${

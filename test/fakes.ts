@@ -9,6 +9,7 @@ import {
   Notifier,
   PageActionFailed,
 } from '../src/core/index.js';
+import type { Device } from '../src/schema/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
 
@@ -60,11 +61,15 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
   };
 };
 
+export const fakeDeviceLabel = (device: Device) =>
+  device === 'mobile' ? 'Fake phone' : 'Fake desktop';
+
 export const browserWith = (site: FakeSite, log: Array<string> = []) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     open: () =>
       Effect.succeed({ info: chrome, newPage: () => Effect.succeed(fakePage(site, log)) }),
+    deviceLabel: fakeDeviceLabel,
   });
 
 /** The first page opens; every later one never does, so the run stays busy until interrupted. */
@@ -77,6 +82,7 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
         info: chrome,
         newPage: () => (++pages === 1 ? Effect.succeed(fakePage(site)) : Effect.never),
       }),
+    deviceLabel: fakeDeviceLabel,
   });
 };
 
@@ -85,6 +91,7 @@ export const BrowserFound = browserWith({});
 export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
+  deviceLabel: fakeDeviceLabel,
 });
 
 export const AccountBookEmpty = Layer.succeed(AccountBook, { list: Effect.succeed([]) });

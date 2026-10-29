@@ -91,6 +91,10 @@ export class Engine extends Context.Service<
           ),
         );
 
+      const device = (spec: JobSpec) => ({
+        deviceLabel: browser.deviceLabel(spec.device ?? 'desktop'),
+      });
+
       const notVerified = (spec: JobSpec): Array<CaseEntry> =>
         casesOf(spec).map((c) => ({
           id: c.id,
@@ -108,6 +112,7 @@ export class Engine extends Context.Service<
             state: 'running',
             startedAt: yield* now,
             cases: notVerified(spec),
+            ...device(spec),
           };
           /**
            * One write at a time, each finished even when interrupted, so a heartbeat never lands
@@ -208,7 +213,7 @@ export class Engine extends Context.Service<
               return yield* new NotImplemented({ feature: 'Logging in with a saved account' });
             const jobId = yield* storage.createRun(spec);
             yield* storage.writeLedger(
-              yield* stamped({ jobId, state: 'queued', cases: notVerified(spec) }),
+              yield* stamped({ jobId, state: 'queued', cases: notVerified(spec), ...device(spec) }),
             );
             const fiber = yield* execute(jobId, spec).pipe(
               Effect.ensuring(Effect.sync(() => running.delete(jobId))),
