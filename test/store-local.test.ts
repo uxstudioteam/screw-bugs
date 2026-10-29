@@ -1,6 +1,6 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { DateTime, Effect, FileSystem, Path, Schema } from 'effect';
+import { DateTime, Effect, FileSystem, Path, Random, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HEARTBEAT_STALE_MS, Storage } from '../src/core/index.js';
 import { CaseLedger, JobRecord, type JobId } from '../src/schema/index.js';
@@ -30,8 +30,8 @@ describe('store-local', () => {
       const early = yield* newJobId;
       yield* TestClock.setTime(Date.UTC(2026, 9, 29, 10, 0, 0));
       const late = yield* newJobId;
-      expect(early).toMatch(/^20261029-090507-[0-9a-f]{4}$/);
-      expect(late).toMatch(/^20261029-100000-[0-9a-f]{4}$/);
+      expect(early).toMatch(/^20261029-090507-[0-9a-f]{8}$/);
+      expect(late).toMatch(/^20261029-100000-[0-9a-f]{8}$/);
       expect([late, early].sort()).toEqual([early, late]);
     }),
   );
@@ -45,7 +45,7 @@ describe('store-local', () => {
       yield* Effect.gen(function* () {
         const storage = yield* Storage;
         const jobId = yield* storage.createRun(spec);
-        expect(jobId).toMatch(/^20261029-090507-[0-9a-f]{4}$/);
+        expect(jobId).toMatch(/^20261029-090507-[0-9a-f]{8}$/);
         const dir = storage.runDir(jobId);
         expect(dir).toBe(path.join(root, '.screw-bugs', 'runs', jobId));
         expect(yield* readText(path.join(root, '.screw-bugs', '.gitignore'))).toBe('*\n');
@@ -70,6 +70,48 @@ describe('store-local', () => {
           'ledger.json',
         ]);
       }).pipe(Effect.provide(storageAt(root)));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('draws a new ID when the one it drew is taken, and never overwrites a run', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* TestClock.setTime(Date.UTC(2026, 9, 29, 9, 5, 7));
+      // Two stores, as two processes (the CLI and the MCP server) would have.
+      const create = (
+        url: string,
+        random: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+      ) =>
+        Effect.gen(function* () {
+          return yield* (yield* Storage).createRun({ version: 1, url });
+        }).pipe(random, Effect.provide(storageAt(root)));
+      const readUrl = (jobId: JobId) =>
+        Effect.gen(function* () {
+          return (yield* (yield* Storage).readJob(jobId)).spec.url;
+        }).pipe(Effect.provide(storageAt(root)));
+
+      // The same seed draws the same suffix in the same second: the second job's first ID is
+      // the first job's, so it must draw again.
+      const seeded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Random.withSeed(effect, 'collide');
+      const first = yield* create('https://first.dev', seeded);
+      const second = yield* create('https://second.dev', seeded);
+      expect(yield* seeded(newJobId)).toBe(first);
+      expect(second).not.toBe(first);
+      expect(second).toMatch(/^20261029-090507-[0-9a-f]{8}$/);
+      expect(yield* readUrl(first)).toBe('https://first.dev');
+      expect(yield* readUrl(second)).toBe('https://second.dev');
+
+      // A generator stuck on one value gives up with an error rather than writing over the run.
+      const stuck = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.provideService(effect, Random.Random, {
+          nextIntUnsafe: () => 0,
+          nextDoubleUnsafe: () => 0.5,
+        });
+      const taken = yield* create('https://taken.dev', stuck);
+      const failed = yield* Effect.flip(create('https://again.dev', stuck));
+      expect(failed).toMatchObject({ _tag: 'StorageFailed' });
+      expect(yield* readUrl(taken)).toBe('https://taken.dev');
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
