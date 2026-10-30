@@ -4,7 +4,7 @@ import { ChildProcess } from 'effect/process';
 /** The MCP server's name in the config we hand to `claude`; its tools are `mcp__screw-bugs__*`. */
 export const SERVER = 'screw-bugs';
 export const TOOL_PREFIX = `mcp__${SERVER}__`;
-const TOOLS = ['doctor', 'start_run', 'run_status', 'answer_question'];
+const TOOLS = ['doctor', 'start_run', 'run_status', 'submit_findings', 'answer_question'];
 
 /** A session gives up after this long, so a stuck run cannot hang the whole e2e. */
 const SESSION_TIMEOUT = '15 minutes';

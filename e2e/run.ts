@@ -27,7 +27,9 @@ import {
   commonChecks,
   JobOnDisk,
   LedgerOnDisk,
+  FINDINGS_FILE,
   REPORT_FILE,
+  VIDEO_FILE,
   scenarios,
   type RunOnDisk,
 } from './scenarios.ts';
@@ -124,12 +126,17 @@ const main = Effect.gen(function* () {
         (jobId) =>
           Effect.gen(function* () {
             const dir = path.join(runsDir, jobId);
+            const report = path.join(dir, REPORT_FILE);
+            const video = path.join(dir, VIDEO_FILE);
             return {
               jobId,
               dir,
               job: yield* readJson(path.join(dir, 'job.json'), JobOnDisk),
               ledger: yield* readJson(path.join(dir, 'ledger.json'), LedgerOnDisk),
-              hasReport: yield* fs.exists(path.join(dir, REPORT_FILE)),
+              hasReport: yield* fs.exists(report),
+              report: (yield* fs.exists(report)) ? yield* fs.readFileString(report) : undefined,
+              videoBytes: (yield* fs.exists(video)) ? Number((yield* fs.stat(video)).size) : 0,
+              hasFindings: yield* fs.exists(path.join(dir, FINDINGS_FILE)),
             } satisfies RunOnDisk;
           }),
         { concurrency: 'unbounded' },

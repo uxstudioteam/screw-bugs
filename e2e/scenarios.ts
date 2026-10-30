@@ -43,10 +43,22 @@ export interface RunOnDisk {
   readonly ledger: LedgerOnDisk | undefined;
   /** Whether the run folder has `report.html`, which every ended run writes. */
   readonly hasReport: boolean;
+  /** The text of `report.html`, when it exists. */
+  readonly report: string | undefined;
+  /** Size of the session video, 0 when there is none. */
+  readonly videoBytes: number;
+  /** Whether the agent's write-up was saved (`findings.json`). */
+  readonly hasFindings: boolean;
 }
 
-/** The report file name in a run folder (`runFiles.html` in src/schema; e2e runs plain .ts). */
+/** Files in a run folder (`runFiles` and `videoFile(1)` in src/schema; e2e runs plain .ts). */
 export const REPORT_FILE = 'report.html';
+export const VIDEO_FILE = 'video/session-1.webm';
+export const FINDINGS_FILE = 'findings.json';
+
+/** Markup the report draws: a highlight box placed by code, and a timecode link into the video. */
+const OVERLAY = /class="mk mk-(red|green)/;
+const TIMECODE = /class="tc"\s+href="video\/session-1\.webm#t=/;
 
 export interface Check {
   readonly name: string;
@@ -78,6 +90,35 @@ const summary = (runs: ReadonlyArray<RunOnDisk>) =>
     .map((c) => `${c.id}: ${c.status}`)
     .join(', ') || 'no cases';
 
+/** The agent wrote up a run, and its report shows the highlights and the timecodes. */
+const writeUpChecks = (runs: ReadonlyArray<RunOnDisk>): ReadonlyArray<Check> => {
+  const written = runs.filter((run) => run.hasFindings);
+  return [
+    {
+      name: 'Claude submitted findings for a run (findings.json saved)',
+      ok: written.length > 0,
+      detail: written.map((run) => run.jobId).join(', ') || 'no findings.json',
+    },
+    {
+      name: 'A written-up report shows highlight boxes and video timecodes',
+      ok: written.some((run) => OVERLAY.test(run.report ?? '') && TIMECODE.test(run.report ?? '')),
+      detail:
+        written
+          .map(
+            (run) =>
+              `${run.jobId}: ${OVERLAY.test(run.report ?? '') ? 'boxes' : 'no boxes'}, ` +
+              `${TIMECODE.test(run.report ?? '') ? 'timecodes' : 'no timecodes'}`,
+          )
+          .join('; ') || 'no written-up runs',
+    },
+  ];
+};
+
+/** Asking for the write-up: plain words a user might add, naming nothing internal. */
+const WRITE_UP =
+  ' When the run is done, submit your findings to screw-bugs with what to fix, and mark the ' +
+  'problem on a screenshot, so the report shows it.';
+
 export const scenarios: ReadonlyArray<Scenario> = [
   {
     name: 'signup',
@@ -85,8 +126,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
       `My app is running at ${url}. The signup page is /signup: it has Name, Email and ` +
       `Password fields and a "Create account" button, and after signing up with valid details ` +
       `you should see a welcome message. Use screw-bugs to test the signup flow and tell me ` +
-      `what you found.`,
+      `what you found.${WRITE_UP}`,
     expect: (runs) => [
+      ...writeUpChecks(runs),
       {
         name: 'The planted signup bug is caught (at least one failed case)',
         ok: statusCount(runs, 'failed') > 0,
@@ -99,8 +141,9 @@ export const scenarios: ReadonlyArray<Scenario> = [
     prompt: (url) =>
       `Can you use screw-bugs to check that the main pages of my site at ${url} load and that ` +
       `the navigation works? The header has links to Home, Pricing, Blog, Contact and ` +
-      `Sign up. Report what you found.`,
+      `Sign up. Report what you found.${WRITE_UP}`,
     expect: (runs) => [
+      ...writeUpChecks(runs),
       {
         name: 'The broken Blog link is caught (at least one failed or blocked case)',
         ok: statusCount(runs, 'failed') + statusCount(runs, 'blocked') > 0,
@@ -118,7 +161,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
     prompt: (url) =>
       `Please make sure the contact form on ${url}/contact works. You fill in "Your email" ` +
       `and "Message", press "Send message", and a thank-you note should appear. Use ` +
-      `screw-bugs and let me know how it went.`,
+      `screw-bugs and just let me know how it went; no write-up needed.`,
     expect: (runs) => {
       // The last run is the one that counts: Claude may fix its own cases and run again.
       const last = runs.at(-1);
@@ -128,6 +171,20 @@ export const scenarios: ReadonlyArray<Scenario> = [
           name: 'The working contact flow passes (every case in the last run passed)',
           ok: lastCases.length > 0 && lastCases.every((c) => c.status === 'passed'),
           detail: last ? summary([last]) : 'no runs',
+        },
+        // Without a write-up the report still renders, from the run alone, video included.
+        {
+          name: 'A run without findings still has a full report, with video timecodes',
+          ok: runs.some(
+            (run) =>
+              !run.hasFindings &&
+              (run.report ?? '').includes('has not submitted a write-up') &&
+              TIMECODE.test(run.report ?? ''),
+          ),
+          detail:
+            runs
+              .map((run) => `${run.jobId}: ${run.hasFindings ? 'findings' : 'no findings'}`)
+              .join(', ') || 'no runs',
         },
       ];
     },
@@ -143,12 +200,15 @@ const isPath = (line: string) => /^(\/|[A-Za-z]:\\)\S*$/.test(line.trim());
 const sentences = (text: string) => text.split(/[.!?](?=\s|$)/).filter((s) => s.trim()).length;
 
 /**
- * run_status lists the cases that did not pass, one `- ` line each: at most 5 plus an
- * "and N more" line, each reason cut to 150 characters (`formatNotPassing` in src/cli/mcp.ts).
+ * run_status gives the evidence pack: per case a `- ` line (reason cut to 150 characters) and an
+ * indented line of capped fields, at most 10 cases plus an "and N more" line, then a line per
+ * missing video (`formatEvidence` in src/cli/mcp.ts).
  */
 const isCaseLine = (line: string) => line.startsWith('- ');
-const MAX_CASE_LINES = 6;
+const isDetailLine = (line: string) => line.startsWith('  ');
+const MAX_CASE_LINES = 11;
 const MAX_CASE_LINE = 220;
+const MAX_DETAIL_LINE = 600;
 
 /** Why a reply is not short, or undefined when it is. */
 export const replyProblem = (reply: string): string | undefined => {
@@ -158,7 +218,11 @@ export const replyProblem = (reply: string): string | undefined => {
   if (caseLines.length > MAX_CASE_LINES) return `${caseLines.length} case lines`;
   const longCase = caseLines.find((line) => line.length > MAX_CASE_LINE);
   if (longCase) return `a case line of ${longCase.length} characters`;
-  const text = lines.filter((line) => !isCaseLine(line)).join(' ');
+  const details = lines.filter(isDetailLine);
+  if (details.length > MAX_CASE_LINES) return `${details.length} detail lines`;
+  const longDetail = details.find((line) => line.length > MAX_DETAIL_LINE);
+  if (longDetail) return `a detail line of ${longDetail.length} characters`;
+  const text = lines.filter((line) => !isCaseLine(line) && !isDetailLine(line)).join(' ');
   if (text.length > 400) return `${text.length} characters`;
   const count = sentences(text);
   if (count > 3) return `${count} sentences`;
@@ -200,6 +264,11 @@ export const commonChecks = (
       name: 'Every screw-bugs reply is short (≤ ~2 sentences plus paths and case lines, no HTML)',
       ok: long.length === 0,
       detail: long.length ? long.join('; ') : `${calls.length} replies checked`,
+    },
+    {
+      name: 'Every run recorded a non-empty session video',
+      ok: runs.length > 0 && runs.every((run) => run.videoBytes > 0),
+      detail: runs.map((run) => `${run.jobId}: ${run.videoBytes} bytes`).join(', ') || 'no runs',
     },
     {
       name: 'Every started run finished, with ledger.json on disk',
