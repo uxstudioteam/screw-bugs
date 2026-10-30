@@ -1,23 +1,33 @@
 import { Layer } from 'effect';
-import { ReportRenderer } from '../core/index.js';
+import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
 import {
+  type Box,
   type CaseEntry,
-  type CaseSpec,
   type CaseStatus,
   isWebUrl,
+  type PlacedMark,
   type ReportBundle,
+  runFiles,
 } from '../schema/index.js';
+import { cspHash } from './sha256.js';
+import { styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
   countsOf,
   durationOf,
+  fixesOf,
   formatTime,
+  formatTimecode,
+  fragmentSeconds,
+  type ShotView,
   type StepState,
+  severityLabel,
   statusLabel,
   statuses,
   stepParts,
   type TextPart,
+  type VideoView,
 } from './view.js';
 
 /** Markup that is already safe. Everything else that goes into the page is escaped. */
@@ -50,23 +60,48 @@ const html = (strings: TemplateStringsArray, ...values: ReadonlyArray<Value>): M
   new Markup(strings.reduce((out, string, i) => out + render(values[i - 1]) + string));
 
 /**
- * Evidence paths come from the ledger and should look like `evidence/<case>/<file>.png`. Anything else
- * (absolute paths, `..`, URL schemes) is not linked, so a damaged ledger cannot point the page
- * elsewhere.
+ * Paths from the ledger should look like `evidence/01/02-name.png` or `video/session-1.webm`.
+ * Anything else (absolute paths, `..`, URL schemes) is not linked, so a damaged ledger cannot
+ * point the page elsewhere.
  */
-const safeRelative = (path: string): string | undefined =>
-  /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) && !path.split('/').includes('..')
+const safeRelative = (path: string | undefined): string | undefined =>
+  path !== undefined &&
+  /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) &&
+  !path.split('/').includes('..')
     ? path
     : undefined;
 
+/**
+ * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme
+ * (light, dark, or the system's) before anything is painted and keeps the choice where the browser
+ * allows (a page opened from disk may not); it shows the theme switch, which is hidden without
+ * script; and it makes timecode links seek the case's video in place instead of opening the file.
+ * Without it, the theme follows the system and timecodes still open the video at their time.
+ */
+export const REPORT_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false});d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v)return;e.preventDefault();d.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause()});v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}})})();`;
+
+/** Built outside `html` so no formatter ever adds whitespace inside: the hash is of exact text. */
+const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
+
+/**
+ * Nothing loads from the network. Images and video load from the run folder by relative path
+ * (`'self'`, and `file:` for a report opened from disk); styles are inline; the only script is
+ * {@link REPORT_SCRIPT}, by its hash.
+ */
+export const REPORT_CSP =
+  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+  `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
+
 /* One distinct shape per status, so a status never depends on color alone. */
-const icons: Record<CaseStatus | 'done' | 'skipped', Markup> = {
+const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip', Markup> = {
   passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
   failed: html`<path d="M5 5l6 6M11 5l-6 6" />`,
   blocked: html`<path d="M4 8h8" />`,
   not_verified: html`<circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" />`,
   done: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
   skipped: html``,
+  pen: html`<path d="M3 13l1-3.5 6.5-6.5 2.5 2.5-6.5 6.5zM9.5 4l2.5 2.5" />`,
+  chip: html`<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /><path d="M6 6.5h4M6 9.5h4" />`,
 };
 
 const icon = (kind: keyof typeof icons, extraClass = '') =>
@@ -74,6 +109,10 @@ const icon = (kind: keyof typeof icons, extraClass = '') =>
 
 const badge = (status: CaseStatus) =>
   html`<span class="badge s-${status}">${icon(status)}<span>${statusLabel[status]}</span></span>`;
+
+/** Who wrote a part of the page: the agent's write-up, or code that ran the browser. */
+const byAgent = html`<span class="by by-agent">${icon('pen')}Agent's write-up</span>`;
+const byCode = html`<span class="by by-code">${icon('chip')}Decided by code</span>`;
 
 const textParts = (parts: ReadonlyArray<TextPart>) =>
   parts.map((part) =>
@@ -84,6 +123,28 @@ const textParts = (parts: ReadonlyArray<TextPart>) =>
         : html`<code>${part.text}</code>`,
   );
 
+const caseAnchor = (id: string) => `case-${id}`;
+const videoId = (entry: CaseEntry) => `video-${entry.id}`;
+
+/**
+ * A timecode: a link that opens the video at that time, which the page's script turns into a seek
+ * of the case's own player. The time is in the text either way.
+ */
+const timecode = (video: VideoView | undefined, entry: CaseEntry, ms: number, label?: string) => {
+  const href = safeRelative(video?.path);
+  const text = formatTimecode(ms);
+  if (href === undefined) return html`<span class="tc off">${text}</span>`;
+  const t = fragmentSeconds(ms);
+  return html`<a
+    class="tc"
+    href="${`${href}#t=${t}`}"
+    data-v="${videoId(entry)}"
+    data-t="${t}"
+    aria-label="${`Play the video from ${text}${label ? `: ${label}` : ''}`}"
+    >${text}</a
+  >`;
+};
+
 const stepStateLabel: Record<StepState, string> = {
   done: 'Ran',
   decided: 'Decided the result',
@@ -91,15 +152,7 @@ const stepStateLabel: Record<StepState, string> = {
   unknown: '',
 };
 
-const stepRow = (
-  view: CaseView,
-  step: {
-    readonly index: number;
-    readonly step: CaseSpec['steps'][number];
-    readonly implicit: boolean;
-    readonly state: StepState;
-  },
-) => {
+const stepRow = (view: CaseView, step: CaseView['steps'][number]) => {
   const marker =
     step.state === 'decided'
       ? icon(view.entry.status)
@@ -119,32 +172,209 @@ const stepRow = (
           : ''
       }</span
     >
+    <span class="step-time"
+      >${step.timing ? timecode(view.video, view.entry, step.timing.startMs) : ''}</span
+    >
     ${stepStateLabel[step.state] ? html`<span class="step-state">${stepStateLabel[step.state]}</span>` : ''}
   </li>`;
 };
 
-const shotCaption = (view: CaseView, path: string) => {
-  const name = view.entry.evidenceNames?.[path];
+const shotCaption = (view: CaseView, shot: ShotView) => {
+  const name = view.entry.evidenceNames?.[shot.path] ?? shot.shot?.name;
   if (name !== undefined) return name;
   // Older runs have no names; their file names were `<name>.png` or `<case>-<name>.png`.
-  const file = path.split('/').at(-1) ?? path;
+  const file = shot.path.split('/').at(-1) ?? shot.path;
   return file
     .replace(new RegExp(`^${view.entry.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-`), '')
     .replace(/\.png$/, '');
 };
 
-const screenshot = (view: CaseView, path: string, prominent: boolean) => {
-  const href = safeRelative(path);
-  const caption = prominent ? 'The page when the case stopped' : shotCaption(view, path);
+const pct = (n: number, of: number) => `${Math.round((n / of) * 1e6) / 1e4}%`;
+
+/** A box over an image of `width` × `height`, as CSS percentages, a little outside the element. */
+const boxStyle = (box: Box, width: number, height: number) => {
+  const pad = Math.max(2, width / 400);
+  return (
+    `left:${pct(box.x - pad, width)};top:${pct(box.y - pad, height)};` +
+    `width:${pct(box.width + 2 * pad, width)};height:${pct(box.height + 2 * pad, height)}`
+  );
+};
+
+/** A box too close to the top of its image for a label above it, which would be cut off. */
+const nearTop = (box: Box, height: number) => box.y < height * 0.04 + 20;
+
+const markWord = { red: 'Problem', green: 'As expected' } as const;
+
+/**
+ * A screenshot with its marks drawn over the untouched image: the agent's numbered red and green
+ * highlights, and (dashed) the element the step acted on. A checkbox shows and hides them, with
+ * no script. Below it, what each mark is, including the ones that could not be placed.
+ */
+const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
+  const href = safeRelative(shot.path);
+  const caption = prominent ? 'The page when the case stopped' : shotCaption(view, shot);
   if (href === undefined)
     return html`<figure class="shot missing">
-      <figcaption>${caption}: ${path} (not shown)</figcaption>
+      <figcaption>${caption}: ${shot.path} (not shown)</figcaption>
     </figure>`;
-  return html`<figure class="shot${prominent ? ' prominent' : ''}">
-    <a href="${href}" target="_blank" rel="noopener"
-      ><img src="${href}" alt="${`Screenshot: ${caption}`}" loading="lazy"
-    /></a>
-    <figcaption><span>${caption}</span><span class="file">${href}</span></figcaption>
+  const record = shot.shot;
+  const size = record && record.width > 0 && record.height > 0 ? record : undefined;
+  const targetBox = size && record?.target;
+  const placed = shot.marks.map((mark, i) => ({ mark, n: i + 1 }));
+  const drawn = size ? placed.filter(({ mark }) => mark.box !== undefined) : [];
+  const toggleId = `marks-${record?.id ?? href.replace(/[^A-Za-z0-9]/g, '-')}`;
+  const hasMarks = drawn.length > 0 || targetBox !== undefined;
+  const image = html`<img
+    src="${href}"
+    alt="${`Screenshot: ${caption}${drawn.length > 0 ? `, with ${drawn.length} marked ${drawn.length === 1 ? 'element' : 'elements'}` : ''}`}"
+    loading="lazy"
+  />`;
+  return html`<figure
+    class="shot${prominent ? ' prominent' : ''}${shot.marks.length > 0 ? ' marked' : ''}"
+  >
+    ${hasMarks ? html`<input type="checkbox" class="mk-toggle" id="${toggleId}" checked />` : ''}
+    <a
+      class="frame"
+      href="${href}"
+      target="_blank"
+      rel="noopener"
+      ${size ? html` style="${`aspect-ratio:${size.width} / ${size.height}`}"` : ''}
+      >${image}${
+        size && targetBox
+          ? html`<span class="mk mk-step" style="${boxStyle(targetBox, size.width, size.height)}"
+              ><span class="mk-n">Step ${record?.step}</span></span
+            >`
+          : ''
+      }${
+        size
+          ? drawn.map(
+              ({ mark, n }) =>
+                html`<span
+                  class="mk mk-${mark.mark}${nearTop(mark.box!, size.height) ? ' mk-in' : ''}"
+                  style="${boxStyle(mark.box!, size.width, size.height)}"
+                  ><span class="mk-n">${n}</span></span
+                >`,
+            )
+          : ''
+      }</a
+    >
+    <figcaption>
+      <span class="cap">
+        <span>${caption}</span>
+        ${record ? html`<span class="shot-id">${record.id}</span>` : ''}
+        ${record?.atMs !== undefined ? timecode(view.video, view.entry, record.atMs) : ''}
+        ${hasMarks ? html`<label class="mk-switch" for="${toggleId}">Marks</label>` : ''}
+      </span>
+      <span class="file">${href}</span>
+    </figcaption>
+    ${
+      placed.length > 0 || targetBox
+        ? html`<ol class="mk-legend">
+            ${targetBox ? html`<li class="lg-step" value="0"><span class="key"></span>Step ${record?.step} acted on this element <span class="note">(code)</span></li>` : ''}
+            ${placed.map(({ mark, n }) => markLegend(mark, n))}
+          </ol>`
+        : ''
+    }
+  </figure>`;
+};
+
+const markLegend = (mark: PlacedMark, n: number) =>
+  html`<li class="lg-${mark.mark}${mark.box ? '' : ' unplaced'}" value="${n}">
+    <span class="key">${n}</span>
+    <span
+      ><strong>${markWord[mark.mark]}</strong>${mark.note ? html`: ${mark.note}` : ''}
+      <span class="note"
+        >(${mark.target}${mark.box ? '' : html`; not drawn: ${mark.problem ?? 'not found'}`})</span
+      ></span
+    >
+  </li>`;
+
+const list = (items: ReadonlyArray<string> | undefined) =>
+  items && items.length > 0
+    ? html`<ul>
+        ${items.map((item) => html`<li>${item}</li>`)}
+      </ul>`
+    : html`<p class="note">Nothing noted.</p>`;
+
+/** The agent's did / worked / didn't, key moments and unchecked observations for one case. */
+const caseWriteUp = (view: CaseView) => {
+  const written = view.findings;
+  if (written === undefined) return '';
+  const moments = written.keyMoments ?? [];
+  const observed = written.observed ?? [];
+  return html`<div class="agent writeup">
+    <p class="agent-head">${byAgent}</p>
+    <div class="outcome">
+      <div class="did">
+        <h4>What we did</h4>
+        ${list(written.did)}
+      </div>
+      <div>
+        <h4 class="ok">What worked</h4>
+        ${list(written.worked)}
+      </div>
+      <div>
+        <h4 class="bad">What didn't</h4>
+        ${list(written.didnt)}
+      </div>
+    </div>
+    ${
+      moments.length > 0
+        ? html`<h4>Key moments</h4>
+            <ol class="moments">
+              ${moments
+                .toSorted((a, b) => a.ms - b.ms)
+                .map(
+                  (m) =>
+                    html`<li>
+                      ${timecode(view.video, view.entry, m.ms, m.label)}<span>${m.label}</span>
+                    </li>`,
+                )}
+            </ol>`
+        : ''
+    }
+    ${
+      observed.length > 0
+        ? html`<div class="observed">
+            <h4>Observed, not checked by a step</h4>
+            <ul>
+              ${observed.map((o) => html`<li>${o}</li>`)}
+            </ul>
+          </div>`
+        : ''
+    }
+  </div>`;
+};
+
+const videoBlock = (view: CaseView) => {
+  const { video, entry } = view;
+  if (video === undefined) return '';
+  const href = safeRelative(video.path);
+  const start = entry.startMs ?? 0;
+  const problem = video.problem
+    ? html`<p class="video-problem" role="note">
+        <strong>Video missing or incomplete.</strong> ${video.problem}
+      </p>`
+    : '';
+  if (href === undefined) return problem;
+  return html`<figure class="player">
+    <video
+      id="${videoId(entry)}"
+      controls
+      preload="metadata"
+      playsinline
+      src="${`${href}#t=${fragmentSeconds(start)}`}"
+    ></video>
+    <figcaption class="filebar">
+      <span
+        >Session ${video.session.number} video, from
+        ${timecode(video, entry, start)}${
+          entry.endMs !== undefined ? html` to ${formatTimecode(entry.endMs)}` : ''
+        }</span
+      >
+      <span class="file">${href}</span>
+    </figcaption>
+    ${problem}
   </figure>`;
 };
 
@@ -154,27 +384,37 @@ const caseSection = (view: CaseView, position: number) => {
   const steps = html`<ol class="steps">
     ${view.steps.map((step) => stepRow(view, step))}
   </ol>`;
+  const success = view.spec?.success?.trim();
   return html`<section
     class="case s-${entry.status}"
-    id="${`case-${entry.id}`}"
-    aria-labelledby="${`case-${entry.id}-title`}"
+    id="${caseAnchor(entry.id)}"
+    aria-labelledby="${`${caseAnchor(entry.id)}-title`}"
   >
     <header class="case-head">
       <span class="case-n">${String(position).padStart(2, '0')}</span>
-      <h3 id="${`case-${entry.id}-title`}">${entry.title}</h3>
+      <h3 id="${`${caseAnchor(entry.id)}-title`}">${entry.title}</h3>
       ${badge(entry.status)}
     </header>
     <p class="case-id">
       <code>${entry.id}</code
       >${view.spec ? '' : html` · <span class="note">no steps recorded for this case</span>`}
     </p>
-    ${entry.reason ? html`<p class="reason">${entry.reason}</p>` : ''}
-    ${view.failureShot ? screenshot(view, view.failureShot, true) : ''}
+    ${success ? html`<p class="success"><span class="label">Success looks like</span> ${success}</p>` : ''}
+    ${entry.reason ? html`<p class="reason">${entry.reason}</p>` : ''} ${videoBlock(view)}
+    ${caseWriteUp(view)} ${view.failureShot ? shotFigure(view, view.failureShot, true) : ''}
+    ${
+      view.otherShots.length > 0
+        ? html`<h4 class="label">Screenshots</h4>
+            <div class="shots">
+              ${view.otherShots.map((shot) => shotFigure(view, shot, false))}
+            </div>`
+        : ''
+    }
     ${
       view.steps.length === 0
         ? ''
         : open
-          ? html`<h4 class="label">Steps</h4>
+          ? html`<h4 class="label">Steps ${byCode}</h4>
               ${steps}`
           : html`<details class="steps-toggle">
               <summary>
@@ -183,22 +423,27 @@ const caseSection = (view: CaseView, position: number) => {
               ${steps}
             </details>`
     }
-    ${
-      view.otherShots.length > 0
-        ? html`<h4 class="label">Screenshots</h4>
-            <div class="shots">${view.otherShots.map((p) => screenshot(view, p, false))}</div>`
-        : ''
-    }
   </section>`;
 };
 
-const overview = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) => {
+const verdict = (bundle: ReportBundle): string => {
+  const { cases, state } = bundle.ledger;
+  const passed = cases.filter((c: CaseEntry) => c.status === 'passed').length;
+  if (state !== 'finished' && state !== 'errored')
+    return `In progress: ${passed} of ${cases.length} passed so far`;
+  if (state === 'finished' && passed === cases.length)
+    return cases.length === 1 ? 'The case passed' : `All ${cases.length} cases passed`;
+  return `${passed} of ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} passed`;
+};
+
+/** The counts and one row per case, all decided by code. */
+const results = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) => {
   const counts = countsOf(bundle.ledger.cases);
   const total = bundle.ledger.cases.length;
   const bar = statuses
     .filter((s) => counts[s] > 0)
     .map((s) => html`<span class="seg s-${s}" style="${`flex-grow:${counts[s]}`}"></span>`);
-  return html`<section class="overview" aria-labelledby="results-title">
+  return html`<div class="results" aria-labelledby="results-title">
     <h2 id="results-title" class="label">Results</h2>
     <div class="tiles">
       ${statuses.map(
@@ -214,24 +459,114 @@ const overview = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) => {
       ${views.map(
         (view, i) =>
           html`<li class="s-${view.entry.status}">
-            <a href="${`#case-${view.entry.id}`}"
+            <a href="${`#${caseAnchor(view.entry.id)}`}"
               ><span class="case-n">${String(i + 1).padStart(2, '0')}</span
               ><span class="index-title">${view.entry.title}</span>${badge(view.entry.status)}</a
             >
           </li>`,
       )}
     </ol>
-  </section>`;
+  </div>`;
 };
 
-const verdict = (bundle: ReportBundle): string => {
-  const { cases, state } = bundle.ledger;
-  const passed = cases.filter((c: CaseEntry) => c.status === 'passed').length;
-  if (state !== 'finished' && state !== 'errored')
-    return `In progress: ${passed} of ${cases.length} passed so far`;
-  if (state === 'finished' && passed === cases.length)
-    return cases.length === 1 ? 'The case passed' : `All ${cases.length} cases passed`;
-  return `${passed} of ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} passed`;
+/** A crop of a screenshot around its drawn marks, for a fix. */
+const cropFigure = (view: CaseView, shot: ShotView) => {
+  const record = shot.shot;
+  const href = safeRelative(shot.path);
+  const placed = shot.marks.map((mark, i) => ({ mark, n: i + 1 })).filter((p) => p.mark.box);
+  if (!record || href === undefined || placed.length === 0) return '';
+  const { width, height } = record;
+  const margin = Math.max(80, width / 12);
+  const boxes = placed.map((p) => p.mark.box!);
+  const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - margin);
+  const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - margin);
+  const x1 = Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)) + margin);
+  const y1 = Math.min(height, Math.max(...boxes.map((b) => b.y + b.height)) + margin);
+  const [cw, ch] = [x1 - x0, y1 - y0];
+  const inCrop = (b: Box): Box => ({ ...b, x: b.x - x0, y: b.y - y0 });
+  return html`<figure class="crop">
+    <a
+      class="frame"
+      href="${`#${caseAnchor(view.entry.id)}`}"
+      style="${`aspect-ratio:${Math.round(cw)} / ${Math.round(ch)}`}"
+      ><img
+        src="${href}"
+        alt="${`Part of screenshot ${record.id} of case ${view.entry.id}, with marks`}"
+        loading="lazy"
+        style="${`width:${pct(width, cw)};left:${pct(-x0, cw)};top:${pct(-y0, ch)}`}"
+      />${placed.map(
+        ({ mark, n }) =>
+          html`<span
+            class="mk mk-${mark.mark}${nearTop(inCrop(mark.box!), ch) ? ' mk-in' : ''}"
+            style="${boxStyle(inCrop(mark.box!), cw, ch)}"
+            ><span class="mk-n">${n}</span></span
+          >`,
+      )}</a
+    >
+    <figcaption>
+      ${placed.map(({ mark, n }) => html`<span class="lg-${mark.mark}"><span class="key">${n}</span>${mark.note ?? markWord[mark.mark]}</span>`)}
+      <span class="note">Screenshot ${record.id}, case <code>${view.entry.id}</code></span>
+    </figcaption>
+  </figure>`;
+};
+
+/** The agent's fixes, most severe first, each with its cases (and their code-decided status). */
+const fixesSection = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) => {
+  const fixes = fixesOf(bundle);
+  if (bundle.findings === undefined) return '';
+  const byId = new Map(views.map((v) => [v.entry.id, v]));
+  return html`<section class="band agent-band" id="fix" aria-labelledby="fix-title">
+    <div class="band-head">
+      <h2 id="fix-title">What to fix</h2>
+      ${byAgent}
+    </div>
+    ${
+      fixes.length === 0
+        ? html`<p class="note">The agent listed nothing to fix.</p>`
+        : html`<p class="legend">
+              Most severe first.
+              <span class="lg-red"><span class="key"></span>Red marks a problem</span>
+              <span class="lg-green"
+                ><span class="key"></span>green marks what is as expected.</span
+              >
+            </p>
+            <ol class="fixes">
+              ${fixes.map((fix, i) => {
+                const cases = fix.caseIds.flatMap((id) => byId.get(id) ?? []);
+                const shown = cases
+                  .flatMap((view) =>
+                    [view.failureShot, ...view.otherShots]
+                      .filter((s): s is ShotView => s !== undefined)
+                      .filter((s) => s.marks.some((m) => m.box))
+                      .map((shot) => ({ view, shot })),
+                  )
+                  .toSorted(
+                    (a, b) =>
+                      Number(b.shot.marks.some((m) => m.mark === 'red')) -
+                      Number(a.shot.marks.some((m) => m.mark === 'red')),
+                  )[0];
+                return html`<li class="fix">
+                  <div class="rail">
+                    <span class="rank">${i + 1}</span>
+                    <span class="sev sev-${fix.severity}">${severityLabel[fix.severity]}</span>
+                  </div>
+                  <div class="fix-body">
+                    <h3>${fix.title}</h3>
+                    <p>${fix.why}</p>
+                    <p class="fix-cases">
+                      ${cases.map(
+                        (view) =>
+                          html`<a href="${`#${caseAnchor(view.entry.id)}`}">${view.entry.title}</a>
+                            ${badge(view.entry.status)}`,
+                      )}
+                    </p>
+                    ${shown ? cropFigure(shown.view, shown.shot) : ''}
+                  </div>
+                </li>`;
+              })}
+            </ol>`
+    }
+  </section>`;
 };
 
 const metaItem = (term: string, value: Value) =>
@@ -240,46 +575,82 @@ const metaItem = (term: string, value: Value) =>
     <dd>${value}</dd>
   </div>`;
 
+const videoSummary = (bundle: ReportBundle) => {
+  const sessions = bundle.ledger.sessions ?? [];
+  if (sessions.length === 0) return html`<span class="note">none recorded</span>`;
+  return sessions.map((session) => {
+    const href = safeRelative(session.video);
+    const length =
+      session.videoDurationMs !== undefined ? ` (${formatTimecode(session.videoDurationMs)})` : '';
+    return html`<span class="video-line"
+      >${href ? html`<a href="${href}">${href}</a>${length}` : html`<span class="note">no video</span>`}${
+        session.videoProblem || !href
+          ? html` <span class="warn"
+              >Video missing or incomplete:
+              ${session.videoProblem ?? 'the video file was not saved.'}</span
+            >`
+          : ''
+      }</span
+    >`;
+  });
+};
+
+const themeSwitch = html`<div class="theme" id="theme" role="group" aria-label="Color theme" hidden>
+  <button type="button" data-theme-set="light" aria-pressed="false">Light</button
+  ><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button
+  ><button type="button" data-theme-set="system" aria-pressed="true">System</button>
+</div>`;
+
 /**
- * A self-contained HTML report: inline CSS, no scripts, fonts or network. Screenshots are linked
- * by paths relative to the run folder, so the page works from disk and after the folder is
- * zipped or moved. Every piece of text from the job or the page is escaped.
+ * A self-contained HTML report: inline CSS, one tiny inline script, no fonts or network.
+ * Screenshots and the video are linked by paths relative to the run folder, so the page works from
+ * disk and after the folder is zipped or moved. Code lays out every part and decides every status;
+ * the agent's write-up, when it submitted one, fills fixed slots and is labelled as its own.
+ * Every piece of text from the job, the page or the agent is escaped.
  */
 export const renderHtmlReport = (bundle: ReportBundle): string => {
-  const { spec, ledger, summary } = bundle;
+  const { spec, ledger, summary, findings } = bundle;
   const views = caseViews(bundle);
+  const ended = ledger.state === 'finished' || ledger.state === 'errored';
   const allPassed = ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
   const instructions = spec.instructions?.trim();
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
+  const host = URL.canParse(spec.url) ? new URL(spec.url).host : spec.url;
+  const nextTests = findings?.nextTests ?? [];
   const page = html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta
-          http-equiv="Content-Security-Policy"
-          content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'"
-        />
-        <title>${`${verdict(bundle)} · screw-bugs report ${bundle.jobId}`}</title>
+        <meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}" />
+        <title>
+          ${`${findings?.headline ?? verdict(bundle)} · screw-bugs report ${bundle.jobId}`}
+        </title>
         <style>
           ${new Markup(styles)}
         </style>
       </head>
       <body>
+        ${scriptTag}
         <div class="page">
           <header class="masthead">
             <span class="brand">screw-bugs <span class="brand-sub">QA report</span></span>
             <span class="job"><code>${bundle.jobId}</code></span>
+            ${themeSwitch}
           </header>
 
           <section class="intro">
-            <p
-              class="verdict ${allPassed ? 'good' : ledger.state === 'finished' || ledger.state === 'errored' ? 'bad' : ''}"
-            >
-              ${verdict(bundle)}
-            </p>
-            <h1 class="summary">${summary.text}</h1>
+            <p class="kicker">${host} · ${bundle.device.label} · ${formatTime(bundle.startedAt)}</p>
+            ${
+              findings
+                ? html`<div class="agent headline-block">
+                    ${byAgent}
+                    <h1 class="headline">${findings.headline}</h1>
+                  </div>`
+                : html`<h1 class="headline">${verdict(bundle)}</h1>`
+            }
+            <p class="standfirst">${summary.text}</p>
             ${summary.derived ? html`<p class="derived">Summarized from case titles</p>` : ''}
             ${
               instructions
@@ -289,43 +660,73 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
                   </blockquote>`
                 : ''
             }
+            <p class="verdict ${allPassed ? 'good' : ended ? 'bad' : ''}">
+              ${byCode} ${verdict(bundle)}
+            </p>
+            ${
+              ledger.error
+                ? html`<div class="alert" role="note">
+                    <strong>The run stopped early.</strong> ${ledger.error}
+                  </div>`
+                : ''
+            }
+            ${results(bundle, views)}
           </section>
 
-          <dl class="meta">
-            ${metaItem('Target', isWebUrl(spec.url) ? html`<a href="${spec.url}" rel="noopener noreferrer">${spec.url}</a>` : spec.url)}
-            ${metaItem('Job state', html`<span class="state state-${ledger.state}">${ledger.state.replaceAll('_', ' ')}</span>`)}
-            ${metaItem('Started', html`<time datetime="${bundle.startedAt}">${formatTime(bundle.startedAt)}</time>`)}
-            ${metaItem(
-              'Finished',
-              bundle.finishedAt
-                ? html`<time datetime="${bundle.finishedAt}"
-                    >${formatTime(bundle.finishedAt)}</time
-                  >`
-                : html`<span class="note">not yet</span>`,
-            )}
-            ${metaItem('Duration', duration ?? html`<span class="note">n/a</span>`)}
-            ${metaItem('Device', bundle.device.label)}
-          </dl>
+          ${fixesSection(bundle, views)}
 
-          ${
-            ledger.error
-              ? html`<div class="alert" role="note">
-                  <strong>The run stopped early.</strong> ${ledger.error}
-                </div>`
-              : ''
-          }
-          ${overview(bundle, views)}
+          <section class="details" aria-labelledby="details-title">
+            <h2 id="details-title" class="label">Run details ${byCode}</h2>
+            <dl class="meta">
+              ${metaItem('Target', isWebUrl(spec.url) ? html`<a href="${spec.url}" rel="noopener noreferrer">${spec.url}</a>` : spec.url)}
+              ${metaItem('Job state', html`<span class="state state-${ledger.state}">${ledger.state.replaceAll('_', ' ')}</span>`)}
+              ${metaItem('Device', bundle.device.label)}
+              ${metaItem('Started', html`<time datetime="${bundle.startedAt}">${formatTime(bundle.startedAt)}</time>`)}
+              ${metaItem(
+                'Finished',
+                bundle.finishedAt
+                  ? html`<time datetime="${bundle.finishedAt}"
+                      >${formatTime(bundle.finishedAt)}</time
+                    >`
+                  : html`<span class="note">not yet</span>`,
+              )}
+              ${metaItem('Duration', duration ?? html`<span class="note">n/a</span>`)}
+              ${metaItem('Video', videoSummary(bundle))}
+              ${metaItem('screw-bugs', ledger.version ?? html`<span class="note">unknown</span>`)}
+            </dl>
+            ${ledger.sessions && ledger.sessions.length > 0 ? html`<p class="session-note">${SESSION_NOTE}</p>` : ''}
+          </section>
 
           <section class="cases" aria-labelledby="cases-title">
             <h2 id="cases-title" class="label">Cases</h2>
             ${views.map((view, i) => caseSection(view, i + 1))}
           </section>
 
+          ${
+            nextTests.length > 0
+              ? html`<section class="band agent-band" id="next" aria-labelledby="next-title">
+                  <div class="band-head">
+                    <h2 id="next-title">What to test next</h2>
+                    ${byAgent}
+                  </div>
+                  <ol class="next">
+                    ${nextTests.map((t) => html`<li>${t}</li>`)}
+                  </ol>
+                </section>`
+              : ''
+          }
+
           <footer class="foot">
             <p>
-              Statuses come from the steps above, run in a real browser; no AI judged them. Raw
-              data: <a href="${bundle.files.ledger}">${bundle.files.ledger}</a> ·
-              <a href="job.json">job.json</a>
+              <strong>Statuses decided by code in a real browser; write-up by the agent.</strong>
+              ${findings ? '' : html`The agent has not submitted a write-up for this run.`}
+            </p>
+            <p>
+              Raw data: <a href="${bundle.files.ledger}">${bundle.files.ledger}</a> ·
+              <a href="${runFiles.job}">${runFiles.job}</a> ·
+              <a href="${runFiles.evidence}">${runFiles.evidence}</a>${
+                findings ? html` · <a href="${runFiles.findings}">${runFiles.findings}</a>` : ''
+              }
             </p>
           </footer>
         </div>
@@ -338,151 +739,3 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
 export const ReportRendererHtml = Layer.succeed(ReportRenderer, {
   html: (bundle) => renderHtmlReport(bundle),
 });
-
-const styles = /* css */ `
-:root {
-  --bg: #f6f5f1; --paper: #fffefb; --ink: #1c1b18; --ink-2: #57544d; --ink-3: #8b877d;
-  --rule: #e4e1d8; --rule-2: #d3cfc3; --accent: #2b4bdb;
-  --passed: #1d7a45; --passed-bg: #e6f3ea;
-  --failed: #c0322b; --failed-bg: #fbe9e6;
-  --blocked: #9a5b00; --blocked-bg: #fbf0dc;
-  --not_verified: #6b6a66; --not_verified-bg: #ecebe6;
-  --serif: ui-serif, "Iowan Old Style", "Charter", "Palatino Linotype", Georgia, serif;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141412; --paper: #1c1c19; --ink: #ecebe6; --ink-2: #b2afa6; --ink-3: #7f7c74;
-    --rule: #2c2b27; --rule-2: #3a3934; --accent: #8fa6ff;
-    --passed: #5fcf8a; --passed-bg: #16291d;
-    --failed: #ff7a6e; --failed-bg: #331a17;
-    --blocked: #f0b44c; --blocked-bg: #30250f;
-    --not_verified: #a3a199; --not_verified-bg: #262622;
-    color-scheme: dark;
-  }
-}
-* { box-sizing: border-box; }
-html { background: var(--bg); }
-body { margin: 0; color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
-.page { max-width: 920px; margin: 0 auto; padding: 32px 28px 64px; }
-a { color: var(--accent); text-underline-offset: 2px; }
-code { font: 0.86em var(--mono); }
-q.value { quotes: "\\201C" "\\201D"; font-weight: 600; }
-.note { color: var(--ink-3); }
-.label { margin: 0 0 10px; font: 600 11px/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
-
-.masthead { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--ink); }
-.brand { font-weight: 700; letter-spacing: -0.01em; }
-.brand-sub { font-weight: 400; color: var(--ink-3); margin-left: 6px; }
-.job code { color: var(--ink-2); }
-
-.intro { padding: 44px 0 28px; }
-.verdict { margin: 0 0 14px; font-weight: 600; font-size: 13px; letter-spacing: 0.02em; color: var(--ink-2); }
-.verdict.good { color: var(--passed); }
-.verdict.bad { color: var(--failed); }
-.summary { margin: 0; font: 400 clamp(26px, 4vw, 36px)/1.2 var(--serif); letter-spacing: -0.012em; text-wrap: balance; overflow-wrap: anywhere; }
-.derived { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-3); font-style: italic; }
-.asked { margin: 28px 0 0; padding: 2px 0 2px 18px; border-left: 2px solid var(--rule-2); }
-.asked .label { margin-bottom: 4px; }
-.asked-text { margin: 0; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
-
-.meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
-.meta div { padding: 12px 14px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); min-width: 0; }
-.meta dt { font: 600 11px/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
-.meta dd { margin: 3px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.meta div:first-child { grid-column: span 3; }
-.state { text-transform: capitalize; }
-.state-errored { color: var(--failed); font-weight: 600; }
-.state-finished { font-weight: 600; }
-
-.alert { margin: 24px 0 0; padding: 12px 16px; border: 1px solid var(--failed); border-left-width: 4px; background: var(--failed-bg); border-radius: 4px; overflow-wrap: anywhere; }
-
-.overview { margin-top: 44px; }
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.tile { padding: 14px 16px 12px; background: var(--paper); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 4px; }
-.tile.zero { border-top-color: var(--rule-2); }
-.tile.zero .tile-count { color: var(--ink-3); }
-.tile-count { display: block; font: 400 34px/1 var(--serif); font-variant-numeric: tabular-nums; }
-.tile-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--ink-2); }
-.tile .icon { color: var(--c); }
-.tile.zero .icon { color: var(--ink-3); }
-.bar { display: flex; gap: 2px; height: 6px; margin: 14px 0 0; border-radius: 3px; overflow: hidden; }
-.seg { background: var(--c); min-width: 6px; }
-.seg.s-not_verified { background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 5px); }
-.index { list-style: none; margin: 18px 0 0; padding: 0; border-top: 1px solid var(--rule); }
-.index li { border-bottom: 1px solid var(--rule); }
-.index a { display: flex; align-items: center; gap: 12px; padding: 9px 2px; color: inherit; text-decoration: none; }
-.index a:hover .index-title { text-decoration: underline; text-underline-offset: 3px; }
-.index-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-
-.s-passed { --c: var(--passed); --c-bg: var(--passed-bg); }
-.s-failed { --c: var(--failed); --c-bg: var(--failed-bg); }
-.s-blocked { --c: var(--blocked); --c-bg: var(--blocked-bg); }
-.s-not_verified { --c: var(--not_verified); --c-bg: var(--not_verified-bg); }
-
-.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 6px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: var(--c); background: var(--c-bg); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
-.badge .icon { width: 14px; height: 14px; }
-.s-not_verified.badge { border-style: dashed; }
-
-.case-n { font: 500 12px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-
-.cases { margin-top: 52px; }
-.case { position: relative; margin: 0 0 18px; padding: 22px 24px 24px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; }
-.case::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; border-radius: 6px 0 0 6px; background: var(--c); }
-.case.s-not_verified::before { background: repeating-linear-gradient(180deg, var(--c) 0 6px, transparent 6px 10px); }
-.case-head { display: flex; align-items: baseline; gap: 12px; }
-.case-head h3 { flex: 1; min-width: 0; margin: 0; font: 600 18px/1.35 var(--sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.case-head .badge { align-self: center; }
-.case-id { margin: 4px 0 0 32px; font-size: 12.5px; color: var(--ink-3); }
-.reason { margin: 16px 0 0; padding: 12px 14px; background: var(--c-bg); border-radius: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.case .label { margin-top: 22px; }
-
-.steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
-.step { display: grid; grid-template-columns: 26px 18px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--rule); }
-.step:first-child { border-top: 0; }
-.step-n { font: 500 12px var(--mono); color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
-.step-mark { align-self: start; display: flex; padding-top: 3px; color: var(--passed); }
-.step-mark .icon { width: 14px; height: 14px; }
-.step-text { overflow-wrap: anywhere; }
-.step-text code { padding: 1px 5px; border-radius: 3px; background: var(--bg); }
-.step-state { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
-.step.st-not-run .step-text, .step.st-not-run .step-n { color: var(--ink-3); }
-.step.st-not-run .step-mark { color: var(--ink-3); }
-.step.st-decided { background: var(--c-bg); box-shadow: inset 3px 0 0 var(--c); }
-.step.st-decided .step-mark, .step.st-decided .step-state { color: var(--c); font-weight: 600; }
-.steps-toggle { margin-top: 18px; }
-.steps-toggle summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; margin-bottom: 10px; }
-
-.shot { margin: 0; }
-.shot a { display: block; border: 1px solid var(--rule-2); border-radius: 4px; overflow: hidden; background: var(--bg); }
-.shot img { display: block; width: 100%; height: auto; }
-.shot figcaption { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 12.5px; color: var(--ink-2); }
-.shot .file { font: 11.5px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; text-align: right; }
-.shot.prominent { margin-top: 16px; }
-.shot.prominent a { border: 1px solid var(--c); box-shadow: 0 0 0 3px var(--c-bg); max-height: 480px; }
-.shot.missing figcaption { color: var(--ink-3); }
-.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
-.shots .shot a { aspect-ratio: 16 / 10; }
-.shots .shot img { height: 100%; object-fit: cover; object-position: top left; }
-
-.foot { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 12.5px; color: var(--ink-3); }
-
-@media (max-width: 640px) {
-  .page { padding: 20px 16px 48px; }
-  .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .meta div:first-child { grid-column: span 2; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .case { padding: 18px 16px 20px; }
-  .case-id { margin-left: 0; }
-  .step { grid-template-columns: 22px 16px minmax(0, 1fr); }
-  .step-state { grid-column: 3; }
-}
-@media print {
-  html { background: #fff; }
-  .case { break-inside: avoid; }
-  .steps-toggle:not([open]) > *:not(summary) { display: block; }
-}
-`;

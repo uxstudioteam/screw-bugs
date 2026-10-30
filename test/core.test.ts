@@ -858,6 +858,8 @@ layer(NodeServices.layer)('Engine', (it) => {
         expect(pack.videos).toEqual([{ session: 1, problem: 'Fake browsers record no video.' }]);
         // A video problem is reported, and changes no status.
         expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'blocked']);
+        const report = yield* readText(ownReport(storage, jobId));
+        expect(report).toContain('Video missing or incomplete');
       }).pipe(
         Effect.provide(Layer.merge(engineWith(root, browserWith(site, log)), storageAt(root))),
       );
@@ -965,7 +967,7 @@ layer(NodeServices.layer)('Engine', (it) => {
         // The report written from now on shows them.
         const { path, bundle } = yield* engine.writeReport(jobId);
         expect(bundle.findings?.headline).toBe(findings.headline);
-        expect(yield* exists(path)).toBe(true);
+        expect(yield* readText(path)).toContain('Login works; the broken link is missing.');
       }).pipe(
         Effect.provide(
           Layer.merge(

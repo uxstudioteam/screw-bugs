@@ -2,11 +2,17 @@ import { DateTime, Duration, Option } from 'effect';
 import { withStartPage } from '../core/index.js';
 import {
   type CaseEntry,
+  type CaseFindings,
   type CaseSpec,
   type CaseStatus,
   casesOf,
+  type PlacedMark,
   type ReportBundle,
+  type Session,
+  type Severity,
+  type Shot,
   type Step,
+  type StepTiming,
   type Target,
 } from '../schema/index.js';
 
@@ -83,6 +89,25 @@ export interface StepView {
   readonly step: Step;
   readonly implicit: boolean;
   readonly state: StepState;
+  /** When it ran, in ms into the session's video; missing in older runs. */
+  readonly timing: StepTiming | undefined;
+}
+
+/** A screenshot as the report shows it. */
+export interface ShotView {
+  readonly path: string;
+  /** What the ledger knows about it; undefined in runs from before screenshots had records. */
+  readonly shot: Shot | undefined;
+  /** The agent's highlights on it, placed by code, numbered in this order. */
+  readonly marks: ReadonlyArray<PlacedMark>;
+}
+
+/** The session video a case can be watched in, or why there is none. */
+export interface VideoView {
+  readonly session: Session;
+  /** Relative path, when the video file was saved. */
+  readonly path: string | undefined;
+  readonly problem: string | undefined;
 }
 
 export interface CaseView {
@@ -91,8 +116,11 @@ export interface CaseView {
   readonly spec: CaseSpec | undefined;
   readonly steps: ReadonlyArray<StepView>;
   /** The screenshot taken when a failed or blocked case stopped. */
-  readonly failureShot: string | undefined;
-  readonly otherShots: ReadonlyArray<string>;
+  readonly failureShot: ShotView | undefined;
+  readonly otherShots: ReadonlyArray<ShotView>;
+  /** The agent's write-up of this case, if it gave one. */
+  readonly findings: CaseFindings | undefined;
+  readonly video: VideoView | undefined;
 }
 
 const stateOf = (entry: CaseEntry, index: number): StepState => {
@@ -118,13 +146,39 @@ const isFailureShot = (entry: CaseEntry, path: string): boolean =>
     (ending) => path.endsWith(ending),
   );
 
+/** The video of `entry`'s session, if the run had sessions. */
+export const videoOf = (bundle: ReportBundle, entry: CaseEntry): VideoView | undefined => {
+  const session = bundle.ledger.sessions?.find((s) => s.number === (entry.session ?? 1));
+  if (session === undefined) return undefined;
+  return {
+    session,
+    path: session.video,
+    problem:
+      session.videoProblem ??
+      (session.video === undefined
+        ? session.endedAt === undefined
+          ? 'The session did not end, so its video was not checked.'
+          : 'The video file was not saved.'
+        : undefined),
+  };
+};
+
 export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const specs = new Map(casesOf(bundle.spec).map((spec) => [spec.id, spec]));
+  const written = new Map((bundle.findings?.cases ?? []).map((c) => [c.id, c]));
   return bundle.ledger.cases.map((entry) => {
     const spec = specs.get(entry.id);
     const steps = spec ? withStartPage(spec.steps, bundle.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
-    const failureShot = entry.evidence.findLast((path) => isFailureShot(entry, path));
+    const records = new Map((entry.shots ?? []).map((shot) => [shot.path, shot]));
+    const timings = new Map((entry.steps ?? []).map((timing) => [timing.index, timing]));
+    const shots = entry.evidence.map((path): ShotView => {
+      const shot = records.get(path);
+      return { path, shot, marks: (shot && bundle.marks?.[shot.id]) ?? [] };
+    });
+    const failurePath = entry.evidence.findLast(
+      (path) => records.get(path)?.kind === 'failure' || isFailureShot(entry, path),
+    );
     return {
       entry,
       spec,
@@ -133,12 +187,39 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
         step,
         implicit: i < offset,
         state: stateOf(entry, i + 1 - offset),
+        timing: timings.get(i + 1 - offset),
       })),
-      failureShot,
-      otherShots: entry.evidence.filter((path) => path !== failureShot),
+      failureShot: shots.find((s) => s.path === failurePath),
+      otherShots: shots.filter((s) => s.path !== failurePath),
+      findings: written.get(entry.id),
+      video: videoOf(bundle, entry),
     };
   });
 };
+
+const severityRank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
+
+/** The agent's fixes, most severe first; the agent's own order within a severity. */
+export const fixesOf = (bundle: ReportBundle) =>
+  (bundle.findings?.fixes ?? []).toSorted(
+    (a, b) => severityRank[a.severity] - severityRank[b.severity],
+  );
+
+export const severityLabel: Record<Severity, string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
+
+/** `0:07`, `1:05`, `1:02:03`: a timecode as people read it, from ms. */
+export const formatTimecode = (ms: number): string => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+};
+
+/** A media fragment time (`#t=12.3`), in seconds with one decimal. */
+export const fragmentSeconds = (ms: number): string => (Math.max(0, ms) / 1000).toFixed(1);
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');

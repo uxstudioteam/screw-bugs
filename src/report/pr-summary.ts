@@ -1,5 +1,13 @@
-import type { CaseStatus, ReportBundle } from '../schema/index.js';
-import { countsOf, statuses, statusLabel } from './view.js';
+import type { CaseEntry, CaseStatus, ReportBundle } from '../schema/index.js';
+import {
+  countsOf,
+  fixesOf,
+  formatTimecode,
+  severityLabel,
+  statuses,
+  statusLabel,
+  videoOf,
+} from './view.js';
 
 const mark: Record<CaseStatus, string> = {
   passed: '✅',
@@ -19,52 +27,105 @@ const inline = (text: string): string =>
     .replace(/[\\`*_[\]<>|#~!]/g, (ch) => `\\${ch}`)
     .replaceAll('&', '&amp;');
 
+/** A path as inline code; backticks cannot occur in run paths, but are dropped to be sure. */
+const code = (path: string) => `\`${path.replaceAll('`', '')}\``;
+
 /**
  * A short GitHub-flavored Markdown summary of a run, to paste into (or post on) a pull request:
- * a summary line, the counts, a table of the cases that did not pass, and where the full report
- * is. No images. `reportPath` defaults to the report's place relative to the project root.
+ * the headline (the agent's, when it wrote one up, else the code's verdict), the counts, what to
+ * fix, the cases that did not pass with where their failure is in the video, the video and the
+ * screenshots with the agent's highlights drawn in, and where the full report is. Paths are
+ * relative to the project root; `reportPath` defaults to the report's.
  */
 export const renderPrSummary = (
   bundle: ReportBundle,
   options: { readonly reportPath?: string } = {},
 ): string => {
-  const { ledger } = bundle;
+  const { ledger, findings } = bundle;
   const counts = countsOf(ledger.cases);
   const total = ledger.cases.length;
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
   const allPassed = ledger.state === 'finished' && counts.passed === total;
-  const headline = !ended
-    ? `🕒 screw-bugs: still running, ${counts.passed} of ${total} passed so far`
+  const mood = !ended ? '🕒' : allPassed ? mark.passed : mark.failed;
+  const verdict = !ended
+    ? `still running, ${counts.passed} of ${total} passed so far`
     : allPassed
-      ? `${mark.passed} screw-bugs: ${total === 1 ? 'the case' : `all ${total} cases`} passed`
-      : `${mark.failed} screw-bugs: ${counts.passed} of ${total} ${total === 1 ? 'case' : 'cases'} passed`;
+      ? `${total === 1 ? 'the case' : `all ${total} cases`} passed`
+      : `${counts.passed} of ${total} ${total === 1 ? 'case' : 'cases'} passed`;
+  const headline = findings ? inline(findings.headline) : verdict;
   const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
-  const reportPath =
-    options.reportPath ?? `.screw-bugs/runs/${bundle.jobId}/${bundle.files.html ?? 'report.html'}`;
+  const runDir = `.screw-bugs/runs/${bundle.jobId}`;
+  const reportPath = options.reportPath ?? `${runDir}/${bundle.files.html ?? 'report.html'}`;
+  const sessions = ledger.sessions ?? [];
+  const fixes = fixesOf(bundle);
+  const annotated = Object.entries(bundle.annotated ?? {});
+  const caseOfShot = new Map(
+    ledger.cases.flatMap((c) => (c.shots ?? []).map((shot) => [shot.id, c.id])),
+  );
+  /** Where a case was decided in its session's video. */
+  const at = (c: CaseEntry) => {
+    const video = videoOf(bundle, c);
+    if (video?.path === undefined) return '—';
+    const decided = c.steps?.find((s) => s.index === c.step)?.startMs ?? c.startMs;
+    return decided === undefined ? '—' : formatTimecode(decided);
+  };
 
   return [
-    `### ${headline}`,
+    `### ${mood} screw-bugs: ${headline}`,
     '',
+    ...(findings
+      ? [`**Code decided:** ${verdict}. _The headline and fixes are the agent's write-up._`, '']
+      : []),
     `${inline(bundle.summary.text)}${bundle.summary.derived ? ' _(summarized from case titles)_' : ''}`,
     '',
     statuses.map((s) => `${mark[s]} ${counts[s]} ${statusLabel[s].toLowerCase()}`).join(' · '),
     ...(ledger.error ? ['', `**The run stopped early:** ${inline(ledger.error)}`] : []),
+    ...(fixes.length > 0
+      ? [
+          '',
+          '#### What to fix',
+          '',
+          ...fixes.map(
+            (fix, i) =>
+              `${i + 1}. **${severityLabel[fix.severity]}: ${inline(fix.title)}** ${inline(fix.why)} ` +
+              `(${fix.caseIds.map((id) => code(id)).join(', ')})`,
+          ),
+        ]
+      : []),
     ...(notPassing.length > 0
       ? [
           '',
-          '| Case | Status | Reason |',
-          '| --- | --- | --- |',
+          '| Case | Status | Reason | Video at |',
+          '| --- | --- | --- | --- |',
           ...notPassing.map(
             (c) =>
               `| ${inline(c.title)} | ${mark[c.status]} ${statusLabel[c.status]} | ${
                 c.reason ? inline(c.reason) : '—'
-              } |`,
+              } | ${at(c)} |`,
           ),
         ]
       : []),
     '',
+    ...sessions.map((session) =>
+      session.video !== undefined && session.videoProblem === undefined
+        ? `Video: ${code(`${runDir}/${session.video}`)}`
+        : `Video missing or incomplete${session.video ? ` (${code(`${runDir}/${session.video}`)})` : ''}: ${inline(
+            session.videoProblem ?? 'the video file was not saved.',
+          )}`,
+    ),
+    ...(sessions.length > 0 ? [''] : []),
+    ...(annotated.length > 0
+      ? [
+          'Screenshots with highlights drawn in:',
+          ...annotated.map(
+            ([id, path]) =>
+              `- ${code(`${runDir}/${path}`)} (case ${code(caseOfShot.get(id) ?? '?')})`,
+          ),
+          '',
+        ]
+      : []),
     `Target: ${inline(bundle.spec.url)} (${inline(bundle.device.label)}) · Job \`${bundle.jobId}\``,
-    `Full report with steps and screenshots: \`${reportPath.replaceAll('`', '')}\``,
+    `Full report with video, steps and screenshots: ${code(reportPath)}`,
     '',
   ].join('\n');
 };
