@@ -103,11 +103,14 @@ Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that c
 do not fit are rejected with one line per problem saying what to change (exit code 6), and nothing
 is saved. Findings cannot set a status. A highlight names an element like a step `target`; code
 finds it in the page state saved with that screenshot and draws the box: red for a problem, green
-for what is as expected. One it cannot place unambiguously is reported in words, never guessed.
+for what is as expected. One it cannot place unambiguously is reported in words, never guessed;
+so is one on a page with more elements than were saved with the screenshot, unless none of those
+could match it too.
 CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
 spaces. `observed` lines are shown as "observed, not checked by a step". The findings go to
 `findings.json`; screenshots with highlights get a copy with the boxes drawn in, under
-`annotated/`, and the report is written again, so it shows the write-up, labelled as the agent's.
+`annotated/` (named for that write-up, so a copy drawn for an earlier one is never shown), and
+the report is written again, so it shows the write-up, labelled as the agent's.
 
 ## Jobs, cases and steps
 

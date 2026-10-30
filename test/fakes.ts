@@ -221,7 +221,11 @@ const fakeAnnotate = (log: Array<string>) => (jobs: ReadonlyArray<{ readonly out
     return jobs.map((job) => job.out);
   });
 
-export const browserWith = (site: FakeSite, log: Array<string> = []) =>
+export const browserWith = (
+  site: FakeSite,
+  log: Array<string> = [],
+  options: { readonly annotate?: Browser['Service']['annotate'] } = {},
+) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     open: () =>
@@ -230,7 +234,7 @@ export const browserWith = (site: FakeSite, log: Array<string> = []) =>
         newSession: () => fakeSession(fakePage(site, log), log),
       }),
     deviceLabel: fakeDeviceLabel,
-    annotate: fakeAnnotate(log),
+    annotate: options.annotate ?? fakeAnnotate(log),
   });
 
 /**

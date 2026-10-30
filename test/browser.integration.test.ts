@@ -5,8 +5,9 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
-import { Browser, Engine, webmDurationMs } from '../src/core/index.js';
-import { ShotPage } from '../src/schema/index.js';
+import { captureState } from '../src/browser-playwright/capture.js';
+import { Browser, Engine, resolveTarget, webmDurationMs } from '../src/core/index.js';
+import { annotatedFile, candidateKey, findingsRevision, ShotPage } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
@@ -81,6 +82,16 @@ const pages: Record<string, string> = {
   '/slow-page': `<!doctype html><title>Slow</title><p>A page that answers slowly</p>`,
   '/download': `<!doctype html><title>Download</title><p>The downloads page</p>
     <a href="/file.bin">Get the file</a>`,
+  // A button below the fold, and one that no scrolling brings into view.
+  '/tall': `<!doctype html><title>Tall</title>
+    <p>Top of the page</p><div style="height: 3000px"></div>
+    <button onclick="document.body.append('Saved below')">Save below</button>
+    <button style="position: fixed; top: -200px; left: 0">Out of reach</button>`,
+  // Two identically named buttons, far apart in the page, with plenty between them.
+  '/many': `<!doctype html><title>Many</title>
+    <button>Save</button><button>Cancel</button><button>Unique</button>
+    ${Array.from({ length: 20 }, (_, i) => `<p>Line ${i}</p>`).join('')}
+    <button>Save</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -604,7 +615,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             true,
             false,
           ]);
-          expect(saved.annotated).toEqual([path.join(dir, 'annotated', `${click.id}.png`)]);
+          const findingsText = yield* fs.readFileString(path.join(dir, 'findings.json'));
+          expect(saved.annotated).toEqual([
+            path.join(dir, annotatedFile(click.id, findingsRevision(findingsText))),
+          ]);
           const copy = yield* fs.readFile(saved.annotated[0]!);
           // A PNG as large as the screenshot.
           const view = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
@@ -832,6 +846,116 @@ describe.skipIf(!found)('a real run in a real browser', () => {
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    'scrolls to the element a step acts on before its screenshot, and says when it is off it',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}tall`,
+            cases: [
+              {
+                id: 'below',
+                title: 'Saving below the fold',
+                steps: [
+                  { action: 'click', target: { role: 'button', name: 'Save below' } },
+                  { action: 'expectText', text: 'Saved below' },
+                ],
+              },
+              {
+                id: 'reach',
+                title: 'Out of reach',
+                steps: [{ action: 'click', target: { role: 'button', name: 'Out of reach' } }],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases[0]?.status).toBe('passed');
+          const shot = ledger.cases[0]!.shots!.find((s) => s.name === 'step1-click')!;
+          // On the image: the viewport was scrolled to the button before the screenshot.
+          expect(shot.fullPage).toBe(false);
+          expect(shot.target).toBeDefined();
+          expect(shot.targetProblem).toBeUndefined();
+          expect(shot.target!.y).toBeGreaterThanOrEqual(0);
+          expect(shot.target!.y + shot.target!.height).toBeLessThanOrEqual(shot.height);
+
+          const unreachable = ledger.cases[1]!.shots!.find((s) => s.name === 'step1-click')!;
+          expect(unreachable.target).toBeUndefined();
+          expect(unreachable.targetProblem).toBe('the element was outside this screenshot');
+          const { path } = yield* engine.writeReport(jobId);
+          const html = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(path));
+          expect(html).toContain(
+            'Step 1 acted on an element not drawn here <span class="note">(code; not drawn: the element was outside this screenshot)</span>',
+          );
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'records in the page state when it saved fewer elements than the page had',
+    () =>
+      Effect.gen(function* () {
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const capture = (max: number) =>
+          Effect.tryPromise(async () => {
+            const page = await browser.newPage();
+            await page.goto(`${url}many`);
+            const state = await page.evaluate(captureState, { fullPage: false, max, textMax: 200 });
+            await page.close();
+            return Schema.decodeUnknownSync(ShotPage)({
+              version: 1,
+              url: `${url}many`,
+              width: 1280,
+              height: 720,
+              scale: state.scale,
+              candidates: state.candidates,
+              ...(state.truncated !== undefined ? { truncated: state.truncated } : {}),
+            });
+          });
+        // Only the first few elements are kept: the second "Save" button is not.
+        const cut = yield* capture(3);
+        expect(cut.candidates).toHaveLength(3);
+        expect(cut.truncated).toMatchObject({ found: 24, complete: true });
+        expect(cut.truncated?.unsaved[candidateKey.roleName('button', 'Save')]).toBe(1);
+        expect(resolveTarget({ role: 'button', name: 'Save' }, cut)).toMatchObject({
+          _tag: 'ambiguous',
+          reason: expect.stringContaining('1 more element that was not saved matches too'),
+        });
+        expect(resolveTarget({ role: 'button', name: 'Unique' }, cut)).toMatchObject({
+          _tag: 'found',
+        });
+        // Everything kept: nothing to record, and the two buttons are told apart as before.
+        const whole = yield* capture(400);
+        expect(whole.truncated).toBeUndefined();
+        expect(resolveTarget({ role: 'button', name: 'Save' }, whole)).toMatchObject({
+          _tag: 'ambiguous',
+          reason: '2 elements match on this screenshot; name it more precisely',
+        });
+      }).pipe(Effect.scoped),
+    60_000,
+  );
+
   it.live(
     'says in words when screenshots and the video cannot load, and hides the boxes over them',
     () =>

@@ -1,5 +1,5 @@
 import { Layer } from 'effect';
-import { clipBox, placeLabels, ReportRenderer, SESSION_NOTE } from '../core/index.js';
+import { clampBox, clipBox, placeLabels, ReportRenderer, SESSION_NOTE } from '../core/index.js';
 import {
   type Box,
   type CaseEntry,
@@ -301,7 +301,15 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
     </figure>`;
   const record = shot.shot;
   const size = record && record.width > 0 && record.height > 0 ? record : undefined;
-  const targetBox = size && record?.target;
+  const measured = size && record?.target;
+  // Older runs could record a box off the image; it is said in words instead of drawn.
+  const targetBox =
+    measured && clampBox(measured, size.width, size.height) !== undefined ? measured : undefined;
+  const targetProblem =
+    targetBox === undefined
+      ? (record?.targetProblem ??
+        (measured ? 'the element was outside this screenshot' : undefined))
+      : undefined;
   const placed = shot.marks.map((mark, i) => ({ mark, n: i + 1 }));
   const drawn = size ? placed.filter(({ mark }) => mark.box !== undefined) : [];
   const toggleId = `marks-${record?.id ?? href.replace(/[^A-Za-z0-9]/g, '-')}`;
@@ -354,9 +362,10 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
       >
     </figcaption>
     ${
-      placed.length > 0 || targetBox
+      placed.length > 0 || targetBox || targetProblem
         ? html`<ol class="mk-legend">
             ${targetBox ? html`<li class="lg-step" value="0"><span class="key"></span>Step ${record?.step} acted on this element <span class="note">(code)</span></li>` : ''}
+            ${targetProblem ? html`<li class="lg-step unplaced" value="0"><span class="key"></span>Step ${record?.step} acted on an element not drawn here <span class="note">(code; not drawn: ${targetProblem})</span></li>` : ''}
             ${placed.map(({ mark, n }) => markLegend(mark, n))}
           </ol>`
         : ''

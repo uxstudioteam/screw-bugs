@@ -57,8 +57,13 @@ All code must:
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
-  ends), `findings.json` (the agent's validated write-up) and `annotated/<shot ID>.png` (copies
-  with the highlights drawn in, for pull requests). Only code draws boxes; agents name elements.
+  ends), `findings.json` (the agent's validated write-up) and `annotated/<shot ID>-<revision>.png`
+  (copies with the highlights drawn in, for pull requests, named for the `findings.json` they were
+  drawn for; copies for older findings are never shown). Only code draws boxes; agents name
+  elements, and a highlight gets a box only when its element provably is the only match, also on
+  a page with more elements than the sidecar saved.
+- A report is written without locks: after writing, the writer reads what it was made from again
+  and renders again while that changed (`REPORT_ATTEMPTS`), so the write that lands last is current.
 
 ## CLI
 

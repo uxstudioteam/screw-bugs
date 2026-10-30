@@ -12,6 +12,7 @@ import {
 import {
   type BrowserPage,
   type BrowserSessionPage,
+  clampBox,
   describeTarget,
   type LoadProblem,
   PageActionFailed,
@@ -469,6 +470,16 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
 
     screenshot: (path, { fullPage, target }) =>
       Effect.gen(function* () {
+        // Playwright scrolls to an element only as it acts on it, after this screenshot; scroll
+        // first, so the image shows the element the step acts on. Best effort: it may be gone.
+        if (target !== undefined)
+          yield* within(
+            MEASURE_TIMEOUT_MS + 250,
+            attempt(
+              () => locate(page, target).scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
+              firstLine,
+            ),
+          );
         // What the page holds is read right before the image, so the two match.
         const state = yield* within(
           CAPTURE_TIMEOUT_MS,
@@ -495,19 +506,26 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const viewport = page.viewportSize();
         const scale = state?.scale ?? (viewport ? width / viewport.width : 1);
         const [dx, dy] = fullPage && state ? [state.scrollX, state.scrollY] : [0, 0];
+        const box =
+          measured === undefined || measured === null
+            ? undefined
+            : scaled({ ...measured, x: measured.x + dx, y: measured.y + dy }, scale);
+        // A box off the image would point at nothing; say so instead of drawing it.
+        const onImage = box !== undefined && clampBox(box, width, height) !== undefined;
         return {
           width,
           height,
           scale,
           url: page.url(),
-          target:
-            measured === undefined || measured === null
-              ? undefined
-              : scaled({ ...measured, x: measured.x + dx, y: measured.y + dy }, scale),
+          target: onImage ? box : undefined,
+          ...(box !== undefined && !onImage
+            ? { targetProblem: 'the element was outside this screenshot' }
+            : {}),
           candidates: (state?.candidates ?? []).map((c): Candidate => ({
             ...c,
             box: scaled(c.box, scale),
           })),
+          ...(state?.truncated !== undefined ? { truncated: state.truncated } : {}),
         } satisfies ShotCapture;
       }),
 

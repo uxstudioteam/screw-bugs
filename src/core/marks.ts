@@ -1,11 +1,14 @@
-import type {
-  Box,
-  Candidate,
-  Findings,
-  PlacedMark,
-  Shot,
-  ShotPage,
-  Target,
+import {
+  type Box,
+  type Candidate,
+  candidateKey,
+  type Findings,
+  matchText,
+  type PlacedMark,
+  type Shot,
+  type ShotPage,
+  type Target,
+  type Truncated,
 } from '../schema/index.js';
 import { describeTarget } from './steps.js';
 
@@ -21,7 +24,7 @@ export type Resolution =
   | { readonly _tag: 'missing'; readonly reason: string }
   | { readonly _tag: 'ambiguous'; readonly reason: string };
 
-const norm = (text: string | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+const norm = matchText;
 
 /**
  * The CSS selectors highlights support: one compound selector of a tag, `#id`, `.class` and
@@ -95,6 +98,51 @@ const matchOf = (
   return css !== undefined && cssMatches(css, c) ? 'exact' : undefined;
 };
 
+/**
+ * The key (see `candidateKey`) that any element matching `target` exactly has, when there is one
+ * that `Truncated.unsaved` counts: not for a CSS selector of only a tag or classes.
+ */
+const exactKey = (target: Target, css: SimpleSelector | undefined): string | undefined => {
+  if (target.role !== undefined)
+    return target.name === undefined
+      ? candidateKey.role(target.role)
+      : candidateKey.roleName(target.role, target.name);
+  if (target.text !== undefined) return candidateKey.text(target.text);
+  if (target.label !== undefined) return candidateKey.label(target.label);
+  if (css?.id !== undefined) return candidateKey.id(css.id);
+  if (css?.testId !== undefined && css.testId !== '') return candidateKey.testId(css.testId);
+  return undefined;
+};
+
+/**
+ * Why the one saved element that matches might not be the only element that does, on a page
+ * where not every element was saved; undefined when it provably is. Only an exact match can be
+ * proven: an unsaved element that matches exactly too has the same key, and is counted. One that
+ * matches only partly loses to the exact match, unless it is inside it (the innermost match
+ * wins). Inside, its text is part of the match's text, so it matches exactly too; a name need not
+ * be, so a saved element with an unsaved one of its role inside (`nested`) is not proven.
+ */
+const doubt = (
+  target: Target,
+  css: SimpleSelector | undefined,
+  match: { readonly index: number; readonly how: 'exact' | 'partial' },
+  truncated: Truncated,
+  saved: number,
+): string | undefined => {
+  if (!truncated.complete)
+    return 'this page was too big for all its elements to be looked at, so it cannot be told apart for sure';
+  const cut = `only ${saved} of this page's ${truncated.found} elements were saved with the screenshot`;
+  const key = exactKey(target, css);
+  if (match.how !== 'exact' || key === undefined)
+    return `${cut}, so only an exact name, text, label, #id or test ID can be told apart; name it exactly`;
+  const others = truncated.unsaved[key] ?? 0;
+  if (others > 0)
+    return `${cut}, and ${others} more ${others === 1 ? 'element that was not saved matches' : 'elements that were not saved match'} too; name it more precisely`;
+  if (target.role !== undefined && truncated.nested.includes(match.index))
+    return `${cut}, and an element inside it that was not saved could match too; name it more precisely`;
+  return undefined;
+};
+
 const sameBox = (a: Box, b: Box) =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
@@ -127,7 +175,13 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
     return how === undefined ? [] : [{ c, index, how }];
   });
   if (matched.length === 0)
-    return { _tag: 'missing', reason: 'element not found on this screenshot' };
+    return {
+      _tag: 'missing',
+      reason:
+        page.truncated === undefined
+          ? 'element not found on this screenshot'
+          : `element not found among the ${page.candidates.length} elements saved with this screenshot; the page had more`,
+    };
   const indices = new Set(matched.map((m) => m.index));
   /** Matches that hold another match are dropped: the innermost one is the element. */
   const holders = new Set<number>();
@@ -145,6 +199,11 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
       _tag: 'ambiguous',
       reason: `${left.length} elements match on this screenshot; name it more precisely`,
     };
+  const unsure =
+    page.truncated === undefined
+      ? undefined
+      : doubt(target, css, first, page.truncated, page.candidates.length);
+  if (unsure !== undefined) return { _tag: 'ambiguous', reason: unsure };
   const box = clampBox(first.c.box, page.width, page.height);
   return box === undefined
     ? { _tag: 'missing', reason: 'the element is outside this screenshot' }

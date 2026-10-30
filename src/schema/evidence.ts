@@ -42,6 +42,8 @@ export const Shot = Schema.Struct({
   height: Schema.Int,
   /** Where the element the step acted on was, when it had one and it could be measured. */
   target: Schema.optionalKey(Box),
+  /** Why the element the step acted on has no box here although it was measured, in words. */
+  targetProblem: Schema.optionalKey(Schema.String),
   /** The page state saved with it (a {@link ShotPage}), relative to the run folder. */
   page: Schema.optionalKey(Schema.String),
   /** When it was taken, in ms from the start of the session's video. */
@@ -124,6 +126,26 @@ export const Candidate = Schema.Struct({
 export type Candidate = typeof Candidate.Type;
 
 /**
+ * What a page held beyond the candidates saved with its screenshot, when it held more than
+ * `CANDIDATES_MAX`: enough to tell whether a highlight that matches one saved element could match
+ * one that was not saved too. Keys are made by `candidateKeys`.
+ */
+export const Truncated = Schema.Struct({
+  /** Elements a highlight could name that were found, saved or not. */
+  found: Schema.Int,
+  /** False when the page was too big to look at whole, so no match can be called unique. */
+  complete: Schema.Boolean,
+  /**
+   * For each key a saved candidate has, how many elements that were not saved have it too. Keys
+   * no unsaved element has are left out.
+   */
+  unsaved: Schema.Record(Schema.String, Schema.Int),
+  /** Saved candidates with a role that hold an unsaved element of the same role. */
+  nested: Schema.Array(Schema.Int),
+});
+export type Truncated = typeof Truncated.Type;
+
+/**
  * The page state saved next to a screenshot (`<shot>.json`): the elements a highlight may name,
  * so it can be placed after the browser is gone.
  */
@@ -135,8 +157,39 @@ export const ShotPage = Schema.Struct({
   height: Schema.Int,
   scale: Schema.Number,
   candidates: Schema.Array(Candidate),
+  /** Set when not every element was saved; sidecars from before it was recorded lack it. */
+  truncated: Schema.optionalKey(Truncated),
 });
 export type ShotPage = typeof ShotPage.Type;
+
+/**
+ * The exact-match keys of a candidate, as `Truncated.unsaved` counts them: its role, its role
+ * with its name, its text, its label (each whitespace-collapsed and lower case, as highlights
+ * match them), its ID and its test ID. `captureState` makes the same keys inside the page.
+ */
+export const candidateKey = {
+  role: (role: string) => JSON.stringify(['role', matchText(role)]),
+  roleName: (role: string, name: string) =>
+    JSON.stringify(['role', matchText(role), matchText(name)]),
+  text: (text: string) => JSON.stringify(['text', matchText(text)]),
+  label: (label: string) => JSON.stringify(['label', matchText(label)]),
+  id: (id: string) => JSON.stringify(['id', id]),
+  testId: (testId: string) => JSON.stringify(['testId', testId]),
+} as const;
+
+/** Text the way highlights compare it: whitespace collapsed, trimmed, lower case. */
+export const matchText = (text: string | undefined) =>
+  (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Every key of `candidateKey` that `c` has. */
+export const candidateKeys = (c: Candidate): ReadonlyArray<string> => [
+  ...(c.role !== undefined ? [candidateKey.role(c.role)] : []),
+  ...(c.role !== undefined && c.name !== undefined ? [candidateKey.roleName(c.role, c.name)] : []),
+  ...(c.text !== undefined ? [candidateKey.text(c.text)] : []),
+  ...(c.label !== undefined ? [candidateKey.label(c.label)] : []),
+  ...(c.id !== undefined ? [candidateKey.id(c.id)] : []),
+  ...(c.testId !== undefined ? [candidateKey.testId(c.testId)] : []),
+];
 
 /** At most this many candidates are saved per screenshot. */
 export const CANDIDATES_MAX = 400;

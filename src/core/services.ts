@@ -11,6 +11,7 @@ import type {
   PageFacts,
   ReportBundle,
   Target,
+  Truncated,
 } from '../schema/index.js';
 import type {
   BrowserNotFound,
@@ -56,10 +57,17 @@ export interface ShotCapture {
   readonly height: number;
   readonly scale: number;
   readonly url: string;
-  /** The box of the `target` asked for, when it could be measured; never a guess. */
+  /**
+   * The box of the `target` asked for, when it could be measured and at least part of it is on the
+   * image; never a guess.
+   */
   readonly target: Box | undefined;
+  /** Why `target` has no box although it was measured, such as it being off the image. */
+  readonly targetProblem?: string | undefined;
   /** Elements on the page a highlight may name (see `ShotPage`), at most `CANDIDATES_MAX`. */
   readonly candidates: ReadonlyArray<Candidate>;
+  /** Set when the page held more elements than `candidates` (see `Truncated`). */
+  readonly truncated?: Truncated | undefined;
 }
 
 /**
@@ -100,7 +108,8 @@ export interface BrowserPage {
   readonly refused: Effect.Effect<Refusal | undefined>;
   /**
    * Saves a PNG at `path`, an absolute file path: the whole page, or what is in the viewport. With
-   * `target`, the box of that element is measured too, without waiting for it.
+   * `target`, that element is scrolled into view first when it can be, and its box is measured,
+   * without waiting for it.
    */
   readonly screenshot: (
     path: string,

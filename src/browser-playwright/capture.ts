@@ -18,11 +18,21 @@ export interface CapturedCandidate {
   readonly parent?: number;
 }
 
+/** What `captureState` found but did not keep; the `Truncated` of the screenshot's page state. */
+export interface CapturedTruncation {
+  readonly found: number;
+  readonly complete: boolean;
+  readonly unsaved: Record<string, number>;
+  readonly nested: ReadonlyArray<number>;
+}
+
 /**
  * The elements a highlight may name, as they are now: interactive elements, headings, labelled
  * fields and elements with a role, test ID or ARIA label first, then blocks of visible text, at
  * most `max`, in page order. Boxes are in CSS pixels: from the top left of the page for a
  * full-page screenshot, of the viewport otherwise. Also the device pixel ratio and scroll offsets.
+ * When it found more than it kept, or the page was too big to look at whole, `truncated` says so,
+ * with how many elements not kept share each key (as `candidateKeys` makes them) of a kept one.
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
@@ -169,7 +179,8 @@ export const captureState = (options: {
     first: boolean;
   }> = [];
   // A page with a huge DOM is looked at only as far as this; what is beyond is rarely on screen.
-  for (let i = 0; i < Math.min(all.length, 8000); i++) {
+  const scanMax = 8000;
+  for (let i = 0; i < Math.min(all.length, scanMax); i++) {
     const el = all[i];
     const tag = String(el.tagName).toLowerCase();
     if (skip.has(tag)) continue;
@@ -192,15 +203,39 @@ export const captureState = (options: {
   const [dx, dy] = options.fullPage ? [g.scrollX, g.scrollY] : [0, 0];
   const index = new Map<any, number>();
   kept.forEach((f, i) => index.set(f.el, i));
+  /** What a highlight matches an element by. */
+  const describe = (el: any, tag: string, role: string | undefined) => {
+    const label = labelOf(el, tag);
+    const name = role === undefined ? undefined : nameOf(el, tag, label);
+    const text = isField(tag) ? undefined : clean(textOf(el, options.textMax));
+    const testId = el.getAttribute('data-testid');
+    return { label, name, text, testId: testId === null ? undefined : String(testId) };
+  };
+  // The keys of `candidateKeys` in src/schema; the two must make the same strings.
+  const matchText = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+  const keysOf = (c: {
+    role?: string | undefined;
+    name?: string | undefined;
+    text?: string | undefined;
+    label?: string | undefined;
+    id?: string | undefined;
+    testId?: string | undefined;
+  }) => [
+    ...(c.role !== undefined ? [JSON.stringify(['role', matchText(c.role)])] : []),
+    ...(c.role !== undefined && c.name !== undefined
+      ? [JSON.stringify(['role', matchText(c.role), matchText(c.name)])]
+      : []),
+    ...(c.text !== undefined ? [JSON.stringify(['text', matchText(c.text)])] : []),
+    ...(c.label !== undefined ? [JSON.stringify(['label', matchText(c.label)])] : []),
+    ...(c.id !== undefined ? [JSON.stringify(['id', c.id])] : []),
+    ...(c.testId !== undefined ? [JSON.stringify(['testId', c.testId])] : []),
+  ];
   const candidates = kept.map(({ el, tag, role, rect }) => {
     let parent: number | undefined;
     for (let up = el.parentElement; up && parent === undefined; up = up.parentElement)
       parent = index.get(up);
-    const label = labelOf(el, tag);
-    const name = role === undefined ? undefined : nameOf(el, tag, label);
-    const text = isField(tag) ? undefined : clean(textOf(el, options.textMax));
+    const { label, name, text, testId } = describe(el, tag, role);
     const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
-    const testId = el.getAttribute('data-testid');
     return {
       tag,
       ...(role !== undefined ? { role } : {}),
@@ -209,16 +244,47 @@ export const captureState = (options: {
       ...(label !== undefined ? { label } : {}),
       ...(el.id ? { id: String(el.id) } : {}),
       ...(classes.length > 0 ? { classes } : {}),
-      ...(testId !== null ? { testId: String(testId) } : {}),
+      ...(testId !== undefined ? { testId } : {}),
       box: { x: rect.left + dx, y: rect.top + dy, width: rect.width, height: rect.height },
       ...(parent !== undefined ? { parent } : {}),
     } satisfies CapturedCandidate;
   });
+
+  const dropped = found.filter((f) => !index.has(f.el));
+  let truncated: CapturedTruncation | undefined;
+  if (dropped.length > 0 || all.length > scanMax) {
+    const keys = new Set(candidates.flatMap(keysOf));
+    const unsaved: Record<string, number> = {};
+    const nested = new Set<number>();
+    for (const { el, tag, role } of dropped) {
+      const id = el.id ? String(el.id) : undefined;
+      for (const key of keysOf({ role, id, ...describe(el, tag, role) }))
+        if (keys.has(key)) unsaved[key] = (unsaved[key] ?? 0) + 1;
+      if (role === undefined) continue;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const at = index.get(up);
+        const holder = at === undefined ? undefined : candidates[at];
+        if (
+          at !== undefined &&
+          holder?.role !== undefined &&
+          matchText(holder.role) === matchText(role)
+        )
+          nested.add(at);
+      }
+    }
+    truncated = {
+      found: found.length,
+      complete: all.length <= scanMax,
+      unsaved,
+      nested: [...nested].sort((a, b) => a - b),
+    };
+  }
   return {
     scale: Number(g.devicePixelRatio) || 1,
     scrollX: Number(g.scrollX) || 0,
     scrollY: Number(g.scrollY) || 0,
     candidates,
+    ...(truncated !== undefined ? { truncated } : {}),
   };
 };
 

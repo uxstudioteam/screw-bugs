@@ -130,15 +130,34 @@ export const runFiles = {
   findings: 'findings.json',
   /** One video per session, `video/session-<n>.webm`. */
   videoDir: 'video',
-  /** Screenshots with the agent's highlights drawn in, `annotated/<shot ID>.png`. */
+  /**
+   * Screenshots with the agent's highlights drawn in, `annotated/<shot ID>-<revision>.png`, where
+   * the revision is that of the `findings.json` they were drawn for. Copies for older findings
+   * may be left there; nothing shows them.
+   */
   annotatedDir: 'annotated',
 } as const;
 
 /** Where the video of session `number` goes, relative to the run folder. */
 export const videoFile = (number: number) => `${runFiles.videoDir}/session-${number}.webm`;
 
-/** Where the annotated copy of a screenshot goes, relative to the run folder. */
-export const annotatedFile = (shotId: string) => `${runFiles.annotatedDir}/${shotId}.png`;
+/**
+ * Where the annotated copy of a screenshot goes, relative to the run folder, for the findings of
+ * `revision` (see `findingsRevision`).
+ */
+export const annotatedFile = (shotId: string, revision: string) =>
+  `${runFiles.annotatedDir}/${shotId}-${revision}.png`;
+
+/**
+ * A short fingerprint of the text of a `findings.json` (FNV-1a, 64 bits, in hex), so annotated
+ * copies drawn for other findings are never taken for this one's. Not a security measure.
+ */
+export const findingsRevision = (text: string): string => {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(text))
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16).padStart(16, '0');
+};
 
 const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
   const kind = spec.device ?? 'desktop';

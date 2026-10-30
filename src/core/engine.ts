@@ -6,6 +6,7 @@ import {
   type CaseLedger,
   casesOf,
   Findings,
+  findingsRevision,
   type JobId,
   type JobRecord,
   type JobSpec,
@@ -56,6 +57,12 @@ const messageOf = (error: unknown): string =>
  * file: storage writes a temporary file, then renames it.
  */
 export const WRITE_TIMEOUT_MS = 5_000;
+
+/**
+ * How many times a report is rendered at most when what it is made from keeps changing as it is
+ * written (see `renderReport`).
+ */
+export const REPORT_ATTEMPTS = 3;
 
 /** `write`, failing with StorageFailed if it takes longer than `WRITE_TIMEOUT_MS`. */
 const bounded = <A>(what: string, write: Effect.Effect<A, StorageFailed>) =>
@@ -149,17 +156,19 @@ export class Engine extends Context.Service<
       const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Findings));
       const decodePage = Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage));
 
-      /** The saved findings of a run; a damaged file reads as none, so the report still renders. */
+      /**
+       * The saved findings of a run and their revision (`findingsRevision`); a damaged file reads
+       * as none, so the report still renders.
+       */
       const findingsOf = (jobId: JobId) =>
-        storage
-          .readFile(jobId, runFiles.findings)
-          .pipe(
-            Effect.flatMap((text) =>
-              text === undefined
-                ? Effect.succeed(undefined)
-                : decodeFindings(text).pipe(Effect.orElseSucceed(() => undefined)),
-            ),
-          );
+        Effect.gen(function* () {
+          const text = yield* storage.readFile(jobId, runFiles.findings);
+          if (text === undefined) return undefined;
+          const findings = yield* decodeFindings(text).pipe(Effect.orElseSucceed(() => undefined));
+          return findings === undefined
+            ? undefined
+            : { findings, revision: findingsRevision(text) };
+        });
 
       const shotsOf = (ledger: CaseLedger) =>
         new Map(ledger.cases.flatMap((c) => (c.shots ?? []).map((shot) => [shot.id, shot])));
@@ -186,34 +195,57 @@ export class Engine extends Context.Service<
           return placeMarks(findings, withPages);
         });
 
-      /** The report bundle: the run, plus the agent's write-up and its placed marks, if any. */
+      /**
+       * The report bundle: the run, plus the agent's write-up and its placed marks, if any. Only
+       * annotated copies drawn for these very findings are in it. `inputs` names what the
+       * write-up was made from, to tell whether it is still current.
+       */
       const assemble = (job: JobRecord, ledger: CaseLedger) =>
         Effect.gen(function* () {
-          const findings = yield* findingsOf(job.jobId);
-          if (findings === undefined) return reportBundleOf(job, ledger);
+          const saved = yield* findingsOf(job.jobId);
+          if (saved === undefined) return { bundle: reportBundleOf(job, ledger), inputs: '' };
+          const { findings, revision } = saved;
           const marks = yield* marksOf(job.jobId, ledger, findings);
           const annotated: Record<string, string> = {};
           for (const [id, placed] of Object.entries(marks)) {
             if (!placed.some((m) => m.box !== undefined)) continue;
-            const file = annotatedFile(id);
+            const file = annotatedFile(id, revision);
             if ((yield* storage.probe(job.jobId, file, 0)) !== undefined) annotated[id] = file;
           }
-          return reportBundleOf(job, ledger, { findings, marks, annotated });
+          return {
+            bundle: reportBundleOf(job, ledger, { findings, marks, annotated }),
+            inputs: JSON.stringify([revision, annotated]),
+          };
         });
 
+      /**
+       * Writes the report. Another process may save new findings (and write its report) while this
+       * one renders, and this write may land after that one: so once written, what the report is
+       * made from is read again, and while it changed, the report is rendered again. The write
+       * that lands last was checked after it landed, so it shows the findings saved by then; any
+       * saved later are written by whoever saved them. No lock: nothing is left to clean up.
+       */
       const renderReport = (job: JobRecord, ledger: CaseLedger, interrupted = false) =>
         Effect.gen(function* () {
-          const own = yield* assemble(job, ledger);
-          if (!interrupted)
-            return yield* bounded(
-              runFiles.html,
-              storage.writeReport(job.jobId, renderer.html(own)),
-            ).pipe(Effect.map((path) => ({ path, bundle: own })));
-          const bundle = { ...own, files: { ...own.files, html: runFiles.interruptedHtml } };
-          return yield* bounded(
-            runFiles.interruptedHtml,
-            storage.writeInterruptedReport(job.jobId, renderer.html(bundle)),
-          ).pipe(Effect.map((path) => ({ path, bundle })));
+          const write = (own: ReportBundle) => {
+            if (!interrupted)
+              return bounded(
+                runFiles.html,
+                storage.writeReport(job.jobId, renderer.html(own)),
+              ).pipe(Effect.map((path) => ({ path, bundle: own })));
+            const bundle = { ...own, files: { ...own.files, html: runFiles.interruptedHtml } };
+            return bounded(
+              runFiles.interruptedHtml,
+              storage.writeInterruptedReport(job.jobId, renderer.html(bundle)),
+            ).pipe(Effect.map((path) => ({ path, bundle })));
+          };
+          let current = yield* assemble(job, ledger);
+          for (let attempt = 1; ; attempt++) {
+            const written = yield* write(current.bundle);
+            const now = yield* assemble(job, ledger);
+            if (now.inputs === current.inputs || attempt === REPORT_ATTEMPTS) return written;
+            current = now;
+          }
         });
 
       /** Writes `evidence.json`, the evidence pack an agent writes its findings from. */
@@ -477,11 +509,15 @@ export class Engine extends Context.Service<
 
       const status = (jobId: JobId) => storage.readLedger(jobId);
 
-      /** Draws the placed marks onto copies of their screenshots; returns the copies written. */
+      /**
+       * Draws the placed marks onto copies of their screenshots, named for the findings of
+       * `revision`; returns the copies written.
+       */
       const bake = (
         jobId: JobId,
         ledger: CaseLedger,
         marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>,
+        revision: string,
       ) =>
         Effect.gen(function* () {
           const shots = shotsOf(ledger);
@@ -494,7 +530,7 @@ export class Engine extends Context.Service<
             if (shot === undefined || boxed.length === 0) continue;
             jobs.push({
               image: storage.filePath(jobId, shot.path),
-              out: storage.filePath(jobId, annotatedFile(id)),
+              out: storage.filePath(jobId, annotatedFile(id, revision)),
               width: shot.width,
               height: shot.height,
               marks: boxed,
@@ -547,7 +583,7 @@ export class Engine extends Context.Service<
         bundle: (jobId) =>
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
-            return yield* assemble(job, yield* status(jobId));
+            return (yield* assemble(job, yield* status(jobId))).bundle;
           }),
 
         submitFindings: (jobId, findings) =>
@@ -558,12 +594,10 @@ export class Engine extends Context.Service<
               return yield* new RunNotEnded({ jobId });
             const problems = checkFindings(findings, evidencePackOf(job, ledger));
             if (problems.length > 0) return yield* new FindingsRejected({ problems });
-            yield* bounded(
-              runFiles.findings,
-              storage.writeFile(jobId, runFiles.findings, `${JSON.stringify(findings, null, 2)}\n`),
-            );
+            const text = `${JSON.stringify(findings, null, 2)}\n`;
+            yield* bounded(runFiles.findings, storage.writeFile(jobId, runFiles.findings, text));
             const marks = yield* marksOf(jobId, ledger, findings);
-            const annotated = yield* bake(jobId, ledger, marks);
+            const annotated = yield* bake(jobId, ledger, marks, findingsRevision(text));
             return { path: storage.filePath(jobId, runFiles.findings), marks, annotated };
           }),
       });

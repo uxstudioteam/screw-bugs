@@ -295,6 +295,7 @@ export const runCase = (
             height: captured.height,
             scale: captured.scale,
             candidates: captured.candidates,
+            ...(captured.truncated !== undefined ? { truncated: captured.truncated } : {}),
           })
           .pipe(
             Effect.as(true),
@@ -310,6 +311,9 @@ export const runCase = (
           width: captured.width,
           height: captured.height,
           ...(captured.target !== undefined ? { target: captured.target } : {}),
+          ...(captured.targetProblem !== undefined
+            ? { targetProblem: captured.targetProblem }
+            : {}),
           ...(saved ? { page: options.evidenceFile(pageFile).relative } : {}),
           atMs,
         });

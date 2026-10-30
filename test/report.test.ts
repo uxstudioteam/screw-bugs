@@ -531,6 +531,31 @@ describe('investigation report', () => {
     expect(taken.match(/class="mk mk-green/g)).toBeNull();
   });
 
+  it('says in words, instead of drawing it, when the element a step acted on is off the image', () => {
+    const offImage = (shot: Record<string, unknown>) => {
+      const cases = recorded.cases.map((c) =>
+        c.id === 'taken' ? { ...c, shots: c.shots!.map((s) => ({ ...s, ...shot })) } : c,
+      );
+      const html = renderHtmlReport(reportBundleOf(job, { ...recorded, cases }));
+      const from = html.indexOf('id="case-taken"');
+      return html.slice(from, html.indexOf('</section>', from));
+    };
+    const notDrawn =
+      'Step 3 acted on an element not drawn here <span class="note">(code; not drawn: the element was outside this screenshot)</span>';
+    // Recorded so by the run.
+    const said = offImage({
+      target: undefined,
+      targetProblem: 'the element was outside this screenshot',
+    });
+    expect(said).toContain(notDrawn);
+    expect(said).not.toMatch(/class="mk mk-step"/);
+    // A run from before that recorded the box anyway, below the image.
+    const old = offImage({ target: { x: 100, y: 1200, width: 300, height: 40 } });
+    expect(old).toContain(notDrawn);
+    expect(old).not.toMatch(/class="mk mk-step"/);
+    expect(old).not.toContain('Step 3 acted on this element');
+  });
+
   it('says in words when a screenshot or the video cannot load, with or without script', () => {
     const taken = section('taken');
     // Every screenshot frame holds the words under its image, so they show only if it fails;

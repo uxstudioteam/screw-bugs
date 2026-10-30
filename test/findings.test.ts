@@ -12,11 +12,12 @@ import {
 import { schemaProblems } from '../src/cli/operations.js';
 import {
   type Candidate,
+  candidateKey,
   CaseLedger,
   Findings,
   type JobRecord,
   JobSpec,
-  type ShotPage,
+  ShotPage,
 } from '../src/schema/index.js';
 
 const job: JobRecord = {
@@ -361,6 +362,99 @@ describe('placing highlights', () => {
       _tag: 'missing',
       reason: 'the element is outside this screenshot',
     });
+  });
+
+  it('calls no match unique on a cut-short page unless no unsaved element can match too', () => {
+    // Two identical "Save" buttons, at positions 1 and 401: only the first was saved.
+    const save: Candidate = {
+      tag: 'button',
+      role: 'button',
+      name: 'Save',
+      text: 'Save',
+      id: 'save-1',
+      box: box(10, 40),
+    };
+    const kept = [save, { tag: 'button', role: 'button', name: 'Cancel', box: box(10, 80) }];
+    const cut = (truncated: NonNullable<ShotPage['truncated']>): ShotPage => ({
+      ...page(kept),
+      truncated,
+    });
+    const twin = cut({
+      found: 401,
+      complete: true,
+      unsaved: {
+        [candidateKey.role('button')]: 399,
+        [candidateKey.roleName('button', 'Save')]: 1,
+        [candidateKey.text('Save')]: 1,
+      },
+      nested: [],
+    });
+    // Without the record, the one saved "Save" button would be taken for the only one.
+    expect(resolveTarget({ role: 'button', name: 'Save' }, page(kept))).toMatchObject({
+      _tag: 'found',
+    });
+    expect(resolveTarget({ role: 'button', name: 'Save' }, twin)).toEqual({
+      _tag: 'ambiguous',
+      reason:
+        "only 2 of this page's 401 elements were saved with the screenshot, and 1 more element that was not saved matches too; name it more precisely",
+    });
+    expect(resolveTarget({ text: 'save' }, twin)).toMatchObject({ _tag: 'ambiguous' });
+    expect(resolveTarget({ role: 'button' }, twin)).toMatchObject({ _tag: 'ambiguous' });
+    // A partial match cannot be proven: an unsaved element could match exactly.
+    expect(resolveTarget({ role: 'button', name: 'Canc' }, twin)).toEqual({
+      _tag: 'ambiguous',
+      reason:
+        "only 2 of this page's 401 elements were saved with the screenshot, so only an exact name, text, label, #id or test ID can be told apart; name it exactly",
+    });
+    // No unsaved element has the key: proven.
+    expect(resolveTarget({ role: 'button', name: 'Cancel' }, twin)).toEqual({
+      _tag: 'found',
+      box: box(10, 80),
+    });
+    expect(resolveTarget({ css: '#save-1' }, twin)).toMatchObject({ _tag: 'found' });
+    // Not even a tag or class selector can be counted.
+    expect(resolveTarget({ css: 'button' }, twin)).toMatchObject({ _tag: 'ambiguous' });
+    // An unsaved button inside the saved one could be the innermost match.
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Save' },
+        cut({ found: 401, complete: true, unsaved: {}, nested: [0] }),
+      ),
+    ).toMatchObject({ _tag: 'ambiguous', reason: expect.stringContaining('inside it') });
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Save' },
+        cut({ found: 401, complete: true, unsaved: {}, nested: [] }),
+      ),
+    ).toMatchObject({ _tag: 'found' });
+    // A page too big to look at whole proves nothing.
+    expect(
+      resolveTarget(
+        { css: '#save-1' },
+        cut({ found: 2, complete: false, unsaved: {}, nested: [] }),
+      ),
+    ).toEqual({
+      _tag: 'ambiguous',
+      reason:
+        'this page was too big for all its elements to be looked at, so it cannot be told apart for sure',
+    });
+    expect(resolveTarget({ text: 'Nowhere' }, twin)).toEqual({
+      _tag: 'missing',
+      reason:
+        'element not found among the 2 elements saved with this screenshot; the page had more',
+    });
+  });
+
+  it('reads page state saved before cut-short pages were recorded', () => {
+    const old = {
+      version: 1,
+      url: 'https://a.dev/',
+      width: 10,
+      height: 10,
+      scale: 1,
+      candidates: [],
+    };
+    expect(Schema.decodeUnknownSync(ShotPage)(old).truncated).toBeUndefined();
   });
 
   it('supports a documented subset of CSS', () => {

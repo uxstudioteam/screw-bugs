@@ -1,9 +1,10 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
+import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import {
   type Browser,
+  BrowserNotFound,
   Engine,
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_STALE_MS,
@@ -17,7 +18,13 @@ import {
   runCase,
   Storage,
 } from '../src/core/index.js';
-import type { CaseSpec, JobId, Step } from '../src/schema/index.js';
+import {
+  annotatedFile,
+  type CaseSpec,
+  findingsRevision,
+  type JobId,
+  type Step,
+} from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import {
   AccountBookEmpty,
@@ -459,13 +466,14 @@ const engineWith = (
   extra: {
     readonly renderer?: Layer.Layer<ReportRenderer>;
     readonly notifier?: Layer.Layer<Notifier>;
+    readonly storage?: Layer.Layer<Storage>;
   } = {},
 ) =>
   Engine.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         browser,
-        storageAt(root),
+        extra.storage ?? storageAt(root),
         AccountBookEmpty,
         extra.notifier ?? NotifierSilent,
         extra.renderer ?? ReportRendererHtml,
@@ -961,9 +969,11 @@ layer(NodeServices.layer)('Engine', (it) => {
           { mark: 'green', target: 'button "Sign in"', box: { x: 1, y: 2, width: 3, height: 4 } },
           { mark: 'red', target: 'text "Gone"', problem: 'element not found on this screenshot' },
         ]);
-        // A copy with the boxes drawn in, for pull requests.
-        expect(saved.annotated).toEqual([`${storage.runDir(jobId)}/annotated/${shot.id}.png`]);
-        expect(log).toContain(`annotate ${storage.runDir(jobId)}/annotated/${shot.id}.png`);
+        // A copy with the boxes drawn in, for pull requests, named for these findings.
+        const copy = `${storage.runDir(jobId)}/${annotatedFile(shot.id, findingsRevision(`${JSON.stringify(findings, null, 2)}\n`))}`;
+        expect(copy).toMatch(/\/annotated\/01-02-[0-9a-f]{16}\.png$/);
+        expect(saved.annotated).toEqual([copy]);
+        expect(log).toContain(`annotate ${copy}`);
         // The report written from now on shows them.
         const { path, bundle } = yield* engine.writeReport(jobId);
         expect(bundle.findings?.headline).toBe(findings.headline);
@@ -992,6 +1002,130 @@ layer(NodeServices.layer)('Engine', (it) => {
           ),
         ),
       );
+    }),
+  );
+
+  it.effect(
+    'never shows a copy drawn for older findings, even when drawing the new ones fails',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        let draws = 0;
+        // The first time, the copies are drawn; the second time, no browser can be launched.
+        const annotate: Browser['Service']['annotate'] = (jobs) =>
+          ++draws > 1
+            ? Effect.fail(new BrowserNotFound({ tried: ['chrome'] }))
+            : Effect.forEach(jobs, (job) =>
+                fs
+                  .makeDirectory(path.dirname(job.out), { recursive: true })
+                  .pipe(Effect.andThen(fs.writeFileString(job.out, 'png')), Effect.as(job.out)),
+              ).pipe(Effect.orDie);
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+          const ledger = yield* engine.awaitRun(jobId);
+          const shot = ledger.cases[0]!.shots![1]!;
+          const writeUp = (headline: string, mark: 'red' | 'green') => ({
+            headline,
+            fixes: [],
+            cases: [
+              {
+                id: 'login',
+                highlights: [{ shot: shot.id, target: { role: 'button', name: 'Sign in' }, mark }],
+              },
+            ],
+          });
+
+          const first = yield* engine.submitFindings(jobId, writeUp('First take.', 'green'));
+          expect(first.annotated).toHaveLength(1);
+          const drawn = (yield* engine.bundle(jobId)).annotated?.[shot.id];
+          expect(drawn).toMatch(/^annotated\/01-02-[0-9a-f]{16}\.png$/);
+
+          const second = yield* engine.submitFindings(jobId, writeUp('Second take.', 'red'));
+          expect(second.annotated).toEqual([]);
+          const bundle = yield* engine.bundle(jobId);
+          expect(bundle.findings?.headline).toBe('Second take.');
+          expect(bundle.marks?.[shot.id]?.[0]?.mark).toBe('red');
+          // The first take's copy is still on disk, with its green box; nothing shows it.
+          expect(yield* exists(path.join(root, '.screw-bugs', 'runs', jobId, drawn!))).toBe(true);
+          expect(bundle.annotated?.[shot.id]).toBeUndefined();
+          const report = yield* readText((yield* engine.writeReport(jobId)).path);
+          expect(report).toContain('Second take.');
+          expect(report).not.toContain(drawn!);
+        }).pipe(
+          Effect.provide(
+            engineWith(
+              root,
+              browserWith(
+                {
+                  ...site,
+                  candidates: [
+                    {
+                      tag: 'button',
+                      role: 'button',
+                      name: 'Sign in',
+                      box: { x: 1, y: 2, width: 3, height: 4 },
+                    },
+                  ],
+                },
+                [],
+                { annotate },
+              ),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect('leaves the report of the newest findings when an older one lands last', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const paused = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let hold = false;
+      // Once armed, the next report write waits until it is let go: as a slow process would.
+      const storage = Layer.effect(
+        Storage,
+        Effect.gen(function* () {
+          const local = yield* Storage;
+          return Storage.of({
+            ...local,
+            writeReport: (jobId, html) => {
+              if (!hold) return local.writeReport(jobId, html);
+              hold = false;
+              return Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(local.writeReport(jobId, html)),
+              );
+            },
+          });
+        }),
+      ).pipe(Layer.provide(storageAt(root)));
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* engine.awaitRun(jobId);
+        const writeUp = (headline: string) => ({ headline, fixes: [], cases: [] });
+
+        yield* engine.submitFindings(jobId, writeUp('The older findings.'));
+        hold = true;
+        // `screw-bugs report`: renders the older findings, then is slow to write them.
+        const slow = yield* engine.writeReport(jobId).pipe(Effect.forkChild);
+        yield* Deferred.await(paused);
+        // Meanwhile, `submit_findings` saves newer findings and writes their report.
+        yield* engine.submitFindings(jobId, writeUp('The newer findings.'));
+        const newer = yield* engine.writeReport(jobId);
+        expect(yield* readText(newer.path)).toContain('The newer findings.');
+        // The slow write lands last; it does not stay.
+        yield* Deferred.succeed(resume, undefined);
+        const { path, bundle } = yield* Fiber.join(slow);
+        expect(bundle.findings?.headline).toBe('The newer findings.');
+        const report = yield* readText(path);
+        expect(report).toContain('The newer findings.');
+        expect(report).not.toContain('The older findings.');
+      }).pipe(Effect.provide(engineWith(root, browserWith(site), { storage })));
     }),
   );
 
