@@ -112,6 +112,11 @@ export const ReportBundle = Schema.Struct({
   marks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(PlacedMark))),
   /** Copies of screenshots with the highlights drawn in, by screenshot ID; relative paths. */
   annotated: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /**
+   * The boxes of the page's elements on screenshots that get boxes drawn on them, by screenshot
+   * ID, from their saved page state: labels keep off them where they can.
+   */
+  elements: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Box))),
 });
 export type ReportBundle = typeof ReportBundle.Type;
 
@@ -168,7 +173,7 @@ const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
 export const reportBundleOf = (
   job: JobRecord,
   ledger: CaseLedger,
-  writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated'> = {},
+  writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated' | 'elements'> = {},
 ): ReportBundle => ({
   ...writeUp,
   formatVersion: 1,

@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import type { Browser as PlaywrightBrowser } from 'playwright-core';
-import { type AnnotateJob, clipBox, placeLabels } from '../core/index.js';
+import { type AnnotateJob, clipBox, outsetBox, placeLabels } from '../core/index.js';
 
 /** How long drawing one annotated copy may take. */
 export const ANNOTATE_TIMEOUT_MS = 15_000;
@@ -20,20 +20,15 @@ export const annotationPage = (job: AnnotateJob): string => {
   const line = Math.max(3, Math.round(job.width / 400));
   const font = Math.max(14, Math.round(job.width / 80));
   const [padY, padX] = [Math.round(font / 4), Math.round(font / 2.5)];
-  // Boxes go just outside their elements and labels outside their boxes: neither covers the text.
-  const gap = Math.ceil(line / 2) + 4;
+  // A box's line goes outside its element, a white ring (`ring`) away from it, so it never covers
+  // the element; only at the image's edge, with no room outside, is it cut back onto it.
+  const ring = Math.ceil(line / 2);
+  // Labels go outside their boxes, past the line's outer white ring too.
+  const gap = ring + 4;
   const image = { x: 0, y: 0, width: job.width, height: job.height };
   const marks = job.marks.map((mark) => ({
     ...mark,
-    box: clipBox(
-      {
-        x: mark.box.x - line,
-        y: mark.box.y - line,
-        width: mark.box.width + 2 * line,
-        height: mark.box.height + 2 * line,
-      },
-      image,
-    ),
+    box: clipBox(outsetBox(mark.box, line + ring), image),
   }));
   // Bold digits and letters are at most about 0.62 em wide; the label's white ring adds 2px a side.
   const places = placeLabels(
@@ -46,6 +41,7 @@ export const annotationPage = (job: AnnotateJob): string => {
       },
     })),
     gap,
+    job.obstacles,
   );
   const boxes = marks
     .map(
@@ -65,7 +61,7 @@ export const annotationPage = (job: AnnotateJob): string => {
     `.f{position:relative;width:${job.width}px;height:${job.height}px;overflow:hidden}` +
     `img{display:block;width:${job.width}px;height:${job.height}px}` +
     `.b{position:absolute;box-sizing:border-box;border:${line}px solid;border-radius:${line}px;` +
-    `box-shadow:0 0 0 ${Math.ceil(line / 2)}px #fff,inset 0 0 0 ${Math.ceil(line / 2)}px #fff}` +
+    `box-shadow:0 0 0 ${ring}px #fff,inset 0 0 0 ${ring}px #fff}` +
     `.l{position:absolute;white-space:nowrap;` +
     `font:700 ${font}px/1 system-ui,sans-serif;color:#fff;padding:${padY}px ${padX}px;` +
     `border-radius:${line}px;box-shadow:0 0 0 2px #fff}` +

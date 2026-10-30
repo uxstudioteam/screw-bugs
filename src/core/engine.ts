@@ -2,6 +2,7 @@ import { Cause, Clock, Context, DateTime, Effect, Fiber, Layer, Schema, Semaphor
 import {
   type Answer,
   annotatedFile,
+  type Box,
   type CaseEntry,
   type CaseLedger,
   casesOf,
@@ -34,6 +35,7 @@ import {
   ProcessId,
   RUN_INTERRUPTED,
 } from './liveness.js';
+import { elementBoxes } from './labels.js';
 import { placeMarks } from './marks.js';
 import {
   AccountBook,
@@ -173,6 +175,16 @@ export class Engine extends Context.Service<
       const shotsOf = (ledger: CaseLedger) =>
         new Map(ledger.cases.flatMap((c) => (c.shots ?? []).map((shot) => [shot.id, shot])));
 
+      /** The page state saved with a screenshot; a missing or damaged file reads as none. */
+      const pageOf = (jobId: JobId, shot: Shot) =>
+        Effect.gen(function* () {
+          if (shot.page === undefined) return undefined;
+          const text = yield* storage.readFile(jobId, shot.page);
+          return text === undefined
+            ? undefined
+            : yield* decodePage(text).pipe(Effect.orElseSucceed(() => undefined));
+        }).pipe(Effect.orElseSucceed(() => undefined));
+
       /** Places the highlights of `findings`, reading the page state of the screenshots they use. */
       const marksOf = (jobId: JobId, ledger: CaseLedger, findings: Findings) =>
         Effect.gen(function* () {
@@ -184,15 +196,29 @@ export class Engine extends Context.Service<
           for (const id of used) {
             const shot = shots.get(id);
             if (shot === undefined) continue;
-            const text =
-              shot.page === undefined ? undefined : yield* storage.readFile(jobId, shot.page);
-            const page =
-              text === undefined
-                ? undefined
-                : yield* decodePage(text).pipe(Effect.orElseSucceed(() => undefined));
-            withPages.set(id, { shot, page });
+            withPages.set(id, { shot, page: yield* pageOf(jobId, shot) });
           }
           return placeMarks(findings, withPages);
+        });
+
+      /**
+       * The boxes of the page's elements on every screenshot that gets a box drawn (the element a
+       * step acted on, or a placed highlight), by screenshot ID: labels keep off them.
+       */
+      const elementsOf = (
+        jobId: JobId,
+        ledger: CaseLedger,
+        marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>,
+      ) =>
+        Effect.gen(function* () {
+          const elements: Record<string, ReadonlyArray<Box>> = {};
+          for (const shot of shotsOf(ledger).values()) {
+            const boxed = (marks[shot.id] ?? []).some((m) => m.box !== undefined);
+            if (shot.target === undefined && !boxed) continue;
+            const page = yield* pageOf(jobId, shot);
+            if (page !== undefined) elements[shot.id] = elementBoxes(page);
+          }
+          return elements;
         });
 
       /**
@@ -203,9 +229,13 @@ export class Engine extends Context.Service<
       const assemble = (job: JobRecord, ledger: CaseLedger) =>
         Effect.gen(function* () {
           const saved = yield* findingsOf(job.jobId);
-          if (saved === undefined) return { bundle: reportBundleOf(job, ledger), inputs: '' };
+          if (saved === undefined) {
+            const elements = yield* elementsOf(job.jobId, ledger, {});
+            return { bundle: reportBundleOf(job, ledger, { elements }), inputs: '' };
+          }
           const { findings, revision } = saved;
           const marks = yield* marksOf(job.jobId, ledger, findings);
+          const elements = yield* elementsOf(job.jobId, ledger, marks);
           const annotated: Record<string, string> = {};
           for (const [id, placed] of Object.entries(marks)) {
             if (!placed.some((m) => m.box !== undefined)) continue;
@@ -213,7 +243,7 @@ export class Engine extends Context.Service<
             if ((yield* storage.probe(job.jobId, file, 0)) !== undefined) annotated[id] = file;
           }
           return {
-            bundle: reportBundleOf(job, ledger, { findings, marks, annotated }),
+            bundle: reportBundleOf(job, ledger, { findings, marks, annotated, elements }),
             inputs: JSON.stringify([revision, annotated]),
           };
         });
@@ -528,12 +558,14 @@ export class Engine extends Context.Service<
               m.box === undefined ? [] : [{ box: m.box, color: m.mark, label: String(i + 1) }],
             );
             if (shot === undefined || boxed.length === 0) continue;
+            const page = yield* pageOf(jobId, shot);
             jobs.push({
               image: storage.filePath(jobId, shot.path),
               out: storage.filePath(jobId, annotatedFile(id, revision)),
               width: shot.width,
               height: shot.height,
               marks: boxed,
+              ...(page !== undefined ? { obstacles: elementBoxes(page) } : {}),
             });
           }
           if (jobs.length === 0) return [];

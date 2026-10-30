@@ -1,11 +1,19 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { annotationPage } from '../src/browser-playwright/annotate.js';
-import { labelArea, type LabelPlace, placeLabels } from '../src/core/index.js';
+import {
+  elementBoxes,
+  labelArea,
+  type LabelPlace,
+  outsetBox,
+  placeLabels,
+} from '../src/core/index.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
 import {
+  CROP_NARROW,
+  CROP_WIDE,
   cropAround,
   durationOf,
   formatTime,
@@ -15,6 +23,7 @@ import {
 import { styles } from '../src/report/styles.js';
 import {
   type Box,
+  type Candidate,
   type CaseLedger,
   type Findings,
   type JobRecord,
@@ -521,8 +530,14 @@ describe('investigation report', () => {
     expect(taken).toContain('src="evidence/02/01-step3-failed.png"');
     expect(taken).toMatch(/<input type="checkbox" class="mk-toggle" id="marks-02-01" checked/);
     expect(taken).toMatch(/<label class="mk-switch" for="marks-02-01">/);
-    // The red box, as a share of the image: x 128 of 1280 and y 100 of 1000, less a little padding.
-    expect(taken).toMatch(/class="mk mk-red[^"]*"\s+style="left:9\.75%;top:9\.68%;/);
+    // Zoomed in on the marks: the red box is exactly over its element (x 128, y 100, 256 wide),
+    // as a share of the crop (x 0, y -10, 512 wide); its line is drawn outside it, by the styles.
+    expect(taken).toMatch(/class="frame zoom v-wide"[^>]*style="aspect-ratio:512 \/ 320"/);
+    expect(taken).toMatch(
+      /class="mk mk-red"\s+style="left:25%;top:28\.125%;width:50%;height:15\.625%"/,
+    );
+    // A narrow figure gets a crop of its own, which keeps its labels in it.
+    expect(taken).toMatch(/class="frame zoom v-narrow"[^>]*style="aspect-ratio:512 \/ 400"/);
     // The element the step acted on, drawn by code, dashed and labelled as the code's.
     expect(taken).toMatch(/class="mk mk-step"/);
     expect(taken).toContain('Step 3 acted on this element');
@@ -824,7 +839,7 @@ describe('labels on drawn boxes', () => {
       expect(places).toEqual([
         { spot: 'above-start', shift: 0 },
         { spot: 'below-start', shift: 0 },
-        { spot: 'below-end', shift: 0 },
+        { spot: 'below-start', shift: 28 },
       ]);
       const [first, second, third] = areas(places);
       for (const area of [first!, second!, third!]) {
@@ -874,7 +889,7 @@ describe('labels on drawn boxes', () => {
         expect(inGap(area, label, wideField)).toBe(false);
         expect(area.x >= 0 && area.y >= 0 && area.x + area.width <= narrow.width).toBe(true);
       }
-      expect(places.map((p) => p.spot)).toEqual(['above-start', 'below-start', 'below-end']);
+      expect(places.map((p) => p.spot)).toEqual(['above-start', 'below-start', 'below-start']);
     });
   });
 
@@ -897,8 +912,11 @@ describe('labels on drawn boxes', () => {
     ]);
     // The second label of the element sits right after the first: its width and the gap.
     expect(page).toContain('background:#12a150;margin-left:32px');
-    // The box itself goes just outside its element, cut at the edge of the image.
-    expect(page).toContain('left:597px;top:0px;width:46px;height:27px');
+    // The box goes around its element, its 3px line a 2px white ring away from it, cut at the
+    // edge of the image: 600 - 3 - 2 = 595, and 2 + 22 + 5 = 29 down.
+    expect(page).toContain('left:595px;top:0px;width:50px;height:29px');
+    expect(page).toContain('border:3px solid');
+    expect(page).toContain('inset 0 0 0 2px #fff');
   });
 });
 
@@ -976,16 +994,25 @@ describe('zoomed thumbnails', () => {
     const signup = page.slice(from, page.indexOf('</section>', from));
     // The frame has the crop's shape, links the untouched file, and the image is scaled into it.
     expect(signup).toMatch(
-      /class="frame zoom"\s+href="evidence\/01\/01-dashboard\.png"[^>]*style="aspect-ratio:512 \/ 320"/,
+      /class="frame zoom v-wide"\s+href="evidence\/01\/01-dashboard\.png"[^>]*style="aspect-ratio:512 \/ 320"/,
     );
     expect(signup).toContain('style="width:250%;left:-92.5781%;top:0%"');
-    // The step's box, as a share of the crop: (700 - 3.2 - 474) / 512.
-    expect(signup).toMatch(/class="mk mk-step" style="left:43\.5156%;top:5\.25%;/);
+    // The step's box, exactly over its element, as a share of the crop: (700 - 474) / 512.
+    expect(signup).toMatch(/class="mk mk-step"\s+style="left:44\.1406%;top:6\.25%;/);
     // Near the top of the crop, its label goes below the box.
     expect(signup).toMatch(/class="mk-n at-below-start"\s*>Step 2</);
-    // The prominent screenshot of a failure stays whole.
+    // A narrow figure zooms in more, so the link reads at its least height.
+    expect(signup).toMatch(/class="frame zoom v-narrow"[^>]*style="aspect-ratio:375 \/ 234"/);
+    // The screenshot of a failure zooms in on its box too; one with no box stays whole.
     const taken = page.slice(page.indexOf('id="case-taken"'));
-    expect(taken.slice(0, taken.indexOf('</figure>'))).not.toContain('frame zoom');
+    expect(taken.slice(0, taken.indexOf('</figure>', taken.indexOf('class="shot')))).toContain(
+      'frame zoom',
+    );
+    const whole = renderHtmlReport(reportBundleOf(job, recorded));
+    const dashboard = whole.slice(whole.indexOf('id="case-signup"'));
+    expect(
+      dashboard.slice(0, dashboard.indexOf('</figure>', dashboard.indexOf('class="shot'))),
+    ).toMatch(/class="frame"\s+href="evidence\/01\/01-dashboard\.png"/);
   });
 
   it('puts labels outside their boxes in the report, never over the element', () => {
@@ -993,7 +1020,133 @@ describe('zoomed thumbnails', () => {
     expect(page).not.toContain('mk-in');
     for (const spot of page.match(/class="mk-n at-([a-z-]+)"/g) ?? [])
       expect(spot).not.toContain('inside');
-    expect(styles).toMatch(/\.at-above-start, \.at-above-end \{ bottom: calc\(100% \+ var\(--bw\)/);
+    expect(styles).toMatch(/\.at-above-start, \.at-above-end \{ bottom: calc\(100% \+ var\(--ot\)/);
+  });
+});
+
+/*
+ * The page a user saw on their phone: an error message on one line across the whole page, just
+ * below the button that sent the form (from a real run's saved page state, 1280 × 800).
+ */
+const signupPage = {
+  version: 1 as const,
+  url: 'http://localhost/signup',
+  width: 1280,
+  height: 800,
+  scale: 1,
+  candidates: [
+    { tag: 'main', role: 'main', box: { x: 8, y: 47, width: 1264, height: 225 } },
+    { tag: 'form', role: 'form', box: { x: 8, y: 106, width: 1264, height: 132 }, parent: 0 },
+    { tag: 'p', box: { x: 8, y: 180, width: 1264, height: 21 }, parent: 1 },
+    { tag: 'label', text: 'Password', box: { x: 8, y: 181, width: 61, height: 17 }, parent: 2 },
+    { tag: 'input', role: 'textbox', box: { x: 73, y: 180, width: 185, height: 21 }, parent: 2 },
+    {
+      tag: 'button',
+      role: 'button',
+      name: 'Create account',
+      box: { x: 8, y: 217, width: 106, height: 21 },
+      parent: 1,
+    },
+    {
+      tag: 'p',
+      role: 'status',
+      text: 'Please enter a valid email address.',
+      box: { x: 8, y: 254, width: 1264, height: 18 },
+      parent: 0,
+    },
+  ] satisfies ReadonlyArray<Candidate>,
+};
+const errorLine = signupPage.candidates[6]!.box;
+const button = signupPage.candidates[5]!.box;
+
+describe('lines that never cover what they mark', () => {
+  const overlaps = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+  it('grows a box by a line on every side', () => {
+    expect(outsetBox({ x: 10, y: 20, width: 100, height: 18 }, 5)).toEqual({
+      x: 5,
+      y: 15,
+      width: 110,
+      height: 28,
+    });
+  });
+
+  it('draws the line of a drawn-in copy outside its element, a ring away from it', () => {
+    const page = annotationPage({
+      image: '/a.png',
+      out: '/b.png',
+      width: 1280,
+      height: 800,
+      marks: [{ box: errorLine, color: 'red', label: '1' }],
+    });
+    const [, x, y, w, h] = page
+      .match(/class="b" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px/)!
+      .map(Number);
+    const [, line] = page.match(/border:(\d+)px solid/)!.map(Number);
+    // The line's inner edge (the box less its line) leaves room for the ring around the element.
+    const inner = { x: x! + line!, y: y! + line!, width: w! - 2 * line!, height: h! - 2 * line! };
+    expect(inner.x).toBeLessThan(errorLine.x);
+    expect(inner.y).toBeLessThan(errorLine.y);
+    expect(inner.x + inner.width).toBeGreaterThan(errorLine.x + errorLine.width);
+    expect(inner.y + inner.height).toBeGreaterThan(errorLine.y + errorLine.height);
+  });
+
+  it('puts report boxes exactly over their element, and draws their lines outside it', () => {
+    // The box is the element; the line is drawn by a pseudo-element pushed out by gap and line.
+    expect(styles).toContain('--in: calc(-1 * (var(--gap) + var(--bw)))');
+    expect(styles).toMatch(
+      /\.mk::before \{[^}]*inset: var\(--t\) var\(--r\) var\(--b\) var\(--l\)/,
+    );
+    // Thinner on narrow frames, never thinner than a readable least; never a fill over the element.
+    expect(styles).toMatch(/\.mk \{ --bw: clamp\(1\.5px, [\d.]+cqi, 3px\)/);
+    expect(styles).not.toMatch(/^\.mk(::before)? \{[^}]*background/m);
+    expect(styles).toMatch(/\.mk-n \{[^}]*font: 700 clamp\(10px, [\d.]+cqi, 12px\)/);
+  });
+
+  it('keeps labels off the elements around a marked one, when there is room elsewhere', () => {
+    const frame = { width: 1280, height: 800 };
+    const label = { width: 40, height: 40 };
+    const box = outsetBox(errorLine, 6);
+    // Only the other marks count: above it, lined up with its start, as before.
+    expect(placeLabels(frame, [{ box, label }], 6)).toEqual([{ spot: 'above-start', shift: 0 }]);
+    const obstacles = elementBoxes(signupPage);
+    const [place] = placeLabels(frame, [{ box, label }], 6, obstacles);
+    // With the page's elements: not over the button just above, but below, where nothing is.
+    expect(place).toEqual({ spot: 'below-start', shift: 0 });
+    for (const element of obstacles)
+      if (element !== errorLine)
+        expect(overlaps(labelArea(box, label, place!, 6), element)).toBe(false);
+    expect(overlaps(labelArea(box, label, { spot: 'above-start', shift: 0 }, 6), button)).toBe(
+      true,
+    );
+  });
+
+  it('keeps labels off only the innermost elements, as outer ones hold everything', () => {
+    const boxes = elementBoxes(signupPage);
+    expect(boxes).toContainEqual(button);
+    expect(boxes).toContainEqual(errorLine);
+    // Not the main area, the form or the row that holds the field and its label.
+    expect(boxes).toHaveLength(4);
+  });
+
+  it('crops a narrow figure so a line across the whole page reads, from its start', () => {
+    const narrow = cropAround(1280, 800, [errorLine], CROP_NARROW)!;
+    // At the narrowest frame the line is at least as tall as asked for.
+    const shown = (errorLine.height * CROP_NARROW.frame) / narrow.width;
+    expect(shown).toBeGreaterThanOrEqual(CROP_NARROW.readable!);
+    // Its start, where its text is, is in the crop; the rest goes on past the crop's edge.
+    expect(narrow.x).toBeLessThanOrEqual(errorLine.x);
+    expect(narrow.x + narrow.width).toBeLessThan(errorLine.x + errorLine.width);
+    expect(narrow.y).toBeLessThan(errorLine.y);
+    expect(narrow.y + narrow.height).toBeGreaterThan(errorLine.y + errorLine.height);
+    // Wide figures zoom in too, less; without a height to read at, the line gives no crop.
+    const wide = cropAround(1280, 800, [errorLine], CROP_WIDE)!;
+    expect((errorLine.height * CROP_WIDE.frame) / wide.width).toBeGreaterThanOrEqual(
+      CROP_WIDE.readable!,
+    );
+    expect(wide.width).toBeGreaterThan(narrow.width);
+    expect(cropAround(1280, 800, [errorLine])).toBeUndefined();
   });
 });
 

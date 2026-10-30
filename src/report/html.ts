@@ -1,5 +1,12 @@
 import { Layer } from 'effect';
-import { clampBox, clipBox, placeLabels, ReportRenderer, SESSION_NOTE } from '../core/index.js';
+import {
+  clampBox,
+  clipBox,
+  outsetBox,
+  placeLabels,
+  ReportRenderer,
+  SESSION_NOTE,
+} from '../core/index.js';
 import {
   type Box,
   type CaseEntry,
@@ -15,6 +22,8 @@ import {
   type CaseView,
   caseViews,
   countsOf,
+  CROP_NARROW as NARROW,
+  CROP_WIDE as WIDE,
   cropAround,
   durationOf,
   fixesOf,
@@ -197,17 +206,6 @@ const shotCaption = (view: CaseView, shot: ShotView) => {
 
 const pct = (n: number, of: number) => `${Math.round((n / of) * 1e6) / 1e4}%`;
 
-/** A box a little outside its element, so the line drawn around it does not cover the element. */
-const padded = (box: Box, imageWidth: number): Box => {
-  const pad = Math.max(2, imageWidth / 400);
-  return {
-    x: box.x - pad,
-    y: box.y - pad,
-    width: box.width + 2 * pad,
-    height: box.height + 2 * pad,
-  };
-};
-
 /** A box over the part of an image a frame shows, as CSS percentages of that part. */
 const boxStyle = (box: Box, frame: Box) =>
   `left:${pct(box.x - frame.x, frame.width)};top:${pct(box.y - frame.y, frame.height)};` +
@@ -220,40 +218,79 @@ interface Overlay {
   readonly label: string;
 }
 
-/* A label's size in CSS pixels, at most: 12px bold text with its padding and ring. */
-const LABEL_HEIGHT = 20;
-const labelWidth = (text: string) => text.length * 7.5 + 15;
-/** How far a label sits from its box, in CSS pixels, counting both their rings. */
-const LABEL_GAP = 7;
+/*
+ * Sizes of what is drawn over a frame, in CSS pixels, for a frame `f` CSS pixels wide: the same
+ * as the styles work out with container units (`.mk`, `.mk-n`), so labels are placed where they
+ * will be. Lines and labels get thinner and smaller on narrow frames, down to a readable least.
+ */
+const clamp = (least: number, value: number, most: number) =>
+  Math.min(most, Math.max(least, value));
+/** How far a box's line and its rings reach outside the element: gap, line, outer rings. */
+const reach = (f: number) => clamp(1, 0.0025 * f, 2) + clamp(1.5, 0.004 * f, 3) + 2;
+/** A label: bold text with its padding and ring. */
+const labelSize = (text: string, f: number) => {
+  const font = clamp(10, 0.02 * f, 12);
+  return { width: text.length * 0.62 * font + font + 3, height: font * 1.4 + 5 };
+};
+/** How far a label sits from the outer ring of its box. */
+const LABEL_GAP = 4;
 
 /**
- * The boxes over the part of an image a frame shows (`frame`, in image pixels), each with its
- * label outside it and clear of the others. Labels have a fixed CSS size, so they are placed for
- * the narrowest the frame is shown (`minWidth` CSS pixels), where they take most of the image.
+ * The sides of `box` that are cut by the frame (`cut-*`: the element goes on past it, so its line
+ * there is not shown) or on the edge of the image (`fl-*`: no room outside, so its line there is
+ * drawn inside). Labels line up with the frame's edge on either.
+ */
+const edgeSides = (box: Box, frame: Box, width: number, height: number) => {
+  const side = (name: string, atImage: boolean, pastFrame: boolean) =>
+    atImage ? ` fl-${name}` : pastFrame ? ` cut-${name}` : '';
+  return [
+    side('l', box.x <= 0.5, box.x < frame.x),
+    side('t', box.y <= 0.5, box.y < frame.y),
+    side('r', box.x + box.width >= width - 0.5, box.x + box.width > frame.x + frame.width),
+    side('b', box.y + box.height >= height - 0.5, box.y + box.height > frame.y + frame.height),
+  ].join('');
+};
+
+/**
+ * The boxes over the part of an image a frame shows (`frame`, in image pixels): each over its
+ * element, with its line drawn outside it, and its label outside that, clear of the other boxes
+ * and off the page's other `elements` where it can be. Labels are placed for the narrowest the
+ * frame is shown (`minWidth` CSS pixels), where they take most of the image.
  */
 const overlays = (
   items: ReadonlyArray<Overlay>,
   frame: Box,
-  imageWidth: number,
+  size: { readonly width: number; readonly height: number },
   minWidth: number,
+  elements: ReadonlyArray<Box>,
 ) => {
   const scale = frame.width / minWidth;
-  const boxes = items.map((item) => clipBox(padded(item.box, imageWidth), frame));
+  const inFrame = (box: Box) => {
+    const part = clipBox(box, frame);
+    return { ...part, x: part.x - frame.x, y: part.y - frame.y };
+  };
+  const boxes = items.map((item) => clipBox(item.box, frame));
   const places = placeLabels(
     frame,
-    boxes.map((box, i) => ({
-      box: { ...box, x: box.x - frame.x, y: box.y - frame.y },
-      label: { width: labelWidth(items[i]!.label) * scale, height: LABEL_HEIGHT * scale },
-      // The step's label goes below its element when it can: a step acts mostly on fields and
-      // buttons, with their own labels above; and it keeps clear of the agent's numbers above.
-      prefer: items[i]!.kind === 'step' ? ('below' as const) : ('above' as const),
-    })),
+    items.map((item) => {
+      const label = labelSize(item.label, minWidth);
+      return {
+        box: inFrame(outsetBox(item.box, reach(minWidth) * scale)),
+        label: { width: label.width * scale, height: label.height * scale },
+        // The step's label goes below its element when it can: a step acts mostly on fields and
+        // buttons, with their own labels above; and it keeps clear of the agent's numbers above.
+        prefer: item.kind === 'step' ? ('below' as const) : ('above' as const),
+      };
+    }),
     LABEL_GAP * scale,
+    elements.map(inFrame).filter((box) => box.width > 0 && box.height > 0),
   );
   return items.map((item, i) => {
     const { spot, shift } = places[i]!;
     // A shift is in image pixels; labels have a CSS size, so it goes back to CSS pixels.
-    return html`<span class="mk mk-${item.kind}" style="${boxStyle(boxes[i]!, frame)}"
+    return html`<span
+      class="${`mk mk-${item.kind}${edgeSides(item.box, frame, size.width, size.height)}`}"
+      style="${boxStyle(boxes[i]!, frame)}"
       ><span
         class="mk-n at-${spot}"
         ${shift > 0 ? html` style="${`margin-left:${Math.round(shift / scale)}px`}"` : ''}
@@ -282,14 +319,70 @@ const unloadedShot = (href: string) =>
     ><strong>Screenshot didn't load:</strong> <code>${href}</code>. ${OPEN_FROM_RUN_FOLDER}.</span
   >`;
 
-/** The narrowest a thumbnail in the grid is shown, and a screenshot as wide as the case. */
-const THUMB_MIN = 260;
-const WIDE_MIN = 300;
+const sameCrop = (a: Box | undefined, b: Box | undefined) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height);
+
+/**
+ * The frames a screenshot is shown in: zoomed in on its boxes (whole when it has none, or they
+ * take most of it), with the boxes drawn over the untouched image, linking to `link`. One frame,
+ * or one for wide and one for narrow figures when their crops differ.
+ */
+const framesOf = (options: {
+  readonly src: string;
+  readonly link: string;
+  /** Opens the image itself in a new tab, not a place in the report. */
+  readonly external: boolean;
+  readonly size: { readonly width: number; readonly height: number } | undefined;
+  readonly items: ReadonlyArray<Overlay>;
+  readonly elements: ReadonlyArray<Box>;
+  readonly alt: (zoomed: boolean) => string;
+}) => {
+  const { src, link, external, size, items, elements, alt } = options;
+  const boxes = items.map((item) => item.box);
+  const [wide, narrow] = size
+    ? [WIDE, NARROW].map((crop) => cropAround(size.width, size.height, boxes, crop))
+    : [undefined, undefined];
+  const variants = sameCrop(wide, narrow)
+    ? [{ crop: wide, variant: '', min: NARROW.frame }]
+    : [
+        { crop: wide, variant: ' v-wide', min: WIDE.frame },
+        { crop: narrow, variant: ' v-narrow', min: NARROW.frame },
+      ];
+  const frames = variants.map(({ crop, variant, min }) => {
+    const frame =
+      crop ?? (size ? { x: 0, y: 0, width: size.width, height: size.height } : undefined);
+    return html`<a
+      class="${`frame${crop ? ' zoom' : ''}${variant}`}"
+      href="${link}"
+      ${external ? html` target="_blank" rel="noopener"` : ''}
+      ${frame ? html` style="${`aspect-ratio:${frame.width} / ${frame.height}`}"` : ''}
+      >${unloadedShot(src)}<img
+        src="${src}"
+        alt="${alt(crop !== undefined)}"
+        loading="lazy"
+        ${crop && size ? html` style="${zoomedStyle(crop, size.width)}"` : ''}
+      />${size && frame ? overlays(items, frame, size, min, elements) : ''}</a
+    >`;
+  });
+  /** The note that a frame is zoomed in, for each frame that is. */
+  const zoomed = variants
+    .filter(({ crop }) => crop !== undefined)
+    .map(
+      ({ variant }) => html` <span class="${`zoomed${variant}`}">(zoomed in; opens whole)</span>`,
+    );
+  return { frames, zoomed };
+};
 
 /**
  * A screenshot with its marks drawn over the untouched image: the agent's numbered red and green
- * highlights, and (dashed) the element the step acted on. A thumbnail of a step zooms in on that
- * element; the image file is the same, and opens whole. A checkbox shows and hides the marks, with
+ * highlights, and (dashed) the element the step acted on. A screenshot with marks zooms in on
+ * them; the image file is the same, and opens whole. A checkbox shows and hides the marks, with
  * no script. Below it, what each mark is, including the ones that could not be placed.
  */
 const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
@@ -320,34 +413,25 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
       ? [{ kind: 'step' as const, box: targetBox, label: `Step ${record?.step}` }]
       : []),
   ];
-  const zoom =
-    size && targetBox && !prominent
-      ? cropAround(
-          size.width,
-          size.height,
-          items.map((item) => item.box),
-        )
-      : undefined;
-  const frame = zoom ?? (size ? { x: 0, y: 0, width: size.width, height: size.height } : undefined);
-  const wide = prominent || shot.marks.length > 0;
-  const image = html`<img
-    src="${href}"
-    alt="${`Screenshot: ${caption}${zoom ? `, zoomed in on the element step ${record?.step} acted on` : ''}${drawn.length > 0 ? `, with ${drawn.length} marked ${drawn.length === 1 ? 'element' : 'elements'}` : ''}`}"
-    loading="lazy"
-    ${zoom && size ? html` style="${zoomedStyle(zoom, size.width)}"` : ''}
-  />`;
+  const on =
+    drawn.length > 0
+      ? `its ${drawn.length === 1 ? 'marked element' : 'marked elements'}`
+      : `the element step ${record?.step} acted on`;
+  const { frames, zoomed } = framesOf({
+    src: href,
+    link: href,
+    external: true,
+    size,
+    items,
+    elements: shot.elements,
+    alt: (zoom) =>
+      `Screenshot: ${caption}${zoom ? `, zoomed in on ${on}` : ''}${drawn.length > 0 ? `, with ${drawn.length} marked ${drawn.length === 1 ? 'element' : 'elements'}` : ''}`,
+  });
   return html`<figure
     class="shot${prominent ? ' prominent' : ''}${shot.marks.length > 0 ? ' marked' : ''}"
   >
     ${hasMarks ? html`<input type="checkbox" class="mk-toggle" id="${toggleId}" checked />` : ''}
-    <a
-      class="frame${zoom ? ' zoom' : ''}"
-      href="${href}"
-      target="_blank"
-      rel="noopener"
-      ${frame ? html` style="${`aspect-ratio:${frame.width} / ${frame.height}`}"` : ''}
-      >${unloadedShot(href)}${image}${size && frame ? overlays(items, frame, size.width, wide ? WIDE_MIN : THUMB_MIN) : ''}</a
-    >
+    ${frames}
     <figcaption>
       <span class="cap">
         <span>${caption}</span>
@@ -356,9 +440,7 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
         ${hasMarks ? html`<label class="mk-switch" for="${toggleId}">Marks</label>` : ''}
       </span>
       <span class="file"
-        ><a href="${href}" target="_blank" rel="noopener">${href}</a>${
-          zoom ? html` <span class="zoomed">(zoomed in; opens whole)</span>` : ''
-        }</span
+        ><a href="${href}" target="_blank" rel="noopener">${href}</a>${zoomed}</span
       >
     </figcaption>
     ${
@@ -568,37 +650,23 @@ const results = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) => {
   </div>`;
 };
 
-/** A crop of a screenshot around its drawn marks, for a fix. */
+/** A crop of a screenshot around its drawn marks, for a fix; it links to the case. */
 const cropFigure = (view: CaseView, shot: ShotView) => {
   const record = shot.shot;
   const href = safeRelative(shot.path);
   const placed = shot.marks.map((mark, i) => ({ mark, n: i + 1 })).filter((p) => p.mark.box);
   if (!record || href === undefined || placed.length === 0) return '';
-  const { width, height } = record;
-  const margin = Math.max(80, width / 12);
-  const boxes = placed.map((p) => p.mark.box!);
-  const x0 = Math.floor(Math.max(0, Math.min(...boxes.map((b) => b.x)) - margin));
-  const y0 = Math.floor(Math.max(0, Math.min(...boxes.map((b) => b.y)) - margin));
-  const x1 = Math.ceil(Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)) + margin));
-  const y1 = Math.ceil(Math.min(height, Math.max(...boxes.map((b) => b.y + b.height)) + margin));
-  const frame: Box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const { frames } = framesOf({
+    src: href,
+    link: `#${caseAnchor(view.entry.id)}`,
+    external: false,
+    size: record.width > 0 && record.height > 0 ? record : undefined,
+    items: placed.map(({ mark, n }) => ({ kind: mark.mark, box: mark.box!, label: String(n) })),
+    elements: shot.elements,
+    alt: () => `Part of screenshot ${record.id} of case ${view.entry.id}, with marks`,
+  });
   return html`<figure class="crop">
-    <a
-      class="frame zoom"
-      href="${`#${caseAnchor(view.entry.id)}`}"
-      style="${`aspect-ratio:${frame.width} / ${frame.height}`}"
-      >${unloadedShot(href)}<img
-        src="${href}"
-        alt="${`Part of screenshot ${record.id} of case ${view.entry.id}, with marks`}"
-        loading="lazy"
-        style="${zoomedStyle(frame, width)}"
-      />${overlays(
-        placed.map(({ mark, n }) => ({ kind: mark.mark, box: mark.box!, label: String(n) })),
-        frame,
-        width,
-        WIDE_MIN,
-      )}</a
-    >
+    ${frames}
     <figcaption>
       ${placed.map(({ mark, n }) => html`<span class="lg-${mark.mark}"><span class="key">${n}</span>${mark.note ?? markWord[mark.mark]}</span>`)}
       <span class="note">Screenshot ${record.id}, case <code>${view.entry.id}</code></span>

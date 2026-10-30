@@ -215,6 +215,9 @@ a.tc:hover { background: var(--marker-hover); }
 
 .shot { margin: 0; position: relative; }
 .shot .frame { position: relative; display: grid; border-radius: 4px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--rule-2); }
+/* Frames size what is drawn over them (container units); figures pick their wide or narrow crop. */
+.frame { container-type: inline-size; }
+.shot, .crop { container: fig / inline-size; }
 .shot img { display: block; width: 100%; height: auto; }
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 /* What a frame says when its image cannot load: under the image, so it shows only then. At the
@@ -239,21 +242,29 @@ a.tc:hover { background: var(--marker-hover); }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
 .shots .shot.marked { grid-column: 1 / -1; }
 
-.mk { --bw: 3px; position: absolute; border: var(--bw) solid; border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95), inset 0 0 0 1.5px rgba(255,255,255,.95), 0 0 0 3px rgba(0,0,0,.35); }
-.mk-red { border-color: var(--mark-red); }
-.mk-green { border-color: var(--mark-green); }
-.mk-step { --bw: 2px; border: var(--bw) dashed var(--mark-step); }
-.mk-n { position: absolute; padding: 1px 6px; border-radius: 3px; font: 700 12px/1.4 var(--sans); color: #fff; white-space: nowrap; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
-.mk-red .mk-n { background: var(--mark-red); }
-.mk-green .mk-n { background: var(--mark-green); }
-.mk-step .mk-n { background: var(--mark-step); font-weight: 600; }
+/* Marks go over their element and draw outside it: a line `--gap` away from its edges, with a
+   white ring on either side and a dark one outside, so they read on any page and never cover what
+   they mark. Lines and labels shrink with the frame (container units), down to a readable least;
+   the report's code works out the same sizes to place labels (see `reach`, `labelSize`). Only on
+   an edge of the image (`.fl-*`), with no room outside, does the line go inside. */
+.mk { --bw: clamp(1.5px, 0.4cqi, 3px); --gap: clamp(1px, 0.25cqi, 2px); --in: calc(-1 * (var(--gap) + var(--bw))); --t: var(--in); --r: var(--in); --b: var(--in); --l: var(--in); --out: calc(var(--gap) + var(--bw) + 2px); --ot: var(--out); --or: var(--out); --ob: var(--out); --ol: var(--out); position: absolute; pointer-events: none; }
+.mk::before { content: ""; position: absolute; inset: var(--t) var(--r) var(--b) var(--l); border: var(--bw) solid var(--mk-c); border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.95), 0 0 0 2px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.95); }
+.mk.fl-t { --t: 0px; } .mk.fl-r { --r: 0px; } .mk.fl-b { --b: 0px; } .mk.fl-l { --l: 0px; }
+.mk:is(.fl-t, .cut-t) { --ot: 0px; } .mk:is(.fl-r, .cut-r) { --or: 0px; }
+.mk:is(.fl-b, .cut-b) { --ob: 0px; } .mk:is(.fl-l, .cut-l) { --ol: 0px; }
+.mk-red { --mk-c: var(--mark-red); }
+.mk-green { --mk-c: var(--mark-green); }
+.mk-step { --mk-c: var(--mark-step); --bw: clamp(1px, 0.3cqi, 2px); }
+.mk-step::before { border-style: dashed; }
+.mk-n { position: absolute; padding: 1px 0.5em; border-radius: 3px; font: 700 clamp(10px, 2cqi, 12px)/1.4 var(--sans); color: #fff; white-space: nowrap; background: var(--mk-c); box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
+.mk-step .mk-n { font-weight: 600; }
 /* Labels sit outside their box, on the side code picked (see placeLabels), never over the element. */
-.at-above-start, .at-above-end { bottom: calc(100% + var(--bw) + 5px); }
-.at-below-start, .at-below-end { top: calc(100% + var(--bw) + 5px); }
-.at-above-start, .at-below-start { left: calc(-1 * var(--bw)); }
-.at-above-end, .at-below-end { right: calc(-1 * var(--bw)); }
-.at-right { left: calc(100% + var(--bw) + 5px); top: calc(-1 * var(--bw)); }
-.at-left { right: calc(100% + var(--bw) + 5px); top: calc(-1 * var(--bw)); }
+.at-above-start, .at-above-end { bottom: calc(100% + var(--ot) + 4px); }
+.at-below-start, .at-below-end { top: calc(100% + var(--ob) + 4px); }
+.at-above-start, .at-below-start { left: calc(-1 * var(--ol)); }
+.at-above-end, .at-below-end { right: calc(-1 * var(--or)); }
+.at-right { left: calc(100% + var(--or) + 4px); top: calc(-1 * var(--ot)); }
+.at-left { right: calc(100% + var(--ol) + 4px); top: calc(-1 * var(--ot)); }
 .at-inside { left: 0; top: 0; }
 .mk-toggle { position: absolute; opacity: 0; pointer-events: none; }
 .mk-toggle:not(:checked) ~ .frame .mk { display: none; }
@@ -264,6 +275,8 @@ a.tc:hover { background: var(--marker-hover); }
 .mk-legend { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13.5px; }
 .mk-legend li { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
 .mk-legend .unplaced .key { opacity: .45; }
+@container fig (width < 560px) { :is(.shot, .crop) .v-wide { display: none; } }
+@container fig (width >= 560px) { :is(.shot, .crop) .v-narrow { display: none; } }
 
 .steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
 .step { display: grid; grid-template-columns: 26px 18px minmax(0, 1fr) auto auto; align-items: baseline; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--rule); }
@@ -448,17 +461,16 @@ a.tc:hover { background: var(--marker-hover); }
     <a
       class="frame"
       href="evidence/01/01-dashboard.png"
-      target="_blank"
-      rel="noopener"
+       target="_blank" rel="noopener"
       
       ><span class="unloaded" aria-hidden="true"
     ><strong>Screenshot didn't load:</strong> <code>evidence/01/01-dashboard.png</code>. Open this report from its run folder in a browser.</span
   ><img
-    src="evidence/01/01-dashboard.png"
-    alt="Screenshot: Dashboard"
-    loading="lazy"
-    
-  /></a
+        src="evidence/01/01-dashboard.png"
+        alt="Screenshot: Dashboard"
+        loading="lazy"
+        
+      /></a
     >
     <figcaption>
       <span class="cap">
@@ -557,17 +569,16 @@ a.tc:hover { background: var(--marker-hover); }
     <a
       class="frame"
       href="evidence/02/01-step3-failed.png"
-      target="_blank"
-      rel="noopener"
+       target="_blank" rel="noopener"
       
       ><span class="unloaded" aria-hidden="true"
     ><strong>Screenshot didn't load:</strong> <code>evidence/02/01-step3-failed.png</code>. Open this report from its run folder in a browser.</span
   ><img
-    src="evidence/02/01-step3-failed.png"
-    alt="Screenshot: The page when the case stopped"
-    loading="lazy"
-    
-  /></a
+        src="evidence/02/01-step3-failed.png"
+        alt="Screenshot: The page when the case stopped"
+        loading="lazy"
+        
+      /></a
     >
     <figcaption>
       <span class="cap">

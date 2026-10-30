@@ -174,6 +174,8 @@ export interface AnnotateJob {
     /** Short text drawn by the box, such as its number. */
     readonly label: string;
   }>;
+  /** Boxes of the page's other elements, which labels keep off where they can. */
+  readonly obstacles?: ReadonlyArray<Box>;
 }
 
 /** Finds and launches a browser. Headless unless `headed` is set (used for logins). */

@@ -101,6 +101,8 @@ export interface ShotView {
   readonly shot: Shot | undefined;
   /** The agent's highlights on it, placed by code, numbered in this order. */
   readonly marks: ReadonlyArray<PlacedMark>;
+  /** Boxes of the page's elements on it, which labels keep off; empty when not saved. */
+  readonly elements: ReadonlyArray<Box>;
 }
 
 /** The session video a case can be watched in, or why there is none. */
@@ -175,7 +177,12 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
     const timings = new Map((entry.steps ?? []).map((timing) => [timing.index, timing]));
     const shots = entry.evidence.map((path): ShotView => {
       const shot = records.get(path);
-      return { path, shot, marks: (shot && bundle.marks?.[shot.id]) ?? [] };
+      return {
+        path,
+        shot,
+        marks: (shot && bundle.marks?.[shot.id]) ?? [],
+        elements: (shot && bundle.elements?.[shot.id]) ?? [],
+      };
     });
     const failurePath = entry.evidence.findLast(
       (path) => records.get(path)?.kind === 'failure' || isFailureShot(entry, path),
@@ -227,31 +234,77 @@ export const formatTimecode = (ms: number): string => {
 /** A time to seek to, for a media fragment (`#t=6.25`) and the page's script: seconds, to the ms. */
 export const fragmentSeconds = (ms: number): string => String(Math.max(0, Math.round(ms)) / 1000);
 
+/** How far a crop zooms in, for a frame shown at least `frame` CSS pixels wide. */
+export interface CropOptions {
+  /** The narrowest the frame is shown, in CSS pixels: rooms and readability are worked out for it. */
+  readonly frame: number;
+  /**
+   * The most it zooms in: the crop is at least a `1 / maxZoom` share of the image's width. Past
+   * `ZOOM`, only as far as `readable` needs.
+   */
+  readonly maxZoom: number;
+  /**
+   * The height in CSS pixels the shortest box should have at `frame`. A box too wide for that,
+   * such as a line of text across the whole page, is shown from its start (where its text is),
+   * and the rest of it is cut off by the crop's edge; the whole image is a click away.
+   */
+  readonly readable?: number;
+  /** The tallest shape the crop may have, as width / height. */
+  readonly minShape: number;
+}
+
+/** The room kept around the boxes at `frame`, in CSS pixels: beside them, and above and below
+ * them for a label (its height, the gap and the box's line). */
+const ROOM_SIDE = 12;
+const ROOM_LABEL = 34;
+/** How far a crop zooms in on boxes that are readable without more: it keeps their surroundings. */
+const ZOOM = 2.5;
+
 /**
- * The part of a `width` × `height` screenshot a thumbnail shows, zoomed in on `boxes`: all of them
- * with room around, at least a `1 / maxZoom` share of the image's width, in the image's shape (no
- * taller than 16:10, so a full-page screenshot gives a strip of the page). Undefined when there
- * are no boxes or the part would be most of the image anyway.
+ * The part of a `width` × `height` screenshot a frame shows, zoomed in on `boxes`: all of them
+ * with room around (for their lines and labels), at least a `1 / maxZoom` share of the image's
+ * width, in the image's shape but no taller than `minShape` (so a full-page screenshot gives a
+ * strip of the page). Undefined when there are no boxes or the part would be most of the image.
  */
 export const cropAround = (
   width: number,
   height: number,
   boxes: ReadonlyArray<Box>,
-  maxZoom = 2.5,
+  { frame, maxZoom, readable, minShape }: CropOptions = { frame: 300, maxZoom: 2.5, minShape: 1.6 },
 ): Box | undefined => {
   if (boxes.length === 0 || width <= 0 || height <= 0) return undefined;
-  const left = Math.max(0, Math.min(...boxes.map((b) => b.x)));
-  const top = Math.max(0, Math.min(...boxes.map((b) => b.y)));
-  const right = Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)));
-  const bottom = Math.min(height, Math.max(...boxes.map((b) => b.y + b.height)));
-  if (right <= left || bottom <= top) return undefined;
-  const room = Math.max(24, width * 0.05);
-  const shape = Math.max(width / height, 1.6);
-  let w = Math.min(width, Math.max(right - left + 2 * room, width / maxZoom));
+  const shown = boxes.flatMap((b) => {
+    const x = Math.max(0, b.x);
+    const y = Math.max(0, b.y);
+    const w = Math.min(width, b.x + b.width) - x;
+    const h = Math.min(height, b.y + b.height) - y;
+    return w > 0 && h > 0 ? [{ x, y, width: w, height: h }] : [];
+  });
+  if (shown.length === 0) return undefined;
+  // Rooms as shares of the crop's width, as they are CSS pixels at `frame`.
+  const [side, label] = [ROOM_SIDE / frame, ROOM_LABEL / frame];
+  // The widest crop at which the shortest box is still `readable` tall; a box wider than fits in
+  // it with its room is cut to its start.
+  const legible =
+    readable === undefined
+      ? Infinity
+      : (frame * Math.min(...shown.map((b) => b.height))) / readable;
+  const cap = legible * (1 - 2 * side);
+  const left = Math.min(...shown.map((b) => b.x));
+  const right = Math.max(...shown.map((b) => b.x + Math.min(b.width, cap)));
+  const top = Math.min(...shown.map((b) => b.y));
+  const bottom = Math.max(...shown.map((b) => b.y + b.height));
+  const shape = Math.max(width / height, minShape);
+  const least = Math.max(width / maxZoom, Math.min(legible, width / ZOOM));
+  let w = Math.min(width, Math.max(least, (right - left) / (1 - 2 * side)));
   let h = w / shape;
-  if (h < bottom - top + 2 * room) {
-    h = bottom - top + 2 * room;
-    w = Math.min(width, Math.max(w, h * shape));
+  if (h < bottom - top + 2 * label * w) {
+    // Taller boxes: as tall as they need with their rooms, and as wide as that shape gives.
+    w = Math.min(
+      width,
+      Math.max(w, (shape * (bottom - top)) / Math.max(0.2, 1 - 2 * label * shape)),
+    );
+    h = Math.max(w / shape, bottom - top + 2 * label * w);
   }
   [w, h] = [Math.round(w), Math.round(Math.min(height, h))];
   if (w >= width * 0.9 && h >= height * 0.9) return undefined;
@@ -264,6 +317,15 @@ export const cropAround = (
     height: h,
   };
 };
+
+/**
+ * How far a frame zooms in on its boxes: as wide as the case or wider, and on a narrow screen (or
+ * in the grid of thumbnails), where it zooms in more so the marked element stays readable. A
+ * figure whose two crops differ has a frame for each, and its width picks one; `CROP_NARROW.frame`
+ * is also the narrowest a frame is shown.
+ */
+export const CROP_WIDE: CropOptions = { frame: 560, maxZoom: 2.5, readable: 12, minShape: 1.6 };
+export const CROP_NARROW: CropOptions = { frame: 250, maxZoom: 6, readable: 16, minShape: 1.2 };
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');

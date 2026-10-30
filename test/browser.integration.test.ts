@@ -92,6 +92,17 @@ const pages: Record<string, string> = {
     <button>Save</button><button>Cancel</button><button>Unique</button>
     ${Array.from({ length: 20 }, (_, i) => `<p>Line ${i}</p>`).join('')}
     <button>Save</button>`,
+  // A form that says its error on one line across the whole page, just below its button.
+  '/signup-error': `<!doctype html><title>Sign up</title>
+    <nav><a href="/">Home</a> <a href="/dashboard">Pricing</a></nav>
+    <main><h1>Create your account</h1>
+    <form onsubmit="event.preventDefault()">
+      <p><label for="name">Name</label> <input id="name"></p>
+      <p><label for="email">Email</label> <input id="email"></p>
+      <p><label for="password">Password</label> <input id="password" type="password"></p>
+      <button>Create account</button>
+    </form>
+    <p role="status">Please enter a valid email address.</p></main>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -957,6 +968,140 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
+    'never covers a marked line of text, on a phone or a desktop, nor the button above it',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const { dir, sidecar } = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'signup',
+                title: 'Signing up',
+                steps: [
+                  { action: 'goto', url: '/signup-error' },
+                  { action: 'expectText', text: 'Welcome' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases[0]?.status).toBe('failed');
+          const shot = ledger.cases[0]!.shots!.find((s) => s.kind === 'failure')!;
+          yield* engine.submitFindings(jobId, {
+            headline: 'Signing up fails with an error.',
+            fixes: [],
+            cases: [
+              {
+                id: 'signup',
+                highlights: [
+                  {
+                    shot: shot.id,
+                    target: { text: 'Please enter a valid email address.' },
+                    mark: 'red',
+                  },
+                ],
+              },
+            ],
+          });
+          yield* engine.writeReport(jobId);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          return { dir, sidecar: path.join(dir, shot.page!) };
+        }).pipe(Effect.provide(engine));
+        const page = Schema.decodeUnknownSync(Schema.fromJsonString(ShotPage))(
+          yield* fs.readFileString(sidecar),
+        );
+        const button = page.candidates.find((c) => c.role === 'button')!.box;
+
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        type Rect = { x: number; y: number; width: number; height: number };
+        const overlaps = (a: Rect, b: Rect) =>
+          a.x < b.x + b.width &&
+          b.x < a.x + a.width &&
+          a.y < b.y + b.height &&
+          b.y < a.y + a.height;
+        const look = (width: number, deviceScaleFactor: number) =>
+          Effect.tryPromise(async () => {
+            const context = await browser.newContext({
+              viewport: { width, height: 900 },
+              deviceScaleFactor,
+            });
+            const tab = await context.newPage();
+            await tab.goto(`file://${path.join(dir, 'report.html')}`);
+            await tab.evaluate(
+              `document.querySelectorAll('img').forEach((img) => (img.loading = 'eager'))`,
+            );
+            await tab.waitForFunction(
+              `[...document.querySelectorAll('img')].every((img) => img.complete)`,
+            );
+            const figure = tab.locator('figure.shot.prominent');
+            const frame = figure.locator('.frame:visible');
+            await frame.scrollIntoViewIfNeeded();
+            const box = (await frame.locator('.mk-red').boundingBox())!;
+            const badge = (await frame.locator('.mk-red .mk-n').boundingBox())!;
+            const image = (await frame.locator('img').boundingBox())!;
+            // The button where the screenshot is drawn: image pixels to CSS pixels.
+            const scale = image.width / page.width;
+            const shownButton = {
+              x: image.x + button.x * scale,
+              y: image.y + button.y * scale,
+              width: button.width * scale,
+              height: button.height * scale,
+            };
+            // The marked line, less a pixel of edge for smoothing: the same with marks or without.
+            const inside = {
+              x: Math.ceil(box.x) + 1,
+              y: Math.ceil(box.y) + 1,
+              width: Math.floor(box.x + box.width) - Math.ceil(box.x) - 2,
+              height: Math.floor(box.y + box.height) - Math.ceil(box.y) - 2,
+            };
+            const marked = await tab.screenshot({ clip: inside });
+            await figure.locator('.mk-switch').click();
+            await tab.waitForTimeout(100);
+            const bare = await tab.screenshot({ clip: inside });
+            await context.close();
+            return { box, badge, shownButton, same: marked.equals(bare) };
+          });
+
+        const phone = yield* look(390, 2);
+        // Zoomed in: the line is readable, and nothing is drawn over it.
+        expect(phone.box.height).toBeGreaterThanOrEqual(16);
+        expect(phone.same).toBe(true);
+        expect(overlaps(phone.badge, phone.box)).toBe(false);
+        expect(overlaps(phone.badge, phone.shownButton)).toBe(false);
+
+        const desktop = yield* look(1100, 1);
+        expect(desktop.box.height).toBeGreaterThanOrEqual(14);
+        expect(desktop.same).toBe(true);
+        expect(overlaps(desktop.badge, desktop.box)).toBe(false);
+        expect(overlaps(desktop.badge, desktop.shownButton)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
     'says in words when screenshots and the video cannot load, and hides the boxes over them',
     () =>
       Effect.gen(function* () {
@@ -1042,6 +1187,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               broken: await page.locator('figure.shot.broken, figure.crop.broken').count(),
               boxes: await visible('.mk'),
               images: await visible('figure img'),
+              // A figure can have a frame for wide and one for narrow widths; its width shows one.
+              frames: await visible('figure .frame'),
+              withImages: await page.locator('figure:has(img)').count(),
               // The messages a reader sees: shown, and not under an image that loaded.
               messages: await page.evaluate<ReadonlyArray<string>>(
                 `[...document.querySelectorAll('.unloaded')].flatMap((el) => {
@@ -1067,12 +1215,13 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(whole.broken).toBe(0);
         expect(whole.messages).toEqual([]);
         expect(whole.boxes.shown).toBeGreaterThan(0);
-        expect(whole.images.shown).toBe(whole.images.all);
+        expect(whole.images.shown).toBe(whole.frames.shown);
+        expect(whole.frames.shown).toBe(whole.withImages);
         expect(whole.video).toEqual({ all: 1, shown: 1 });
         expect(whole.playerBroken).toBe(0);
 
         const alone = yield* look(path.join(bare, 'report.html'));
-        expect(alone.broken).toBe(alone.images.all);
+        expect(alone.broken).toBe(alone.withImages);
         expect(alone.images.shown).toBe(0);
         expect(alone.boxes).toMatchObject({ shown: 0 });
         expect(alone.boxes.all).toBeGreaterThan(0);
@@ -1085,7 +1234,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(alone.messages).toContain(
           "Screenshot didn't load: evidence/01/02-filled.png. Open this report from its run folder in a browser.",
         );
-        expect(alone.messages).toHaveLength(alone.images.all + 1);
+        expect(alone.messages).toHaveLength(alone.frames.shown + 1);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
