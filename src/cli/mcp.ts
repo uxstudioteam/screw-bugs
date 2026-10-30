@@ -2,16 +2,26 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { Effect, Path, Schema } from 'effect';
 import { LEDGER_FILE } from '../store-local/index.js';
-import { CaseSpec, Device, type CaseLedger, type DoctorReport } from '../schema/index.js';
+import {
+  CaseSpec,
+  Device,
+  type CaseLedger,
+  type DoctorReport,
+  type EvidenceCase,
+  type EvidencePack,
+  Findings,
+  type PlacedMark,
+} from '../schema/index.js';
 import type { Failure } from './failure.js';
-import { MAX_WAIT_SECONDS, Operations } from './operations.js';
+import { type FindingsResult, MAX_WAIT_SECONDS, Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
  * caller is a coding agent with a limited context window, and the details live in the run folder.
- * The one exception is run_status for an ended run, which lists the cases that did not pass with
- * their reasons (see `formatNotPassing`).
+ * The one exception is run_status for an ended run, which gives a compact evidence pack: per case
+ * its status and reason, screenshot IDs, timecodes and a few page facts (see `formatEvidence`),
+ * capped and one line per field; the full pack is evidence.json.
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -53,11 +63,15 @@ export const formatLedger = (ledger: CaseLedger): string => {
 export const allPassed = (ledger: CaseLedger): boolean =>
   ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
 
-/** A status reply lists at most this many cases that did not pass; the rest are counted. */
-export const LISTED_CASES = 5;
+/** A status reply lists at most this many cases, those that did not pass first; the rest are counted. */
+export const LISTED_CASES = 10;
 
 /** Each listed reason is cut to this many characters. */
 export const REASON_MAX = 150;
+
+/** Screenshot IDs and timecodes listed per case; evidence.json has them all. */
+export const SHOTS_LISTED = 8;
+export const TIMECODES_LISTED = 12;
 
 /** Free text on one line, cut to `max` characters. */
 const oneLine = (text: string, max: number): string => {
@@ -65,27 +79,112 @@ const oneLine = (text: string, max: number): string => {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 };
 
+const capped = (values: ReadonlyArray<string | number>, max: number) =>
+  values.length > max
+    ? `${values.slice(0, max).join(' ')} +${values.length - max}`
+    : values.join(' ');
+
+const isOver = (ledger: CaseLedger) => ledger.state === 'finished' || ledger.state === 'errored';
+
+/** The first line of a listed case: `- <id> (<status>): <reason>`. */
+const caseLine = (c: { readonly id: string; readonly status: string; readonly reason?: string }) =>
+  `- ${c.id} (${c.status.replace('_', ' ')})` +
+  (c.status !== 'passed' && c.reason?.trim() ? `: ${oneLine(c.reason, REASON_MAX)}` : '');
+
 /**
- * After the counts of an ended run, one line per case that did not pass, with its reason, since
- * many agents cannot open ledger.json. At most `LISTED_CASES`; the rest are counted.
+ * The second line of a listed case: what an agent needs to write it up and the IDs its findings
+ * may use. Short fields, each capped: the deciding step and when, screenshot IDs, timecodes (ms
+ * into the session video), where the page was, HTTP errors and (for a case that did not pass)
+ * visible text near where it stopped.
  */
-export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
-  if (ledger.state !== 'finished' && ledger.state !== 'errored') return [];
-  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
-  const lines = notPassing
+const detailLine = (c: EvidenceCase): string | undefined => {
+  const decided = c.steps.find((s) => s.state === 'decided');
+  const facts = c.facts;
+  const fields = [
+    decided?.startMs !== undefined ? `step ${decided.index} at ${decided.startMs} ms` : undefined,
+    c.shots.length > 0
+      ? `shots ${capped(
+          c.shots.map((s) => s.id),
+          SHOTS_LISTED,
+        )}`
+      : undefined,
+    c.timecodes.length > 0 ? `timecodes ${capped(c.timecodes, TIMECODES_LISTED)}` : undefined,
+    facts ? `url ${oneLine(facts.url, 100)}` : undefined,
+    facts && facts.httpErrors.length > 0
+      ? `http ${facts.httpErrors
+          .slice(0, 2)
+          .map((e) => `${e.status} ${oneLine(e.url, 60)}`)
+          .join(', ')}`
+      : undefined,
+    facts?.text && c.status !== 'passed' ? `text "${oneLine(facts.text, 100)}"` : undefined,
+  ].filter((field): field is string => field !== undefined);
+  return fields.length > 0 ? `  ${fields.join('; ')}` : undefined;
+};
+
+/**
+ * After the counts of an ended run, the compact evidence pack: two lines per case (cases that did
+ * not pass first), at most `LISTED_CASES`, then how many more there are, and a line for a video
+ * that is missing or incomplete.
+ */
+export const formatEvidence = (ledger: CaseLedger, pack: EvidencePack): ReadonlyArray<string> => {
+  if (!isOver(ledger)) return [];
+  const ordered = [
+    ...pack.cases.filter((c) => c.status !== 'passed'),
+    ...pack.cases.filter((c) => c.status === 'passed'),
+  ];
+  const lines = ordered
     .slice(0, LISTED_CASES)
-    .map(
-      (c) =>
-        `- ${c.id} (${c.status.replace('_', ' ')})` +
-        (c.reason?.trim() ? `: ${oneLine(c.reason, REASON_MAX)}` : ''),
-    );
+    .flatMap((c) => [caseLine(c), detailLine(c)])
+    .filter((line): line is string => line !== undefined);
+  const more = ordered.length - LISTED_CASES;
+  const videos = pack.videos.flatMap((v) =>
+    v.problem ? [`Video missing or incomplete: ${oneLine(v.problem, REASON_MAX)}`] : [],
+  );
+  return [...lines, ...(more > 0 ? [`- and ${more} more; see evidence.json.`] : []), ...videos];
+};
+
+/** One line per case that did not pass, for a run without an evidence pack. */
+export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
+  if (!isOver(ledger)) return [];
+  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
+  const lines = notPassing.slice(0, LISTED_CASES).map(caseLine);
   const more = notPassing.length - LISTED_CASES;
   return more > 0 ? [...lines, `- and ${more} more; see ledger.json.`] : lines;
 };
 
-/** A status reply: the counts, then the cases that did not pass (see `formatNotPassing`). */
-export const formatStatus = (ledger: CaseLedger): string =>
-  [formatLedger(ledger), ...formatNotPassing(ledger)].join('\n');
+/** A status reply: the counts, then the evidence pack (see `formatEvidence`). */
+export const formatStatus = (ledger: CaseLedger, pack?: EvidencePack): string =>
+  [formatLedger(ledger), ...(pack ? formatEvidence(ledger, pack) : formatNotPassing(ledger))].join(
+    '\n',
+  );
+
+/** Highlights that could not be drawn, for the agent to name better and submit again. */
+const unplacedLine = (marks: FindingsResult['marks']): string | undefined => {
+  const all = Object.entries(marks).flatMap(([shot, placed]) =>
+    placed.map((mark: PlacedMark) => ({ shot, mark })),
+  );
+  const missed = all.filter(({ mark }) => mark.box === undefined);
+  if (missed.length === 0) return undefined;
+  const listed = missed
+    .slice(0, 3)
+    .map(({ shot, mark }) => `${shot} ${mark.target}: ${mark.problem ?? 'not found'}`)
+    .join('; ');
+  return (
+    `${missed.length} of ${all.length} highlights could not be drawn (${oneLine(listed, 300)}` +
+    `${missed.length > 3 ? '; …' : ''}); the report says so in words.`
+  );
+};
+
+/** The reply to saved findings: one sentence, maybe one about highlights, then the paths. */
+export const formatFindings = (result: FindingsResult): string =>
+  [
+    `Findings saved for job ${result.jobId}; ${
+      result.reportPath ? 'the report now shows them.' : 'the report shows them once it is written.'
+    }`,
+    unplacedLine(result.marks),
+  ]
+    .filter((line): line is string => line !== undefined)
+    .join('\n');
 
 const StartRunInput = Schema.Struct({
   url: Schema.NonEmptyString.annotate({
@@ -106,7 +205,9 @@ const StartRunInput = Schema.Struct({
   cases: Schema.optionalKey(
     Schema.Array(CaseSpec).annotate({
       description:
-        'Cases to run in order, each in a fresh browser context. Omit for one "page loads" case ' +
+        'Cases to run in order, one after another in one browser session (cookies and storage ' +
+        'carry over), recorded as one video. Give each a "success" sentence saying what success ' +
+        'looks like. Omit for one "page loads" case ' +
         '(loads the URL, passes without an HTTP error, takes a screenshot). Step examples: ' +
         '{"action":"goto","url":"/login"}, ' +
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
@@ -135,13 +236,25 @@ const RunStatusInput = Schema.Struct({
   ),
 });
 
+const SubmitFindingsInput = Schema.Struct({
+  jobId: Schema.NonEmptyString,
+  findings: Findings.annotate({
+    description:
+      'Your write-up, from run_status: a one-sentence headline, fixes (most important first, by ' +
+      'case ID), per case what you did, what worked and what did not, highlights (an element on ' +
+      'one of its screenshot IDs, named like a step target, red for a problem, green for as ' +
+      'expected) and key moments (its timecodes), and next tests. Use only IDs and timecodes ' +
+      'from run_status. Statuses are decided by the run; you cannot change them.',
+  }),
+});
+
 const AnswerQuestionInput = Schema.Struct({
   jobId: Schema.NonEmptyString,
   questionId: Schema.NonEmptyString,
   answer: Schema.String,
 });
 
-/** The MCP server: exactly four tools, each a thin call into `Operations`. */
+/** The MCP server: exactly five tools, each a thin call into `Operations`. */
 export const makeMcpServer = Effect.gen(function* () {
   const ops = yield* Operations;
   const path = yield* Path.Path;
@@ -180,11 +293,34 @@ export const makeMcpServer = Effect.gen(function* () {
       inputSchema: input(RunStatusInput),
     },
     ({ jobId, waitSeconds }) =>
-      run(ops.runStatus(jobId, { waitSeconds }), ({ ledger, runDir, reportPath }) =>
-        reply(formatStatus(ledger), [
-          runDir,
-          path.join(runDir, LEDGER_FILE),
-          ...(reportPath ? [reportPath] : []),
+      run(
+        ops.runStatus(jobId, { waitSeconds }),
+        ({ ledger, runDir, reportPath, evidence, evidencePath }) =>
+          reply(formatStatus(ledger, evidence), [
+            runDir,
+            path.join(runDir, LEDGER_FILE),
+            ...(evidencePath ? [evidencePath] : []),
+            ...evidence.videos.flatMap((v) =>
+              v.path !== undefined && isOver(ledger) ? [path.join(runDir, v.path)] : [],
+            ),
+            ...(reportPath ? [reportPath] : []),
+          ]),
+      ),
+  );
+
+  server.registerTool(
+    'submit_findings',
+    {
+      description:
+        'Submit your write-up of an ended run; screw-bugs checks it and re-renders the report.',
+      inputSchema: input(SubmitFindingsInput),
+    },
+    ({ jobId, findings }) =>
+      run(ops.submitFindings(jobId, findings), (result) =>
+        reply(formatFindings(result), [
+          result.path,
+          ...(result.reportPath ? [result.reportPath] : []),
+          ...result.annotated,
         ]),
       ),
   );

@@ -15,7 +15,7 @@ import {
   PROCESS_GONE,
   Storage,
 } from '../src/core/index.js';
-import type { CaseLedger, JobId } from '../src/schema/index.js';
+import type { CaseLedger, EvidencePack, JobId } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {
@@ -70,11 +70,69 @@ const ops: Operations['Service'] = {
           },
           runDir: '/p/.screw-bugs/runs/job-1',
           reportPath: '/p/.screw-bugs/runs/job-1/report.html',
+          evidence: {
+            version: 1,
+            jobId: 'job-1',
+            state: 'finished',
+            sessionNote: 'Cases ran in one session.',
+            videos: [{ session: 1, path: 'video/session-1.webm', durationMs: 4000 }],
+            cases: [
+              {
+                id: 'home',
+                title: 'Home',
+                status: 'passed',
+                steps: [],
+                timecodes: [0, 1200],
+                shots: [{ id: '01-01', name: 'home', kind: 'named', step: 1, path: 'x.png' }],
+              },
+              {
+                id: 'login',
+                title: 'Login',
+                status: 'failed',
+                reason: 'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
+                step: 2,
+                steps: [
+                  { index: 1, text: 'goto /', state: 'ran', startMs: 1300, endMs: 1500 },
+                  {
+                    index: 2,
+                    text: 'click link "Blog"',
+                    state: 'decided',
+                    startMs: 1500,
+                    endMs: 2100,
+                  },
+                ],
+                timecodes: [1300, 1500, 2200],
+                shots: [
+                  { id: '02-01', name: 'step2-failed', kind: 'failure', step: 2, path: 'y.png' },
+                ],
+                facts: {
+                  url: 'https://a.dev/blog',
+                  title: 'Not found',
+                  text: 'Page not found',
+                  httpErrors: [{ url: 'https://a.dev/blog', status: 404 }],
+                },
+              },
+            ],
+          },
+          evidencePath: '/p/.screw-bugs/runs/job-1/evidence.json',
         })
       : Effect.fail(
           new Failure({ code: ExitCode.Usage, reason: 'run_not_found', message: 'No run.' }),
         ),
   report: () => Effect.die('MCP has no report tool'),
+  submitFindings: (jobId) =>
+    Effect.succeed({
+      jobId: jobId as never,
+      path: `/p/.screw-bugs/runs/${jobId}/findings.json`,
+      reportPath: `/p/.screw-bugs/runs/${jobId}/report.html`,
+      marks: {
+        '01-01': [
+          { mark: 'green', target: 'button "Go"', box: { x: 1, y: 2, width: 3, height: 4 } },
+          { mark: 'red', target: 'text "Gone"', problem: 'element not found on this screenshot' },
+        ],
+      },
+      annotated: [`/p/.screw-bugs/runs/${jobId}/annotated/01-01.png`],
+    }),
   listRuns: () => Effect.succeed([]),
   answer: () => Effect.void,
 };
@@ -111,7 +169,7 @@ const text = (response: any): string => response.result.content[0].text;
 const platform = PackageInfo.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
 layer(platform)('MCP server', (it) => {
-  it.effect('exposes exactly four tools with one-line descriptions', () =>
+  it.effect('exposes exactly five tools with one-line descriptions', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const { result } = yield* request('tools/list');
@@ -119,6 +177,7 @@ layer(platform)('MCP server', (it) => {
         'doctor',
         'start_run',
         'run_status',
+        'submit_findings',
         'answer_question',
       ]);
       for (const tool of result.tools) expect(tool.description).not.toContain('\n');
@@ -231,7 +290,7 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it.effect('run_status lists the cases that did not pass with their reasons', () =>
+  it.effect('run_status gives the compact evidence pack, cases that did not pass first', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const response = yield* request('tools/call', {
@@ -241,7 +300,13 @@ layer(platform)('MCP server', (it) => {
       expect(text(response)).toBe(
         'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.\n' +
           '- login (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.\n' +
+          '  step 2 at 1500 ms; shots 02-01; timecodes 1300 1500 2200; url https://a.dev/blog; ' +
+          'http 404 https://a.dev/blog; text "Page not found"\n' +
+          '- home (passed)\n' +
+          '  shots 01-01; timecodes 0 1200\n' +
           '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json\n' +
+          '/p/.screw-bugs/runs/job-1/evidence.json\n' +
+          '/p/.screw-bugs/runs/job-1/video/session-1.webm\n' +
           '/p/.screw-bugs/runs/job-1/report.html',
       );
       // Never what was asked: instructions and summary stay in the run folder.
@@ -250,7 +315,7 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it('lists at most five cases, one short line each', () => {
+  it('lists at most ten cases, each field on one capped line', () => {
     const ledger = (count: number, reason?: string): CaseLedger => ({
       jobId: 'job-1' as never,
       state: 'errored',
@@ -262,23 +327,89 @@ layer(platform)('MCP server', (it) => {
         evidence: [],
       })),
     });
+    // Without an evidence pack, the cases that did not pass.
     expect(formatStatus(ledger(3))).toBe(
       'Job job-1 is errored: 1 passed, 0 failed, 0 blocked, 2 not verified.\n' +
         '- case-2 (not verified)\n- case-3 (not verified)',
     );
     const long = `Step 1 (expectText "x"):\n${'word '.repeat(60)}`;
-    const lines = formatStatus(ledger(9, long)).split('\n');
-    expect(lines).toHaveLength(1 + LISTED_CASES + 1);
-    expect(lines.at(-1)).toBe('- and 3 more; see ledger.json.');
+    const many = ledger(14, long);
+    const pack: EvidencePack = {
+      version: 1,
+      jobId: 'job-1',
+      state: 'errored',
+      sessionNote: '',
+      videos: [{ session: 1, problem: 'The video file is empty.' }],
+      cases: many.cases.map((c) => ({
+        id: c.id,
+        title: c.title,
+        status: c.status,
+        ...(c.reason ? { reason: c.reason } : {}),
+        steps: [],
+        timecodes: Array.from({ length: 20 }, (_, i) => i * 100),
+        shots: Array.from({ length: 10 }, (_, i) => ({
+          id: `01-${String(i + 1).padStart(2, '0')}`,
+          name: 'x',
+          kind: 'step' as const,
+          step: 1,
+          path: 'x.png',
+        })),
+        facts: { url: `https://a.dev/${'x'.repeat(200)}`, text: 'y'.repeat(300), httpErrors: [] },
+      })),
+    };
+    const lines = formatStatus(many, pack).split('\n');
+    // The counts, two lines per listed case, how many more, and the video problem.
+    expect(lines).toHaveLength(1 + 2 * LISTED_CASES + 2);
+    expect(lines.at(-2)).toBe('- and 4 more; see evidence.json.');
+    expect(lines.at(-1)).toBe('Video missing or incomplete: The video file is empty.');
     const first = lines[1]!;
     expect(first.startsWith('- case-2 (not verified): Step 1 (expectText "x"): word word')).toBe(
       true,
     );
     expect(first.endsWith('…')).toBe(true);
     expect(first.length).toBe('- case-2 (not verified): '.length + REASON_MAX);
+    const detail = lines[2]!;
+    expect(detail).toContain('shots 01-01 01-02 01-03 01-04 01-05 01-06 01-07 01-08 +2');
+    expect(detail).toContain('timecodes 0 100 200 300 400 500 600 700 800 900 1000 1100 +8');
+    expect(detail.length).toBeLessThan(500);
+    // The passed case comes after the ones that did not pass, and has no page text.
+    expect(lines.some((line) => line.startsWith('- case-1 (passed)'))).toBe(false);
     // A run still going lists nothing yet.
-    expect(formatStatus({ ...ledger(3), state: 'running' }).split('\n')).toHaveLength(1);
+    expect(formatStatus({ ...ledger(3), state: 'running' }, pack).split('\n')).toHaveLength(1);
   });
+
+  it.effect('submit_findings saves findings and says which highlights were not drawn', () =>
+    Effect.gen(function* () {
+      const request = yield* connect();
+      const { result } = yield* request('tools/list');
+      const schema = result.tools.find((t: any) => t.name === 'submit_findings').inputSchema;
+      expect(schema.required).toEqual(['jobId', 'findings']);
+      expect(JSON.stringify(schema)).toContain('headline');
+      const response = yield* request('tools/call', {
+        name: 'submit_findings',
+        arguments: {
+          jobId: 'job-1',
+          findings: { headline: 'Login is broken.', fixes: [], cases: [] },
+        },
+      });
+      expect(response.result.isError).toBeFalsy();
+      expect(text(response)).toBe(
+        'Findings saved for job job-1; the report now shows them.\n' +
+          '1 of 2 highlights could not be drawn (01-01 text "Gone": element not found on this ' +
+          'screenshot); the report says so in words.\n' +
+          '/p/.screw-bugs/runs/job-1/findings.json\n' +
+          '/p/.screw-bugs/runs/job-1/report.html\n' +
+          '/p/.screw-bugs/runs/job-1/annotated/01-01.png',
+      );
+      // Findings that are not even the right shape never reach the run.
+      const bad = yield* request('tools/call', {
+        name: 'submit_findings',
+        arguments: { jobId: 'job-1', findings: { headline: '', fixes: [], cases: [] } },
+      });
+      expect(bad.result.isError).toBe(true);
+      expect(text(bad)).toContain('findings.headline');
+    }),
+  );
 
   it.effect('run_status takes waitSeconds from 0 to 60, explained in its schema', () =>
     Effect.gen(function* () {
@@ -440,10 +571,18 @@ layer(platform)('MCP server', (it) => {
 
         const done = yield* real.startRun(start, { requireConfig: false });
         yield* real.awaitRun(done.jobId);
-        expect((yield* status(done.jobId)).split('\n')).toEqual([
+        const lines = (yield* status(done.jobId)).split('\n');
+        expect(lines[0]).toBe(
           `Job ${done.jobId} is finished: 1 passed, 0 failed, 0 blocked, 0 not verified.`,
+        );
+        expect(lines[1]).toBe('- page-loads (passed)');
+        expect(lines[2]).toMatch(/^ {2}shots 01-01; timecodes /);
+        // Fake browsers record no video, and the reply says so.
+        expect(lines[3]).toBe('Video missing or incomplete: Fake browsers record no video.');
+        expect(lines.slice(4)).toEqual([
           done.runDir,
           path.join(done.runDir, 'ledger.json'),
+          path.join(done.runDir, 'evidence.json'),
           path.join(done.runDir, 'report.html'),
         ]);
 

@@ -19,7 +19,8 @@ All code must:
   launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
-  (`src/cli/signals.ts`, the process ID layer).
+  (`src/cli/signals.ts`, the process ID layer). Functions that run inside the page under test
+  (`src/browser-playwright/capture.ts`) are plain browser code.
 
 ## Module boundaries
 
@@ -30,25 +31,41 @@ All code must:
 
 ## MCP contract
 
-- Exactly 4 tools: `doctor`, `start_run`, `run_status`, `answer_question`. One-line descriptions.
+- Exactly 5 tools: `doctor`, `start_run`, `run_status`, `answer_question`, `submit_findings`.
+  One-line descriptions.
 - Replies are 1–2 sentences plus file paths. Never DOM, snapshots or logs.
-- One documented exception: `run_status` for an ended run with cases that did not pass. Its first
-  line stays the counts sentence; then one line per such case, `- <id> (<status>): <reason>`
-  (reason on one line, cut to 150 characters), at most 5, then `- and N more; see ledger.json.`;
-  then the paths. Never instructions, summary, DOM or logs.
+- One documented exception: `run_status` for an ended run gives a compact evidence pack. Its first
+  line stays the counts sentence; then, cases that did not pass first, at most 10 cases of two
+  lines each: `- <id> (<status>): <reason>` (reason on one line, cut to 150 characters; no reason
+  for passed cases), then one indented line of short `;`-separated fields: the deciding step and
+  its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
+  at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
+  (cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
+  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report). Never
+  instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
+- `submit_findings` replies with one sentence, at most one more about highlights that could not
+  be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
+- Statuses come only from code; nothing an agent submits can set or change one.
 
 ## Run files
 
-- Only the run itself writes its `report.html` (and `screw-bugs report` once the run has ended).
-  Read paths (`status`, `run_status`) never write or remove it; for a run whose process is long
-  gone they write `report-interrupted.html`. The path reported is `report.html` when it exists,
-  otherwise `report-interrupted.html`.
+- Only the run itself writes its `report.html`; also `screw-bugs report` once the run has ended,
+  and `submit_findings` / `screw-bugs findings`, which re-render it after saving findings (under
+  the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
+  run whose process is long gone they write `report-interrupted.html`. The path reported is
+  `report.html` when it exists, otherwise `report-interrupted.html`.
+- A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
+  `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
+  highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
+  ends), `findings.json` (the agent's validated write-up) and `annotated/<shot ID>.png` (copies
+  with the highlights drawn in, for pull requests). Only code draws boxes; agents name elements.
 
 ## CLI
 
 - Never prompt in CI (`CI=true`) or without a TTY.
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
+- `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
 
 ## CI and repo
 

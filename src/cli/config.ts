@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Effect, FileSystem, Path, Schema, SchemaGetter, SchemaIssue, Stdio, Stream } from 'effect';
 import { ProjectConfig } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
@@ -76,6 +76,39 @@ export const readSpecFile = (file: string) =>
             code: ExitCode.Usage,
             reason: 'invalid_job',
             message: `${file} is not valid JSON: ${error.message}`,
+          }),
+      ),
+    );
+  });
+
+/**
+ * Reads a findings file as JSON, or standard input when `file` is `-`. Its contents are checked
+ * against the run when they are submitted.
+ */
+export const readFindingsFile = (file: string) =>
+  Effect.gen(function* () {
+    const source = file === '-' ? 'standard input' : file;
+    const unreadable = () =>
+      new Failure({
+        code: ExitCode.Usage,
+        reason: 'findings_not_found',
+        message: `Could not read the findings from ${source}.`,
+      });
+    const text =
+      file === '-'
+        ? yield* Stdio.Stdio.use((stdio) =>
+            stdio.stdin.pipe(Stream.decodeText(), Stream.mkString),
+          ).pipe(Effect.mapError(unreadable))
+        : yield* FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
+            Effect.mapError(unreadable),
+          );
+    return yield* Schema.decodeUnknownEffect(JsonText)(text).pipe(
+      Effect.mapError(
+        (error) =>
+          new Failure({
+            code: ExitCode.InvalidFindings,
+            reason: 'invalid_findings',
+            message: `The findings in ${source} are not valid JSON: ${error.message}`,
           }),
       ),
     );

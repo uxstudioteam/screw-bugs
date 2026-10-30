@@ -1,0 +1,535 @@
+import { describe, expect, it } from '@effect/vitest';
+import { Effect, Exit, Schema } from 'effect';
+import {
+  checkFindings,
+  evidencePackOf,
+  parseSimpleSelector,
+  placeMarks,
+  resolveTarget,
+  videoProblemOf,
+  webmDurationMs,
+} from '../src/core/index.js';
+import { schemaProblems } from '../src/cli/operations.js';
+import {
+  type Candidate,
+  CaseLedger,
+  Findings,
+  type JobRecord,
+  JobSpec,
+  type ShotPage,
+} from '../src/schema/index.js';
+
+const job: JobRecord = {
+  jobId: '20261030-100000-aaaaaaaa' as never,
+  createdAt: '2026-10-30T10:00:00.000Z',
+  spec: {
+    version: 1,
+    url: 'https://a.dev/',
+    cases: [
+      {
+        id: 'login',
+        title: 'Login works',
+        success: 'The dashboard greets the user by name.',
+        steps: [
+          { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+          { action: 'click', target: { role: 'button', name: 'Sign in' } },
+          { action: 'expectText', text: 'Welcome' },
+        ],
+      },
+      { id: 'home', title: 'Home loads', steps: [{ action: 'goto', url: '/' }] },
+    ],
+  },
+};
+
+const ledger: CaseLedger = {
+  jobId: job.jobId,
+  state: 'finished',
+  sessions: [{ number: 1, startedAt: job.createdAt, video: 'video/session-1.webm' }],
+  cases: [
+    {
+      id: 'login',
+      title: 'Login works',
+      status: 'failed',
+      step: 3,
+      reason: 'Step 3 (expectText "Welcome"): The text "Welcome" did not appear.',
+      evidence: ['evidence/01/01-step2-click.png', 'evidence/01/02-step3-failed.png'],
+      session: 1,
+      startMs: 10,
+      endMs: 7_000,
+      steps: [
+        { index: 0, startMs: 10, endMs: 400 },
+        { index: 1, startMs: 400, endMs: 600 },
+        { index: 2, startMs: 600, endMs: 1_100 },
+        { index: 3, startMs: 1_100, endMs: 6_900 },
+      ],
+      shots: [
+        {
+          id: '01-01',
+          path: 'evidence/01/01-step2-click.png',
+          name: 'step2-click',
+          kind: 'step',
+          step: 2,
+          fullPage: false,
+          width: 1280,
+          height: 800,
+          page: 'evidence/01/01-step2-click.json',
+        },
+        {
+          id: '01-02',
+          path: 'evidence/01/02-step3-failed.png',
+          name: 'step3-failed',
+          kind: 'failure',
+          step: 3,
+          fullPage: true,
+          width: 1280,
+          height: 1600,
+        },
+      ],
+    },
+    {
+      id: 'home',
+      title: 'Home loads',
+      status: 'passed',
+      evidence: [],
+      session: 1,
+      startMs: 7_000,
+      endMs: 7_500,
+      steps: [{ index: 1, startMs: 7_000, endMs: 7_500 }],
+    },
+  ],
+};
+
+const pack = evidencePackOf(job, ledger);
+
+const findings = (overrides: Partial<Findings> = {}): Findings => ({
+  headline: 'Login is broken after sign-in.',
+  fixes: [
+    {
+      title: 'Show the dashboard',
+      severity: 'high',
+      caseIds: ['login'],
+      why: 'Users cannot get in.',
+    },
+  ],
+  cases: [
+    {
+      id: 'login',
+      did: ['Signed in with a valid email.'],
+      highlights: [{ shot: '01-01', target: { role: 'button', name: 'Sign in' }, mark: 'green' }],
+      keyMoments: [{ ms: 1_100, label: 'Waiting for the welcome' }],
+    },
+  ],
+  ...overrides,
+});
+
+const decode = (input: unknown) =>
+  Effect.runSync(Effect.exit(Schema.decodeUnknownEffect(Findings)(input, { errors: 'all' })));
+
+describe('evidence pack', () => {
+  it('gives per case its status, steps with timecodes, screenshot IDs and what success looks like', () => {
+    const [login, home] = pack.cases;
+    expect(login).toMatchObject({
+      id: 'login',
+      status: 'failed',
+      step: 3,
+      success: 'The dashboard greets the user by name.',
+      startMs: 10,
+      endMs: 7_000,
+      timecodes: [10, 400, 600, 1_100, 7_000],
+      shots: [
+        { id: '01-01', kind: 'step', step: 2 },
+        { id: '01-02', kind: 'failure', step: 3 },
+      ],
+    });
+    expect(login?.steps.map((s) => [s.index, s.text, s.state])).toEqual([
+      [0, 'goto https://a.dev/', 'ran'],
+      [1, 'fill label "Email"', 'ran'],
+      [2, 'click button "Sign in"', 'ran'],
+      [3, 'expectText "Welcome"', 'decided'],
+    ]);
+    expect(home?.timecodes).toEqual([7_000, 7_500]);
+    expect(pack.videos).toEqual([{ session: 1, path: 'video/session-1.webm' }]);
+    expect(pack.sessionNote).toContain('one browser session');
+  });
+});
+
+describe('findings', () => {
+  it('takes findings that fit the run', () => {
+    expect(Exit.isSuccess(decode(findings()))).toBe(true);
+    expect(checkFindings(findings(), pack)).toEqual([]);
+  });
+
+  it('has no way to set a status', () => {
+    const exit = decode({ ...findings(), cases: [{ id: 'login', status: 'passed' }] });
+    // Unknown keys are dropped, never read: the decoded findings carry no status.
+    expect(Exit.isSuccess(exit) && JSON.stringify(exit.value)).not.toContain('status');
+    expect(Object.keys(Findings.fields)).not.toContain('status');
+  });
+
+  it('rejects text that is too long or blank, and too many items, one line per problem', () => {
+    const error = Effect.runSync(
+      Effect.flip(
+        Schema.decodeUnknownEffect(Findings)(
+          {
+            headline: 'x'.repeat(161),
+            fixes: [{ title: ' ', severity: 'urgent', caseIds: [], why: 'y' }],
+            cases: [{ id: 'login', did: Array.from({ length: 9 }, () => 'z') }],
+          },
+          { errors: 'all' },
+        ),
+      ),
+    );
+    expect(schemaProblems(error.message)).toEqual([
+      'headline: Use at most 160 characters',
+      'fixes[0].title: Must not be blank',
+      'fixes[0].severity: Expected "high" | "medium" | "low"',
+      'fixes[0].caseIds: Name at least one case',
+      'cases[0].did: Use at most 8 items',
+    ]);
+  });
+
+  it('rejects a highlight with coordinates instead of a target, or a mark color it does not know', () => {
+    const exit = decode(
+      findings({
+        cases: [
+          {
+            id: 'login',
+            highlights: [{ shot: '01-01', target: { x: 1, y: 2 } as never, mark: 'blue' as never }],
+          },
+        ],
+      }),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it('rejects unknown case IDs, telling which ones the run has', () => {
+    expect(
+      checkFindings(
+        findings({
+          fixes: [{ title: 'A', severity: 'low', caseIds: ['logn'], why: 'B' }],
+          cases: [{ id: 'nope' }],
+        }),
+        pack,
+      ),
+    ).toEqual([
+      'fixes[0].caseIds[0]: "logn" is not a case of this run; use one of: login, home.',
+      'cases[0].id: "nope" is not a case of this run; use one of: login, home.',
+    ]);
+  });
+
+  it('rejects a case written up twice', () => {
+    expect(
+      checkFindings(findings({ fixes: [], cases: [{ id: 'home' }, { id: 'home' }] }), pack),
+    ).toEqual(['cases[1].id: case "home" is written up twice; merge the two.']);
+  });
+
+  it("rejects screenshot IDs that are not the case's own", () => {
+    expect(
+      checkFindings(
+        findings({
+          fixes: [],
+          cases: [
+            { id: 'login', highlights: [{ shot: '02-01', target: { text: 'Hi' }, mark: 'red' }] },
+            { id: 'home', highlights: [{ shot: '01-01', target: { text: 'Hi' }, mark: 'red' }] },
+          ],
+        }),
+        pack,
+      ),
+    ).toEqual([
+      'cases[0].highlights[0].shot: "02-01" is not a screenshot of case "login"; use one of: 01-01, 01-02.',
+      'cases[1].highlights[0].shot: "01-01" is not a screenshot of case "home"; it has none, so leave its highlights out.',
+    ]);
+  });
+
+  it('rejects timecodes the run did not return', () => {
+    expect(
+      checkFindings(
+        findings({
+          fixes: [],
+          cases: [{ id: 'login', keyMoments: [{ ms: 1_000, label: 'Here' }] }],
+        }),
+        pack,
+      ),
+    ).toEqual([
+      'cases[0].keyMoments[0].ms: 1000 is not a timecode of case "login"; use one of: 10, 400, 600, 1100, 7000.',
+    ]);
+  });
+});
+
+const box = (x: number, y = 0, width = 100, height = 20) => ({ x, y, width, height });
+
+const page = (candidates: ReadonlyArray<Candidate>): ShotPage => ({
+  version: 1,
+  url: 'https://a.dev/',
+  width: 1280,
+  height: 800,
+  scale: 1,
+  candidates,
+});
+
+const shotPage = page([
+  { tag: 'main', role: 'main', text: 'Sign in Email Sign in Forgot?', box: box(0, 0, 1280, 800) },
+  { tag: 'h1', role: 'heading', name: 'Sign in', text: 'Sign in', box: box(10), parent: 0 },
+  {
+    tag: 'input',
+    role: 'textbox',
+    name: 'Email',
+    label: 'Email',
+    id: 'email',
+    box: box(10, 40),
+    parent: 0,
+  },
+  {
+    tag: 'button',
+    role: 'button',
+    name: 'Sign in',
+    text: 'Sign in',
+    classes: ['btn', 'primary'],
+    testId: 'submit',
+    box: box(10, 80),
+    parent: 0,
+  },
+  { tag: 'a', role: 'link', name: 'Forgot?', text: 'Forgot?', box: box(10, 120), parent: 0 },
+  {
+    tag: 'a',
+    role: 'link',
+    name: 'Help',
+    text: 'Help',
+    classes: ['nav'],
+    box: box(10, 160),
+    parent: 0,
+  },
+  {
+    tag: 'a',
+    role: 'link',
+    name: 'Help center',
+    text: 'Help center',
+    classes: ['nav'],
+    box: box(10, 200),
+    parent: 0,
+  },
+  { tag: 'p', role: 'paragraph', text: 'Off screen', box: box(10, 900), parent: 0 },
+]);
+
+describe('placing highlights', () => {
+  it('finds an element by role and name, label, text or CSS', () => {
+    expect(resolveTarget({ role: 'button', name: 'sign in' }, shotPage)).toEqual({
+      _tag: 'found',
+      box: box(10, 80),
+    });
+    expect(resolveTarget({ label: 'Email' }, shotPage)).toEqual({
+      _tag: 'found',
+      box: box(10, 40),
+    });
+    expect(resolveTarget({ text: 'Forgot' }, shotPage)).toEqual({
+      _tag: 'found',
+      box: box(10, 120),
+    });
+    expect(resolveTarget({ css: '[data-testid="submit"]' }, shotPage)).toEqual({
+      _tag: 'found',
+      box: box(10, 80),
+    });
+    expect(resolveTarget({ css: 'button.primary.btn' }, shotPage)).toMatchObject({ _tag: 'found' });
+    expect(resolveTarget({ css: '#email' }, shotPage)).toEqual({ _tag: 'found', box: box(10, 40) });
+  });
+
+  it('prefers the innermost match, then an exact one', () => {
+    // "Sign in" is the heading's, the button's and the page's text: the page holds both, so it
+    // drops out; heading and button stay, and neither is more exact: ambiguous.
+    expect(resolveTarget({ text: 'Sign in' }, shotPage)).toMatchObject({ _tag: 'ambiguous' });
+    // "Help" matches two links, one of them exactly.
+    expect(resolveTarget({ role: 'link', name: 'Help' }, shotPage)).toEqual({
+      _tag: 'found',
+      box: box(10, 160),
+    });
+  });
+
+  it('reports what it cannot place in words, never a guessed box', () => {
+    expect(resolveTarget({ text: 'Nowhere' }, shotPage)).toEqual({
+      _tag: 'missing',
+      reason: 'element not found on this screenshot',
+    });
+    expect(resolveTarget({ css: 'a.nav' }, shotPage)).toEqual({
+      _tag: 'ambiguous',
+      reason: '2 elements match on this screenshot; name it more precisely',
+    });
+    expect(resolveTarget({ css: 'main > a' }, shotPage)).toMatchObject({
+      _tag: 'missing',
+      reason: expect.stringContaining('not one highlights support'),
+    });
+    expect(resolveTarget({ text: 'Off screen' }, shotPage)).toEqual({
+      _tag: 'missing',
+      reason: 'the element is outside this screenshot',
+    });
+  });
+
+  it('supports a documented subset of CSS', () => {
+    expect(parseSimpleSelector('button.primary#go[data-testid=x]')).toEqual({
+      tag: 'button',
+      id: 'go',
+      classes: ['primary'],
+      testId: 'x',
+    });
+    expect(parseSimpleSelector("[data-testid='a b']")).toEqual({ classes: [], testId: 'a b' });
+    for (const unsupported of ['div p', 'a:hover', '[href]', 'a > b', '*', '#a#b', ''])
+      expect(parseSimpleSelector(unsupported)).toBeUndefined();
+  });
+
+  it('places every highlight of the findings on its screenshot, by number', () => {
+    const placed = placeMarks(
+      findings({
+        cases: [
+          {
+            id: 'login',
+            highlights: [
+              {
+                shot: '01-01',
+                target: { role: 'button', name: 'Sign in' },
+                mark: 'green',
+                note: 'OK',
+              },
+              { shot: '01-01', target: { text: 'Gone' }, mark: 'red' },
+              { shot: '01-02', target: { text: 'Gone' }, mark: 'red' },
+            ],
+          },
+        ],
+      }),
+      new Map([
+        ['01-01', { shot: ledger.cases[0]!.shots![0]!, page: shotPage }],
+        ['01-02', { shot: ledger.cases[0]!.shots![1]!, page: undefined }],
+      ]),
+    );
+    expect(placed).toEqual({
+      '01-01': [
+        { mark: 'green', target: 'button "Sign in"', note: 'OK', box: box(10, 80) },
+        { mark: 'red', target: 'text "Gone"', problem: 'element not found on this screenshot' },
+      ],
+      '01-02': [
+        {
+          mark: 'red',
+          target: 'text "Gone"',
+          problem: 'this screenshot has no saved page state to look in',
+        },
+      ],
+    });
+  });
+});
+
+/** An EBML element: its ID bytes, a one-byte size and its body. */
+const element = (id: ReadonlyArray<number>, body: ReadonlyArray<number>) => [
+  ...id,
+  0x80 | body.length,
+  ...body,
+];
+
+const float64 = (value: number) => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setFloat64(0, value);
+  return [...bytes];
+};
+
+/** A WebM file's start, as a recorder writes it: header, then segment info with a duration. */
+const webm = (durationMs: number | undefined, unknownSegmentSize = false) =>
+  Uint8Array.from([
+    ...element([0x1a, 0x45, 0xdf, 0xa3], element([0x42, 0x82], [0x77, 0x65, 0x62, 0x6d])),
+    0x18,
+    0x53,
+    0x80,
+    0x67,
+    ...(unknownSegmentSize
+      ? [0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+      : [0x01, 0, 0, 0, 0, 0, 0, 0x40]),
+    ...element([0xec], [0, 0, 0]),
+    ...element(
+      [0x15, 0x49, 0xa9, 0x66],
+      [
+        ...element([0x2a, 0xd7, 0xb1], [0x0f, 0x42, 0x40]),
+        ...(durationMs === undefined ? [] : element([0x44, 0x89], float64(durationMs))),
+      ],
+    ),
+    ...element([0x1f, 0x43, 0xb6, 0x75], [0, 0]),
+  ]);
+
+describe('session video', () => {
+  it('reads how long a WebM video is from its header', () => {
+    expect(webmDurationMs(webm(12_960))).toBe(12_960);
+    expect(webmDurationMs(webm(5_000.4, true))).toBe(5_000);
+    expect(webmDurationMs(webm(undefined))).toBeUndefined();
+    expect(webmDurationMs(new Uint8Array())).toBeUndefined();
+    expect(webmDurationMs(new TextEncoder().encode('not a video at all'))).toBeUndefined();
+  });
+
+  it('is whole when it exists, is not empty and lasts about as long as the session', () => {
+    expect(videoProblemOf({ size: 1000, durationMs: 12_900 }, 12_000)).toBeUndefined();
+    expect(videoProblemOf({ size: 1000, durationMs: 10_500 }, 12_000)).toBeUndefined();
+    expect(videoProblemOf(undefined, 12_000)).toBe('The video file was not saved.');
+    expect(videoProblemOf({ size: 0, durationMs: undefined }, 12_000)).toBe(
+      'The video file is empty.',
+    );
+    expect(videoProblemOf({ size: 10, durationMs: undefined }, 12_000)).toContain(
+      'does not say how long it is',
+    );
+    expect(videoProblemOf({ size: 1000, durationMs: 4_000 }, 60_000)).toBe(
+      'The video is 4.0 s long, but the session ran for 60.0 s.',
+    );
+  });
+});
+
+describe('ledgers and jobs from older versions', () => {
+  it('still decode, without sessions, timings, shots or success sentences', () => {
+    const old = {
+      jobId: '20261029-104857-3f9a01c2',
+      state: 'finished',
+      startedAt: '2026-10-29T10:48:58.000Z',
+      finishedAt: '2026-10-29T10:49:10.500Z',
+      heartbeatAt: '2026-10-29T10:49:10.500Z',
+      pid: 4242,
+      deviceLabel: 'Desktop',
+      cases: [
+        {
+          id: 'signup',
+          title: 'Signing up works',
+          status: 'failed',
+          reason: 'Step 2 (click button "Go"): No visible element matched button "Go".',
+          step: 2,
+          evidence: ['evidence/01/01-step2-blocked.png'],
+          evidenceNames: { 'evidence/01/01-step2-blocked.png': 'step2-blocked' },
+        },
+      ],
+    };
+    const decoded = Effect.runSync(Schema.decodeUnknownEffect(CaseLedger)(old));
+    expect(decoded.sessions).toBeUndefined();
+    expect(decoded.cases[0]?.shots).toBeUndefined();
+    const oldJob = Effect.runSync(
+      Schema.decodeUnknownEffect(JobSpec)({
+        version: 1,
+        url: 'https://a.dev/',
+        cases: [{ id: 'a', title: 'A', steps: [{ action: 'goto', url: '/' }] }],
+      }),
+    );
+    expect(oldJob.cases?.[0]?.success).toBeUndefined();
+    // And their evidence pack still builds: no timecodes or screenshot IDs to refer to.
+    const oldPack = evidencePackOf({ ...job, jobId: decoded.jobId }, decoded);
+    expect(oldPack.cases[0]).toMatchObject({ id: 'signup', timecodes: [], shots: [] });
+  });
+
+  it('caps the success sentence of a case', () => {
+    const exit = Effect.runSync(
+      Effect.exit(
+        Schema.decodeUnknownEffect(JobSpec)({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            {
+              id: 'a',
+              title: 'A',
+              success: 'x'.repeat(301),
+              steps: [{ action: 'goto', url: '/' }],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+  });
+});

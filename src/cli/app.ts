@@ -1,7 +1,7 @@
 import { Effect, Layer } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
-import { Engine, Notifier, ProcessId } from '../core/index.js';
+import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
 import { ReportRendererHtml } from '../report/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
@@ -14,6 +14,12 @@ const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
 
 /** Boundary: the ID of this operating-system process, read here and nowhere else. */
 const ProcessIdLive = Layer.sync(ProcessId, () => process.pid);
+
+/** The version recorded in each ledger: ours, from package.json. */
+const AppVersionLive = Layer.effect(
+  AppVersion,
+  PackageInfo.use(({ version }) => Effect.succeed(version)),
+);
 
 /**
  * The production wiring: the engine on top of the local adapters, for one project folder. It
@@ -30,6 +36,7 @@ export const appLayer = (projectRoot: string) =>
         NotifierSilent,
         ReportRendererHtml,
         ProcessIdLive,
+        AppVersionLive,
       ),
     ),
     Layer.provideMerge(PackageInfo.layer),

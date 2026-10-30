@@ -13,6 +13,8 @@ import {
   Runtime,
   Schedule,
   Schema,
+  Stdio,
+  Stream,
 } from 'effect';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
@@ -67,9 +69,19 @@ const testApp = (
 const exitCodeIn = (
   root: string,
   args: ReadonlyArray<string>,
-  options: { readonly env?: Record<string, string>; readonly browser?: Layer.Layer<Browser> } = {},
+  options: {
+    readonly env?: Record<string, string>;
+    readonly browser?: Layer.Layer<Browser>;
+    /** What the command reads from standard input. */
+    readonly stdin?: string;
+  } = {},
 ) =>
   runCli(args).pipe(
+    options.stdin === undefined
+      ? (effect) => effect
+      : Effect.provide(
+          Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(options.stdin)) }),
+        ),
     Effect.provide(testApp(root, options.browser ?? BrowserFound)),
     // Exactly these environment variables, whatever the environment of the test process.
     Effect.provideService(
@@ -315,6 +327,87 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* exitCodeIn(root, ['report', jobId, '--format', 'pdf', '--json'])).toBe(
         ExitCode.Usage,
       );
+    }),
+  );
+
+  it.effect('findings checks a write-up, saves it and re-renders the report, or exits 6', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+          ],
+        }),
+      );
+      const { printed, run } = capturing();
+      const printedBy = (args: ReadonlyArray<string>, stdin?: string) =>
+        run(
+          exitCodeIn(root, args, {
+            env: { CI: 'true' },
+            ...(stdin === undefined ? {} : { stdin }),
+          }),
+        ).pipe(Effect.map((code) => ({ code, out: printed.at(-1)! })));
+      const { jobId } = JSON.parse((yield* printedBy(['run', '--spec', spec, '--json'])).out);
+      const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+      const file = path.join(root, 'findings.json');
+
+      // Not the run's case: nothing is saved, and the message says what to change.
+      yield* writeText(
+        file,
+        JSON.stringify({ headline: 'Hello is missing.', fixes: [], cases: [{ id: 'helo' }] }),
+      );
+      const wrong = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(wrong.code).toBe(ExitCode.InvalidFindings);
+      expect(JSON.parse(wrong.out).error.message).toBe(
+        `The findings were not saved; fix this and submit them again for job ${jobId}:\n` +
+          '- cases[0].id: "helo" is not a case of this run; use one of: hello.',
+      );
+      expect(yield* exists(path.join(dir, 'findings.json'))).toBe(false);
+      // Not even findings, or not JSON at all.
+      yield* writeText(
+        file,
+        JSON.stringify({ headline: 'x', fixes: [], cases: [], status: 'passed', nextTests: 'no' }),
+      );
+      expect((yield* printedBy(['findings', jobId, file, '--json'])).code).toBe(
+        ExitCode.InvalidFindings,
+      );
+      yield* writeText(file, '{ nope');
+      expect((yield* printedBy(['findings', jobId, file, '--json'])).code).toBe(
+        ExitCode.InvalidFindings,
+      );
+
+      // Fits: saved, and the report shows it.
+      const good = {
+        headline: 'Hello is missing.',
+        fixes: [],
+        cases: [{ id: 'hello', didnt: ['No greeting.'] }],
+      };
+      yield* writeText(file, JSON.stringify(good));
+      const saved = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(saved.code).toBe(ExitCode.Ok);
+      expect(JSON.parse(saved.out)).toMatchObject({
+        ok: true,
+        path: path.join(dir, 'findings.json'),
+        reportPath: path.join(dir, 'report.html'),
+      });
+      expect(yield* readText(path.join(dir, 'report.html'))).toContain('No greeting.');
+
+      // From standard input too.
+      const piped = yield* printedBy(
+        ['findings', jobId, '-'],
+        JSON.stringify({ ...good, headline: 'Hello is still missing.' }),
+      );
+      expect(piped.code).toBe(ExitCode.Ok);
+      expect(yield* readText(path.join(dir, 'report.html'))).toContain('Hello is still missing.');
+      const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
+      expect(markdown.out).toMatch(/^### ❌ screw-bugs: Hello is still missing\.\n/);
     }),
   );
 

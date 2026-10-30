@@ -11,6 +11,8 @@ export const ExitCode = {
   NotReady: 4,
   /** The command exists but is not built yet. */
   NotImplemented: 5,
+  /** Findings were not valid for the run; nothing was saved. The message says what to fix. */
+  InvalidFindings: 6,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**

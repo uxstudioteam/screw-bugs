@@ -15,6 +15,7 @@ import {
 import {
   Browser,
   Engine,
+  evidencePackOf,
   REPORT_STALE_MS,
   type RunNotFound,
   type RunSummary,
@@ -26,12 +27,14 @@ import {
   type CaseLedger,
   type Device,
   type DoctorReport,
+  type EvidencePack,
+  Findings,
   JobId,
   type JobRecord,
   NewJobSpec,
   ProjectConfig,
+  type PlacedMark,
   type ReportBundle,
-  reportBundleOf,
   runFiles,
 } from '../schema/index.js';
 import { CONFIG_FILE, loadConfig, missingConfig } from './config.js';
@@ -75,6 +78,18 @@ export interface InitInput {
   readonly force: boolean;
 }
 
+export interface FindingsResult {
+  readonly jobId: JobId;
+  /** Absolute path of `findings.json`. */
+  readonly path: string;
+  /** The report rewritten with the findings; undefined when the run may not get one yet. */
+  readonly reportPath: string | undefined;
+  /** Every highlight as placed, by screenshot ID. */
+  readonly marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>;
+  /** Absolute paths of the screenshots with the highlights drawn in. */
+  readonly annotated: ReadonlyArray<string>;
+}
+
 export interface RunResult {
   readonly ledger: CaseLedger;
   readonly runDir: string;
@@ -110,7 +125,16 @@ export class Operations extends Context.Service<
     readonly runStatus: (
       jobId: string,
       options?: { readonly waitSeconds?: number | undefined },
-    ) => Effect.Effect<RunResult & { readonly job: JobRecord }, Failure>;
+    ) => Effect.Effect<
+      RunResult & {
+        readonly job: JobRecord;
+        /** The evidence pack, built from the job and ledger as they are now. */
+        readonly evidence: EvidencePack;
+        /** Absolute path of `evidence.json`, once the run wrote it. */
+        readonly evidencePath: string | undefined;
+      },
+      Failure
+    >;
     /**
      * (Re)writes a run's report from its ledger as it is now: `report.html` for a run that ended,
      * `report-interrupted.html` for one whose process has been gone for `REPORT_STALE_MS`, and
@@ -120,6 +144,15 @@ export class Operations extends Context.Service<
       jobId: string,
     ) => Effect.Effect<{ readonly path: string; readonly bundle: ReportBundle }, Failure>;
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
+    /**
+     * Checks an agent's findings (parsed JSON) against an ended run and saves them, draws their
+     * highlights onto copies of the screenshots, then rewrites the run's report as `report` does,
+     * so it shows them. Invalid findings save nothing and fail with `InvalidFindings`.
+     */
+    readonly submitFindings: (
+      jobId: string,
+      findings: unknown,
+    ) => Effect.Effect<FindingsResult, Failure>;
     readonly answer: (input: AnswerInput) => Effect.Effect<void, Failure>;
   }
 >()('screw-bugs/Operations') {
@@ -195,13 +228,7 @@ export class Operations extends Context.Service<
 
         /** The run's own `report.html`, with its bundle from the ledger as it is now. */
         const ownReportNow = (jobId: JobId) =>
-          Effect.gen(function* () {
-            const job = yield* storage.readJob(jobId);
-            return {
-              path: ownReport(jobId),
-              bundle: reportBundleOf(job, yield* engine.status(jobId)),
-            };
-          });
+          engine.bundle(jobId).pipe(Effect.map((bundle) => ({ path: ownReport(jobId), bundle })));
 
         /**
          * How long ago the process of a run reported errored stopped beating (see `staleFor`),
@@ -264,6 +291,54 @@ export class Operations extends Context.Service<
               ? yield* reportOf(jobId, ledger, writeReport)
               : undefined;
             return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
+          });
+
+        /**
+         * (Re)writes a run's report. The same ownership as status reads: `report.html` only for a
+         * run that ended by itself, `report-interrupted.html` for one whose process is gone (see
+         * `goneFor`).
+         */
+        const rewriteReport = (jobId: JobId) =>
+          Effect.gen(function* () {
+            const ledger = yield* engine.status(jobId).pipe(orRunNotFound(jobId));
+            const { stale, due } = yield* goneFor(ledger);
+            if (stale === undefined) {
+              if (!isOver(ledger))
+                return yield* new Failure({
+                  code: ExitCode.Usage,
+                  reason: 'run_not_ended',
+                  message: `Run ${jobId} has not ended yet; it writes its report.html when it does.`,
+                });
+              return yield* engine.writeReport(jobId).pipe(orRunNotFound(jobId));
+            }
+            // The run's own report, written once it came back, is never replaced.
+            if ((yield* storage.findReport(jobId)) === ownReport(jobId))
+              return yield* ownReportNow(jobId).pipe(orRunNotFound(jobId));
+            if (!due)
+              return yield* new Failure({
+                code: ExitCode.Usage,
+                reason: 'run_not_responding',
+                message:
+                  `Run ${jobId} stopped responding ${Math.round(stale / 1000)} s ago; ` +
+                  `an interrupted report is written after ${REPORT_STALE_MS / 60_000} minutes.`,
+              });
+            const report = yield* writeInterrupted(jobId).pipe(orRunNotFound(jobId));
+            if (report) return report;
+            return yield* new Failure({
+              code: ExitCode.Internal,
+              reason: 'report_missing',
+              message: `The report of run ${jobId} was removed while it was being written.`,
+            });
+          });
+
+        const invalidFindings = (jobId: JobId, problems: ReadonlyArray<string>) =>
+          new Failure({
+            code: ExitCode.InvalidFindings,
+            reason: 'invalid_findings',
+            message: [
+              `The findings were not saved; fix ${problems.length === 1 ? 'this' : 'these'} and submit them again for job ${jobId}:`,
+              ...problems.map((problem) => `- ${problem}`),
+            ].join('\n'),
           });
 
         return Operations.of({
@@ -352,44 +427,52 @@ export class Operations extends Context.Service<
                 waitSeconds > 0 ? waitForEnd(id, waitSeconds) : engine.status(id),
               );
               const job = yield* storage.readJob(jobId).pipe(orRunNotFound(jobId));
-              return { ...result, job };
+              const evidenceFile = storage.filePath(jobId, runFiles.evidence);
+              const evidencePath = isOver(result.ledger)
+                ? (yield* storage.probe(jobId, runFiles.evidence, 0)) === undefined
+                  ? undefined
+                  : evidenceFile
+                : undefined;
+              return {
+                ...result,
+                job,
+                evidence: evidencePackOf(job, result.ledger),
+                evidencePath,
+              };
             }),
 
-          // The same ownership as status reads: `report.html` only for a run that ended by
-          // itself, `report-interrupted.html` for one whose process is gone (see `goneFor`).
-          report: (raw) =>
+          submitFindings: (raw, input) =>
             Effect.gen(function* () {
               const jobId = yield* decodeJobId(raw);
-              const ledger = yield* engine.status(jobId).pipe(orRunNotFound(jobId));
-              const { stale, due } = yield* goneFor(ledger);
-              if (stale === undefined) {
-                if (!isOver(ledger))
-                  return yield* new Failure({
-                    code: ExitCode.Usage,
-                    reason: 'run_not_ended',
-                    message: `Run ${jobId} has not ended yet; it writes its report.html when it does.`,
-                  });
-                return yield* engine.writeReport(jobId).pipe(orRunNotFound(jobId));
-              }
-              // The run's own report, written once it came back, is never replaced.
-              if ((yield* storage.findReport(jobId)) === ownReport(jobId))
-                return yield* ownReportNow(jobId).pipe(orRunNotFound(jobId));
-              if (!due)
-                return yield* new Failure({
-                  code: ExitCode.Usage,
-                  reason: 'run_not_responding',
-                  message:
-                    `Run ${jobId} stopped responding ${Math.round(stale / 1000)} s ago; ` +
-                    `an interrupted report is written after ${REPORT_STALE_MS / 60_000} minutes.`,
-                });
-              const report = yield* writeInterrupted(jobId).pipe(orRunNotFound(jobId));
-              if (report) return report;
-              return yield* new Failure({
-                code: ExitCode.Internal,
-                reason: 'report_missing',
-                message: `The report of run ${jobId} was removed while it was being written.`,
-              });
+              const findings = yield* Schema.decodeUnknownEffect(Findings)(input, {
+                errors: 'all',
+              }).pipe(
+                Effect.mapError((error) => invalidFindings(jobId, schemaProblems(error.message))),
+              );
+              const saved = yield* engine.submitFindings(jobId, findings).pipe(
+                Effect.catchTags({
+                  RunNotFound: () => Effect.fail(runNotFound(jobId)),
+                  StorageFailed: (e) => Effect.fail(storageFailure(e)),
+                  RunNotEnded: () =>
+                    Effect.fail(
+                      new Failure({
+                        code: ExitCode.Usage,
+                        reason: 'run_not_ended',
+                        message: `Run ${jobId} has not ended yet; wait for it with run_status, then submit findings.`,
+                      }),
+                    ),
+                  FindingsRejected: (e) => Effect.fail(invalidFindings(jobId, e.problems)),
+                }),
+              );
+              // Saved findings stay saved; a report that may not be rewritten yet shows them later.
+              const report = yield* rewriteReport(jobId).pipe(
+                Effect.map((written) => written.path),
+                Effect.catchTag('Failure', () => Effect.succeed(undefined)),
+              );
+              return { jobId, ...saved, reportPath: report };
             }),
+
+          report: (raw) => decodeJobId(raw).pipe(Effect.flatMap(rewriteReport)),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 
@@ -407,6 +490,27 @@ export class Operations extends Context.Service<
       }),
     );
 }
+
+/**
+ * A Schema error message as one line per problem, in the form `checkFindings` uses:
+ * `fixes[0].severity: Expected "high" | "medium" | "low"`.
+ */
+export const schemaProblems = (message: string): ReadonlyArray<string> => {
+  const problems: Array<string> = [];
+  let pending: Array<string> = [];
+  for (const line of message.split('\n')) {
+    const at = /^\s+at (.*)$/.exec(line);
+    if (at === null) {
+      if (line.trim()) pending.push(line.trim());
+      continue;
+    }
+    const path = at[1]!.replace(/\["([^"]*)"\]/g, '.$1').replace(/^\./, '');
+    problems.push(`${path || 'findings'}: ${pending.join(' ')}`);
+    pending = [];
+  }
+  if (pending.length > 0) problems.push(pending.join(' '));
+  return problems;
+};
 
 const invalidInput = (error: { readonly message: string }) =>
   new Failure({ code: ExitCode.Usage, reason: 'invalid_job', message: error.message });

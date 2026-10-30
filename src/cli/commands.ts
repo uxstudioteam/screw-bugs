@@ -2,11 +2,11 @@ import { Console, Data, Effect, Option } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
-import { readSpecFile } from './config.js';
+import { readFindingsFile, readSpecFile } from './config.js';
 import { analyticsEnabled, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, notImplemented } from './failure.js';
-import { allPassed, formatLedger, serveMcp } from './mcp.js';
+import { allPassed, formatEvidence, formatFindings, formatLedger, serveMcp } from './mcp.js';
 import { Operations } from './operations.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
@@ -183,17 +183,30 @@ const oneLine = (text: string, max = 100): string => {
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, job, runDir, reportPath } = yield* (yield* Operations).runStatus(flags.jobId);
+      const { ledger, job, runDir, reportPath, evidence, evidencePath } =
+        yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions } = job.spec;
       const summary = summaryOf(job.spec);
       yield* flags.json
-        ? printJson({ ok: true, summary, instructions, ledger, runDir, reportPath })
+        ? printJson({
+            ok: true,
+            summary,
+            instructions,
+            ledger,
+            evidence,
+            runDir,
+            evidencePath,
+            reportPath,
+          })
         : Console.log(
             [
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
-              formatLedgerHuman(ledger),
+              formatLedger(ledger),
+              ...(ledger.error ? [ledger.error] : []),
+              ...formatEvidence(ledger, evidence),
               runDir,
+              ...(evidencePath ? [evidencePath] : []),
               ...(reportPath ? [reportPath] : []),
             ].join('\n'),
           );
@@ -232,6 +245,39 @@ const report = Command.make(
 ).pipe(
   Command.withDescription(
     "Write a run's report and print its path, or print a Markdown summary for a pull request",
+  ),
+);
+
+const findings = Command.make(
+  'findings',
+  { json, jobId: Argument.String('job-id'), file: Argument.String('file') },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const input = yield* readFindingsFile(flags.file);
+        const result = yield* (yield* Operations).submitFindings(flags.jobId, input);
+        yield* flags.json
+          ? printJson({
+              ok: true,
+              jobId: result.jobId,
+              path: result.path,
+              reportPath: result.reportPath,
+              annotated: result.annotated,
+              marks: result.marks,
+            })
+          : Console.log(
+              [
+                formatFindings(result),
+                result.path,
+                ...(result.reportPath ? [result.reportPath] : []),
+                ...result.annotated,
+              ].join('\n'),
+            );
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
   ),
 );
 
@@ -350,6 +396,7 @@ export const root = Command.make('screw-bugs').pipe(
     init,
     stub('accounts', 'Manage the test accounts runs can log in with'),
     report,
+    findings,
     stub('share', 'Share a report through screw-bugs Cloud'),
     runs,
     analytics,

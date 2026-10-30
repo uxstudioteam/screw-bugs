@@ -26,25 +26,88 @@ claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
-server), `run_status`, `answer_question`. `start_run` takes the same job as a `--spec` file, without
-`version`, and there `summary` is required.
+server), `run_status`, `submit_findings`, `answer_question`. `start_run` takes the same job as a
+`--spec` file, without `version`, and there `summary` is required.
+
+The loop has two passes. The agent plans: it submits cases, each with a plain `success` sentence
+of what success looks like. screw-bugs runs them in a real browser, records a video, captures
+screenshots and decides every status in code. Then the agent reads the evidence and writes it up
+with `submit_findings`; screw-bugs checks the write-up against the run and re-renders the report.
+Without a write-up the report still renders from the run alone.
 
 `run_status` takes a `jobId` and an optional `waitSeconds` (0–60, default 0): if the run is still
 queued or running, it waits up to that long for the run to end before replying. It rereads the
-ledger, so it also works for runs started by another process. Its reply is the counts, then, once
-the run has ended, one line per case that did not pass with its reason, then paths:
+ledger, so it also works for runs started by another process. Once the run has ended, its reply is
+the counts, then a compact evidence pack: two lines per case (cases that did not pass first), the
+status and reason, then the deciding step and when it ran, the screenshot IDs, the timecodes (ms
+into the session video) a write-up may use, where the page was, HTTP errors and the visible text
+near where the case stopped. Then the paths:
 
 ```text
-Job 20261029-104857-3f9a01c2 is finished: 2 passed, 1 failed, 0 blocked, 0 not verified.
+Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.
 - blog-link (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.
+  step 2 at 5400 ms; shots 02-01 02-02; timecodes 5000 5100 5400 6300; url http://localhost:3000/blog; http 404 http://localhost:3000/blog; text "Not found"
+- home (passed)
+  shots 01-01; timecodes 0 120 4900
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/ledger.json
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/evidence.json
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/video/session-1.webm
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/report.html
 ```
 
-Each reason is cut to 150 characters, and at most 5 cases are listed, then `- and N more; see
-ledger.json.` The report path comes once the run has ended and its report exists (see
-[Report](#report)).
+Each reason is cut to 150 characters and every field is capped; at most 10 cases are listed, then
+`- and N more; see evidence.json.` A video that is missing or incomplete gets a line saying why.
+`evidence.json` has the whole pack. The report path comes once the run has ended and its report
+exists (see [Report](#report)).
+
+### Findings
+
+`submit_findings` (CLI: `screw-bugs findings <job-id> <file|->`) takes the agent's write-up, in
+fixed slots with short texts:
+
+```json
+{
+  "headline": "Signing in works, but a wrong password gets no error.",
+  "fixes": [
+    {
+      "title": "Show an error for a wrong password",
+      "severity": "high",
+      "caseIds": ["wrong-password"],
+      "why": "Users are left on the form with no idea what happened."
+    }
+  ],
+  "cases": [
+    {
+      "id": "wrong-password",
+      "did": ["Signed in with a wrong password."],
+      "worked": ["The form stayed filled in."],
+      "didnt": ["No error message appeared."],
+      "highlights": [
+        {
+          "shot": "02-02",
+          "target": { "label": "Password" },
+          "mark": "red",
+          "note": "No error here"
+        }
+      ],
+      "keyMoments": [{ "ms": 5400, "label": "Sign in pressed" }],
+      "observed": ["The button stays enabled while signing in."]
+    }
+  ],
+  "nextTests": ["A locked account"]
+}
+```
+
+Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that case; findings that
+do not fit are rejected with one line per problem saying what to change (exit code 6), and nothing
+is saved. Findings cannot set a status. A highlight names an element like a step `target`; code
+finds it in the page state saved with that screenshot and draws the box: red for a problem, green
+for what is as expected. One it cannot place unambiguously is reported in words, never guessed.
+CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
+spaces. `observed` lines are shown as "observed, not checked by a step". The findings go to
+`findings.json`; screenshots with highlights get a copy with the boxes drawn in, under
+`annotated/`, and the report is written again, so it shows the write-up, labelled as the agent's.
 
 ## Jobs, cases and steps
 
@@ -98,6 +161,9 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
 | `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
 
+A case may also have `success`: one plain sentence of what success looks like, shown in the report
+next to the case and never interpreted.
+
 Expectations must prove the behavior: expect what only shows when it worked (or failed), such as
 the exact success or error message or a URL change. `{"action": "expectText", "text": "Welcome,
 Ada! Your account is ready."}` after signing up proves something; `{"action": "expectText",
@@ -107,8 +173,12 @@ A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` opti
 `{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`. When several elements match, the
 first visible one is used.
 
-Each case runs in a fresh browser context. A case whose first step is not `goto` starts at the job
-URL. A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
+Cases run one after another, in job order, in one browser session (one test user in one browser),
+recorded as one continuous video (`video/session-1.webm`, at most 1280×720). Cookies and storage
+carry over from one case to the next, so a case can rely on what an earlier one did (signing in)
+and can be affected by it. A failed or blocked case does not stop the session; only a browser that
+crashes does, and the cases after it are then `not_verified`. A case whose first step is not `goto`
+starts at the job URL. A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
 error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
 page loads after 15.
 
@@ -133,7 +203,7 @@ neither does a link that only changes the hash, a download, or a navigation that
 replaced. A click or key press returns as soon as it is done and then waits a quarter of a second,
 so a navigation it causes (such as a form that Enter submits) starts during its step. A click that
 cannot be done within 5 seconds blocks the case, whatever else is loading. Later steps act on the
-case's own page, never a new tab, and every tab the case opened closes when the case ends. A page
+case's own page, never a new tab, and every tab the case opened closes before the next case starts. A page
 load that starts after the last step is over is not judged.
 
 screw-bugs only opens `http` and `https` pages; `localhost` and private addresses are fine. The job
@@ -168,6 +238,7 @@ navigation to a `data:` URL; nothing happens then.
 | `init`                                | Write `screw-bugs.json` for this project       |
 | `accounts`                            | Manage test accounts for logins                |
 | `report <job-id> [--format markdown]` | Write the report, or print a PR summary        |
+| `findings <job-id> <file\|->`         | Submit an agent's write-up of an ended run     |
 | `share <job-id>`                      | Share a report through screw-bugs Cloud        |
 | `runs`                                | List recent runs                               |
 | `analytics`                           | Show whether analytics are on (off by default) |
@@ -176,8 +247,16 @@ Every command accepts `--json`. `run --url <url>` alone checks that the page loa
 <url>` saves a default URL, so a bare `run` uses it.
 
 Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.json` (the status and
-reason of every case), `evidence/` (screenshots) and `report.html` (or `report-interrupted.html`; see
-[Report](#report)). The folder ignores itself in git.
+reason of every case, and when each case and step ran in the video), `evidence/` (screenshots, each
+with a `.json` file of the page state at that moment), `video/` (one video per session),
+`evidence.json` (the evidence pack), `findings.json` and `annotated/` (once an agent submitted a
+write-up) and `report.html` (or `report-interrupted.html`; see [Report](#report)). The folder
+ignores itself in git.
+
+Besides screenshot steps and the page when a case stopped, a case gets a screenshot at each step
+that acts on or finds an element: before a click, after a fill, and when expected text appears,
+with the box of that element. Video problems (no recording possible, an empty or cut-short file)
+are reported in words and never change a status.
 Screenshots are numbered by case and shot, such as `evidence/01/02-after-login.png` for the second
 screenshot of the first case, so names never collide on Windows or macOS, where `A` and `a` are the
 same file; `ledger.json` keeps the name each was saved under in `evidenceNames`. Case IDs must be
@@ -200,15 +279,23 @@ deletes the interrupted report once it has written its own.
 
 ### Report
 
-Every run that ends, finished or errored, writes `report.html` into its folder: the summary, what
-was asked, the target, the device (`Desktop`, or the emulated phone such as `iPhone 17 (Chromium)`)
-and timing, counts per status, and each case with its reason, its steps (the one that decided the
-case highlighted) and its screenshots. It is one self-contained file with no scripts, fonts or
-network requests, and it links screenshots by relative paths, so it opens from disk and still works
-when the run folder is zipped or moved. `run`, `status` and the MCP tool `run_status` give its path
-once the run has ended.
+Every run that ends, finished or errored, writes `report.html` into its folder. It reads like a QA
+write-up: the headline verdict and the counts; what to fix, most severe first; run details (target,
+device, times, video, version); then each case with its status, the session video starting at the
+case with timecodes to jump to, what was done and what worked and what didn't, its screenshots
+with the highlights drawn over them (a checkbox hides them), and its steps with their timecodes;
+then what to test next. Code lays out the page and decides every status; the agent's write-up
+fills fixed slots and is labelled as its own. Without a write-up the report shows the run alone.
 
-Only the run writes its `report.html`. For a run whose process is gone (see above), `status` and
+It is one self-contained file: inline styles, one small inline script allowed by its hash in the
+Content Security Policy, no fonts or network requests. Screenshots and the video load by relative
+paths, so it opens from disk and still works when the run folder is zipped or moved. It has a light
+and a dark theme: it follows the system, and a switch picks one (kept in the browser where it
+allows). Without script it follows the system, and timecodes are plain links that open the video
+at that time. `run`, `status` and the MCP tool `run_status` give its path once the run has ended.
+
+Only the run writes its `report.html`, plus `report` and `findings` under the rules below. For a
+run whose process is gone (see above), `status` and
 `run_status` write `report-interrupted.html` instead (each process tries that once per run). The
 path they give is `report.html` when it exists, otherwise `report-interrupted.html` when that does.
 
@@ -223,8 +310,10 @@ screw-bugs report <job-id>                     # (re)write the report and print 
 screw-bugs report <job-id> --format markdown   # print a short summary for a pull request
 ```
 
-The Markdown summary has the result, the counts, a table of the cases that did not pass with their
-reasons, and the report's path. It has no images, so it can be pasted into a PR as is. With
+The Markdown summary has the headline (the agent's, if it wrote one up, with the code's verdict
+next to it), the counts, what to fix, a table of the cases that did not pass with their reasons and
+where in the video they failed, the video's path, the paths of the screenshots with highlights
+drawn in, and the report's path. It embeds no images, so it can be pasted into a PR as is. With
 `--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
 `--format markdown`).
 
@@ -241,6 +330,7 @@ error, not a prompt. Exit codes:
 | 3    | `screw-bugs.json` missing or invalid |
 | 4    | `doctor` found something missing     |
 | 5    | Not implemented yet                  |
+| 6    | Findings do not fit the run          |
 | 70   | Internal error (please report it)    |
 | 130  | Stopped by Ctrl+C or SIGTERM         |
 
