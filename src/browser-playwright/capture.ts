@@ -31,6 +31,42 @@ export const captureState = (options: {
 }) => {
   const g: any = globalThis;
   const doc = g.document;
+  const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
+  /*
+   * Visible text the way it reads: text in separate boxes (blocks, flex and grid items, inline
+   * blocks, line breaks) kept apart by a space, as innerText would not for inline blocks. Stops
+   * once it has `max` characters. The same walk as in `nearText`; each function must stand alone.
+   */
+  const textOf = (root: any, max: number): string => {
+    const parts: Array<string> = [];
+    let length = 0;
+    const walk = (node: any, shown: boolean): void => {
+      if (length > max) return;
+      if (node.nodeType === 3) {
+        if (shown) {
+          parts.push(node.data);
+          length += node.data.length;
+        }
+        return;
+      }
+      if (node.nodeType !== 1 || unread.has(node.localName)) return;
+      if (node.localName === 'br') {
+        parts.push(' ');
+        return;
+      }
+      const style = g.getComputedStyle(node);
+      const contents = style.display === 'contents';
+      if (!contents && (node.checkVisibility ? !node.checkVisibility() : style.display === 'none'))
+        return;
+      const apart = style.display !== 'inline' && !contents;
+      if (apart) parts.push(' ');
+      for (const child of Array.from(node.childNodes as ArrayLike<any>))
+        walk(child, style.visibility === 'visible');
+      if (apart) parts.push(' ');
+    };
+    walk(root, true);
+    return parts.join('').replace(/\s+/g, ' ').trim();
+  };
   const clean = (value: unknown): string | undefined => {
     const flat = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
     return flat ? flat.slice(0, options.textMax) : undefined;
@@ -83,7 +119,11 @@ export const captureState = (options: {
       ? clean(
           ids
             .split(/\s+/)
-            .map((id) => doc.getElementById(id)?.innerText ?? '')
+            .map((id) => {
+              const el = doc.getElementById(id);
+              // A label may be hidden from view and still name the element.
+              return el ? textOf(el, options.textMax) || String(el.textContent ?? '') : '';
+            })
             .join(' '),
         )
       : undefined;
@@ -92,7 +132,7 @@ export const captureState = (options: {
     isField(tag)
       ? (clean(
           Array.from(el.labels ?? [])
-            .map((label: any) => label.innerText)
+            .map((label: any) => textOf(label, options.textMax))
             .join(' '),
         ) ??
         byIds(el.getAttribute('aria-labelledby')) ??
@@ -107,7 +147,7 @@ export const captureState = (options: {
         : (label ?? clean(el.getAttribute('placeholder')) ?? clean(el.getAttribute('title')))
       : tag === 'img'
         ? clean(el.getAttribute('alt'))
-        : (clean(el.innerText) ?? clean(el.getAttribute('title'))));
+        : (clean(textOf(el, options.textMax)) ?? clean(el.getAttribute('title'))));
   const ownText = (el: any) =>
     Array.from(el.childNodes as ArrayLike<any>).some(
       (node: any) => node.nodeType === 3 && String(node.textContent).trim() !== '',
@@ -158,7 +198,7 @@ export const captureState = (options: {
       parent = index.get(up);
     const label = labelOf(el, tag);
     const name = role === undefined ? undefined : nameOf(el, tag, label);
-    const text = isField(tag) ? undefined : clean(el.innerText);
+    const text = isField(tag) ? undefined : clean(textOf(el, options.textMax));
     const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
     const testId = el.getAttribute('data-testid');
     return {
@@ -184,24 +224,47 @@ export const captureState = (options: {
 
 /**
  * The visible text around an element: its own, or that of the nearest of its first few ancestors
- * with enough to read, on one line and cut to `max` characters.
+ * with enough to read, on one line and cut to `max` characters. Text in separate boxes is kept
+ * apart by a space, as in `captureState`. For the start of the page's text, pass `body`.
  */
 export const nearText = (element: unknown, max: number): string | undefined => {
-  let node: any = element;
-  const textOf = (n: any) =>
-    String(n?.innerText ?? '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  for (let up = 0; up < 4 && node?.parentElement && textOf(node).length < 40; up++)
-    node = node.parentElement;
-  return textOf(node).slice(0, max) || undefined;
-};
-
-/** The start of the page's visible text, on one line and cut to `max` characters. */
-export const pageText = (max: number): string | undefined => {
   const g: any = globalThis;
-  const text = String(g.document?.body?.innerText ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
+  const textOf = (root: any): string => {
+    const parts: Array<string> = [];
+    let length = 0;
+    const walk = (node: any, shown: boolean): void => {
+      if (length > max) return;
+      if (node.nodeType === 3) {
+        if (shown) {
+          parts.push(node.data);
+          length += node.data.length;
+        }
+        return;
+      }
+      if (node.nodeType !== 1 || unread.has(node.localName)) return;
+      if (node.localName === 'br') {
+        parts.push(' ');
+        return;
+      }
+      const style = g.getComputedStyle(node);
+      const contents = style.display === 'contents';
+      if (!contents && (node.checkVisibility ? !node.checkVisibility() : style.display === 'none'))
+        return;
+      const apart = style.display !== 'inline' && !contents;
+      if (apart) parts.push(' ');
+      for (const child of Array.from(node.childNodes as ArrayLike<any>))
+        walk(child, style.visibility === 'visible');
+      if (apart) parts.push(' ');
+    };
+    walk(root, true);
+    return parts.join('').replace(/\s+/g, ' ').trim();
+  };
+  let node: any = element;
+  let text = textOf(node);
+  for (let up = 0; up < 4 && node?.parentElement && text.length < 40; up++) {
+    node = node.parentElement;
+    text = textOf(node);
+  }
   return text.slice(0, max) || undefined;
 };

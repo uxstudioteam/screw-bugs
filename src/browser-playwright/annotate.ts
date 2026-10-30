@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import type { Browser as PlaywrightBrowser } from 'playwright-core';
-import type { AnnotateJob } from '../core/index.js';
+import { type AnnotateJob, clipBox, placeLabels } from '../core/index.js';
 
 /** How long drawing one annotated copy may take. */
 export const ANNOTATE_TIMEOUT_MS = 15_000;
@@ -19,29 +19,60 @@ export const annotationPage = (job: AnnotateJob): string => {
   // Lines grow with the image, so they read the same on a phone's 3x screenshot as on a desktop's.
   const line = Math.max(3, Math.round(job.width / 400));
   const font = Math.max(14, Math.round(job.width / 80));
-  const boxes = job.marks
-    .map(({ box, color, label }) => {
-      // A label goes above its box, or inside it when the box touches the top of the image.
-      const above = box.y >= font + 10;
-      return (
+  const [padY, padX] = [Math.round(font / 4), Math.round(font / 2.5)];
+  // Boxes go just outside their elements and labels outside their boxes: neither covers the text.
+  const gap = Math.ceil(line / 2) + 4;
+  const image = { x: 0, y: 0, width: job.width, height: job.height };
+  const marks = job.marks.map((mark) => ({
+    ...mark,
+    box: clipBox(
+      {
+        x: mark.box.x - line,
+        y: mark.box.y - line,
+        width: mark.box.width + 2 * line,
+        height: mark.box.height + 2 * line,
+      },
+      image,
+    ),
+  }));
+  // Bold digits and letters are at most about 0.62 em wide; the label's white ring adds 2px a side.
+  const places = placeLabels(
+    job,
+    marks.map(({ box, label }) => ({
+      box,
+      label: {
+        width: Math.ceil(label.length * font * 0.62) + 2 * padX + 4,
+        height: font + 2 * padY + 4,
+      },
+    })),
+    gap,
+  );
+  const boxes = marks
+    .map(
+      ({ box, color, label }, i) =>
         `<div class="b" style="left:${box.x}px;top:${box.y}px;width:${box.width}px;` +
         `height:${box.height}px;border-color:${colors[color]}">` +
-        `<span class="l${above ? '' : ' in'}" style="background:${colors[color]}">` +
-        `${escapeHtml(label)}</span></div>`
-      );
-    })
+        `<span class="l ${places[i]!.spot}" style="background:${colors[color]}` +
+        `${places[i]!.shift > 0 ? `;margin-left:${Math.round(places[i]!.shift)}px` : ''}">` +
+        `${escapeHtml(label)}</span></div>`,
+    )
     .join('');
+  // Label offsets are from the box's inner edge: its line, then the gap.
+  const off = `calc(100% + ${line + gap}px)`;
   return (
     `<!doctype html><meta charset="utf-8"><style>` +
     `html,body{margin:0;background:#fff}` +
-    `.f{position:relative;width:${job.width}px;height:${job.height}px}` +
+    `.f{position:relative;width:${job.width}px;height:${job.height}px;overflow:hidden}` +
     `img{display:block;width:${job.width}px;height:${job.height}px}` +
     `.b{position:absolute;box-sizing:border-box;border:${line}px solid;border-radius:${line}px;` +
     `box-shadow:0 0 0 ${Math.ceil(line / 2)}px #fff,inset 0 0 0 ${Math.ceil(line / 2)}px #fff}` +
-    `.l{position:absolute;left:-${line}px;bottom:100%;margin-bottom:${Math.ceil(line / 2)}px;` +
-    `font:700 ${font}px/1 system-ui,sans-serif;color:#fff;padding:${Math.round(font / 4)}px ` +
-    `${Math.round(font / 2.5)}px;border-radius:${line}px;box-shadow:0 0 0 2px #fff}` +
-    `.l.in{bottom:auto;top:${line}px;left:${line}px}` +
+    `.l{position:absolute;white-space:nowrap;` +
+    `font:700 ${font}px/1 system-ui,sans-serif;color:#fff;padding:${padY}px ${padX}px;` +
+    `border-radius:${line}px;box-shadow:0 0 0 2px #fff}` +
+    `.above-start,.above-end{bottom:${off}}.below-start,.below-end{top:${off}}` +
+    `.above-start,.below-start{left:-${line}px}.above-end,.below-end{right:-${line}px}` +
+    `.right{left:${off};top:-${line}px}.left{right:${off};top:-${line}px}` +
+    `.inside{left:0;top:0}` +
     `</style><div class="f"><img src="${ORIGIN}/image.png" alt="">${boxes}</div>`
   );
 };

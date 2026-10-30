@@ -30,7 +30,7 @@ import {
   isWebUrl,
   type Target,
 } from '../schema/index.js';
-import { captureState, nearText, pageText } from './capture.js';
+import { captureState, nearText } from './capture.js';
 
 /** Waiting for an element to appear before acting on it. */
 export const ACTION_TIMEOUT_MS = 5_000;
@@ -534,8 +534,14 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           near || !text
             ? near
             : yield* within(
-                MEASURE_TIMEOUT_MS,
-                attempt(() => page.evaluate(pageText, FACT_TEXT_MAX), firstLine),
+                MEASURE_TIMEOUT_MS + 250,
+                attempt(
+                  () =>
+                    page
+                      .locator('body')
+                      .evaluate(nearText, FACT_TEXT_MAX, { timeout: MEASURE_TIMEOUT_MS }),
+                  firstLine,
+                ),
               );
         return {
           url: page.url().slice(0, 300),

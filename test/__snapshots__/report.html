@@ -25,7 +25,6 @@
   color-scheme: light;
 
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
-  --serif: ui-serif, "Iowan Old Style", "Charter", "Palatino Linotype", Georgia, serif;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
@@ -90,8 +89,8 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .kicker { margin: 0 0 18px; color: var(--ink-3); font-size: 14.5px; }
 .headline-block { margin: 0; }
 .headline-block .by { margin-bottom: 10px; }
-.headline { margin: 0; font: 600 clamp(32px, 5.4vw, 52px)/1.06 var(--sans); letter-spacing: -0.02em; max-width: 20ch; overflow-wrap: anywhere; }
-.standfirst { margin: 22px 0 0; font: 400 20px/1.5 var(--serif); color: var(--ink-2); max-width: 38em; overflow-wrap: anywhere; }
+.headline { margin: 0; font: 600 clamp(25px, 1.6vw + 18px, 36px)/1.18 var(--sans); letter-spacing: -0.015em; max-width: 46ch; overflow-wrap: anywhere; }
+.standfirst { margin: 18px 0 0; font: 400 18px/1.55 var(--sans); color: var(--ink-2); max-width: 44em; overflow-wrap: anywhere; }
 .derived { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); font-style: italic; }
 .asked { margin: 22px 0 0; padding: 2px 0 2px 18px; border-left: 2px solid var(--rule-2); }
 .asked .label { margin-bottom: 4px; }
@@ -107,7 +106,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .tile { padding: 14px 16px 12px; background: var(--paper); border: 1px solid var(--rule); border-top: 3px solid var(--c); border-radius: 4px; }
 .tile.zero { border-top-color: var(--rule-2); }
 .tile.zero .tile-count { color: var(--ink-3); }
-.tile-count { display: block; font: 400 34px/1 var(--serif); }
+.tile-count { display: block; font: 500 32px/1 var(--sans); letter-spacing: -0.01em; }
 .tile-label { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--ink-2); }
 .tile .icon { color: var(--c); }
 .tile.zero .icon { color: var(--ink-3); }
@@ -156,7 +155,6 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .fix-cases { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .crop { margin: 14px 0 0; }
 .crop .frame { position: relative; display: block; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule-2); background: var(--paper); }
-.crop img { position: absolute; max-width: none; display: block; height: auto; }
 .crop figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13.5px; color: var(--ink-2); }
 
 .details { margin-top: 48px; }
@@ -217,6 +215,8 @@ a.tc:hover { background: var(--marker-hover); }
 .shot { margin: 0; position: relative; }
 .shot .frame { position: relative; display: block; border-radius: 4px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--rule-2); }
 .shot img { display: block; width: 100%; height: auto; }
+.frame.zoom img { position: absolute; max-width: none; height: auto; }
+.zoomed { font-family: var(--sans); }
 .shot figcaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 13px; color: var(--ink-2); }
 .cap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .shot-id { font: 12px var(--mono); color: var(--ink-3); }
@@ -226,15 +226,22 @@ a.tc:hover { background: var(--marker-hover); }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
 .shots .shot.marked { grid-column: 1 / -1; }
 
-.mk { position: absolute; border: 3px solid; border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95), inset 0 0 0 1.5px rgba(255,255,255,.95), 0 0 0 3px rgba(0,0,0,.35); }
+.mk { --bw: 3px; position: absolute; border: var(--bw) solid; border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95), inset 0 0 0 1.5px rgba(255,255,255,.95), 0 0 0 3px rgba(0,0,0,.35); }
 .mk-red { border-color: var(--mark-red); }
 .mk-green { border-color: var(--mark-green); }
-.mk-step { border: 2px dashed var(--mark-step); }
-.mk-n { position: absolute; left: -3px; bottom: 100%; margin-bottom: 2px; padding: 1px 6px; border-radius: 3px; font: 700 12px/1.4 var(--sans); color: #fff; white-space: nowrap; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
+.mk-step { --bw: 2px; border: var(--bw) dashed var(--mark-step); }
+.mk-n { position: absolute; padding: 1px 6px; border-radius: 3px; font: 700 12px/1.4 var(--sans); color: #fff; white-space: nowrap; box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
 .mk-red .mk-n { background: var(--mark-red); }
 .mk-green .mk-n { background: var(--mark-green); }
-.mk-step .mk-n { background: var(--mark-step); font-weight: 600; bottom: auto; top: 100%; margin: 2px 0 0; }
-.mk.mk-in .mk-n { bottom: auto; top: 0; left: 0; margin: 0; }
+.mk-step .mk-n { background: var(--mark-step); font-weight: 600; }
+/* Labels sit outside their box, on the side code picked (see placeLabels), never over the element. */
+.at-above-start, .at-above-end { bottom: calc(100% + var(--bw) + 5px); }
+.at-below-start, .at-below-end { top: calc(100% + var(--bw) + 5px); }
+.at-above-start, .at-below-start { left: calc(-1 * var(--bw)); }
+.at-above-end, .at-below-end { right: calc(-1 * var(--bw)); }
+.at-right { left: calc(100% + var(--bw) + 5px); top: calc(-1 * var(--bw)); }
+.at-left { right: calc(100% + var(--bw) + 5px); top: calc(-1 * var(--bw)); }
+.at-inside { left: 0; top: 0; }
 .mk-toggle { position: absolute; opacity: 0; pointer-events: none; }
 .mk-toggle:not(:checked) ~ .frame .mk { display: none; }
 .mk-switch { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink-2); border: 1px solid var(--rule-2); border-radius: 999px; padding: 0 9px 0 7px; background: var(--paper); }
@@ -435,6 +442,7 @@ a.tc:hover { background: var(--marker-hover); }
     src="evidence/01/01-dashboard.png"
     alt="Screenshot: Dashboard"
     loading="lazy"
+    
   /></a
     >
     <figcaption>
@@ -444,7 +452,9 @@ a.tc:hover { background: var(--marker-hover); }
         
         
       </span>
-      <span class="file">evidence/01/01-dashboard.png</span>
+      <span class="file"
+        >evidence/01/01-dashboard.png</span
+      >
     </figcaption>
     
   </figure>
@@ -539,6 +549,7 @@ a.tc:hover { background: var(--marker-hover); }
     src="evidence/02/01-step3-failed.png"
     alt="Screenshot: The page when the case stopped"
     loading="lazy"
+    
   /></a
     >
     <figcaption>
@@ -548,7 +559,9 @@ a.tc:hover { background: var(--marker-hover); }
         
         
       </span>
-      <span class="file">evidence/02/01-step3-failed.png</span>
+      <span class="file"
+        >evidence/02/01-step3-failed.png</span
+      >
     </figcaption>
     
   </figure>

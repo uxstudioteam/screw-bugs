@@ -1,6 +1,7 @@
 export * from './engine.js';
 export * from './errors.js';
 export * from './evidence.js';
+export * from './labels.js';
 export * from './marks.js';
 export * from './services.js';
 export * from './steps.js';

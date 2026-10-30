@@ -1,10 +1,20 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { annotationPage } from '../src/browser-playwright/annotate.js';
+import { labelArea, type LabelPlace, placeLabels } from '../src/core/index.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
-import { durationOf, formatTime, formatTimecode } from '../src/report/view.js';
 import {
+  cropAround,
+  durationOf,
+  formatTime,
+  formatTimecode,
+  fragmentSeconds,
+} from '../src/report/view.js';
+import { styles } from '../src/report/styles.js';
+import {
+  type Box,
   type CaseLedger,
   type Findings,
   type JobRecord,
@@ -485,11 +495,11 @@ describe('investigation report', () => {
 
   it('plays the session video from the case, and links timecodes that work without script', () => {
     const taken = section('taken');
-    expect(taken).toContain('src="video/session-1.webm#t=5.0"');
+    expect(taken).toContain('src="video/session-1.webm#t=5"');
     expect(taken).toContain('id="video-taken"');
     // A key moment and every step: a link to the video at that time; the script seeks in place.
     expect(taken).toMatch(
-      /<a\s+class="tc"\s+href="video\/session-1\.webm#t=6\.3"\s+data-v="video-taken"\s+data-t="6\.3"[^>]*>0:06<\/a\s*><span>Waiting for the error/,
+      /<a\s+class="tc"\s+href="video\/session-1\.webm#t=6\.3"\s+data-v="video-taken"\s+data-t="6\.3"[^>]*>0:06\.3<\/a\s*><span>Waiting for the error/,
     );
     expect(taken).toContain('href="video/session-1.webm#t=5.4"');
     expect(page).toContain('Cases ran one after another, in job order, in one browser session');
@@ -531,7 +541,7 @@ describe('investigation report', () => {
     expect(plain).not.toContain("Agent's write-up");
     expect(plain).toContain('<h1 class="headline">1 of 3 cases passed</h1>');
     expect(plain).toContain('The agent has not submitted a write-up for this run.');
-    expect(plain).toContain('src="video/session-1.webm#t=5.0"');
+    expect(plain).toContain('src="video/session-1.webm#t=5"');
   });
 
   it('says when the video is missing or incomplete, and keeps every status', () => {
@@ -563,7 +573,7 @@ describe('investigation report', () => {
     );
     expect(missing).toContain('Video could not be recorded: no ffmpeg.');
     expect(missing).not.toContain('<video');
-    expect(missing).toMatch(/<span class="tc off">0:06<\/span>/);
+    expect(missing).toMatch(/<span class="tc off">0:06\.3<\/span>/);
     const plain = renderHtmlReport(reportBundleOf(job, recorded));
     for (const html of [broken, missing])
       expect(html.match(/class="badge s-[a-z_]+"/g)).toEqual(
@@ -571,11 +581,43 @@ describe('investigation report', () => {
       );
   });
 
-  it('formats timecodes as people read them', () => {
-    expect(formatTimecode(0)).toBe('0:00');
-    expect(formatTimecode(6_300)).toBe('0:06');
-    expect(formatTimecode(65_000)).toBe('1:05');
-    expect(formatTimecode(3_723_000)).toBe('1:02:03');
+  it('formats timecodes as people read them, to a tenth of a second', () => {
+    expect(formatTimecode(0)).toBe('0:00.0');
+    expect(formatTimecode(240)).toBe('0:00.2');
+    expect(formatTimecode(6_300)).toBe('0:06.3');
+    expect(formatTimecode(65_449)).toBe('1:05.4');
+    expect(formatTimecode(3_723_400)).toBe('1:02:03.4');
+    // Rounding carries into the seconds, minutes and hours.
+    expect(formatTimecode(59_960)).toBe('1:00.0');
+    expect(formatTimecode(9_951)).toBe('0:10.0');
+    expect(formatTimecode(3_599_950)).toBe('1:00:00.0');
+    expect(formatTimecode(-50)).toBe('0:00.0');
+  });
+
+  it('seeks to the precise time, in seconds with decimals', () => {
+    expect(fragmentSeconds(6_300)).toBe('6.3');
+    expect(fragmentSeconds(59_960)).toBe('59.96');
+    expect(fragmentSeconds(1_234)).toBe('1.234');
+    expect(fragmentSeconds(5_000)).toBe('5');
+    expect(fragmentSeconds(-10)).toBe('0');
+    const quick = renderHtmlReport(
+      reportBundleOf(job, {
+        ...recorded,
+        cases: [
+          recorded.cases[0]!,
+          {
+            ...recorded.cases[1]!,
+            steps: [{ index: 1, startMs: 5_240, endMs: 5_300 }],
+          },
+          recorded.cases[2]!,
+        ],
+      }),
+    );
+    expect(quick).toMatch(
+      /href="video\/session-1\.webm#t=5\.24"\s+data-v="video-taken"\s+data-t="5\.24"[^>]*>0:05\.2</,
+    );
+    // The video's range, the same format.
+    expect(quick).toMatch(/from\s+<a[^>]*>0:05\.0<\/a\s*>\s+to 0:12\.0/);
   });
 
   it('gives a PR summary with the headline, fixes, video, failure timecodes and drawn copies', () => {
@@ -590,7 +632,7 @@ describe('investigation report', () => {
       markdown.indexOf('2. **Low: Polish'),
     );
     expect(markdown).toContain(
-      '| A taken email gets an error | ❌ Failed | Step 3 (expectText "already registered"): The text "already registered" did not appear. | 0:06 |',
+      '| A taken email gets an error | ❌ Failed | Step 3 (expectText "already registered"): The text "already registered" did not appear. | 0:06.3 |',
     );
     expect(markdown).toContain(
       'Video: `.screw-bugs/runs/20261029-104857-3f9a/video/session-1.webm`',
@@ -598,5 +640,227 @@ describe('investigation report', () => {
     expect(markdown).toContain(
       '- `.screw-bugs/runs/20261029-104857-3f9a/annotated/02-01.png` (case `taken`)',
     );
+  });
+});
+
+describe('labels on drawn boxes', () => {
+  const frame = { width: 1280, height: 800 };
+  const label = { width: 60, height: 20 };
+  const gap = 6;
+  const areaOf = (box: Box, place: LabelPlace) => labelArea(box, label, place, gap);
+  const inFrame = (a: Box) =>
+    a.x >= 0 && a.y >= 0 && a.x + a.width <= frame.width && a.y + a.height <= frame.height;
+  const overlaps = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+  it('puts a label above its box, outside it, when there is room', () => {
+    const box = { x: 400, y: 300, width: 120, height: 40 };
+    const [place] = placeLabels(frame, [{ box, label }], gap);
+    expect(place).toEqual({ spot: 'above-start', shift: 0 });
+    expect(overlaps(areaOf(box, place!), box)).toBe(false);
+  });
+
+  it('flips below at the top edge, and lines up with the end at the right edge', () => {
+    const top = { x: 400, y: 4, width: 120, height: 30 };
+    const topRight = { x: 1250, y: 4, width: 26, height: 30 };
+    const bottomRight = { x: 1250, y: 770, width: 26, height: 26 };
+    const tall = { x: 1200, y: 0, width: 76, height: 800 };
+    const places = [top, topRight, bottomRight, tall].map(
+      (box) => placeLabels(frame, [{ box, label }], gap)[0]!,
+    );
+    expect(places.map((p) => p.spot)).toEqual(['below-start', 'below-end', 'above-end', 'left']);
+    for (const [i, box] of [top, topRight, bottomRight, tall].entries()) {
+      const area = areaOf(box, places[i]!);
+      expect(inFrame(area)).toBe(true);
+      expect(overlaps(area, box)).toBe(false);
+    }
+  });
+
+  it('keeps the labels of two boxes on one element apart', () => {
+    // A highlight and the step's box on the same nav link, at the top of the page.
+    const link = { x: 600, y: 12, width: 40, height: 22 };
+    const below = { x: 600, y: 300, width: 40, height: 22 };
+    const placed = [link, below].map((box) => {
+      const places = placeLabels(
+        frame,
+        [
+          { box, label: { width: 22, height: 20 } },
+          { box, label },
+        ],
+        gap,
+      );
+      const first = labelArea(box, { width: 22, height: 20 }, places[0]!, gap);
+      const second = labelArea(box, label, places[1]!, gap);
+      expect(overlaps(first, second)).toBe(false);
+      for (const area of [first, second]) {
+        expect(inFrame(area)).toBe(true);
+        expect(overlaps(area, box)).toBe(false);
+      }
+      return places;
+    });
+    // Side by side in one row, on the side with room, rather than over the neighbouring text.
+    expect(placed[0]).toEqual([
+      { spot: 'below-start', shift: 0 },
+      { spot: 'below-start', shift: 28 },
+    ]);
+    expect(placed[1]).toEqual([
+      { spot: 'above-start', shift: 0 },
+      { spot: 'above-start', shift: 28 },
+    ]);
+  });
+
+  it('puts a label below first when asked, as the step label of a field, above when no room', () => {
+    const field = { x: 400, y: 300, width: 300, height: 40 };
+    const last = { x: 400, y: 770, width: 300, height: 26 };
+    expect(placeLabels(frame, [{ box: field, label, prefer: 'below' }], gap)).toEqual([
+      { spot: 'below-start', shift: 0 },
+    ]);
+    expect(placeLabels(frame, [{ box: last, label, prefer: 'below' }], gap)).toEqual([
+      { spot: 'above-start', shift: 0 },
+    ]);
+  });
+
+  it('goes inside its box only when no spot outside fits the image', () => {
+    const whole = { x: 0, y: 0, width: 1280, height: 800 };
+    expect(placeLabels(frame, [{ box: whole, label }], gap)).toEqual([
+      { spot: 'inside', shift: 0 },
+    ]);
+  });
+
+  it('places the labels of the drawn-in copies the same way, outside their boxes', () => {
+    const page = annotationPage({
+      image: '/a.png',
+      out: '/b.png',
+      width: 1280,
+      height: 800,
+      marks: [
+        { box: { x: 600, y: 2, width: 40, height: 22 }, color: 'red', label: '1' },
+        { box: { x: 600, y: 2, width: 40, height: 22 }, color: 'green', label: '2' },
+        { box: { x: 300, y: 400, width: 100, height: 30 }, color: 'green', label: '3' },
+      ],
+    });
+    expect(page.match(/class="l [a-z-]+"/g)).toEqual([
+      'class="l below-start"',
+      'class="l below-start"',
+      'class="l above-start"',
+    ]);
+    // The second label of the element sits right after the first: its width and the gap.
+    expect(page).toContain('background:#12a150;margin-left:32px');
+    // The box itself goes just outside its element, cut at the edge of the image.
+    expect(page).toContain('left:597px;top:0px;width:46px;height:27px');
+  });
+});
+
+describe('zoomed thumbnails', () => {
+  it('crops around the element with room, in the image shape, inside the image', () => {
+    const link = { x: 700, y: 20, width: 60, height: 24 };
+    const crop = cropAround(1280, 800, [link])!;
+    expect(crop).toEqual({ x: 474, y: 0, width: 512, height: 320 });
+    // The element is in it, with room around.
+    expect(crop.x).toBeLessThan(link.x - 24);
+    expect(crop.x + crop.width).toBeGreaterThan(link.x + link.width + 24);
+  });
+
+  it('shifts the crop to stay in the image at its edges', () => {
+    expect(cropAround(1280, 800, [{ x: 1250, y: 780, width: 20, height: 10 }])).toEqual({
+      x: 768,
+      y: 480,
+      width: 512,
+      height: 320,
+    });
+    expect(cropAround(1280, 800, [{ x: 0, y: 0, width: 10, height: 10 }])).toMatchObject({
+      x: 0,
+      y: 0,
+    });
+  });
+
+  it('covers every box, grows for tall ones, and gives a strip of a full-page screenshot', () => {
+    const crop = cropAround(1280, 800, [
+      { x: 100, y: 100, width: 50, height: 20 },
+      { x: 600, y: 300, width: 50, height: 20 },
+    ])!;
+    expect(crop.x).toBeLessThanOrEqual(100);
+    expect(crop.x + crop.width).toBeGreaterThanOrEqual(650);
+    expect(crop.y).toBeLessThanOrEqual(100);
+    expect(crop.y + crop.height).toBeGreaterThanOrEqual(320);
+    const page = cropAround(1280, 6000, [{ x: 200, y: 3000, width: 300, height: 40 }])!;
+    expect(page.width / page.height).toBeCloseTo(1.6, 1);
+    expect(page.y).toBeGreaterThan(2500);
+    const tall = cropAround(1280, 6000, [{ x: 200, y: 3000, width: 300, height: 900 }])!;
+    expect(tall.height).toBeGreaterThanOrEqual(900);
+  });
+
+  it('shows the whole image with no box, or when the crop would be most of it', () => {
+    expect(cropAround(1280, 800, [])).toBeUndefined();
+    expect(cropAround(1280, 800, [{ x: 10, y: 10, width: 1200, height: 760 }])).toBeUndefined();
+  });
+
+  it('zooms a step thumbnail on its element, keeps the marks on it and links the whole image', () => {
+    const page = renderHtmlReport(
+      reportBundleOf(job, {
+        ...recorded,
+        cases: [
+          {
+            ...recorded.cases[0]!,
+            shots: [
+              {
+                id: '01-01',
+                path: 'evidence/01/01-dashboard.png',
+                name: 'step2-click',
+                kind: 'step',
+                step: 2,
+                fullPage: false,
+                width: 1280,
+                height: 800,
+                target: { x: 700, y: 20, width: 60, height: 24 },
+              },
+            ],
+          },
+          recorded.cases[1]!,
+          recorded.cases[2]!,
+        ],
+      }),
+    );
+    const from = page.indexOf('id="case-signup"');
+    const signup = page.slice(from, page.indexOf('</section>', from));
+    // The frame has the crop's shape, links the untouched file, and the image is scaled into it.
+    expect(signup).toMatch(
+      /class="frame zoom"\s+href="evidence\/01\/01-dashboard\.png"[^>]*style="aspect-ratio:512 \/ 320"/,
+    );
+    expect(signup).toContain('style="width:250%;left:-92.5781%;top:0%"');
+    // The step's box, as a share of the crop: (700 - 3.2 - 474) / 512.
+    expect(signup).toMatch(/class="mk mk-step" style="left:43\.5156%;top:5\.25%;/);
+    // Near the top of the crop, its label goes below the box.
+    expect(signup).toMatch(/class="mk-n at-below-start"\s*>Step 2</);
+    // The prominent screenshot of a failure stays whole.
+    const taken = page.slice(page.indexOf('id="case-taken"'));
+    expect(taken.slice(0, taken.indexOf('</figure>'))).not.toContain('frame zoom');
+  });
+
+  it('puts labels outside their boxes in the report, never over the element', () => {
+    const page = renderHtmlReport(written);
+    expect(page).not.toContain('mk-in');
+    for (const spot of page.match(/class="mk-n at-([a-z-]+)"/g) ?? [])
+      expect(spot).not.toContain('inside');
+    expect(styles).toMatch(/\.at-above-start, \.at-above-end \{ bottom: calc\(100% \+ var\(--bw\)/);
+  });
+});
+
+describe('report typography', () => {
+  const rule = (selector: string) =>
+    styles.match(new RegExp(`^${selector.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+
+  it('keeps the agent headline to a size that fits two or three lines on a desktop', () => {
+    const headline = rule('.headline');
+    const [, min, max] = headline.match(/clamp\((\d+)px, [^,]+, (\d+)px\)/) ?? [];
+    expect(Number(min)).toBeLessThanOrEqual(26);
+    expect(Number(max)).toBeLessThanOrEqual(40);
+    const [, width] = headline.match(/max-width: (\d+)ch/) ?? [];
+    expect(Number(width)).toBeGreaterThanOrEqual(40);
+  });
+
+  it('sets the summary under the headline, and everything else, in the sans font', () => {
+    expect(rule('.standfirst')).toContain('var(--sans)');
+    expect(styles).not.toMatch(/--serif|ui-serif|Georgia/);
   });
 });

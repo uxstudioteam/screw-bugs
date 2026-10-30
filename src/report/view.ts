@@ -1,6 +1,7 @@
 import { DateTime, Duration, Option } from 'effect';
 import { withStartPage } from '../core/index.js';
 import {
+  type Box,
   type CaseEntry,
   type CaseFindings,
   type CaseSpec,
@@ -211,15 +212,58 @@ export const severityLabel: Record<Severity, string> = {
   low: 'Low',
 };
 
-/** `0:07`, `1:05`, `1:02:03`: a timecode as people read it, from ms. */
+/**
+ * `0:07.3`, `1:05.0`, `1:02:03.4`: a timecode as people read it, from ms, to the nearest tenth of
+ * a second (so 59.96 s is `1:00.0`).
+ */
 export const formatTimecode = (ms: number): string => {
-  const total = Math.max(0, Math.floor(ms / 1000));
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const total = Math.floor(tenths / 10);
   const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  const seconds = `${pad(s)}.${tenths % 10}`;
+  return h > 0 ? `${h}:${pad(m)}:${seconds}` : `${m}:${seconds}`;
 };
 
-/** A media fragment time (`#t=12.3`), in seconds with one decimal. */
-export const fragmentSeconds = (ms: number): string => (Math.max(0, ms) / 1000).toFixed(1);
+/** A time to seek to, for a media fragment (`#t=6.25`) and the page's script: seconds, to the ms. */
+export const fragmentSeconds = (ms: number): string => String(Math.max(0, Math.round(ms)) / 1000);
+
+/**
+ * The part of a `width` × `height` screenshot a thumbnail shows, zoomed in on `boxes`: all of them
+ * with room around, at least a `1 / maxZoom` share of the image's width, in the image's shape (no
+ * taller than 16:10, so a full-page screenshot gives a strip of the page). Undefined when there
+ * are no boxes or the part would be most of the image anyway.
+ */
+export const cropAround = (
+  width: number,
+  height: number,
+  boxes: ReadonlyArray<Box>,
+  maxZoom = 2.5,
+): Box | undefined => {
+  if (boxes.length === 0 || width <= 0 || height <= 0) return undefined;
+  const left = Math.max(0, Math.min(...boxes.map((b) => b.x)));
+  const top = Math.max(0, Math.min(...boxes.map((b) => b.y)));
+  const right = Math.min(width, Math.max(...boxes.map((b) => b.x + b.width)));
+  const bottom = Math.min(height, Math.max(...boxes.map((b) => b.y + b.height)));
+  if (right <= left || bottom <= top) return undefined;
+  const room = Math.max(24, width * 0.05);
+  const shape = Math.max(width / height, 1.6);
+  let w = Math.min(width, Math.max(right - left + 2 * room, width / maxZoom));
+  let h = w / shape;
+  if (h < bottom - top + 2 * room) {
+    h = bottom - top + 2 * room;
+    w = Math.min(width, Math.max(w, h * shape));
+  }
+  [w, h] = [Math.round(w), Math.round(Math.min(height, h))];
+  if (w >= width * 0.9 && h >= height * 0.9) return undefined;
+  const clamp = (at: number, size: number, of: number) =>
+    Math.round(Math.min(Math.max(0, at), of - size));
+  return {
+    x: clamp((left + right) / 2 - w / 2, w, width),
+    y: clamp((top + bottom) / 2 - h / 2, h, height),
+    width: w,
+    height: h,
+  };
+};
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');

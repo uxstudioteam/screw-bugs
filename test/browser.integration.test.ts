@@ -18,6 +18,12 @@ const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  // Text in boxes with nothing between them in the markup, inline text that runs on, and text
+  // nobody sees.
+  '/nav': `<!doctype html><title>Nav</title>
+    <style>nav { display: flex; gap: 16px } .pill { display: inline-block; padding: 0 8px }</style>
+    <nav><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/blog">Blog</a></nav><span class="pill">New</span><span class="pill">Sign up</span>
+    <p>Hel<b>lo</b> there<span hidden>secret</span><span style="visibility:hidden">ghost</span><br>again</p>`,
   // A cookie set in one case, and a page that says whether it is there.
   '/remember': `<!doctype html><title>Remember</title>
     <script>document.cookie = 'who=ada; path=/'</script><p>Remembered</p>`,
@@ -493,6 +499,15 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                   { action: 'expectText', text: 'Hello Ada' },
                 ],
               },
+              {
+                id: 'nav',
+                title: 'Text kept apart',
+                steps: [
+                  { action: 'goto', url: '/nav' },
+                  { action: 'screenshot', name: 'nav' },
+                  { action: 'expectText', text: 'Not on the page' },
+                ],
+              },
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
@@ -502,6 +517,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             'failed',
             'passed',
             'passed',
+            'failed',
           ]);
           const dir = path.join(root, '.screw-bugs', 'runs', jobId);
 
@@ -552,6 +568,21 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             httpErrors: [{ url: `${url}missing`, status: 404 }],
             text: 'Not found',
           });
+
+          // Text in separate boxes is kept apart, in page facts and in saved page state alike;
+          // text that runs on inline stays whole, and hidden text is left out.
+          const nav = ledger.cases.find((c) => c.id === 'nav')!;
+          expect(nav.facts?.text).toBe('Home Pricing Blog New Sign up Hello there again');
+          const navShot = nav.shots!.find((shot) => shot.name === 'nav')!;
+          const navPage = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))(
+            yield* fs.readFileString(path.join(dir, navShot.page!)),
+          );
+          const textOf = (role: string) => navPage.candidates.find((c) => c.role === role)?.text;
+          expect(textOf('navigation')).toBe('Home Pricing Blog');
+          expect(textOf('paragraph')).toBe('Hello there again');
+          expect(
+            navPage.candidates.find((c) => c.role === 'link' && c.name === 'Blog'),
+          ).toBeDefined();
 
           // Highlights are placed from the saved page state and drawn onto a copy.
           const saved = yield* engine.submitFindings(jobId, {
