@@ -11,13 +11,26 @@ import {
 } from 'playwright-core';
 import {
   type BrowserPage,
+  type BrowserSessionPage,
   describeTarget,
   type LoadProblem,
   PageActionFailed,
   type Refusal,
   refusedScheme,
+  type ShotCapture,
 } from '../core/index.js';
-import type { Device, Target } from '../schema/index.js';
+import {
+  type Box,
+  CANDIDATES_MAX,
+  type Candidate,
+  type Device,
+  FACT_TEXT_MAX,
+  type HttpErrorFact,
+  HTTP_ERRORS_MAX,
+  isWebUrl,
+  type Target,
+} from '../schema/index.js';
+import { captureState, nearText, pageText } from './capture.js';
 
 /** Waiting for an element to appear before acting on it. */
 export const ACTION_TIMEOUT_MS = 5_000;
@@ -49,7 +62,24 @@ export const deviceLabel = (device: Device): string =>
   device === 'mobile' ? `${MOBILE_DEVICE} (Chromium)` : 'Desktop';
 
 const contextOptions = (device: Device) =>
-  device === 'mobile' ? devices[MOBILE_DEVICE] : { viewport: { width: 1280, height: 800 } };
+  device === 'mobile' ? devices[MOBILE_DEVICE]! : { viewport: { width: 1280, height: 800 } };
+
+/** Session videos fit in this box, keeping the viewport's shape, so files stay small. */
+export const VIDEO_MAX = { width: 1280, height: 720 } as const;
+
+/** The size of a session's video for a viewport: the viewport, scaled down into `VIDEO_MAX`. */
+export const videoSize = (viewport: { readonly width: number; readonly height: number }) => {
+  const scale = Math.min(1, VIDEO_MAX.width / viewport.width, VIDEO_MAX.height / viewport.height);
+  const even = (n: number) => Math.max(2, Math.floor((n * scale) / 2) * 2);
+  return { width: even(viewport.width), height: even(viewport.height) };
+};
+
+/** How long closing a session (and saving its video) may take. */
+export const CLOSE_TIMEOUT_MS = 30_000;
+/** How long measuring an element for a screenshot or reading page facts may take. */
+export const MEASURE_TIMEOUT_MS = 1_000;
+/** How long saving what a screenshot needs besides the image may take. */
+export const CAPTURE_TIMEOUT_MS = 3_000;
 
 const locate = (page: Page, target: Target) => {
   const locator =
@@ -158,6 +188,8 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
   let endings = 0;
   let refused: Refusal | undefined;
   let waiters: Array<() => void> = [];
+  /** Responses with an HTTP error status in this case, documents or not; a fact, not a verdict. */
+  let httpErrors: Array<HttpErrorFact> = [];
 
   const firstOf = (request: Request) => {
     let first = request;
@@ -199,6 +231,9 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     });
   });
   context.on('response', (response: Response) => {
+    const url = response.url();
+    if (response.status() >= 400 && httpErrors.length < HTTP_ERRORS_MAX && isWebUrl(url))
+      httpErrors.push({ url: url.slice(0, 300), status: response.status() });
     // The redirect's target is requested next; only the document it ends at counts.
     if (REDIRECTS.has(response.status())) return;
     ended(response.request(), { status: response.status() });
@@ -276,6 +311,19 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
       }),
 
     refused: Effect.sync(() => refused),
+
+    httpErrors: () => httpErrors,
+
+    /**
+     * Forgets everything of the last case: its loads (one still going is no longer judged), where
+     * it went and its HTTP errors. Loads from now on are the new case's step 0.
+     */
+    reset: () => {
+      loads = new Map();
+      step = 0;
+      refused = undefined;
+      httpErrors = [];
+    },
   };
 };
 
@@ -284,8 +332,31 @@ interface PageElement {
   readonly closest: (selector: string) => { readonly href?: unknown } | null;
 }
 
-const pageOperations = (context: BrowserContext, page: Page, clock: Clock.Clock): BrowserPage => {
-  const { settle, refused } = watchContext(context, page, clock);
+/** Width and height of a PNG, from its header. */
+export const pngSize = (bytes: Uint8Array): { width: number; height: number } => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return bytes.byteLength >= 24
+    ? { width: view.getUint32(16), height: view.getUint32(20) }
+    : { width: 0, height: 0 };
+};
+
+const scaled = (box: Box, scale: number): Box => ({
+  x: box.x * scale,
+  y: box.y * scale,
+  width: box.width * scale,
+  height: box.height * scale,
+});
+
+/** Gives up on `effect` after `ms`, with undefined. Page scripts have no timeout of their own. */
+const within = <A>(ms: number, effect: Effect.Effect<A, PageActionFailed>) =>
+  effect.pipe(
+    Effect.timeoutOption(ms),
+    Effect.map((value) => (value._tag === 'Some' ? value.value : undefined)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): BrowserPage => {
+  const { settle, refused } = watch;
 
   /** Finds the first visible match, or fails with a plain "not found". */
   const element = (target: Target) =>
@@ -396,34 +467,195 @@ const pageOperations = (context: BrowserContext, page: Page, clock: Clock.Clock)
 
     refused,
 
-    screenshot: (path) =>
-      attempt(
-        () => page.screenshot({ path, fullPage: true, timeout: SCREENSHOT_TIMEOUT_MS }),
-        (error) => `Could not take a screenshot: ${firstLine(error)}`,
-      ).pipe(Effect.asVoid),
+    screenshot: (path, { fullPage, target }) =>
+      Effect.gen(function* () {
+        // What the page holds is read right before the image, so the two match.
+        const state = yield* within(
+          CAPTURE_TIMEOUT_MS,
+          attempt(
+            () => page.evaluate(captureState, { fullPage, max: CANDIDATES_MAX, textMax: 200 }),
+            firstLine,
+          ),
+        );
+        const measured =
+          target === undefined
+            ? undefined
+            : yield* within(
+                MEASURE_TIMEOUT_MS + 250,
+                attempt(
+                  () => locate(page, target).boundingBox({ timeout: MEASURE_TIMEOUT_MS }),
+                  firstLine,
+                ),
+              );
+        const bytes = yield* attempt(
+          () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
+          (error) => `Could not take a screenshot: ${firstLine(error)}`,
+        );
+        const { width, height } = pngSize(bytes);
+        const viewport = page.viewportSize();
+        const scale = state?.scale ?? (viewport ? width / viewport.width : 1);
+        const [dx, dy] = fullPage && state ? [state.scrollX, state.scrollY] : [0, 0];
+        return {
+          width,
+          height,
+          scale,
+          url: page.url(),
+          target:
+            measured === undefined || measured === null
+              ? undefined
+              : scaled({ ...measured, x: measured.x + dx, y: measured.y + dy }, scale),
+          candidates: (state?.candidates ?? []).map((c): Candidate => ({
+            ...c,
+            box: scaled(c.box, scale),
+          })),
+        } satisfies ShotCapture;
+      }),
+
+    facts: ({ target, text }) =>
+      Effect.gen(function* () {
+        const title = yield* within(
+          MEASURE_TIMEOUT_MS,
+          attempt(() => page.title(), firstLine),
+        );
+        const near =
+          !text || target === undefined
+            ? undefined
+            : yield* within(
+                MEASURE_TIMEOUT_MS + 250,
+                attempt(
+                  () =>
+                    locate(page, target).evaluate(nearText, FACT_TEXT_MAX, {
+                      timeout: MEASURE_TIMEOUT_MS,
+                    }),
+                  firstLine,
+                ),
+              );
+        const shown =
+          near || !text
+            ? near
+            : yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(() => page.evaluate(pageText, FACT_TEXT_MAX), firstLine),
+              );
+        return {
+          url: page.url().slice(0, 300),
+          ...(title?.trim() ? { title: title.trim().slice(0, 120) } : {}),
+          ...(shown ? { text: shown } : {}),
+          httpErrors: [...watch.httpErrors()],
+        };
+      }),
   };
 };
 
 /**
- * A page in a fresh context (no shared cookies or storage), closed with its scope. Every tab or
- * window the case opened is in that context, so they close with it at the end of the case.
+ * One session: a fresh context (no cookies or storage from other runs) with one tab that every
+ * case of the session runs in, recorded as one continuous video. Tabs and windows a case opens
+ * are in the same context and are closed before the next case. Closed with its scope; the video
+ * is saved then too, so a run that is stopped keeps it.
+ *
+ * Playwright records each tab's video separately, so only the session's own tab is kept: the
+ * videos of tabs the cases opened are deleted. Recording needs Playwright's ffmpeg; without it,
+ * the session runs without a video and says why.
  */
-export const newPage = (browser: PlaywrightBrowser, device: Device) =>
-  Effect.acquireRelease(
-    attempt(
-      () => browser.newContext(contextOptions(device)),
-      (error) => `Could not open a new browser tab: ${firstLine(error)}`,
-    ),
-    (context) => Effect.promise(() => context.close()).pipe(Effect.ignore),
-  ).pipe(
-    Effect.flatMap((context) =>
-      attempt(
-        () => context.newPage(),
-        (error) => `Could not open a new browser tab: ${firstLine(error)}`,
-      ).pipe(
-        Effect.flatMap((page) =>
-          Effect.clockWith((clock) => Effect.succeed(pageOperations(context, page, clock))),
+export const newSession = (
+  browser: PlaywrightBrowser,
+  device: Device,
+  video: { readonly dir: string; readonly path: string } | undefined,
+) =>
+  Effect.gen(function* () {
+    const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
+    const options = contextOptions(device);
+    const failed = (error: unknown) => `Could not open a new browser tab: ${firstLine(error)}`;
+    /** A context with its tab; with `record`, both are recorded. Boundary: Playwright promises. */
+    const open = (record: boolean) =>
+      Effect.acquireRelease(
+        attempt(
+          () =>
+            browser.newContext({
+              ...options,
+              ...(record && video !== undefined
+                ? { recordVideo: { dir: video.dir, size: videoSize(options.viewport) } }
+                : {}),
+            }),
+          failed,
         ),
+        (context) => Effect.promise(() => context.close()).pipe(Effect.ignore),
+      ).pipe(
+        Effect.flatMap((context) =>
+          attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
+        ),
+      );
+    let videoProblem: string | undefined;
+    const { context, page } = yield* video === undefined
+      ? open(false)
+      : open(true).pipe(
+          Effect.catchTag('PageActionFailed', (error) => {
+            videoProblem = `Video could not be recorded: ${error.message}`;
+            return open(false);
+          }),
+        );
+    const videoStartedAt = clock.currentTimeMillisUnsafe();
+
+    // Boundary: Playwright reports crashes and closes through event callbacks.
+    let closing = false;
+    let crashed: string | undefined;
+    const opened: Array<Page> = [];
+    context.on('page', (other) => opened.push(other));
+    page.on('crash', () => {
+      crashed ??= 'the page crashed.';
+    });
+    page.on('close', () => {
+      if (!closing) crashed ??= 'its tab closed.';
+    });
+    browser.on('disconnected', () => {
+      if (!closing) crashed ??= 'the browser closed.';
+    });
+
+    /** Closes the context, then saves the session's video and deletes the other tabs' videos. */
+    let closed: Promise<string | undefined> | undefined;
+    const closeAll = () =>
+      (closed ??= (async () => {
+        closing = true;
+        await context.close().catch(() => undefined);
+        const recorded = page.video();
+        if (video === undefined || recorded === null) return videoProblem;
+        try {
+          await recorded.saveAs(video.path);
+          await recorded.delete();
+        } catch (error) {
+          return `The video could not be saved: ${firstLine(error)}`;
+        }
+        for (const other of opened)
+          if (other !== page)
+            await other
+              .video()
+              ?.delete()
+              .catch(() => undefined);
+        return videoProblem;
+      })());
+    const close = Effect.promise(closeAll).pipe(
+      Effect.timeoutOption(CLOSE_TIMEOUT_MS),
+      Effect.map((problem) => ({
+        videoProblem:
+          problem._tag === 'Some'
+            ? problem.value
+            : `The video was not saved within ${seconds(CLOSE_TIMEOUT_MS)}.`,
+      })),
+    );
+    yield* Effect.addFinalizer(() => close);
+
+    const watch = watchContext(context, page, clock);
+    return {
+      page: pageOperations(page, watch),
+      beginCase: Effect.tryPromise(async () => {
+        for (const other of context.pages()) if (other !== page) await other.close();
+      }).pipe(
+        Effect.timeoutOption(ACTION_TIMEOUT_MS),
+        Effect.ignore,
+        Effect.andThen(Effect.sync(() => watch.reset())),
       ),
-    ),
-  );
+      crashed: Effect.sync(() => crashed),
+      videoStartedAt,
+      close,
+    } satisfies BrowserSessionPage;
+  });

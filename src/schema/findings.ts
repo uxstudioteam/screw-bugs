@@ -1,0 +1,107 @@
+import { Schema } from 'effect';
+import { Target } from './job.js';
+
+/*
+ * The agent's write-up of an ended run: fixed, structured slots that the report lays out. Every
+ * text is short and plain, and nothing here can set a status: statuses come only from the run.
+ * IDs (cases, screenshots, timecodes) are checked against the run by `checkFindings` in core.
+ */
+
+/** One short line of plain text: not blank, at most `max` characters. */
+const Line = (max: number, description?: string) =>
+  Schema.String.check(
+    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank')),
+    Schema.isMaxLength(max, { message: `Use at most ${max} characters` }),
+  ).annotate({
+    description: `${description ? `${description} ` : ''}One line, at most ${max} characters.`,
+  });
+
+/** A list of at most `max` short lines. */
+const Lines = (max: number, length: number, description: string) =>
+  Schema.Array(Line(length))
+    .check(Schema.isMaxLength(max, { message: `Use at most ${max} items` }))
+    .annotate({ description: `${description} At most ${max} items of ${length} characters.` });
+
+export const Severity = Schema.Literals(['high', 'medium', 'low']);
+export type Severity = typeof Severity.Type;
+
+/** `red` marks a problem; `green` marks something correct or as expected. */
+export const MarkColor = Schema.Literals(['red', 'green']);
+export type MarkColor = typeof MarkColor.Type;
+
+export const Fix = Schema.Struct({
+  title: Line(120, 'What to fix, such as "Sign-in error appears far from the form".'),
+  severity: Severity,
+  caseIds: Schema.Array(Schema.NonEmptyString)
+    .check(
+      Schema.isMinLength(1, { message: 'Name at least one case' }),
+      Schema.isMaxLength(10, { message: 'Use at most 10 cases' }),
+    )
+    .annotate({ description: 'IDs of the cases that show it, from run_status.' }),
+  why: Line(240, 'Why it matters to a user.'),
+});
+export type Fix = typeof Fix.Type;
+
+/**
+ * An element to mark on a screenshot, named like a step's target. screw-bugs finds it in the page
+ * state saved with that screenshot and draws the box; the agent never gives coordinates.
+ */
+export const Highlight = Schema.Struct({
+  shot: Schema.NonEmptyString.annotate({
+    description: 'Screenshot ID of this case from run_status, such as 01-03.',
+  }),
+  target: Target,
+  mark: MarkColor.annotate({ description: 'red = the problem; green = correct or as expected.' }),
+  note: Schema.optionalKey(Line(120, 'What the mark shows.')),
+});
+export type Highlight = typeof Highlight.Type;
+
+export const KeyMoment = Schema.Struct({
+  ms: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
+    description: "A timecode of this case from run_status (ms into the session's video).",
+  }),
+  label: Line(80, 'What happens then.'),
+});
+export type KeyMoment = typeof KeyMoment.Type;
+
+export const CaseFindings = Schema.Struct({
+  id: Schema.NonEmptyString.annotate({ description: 'Case ID from run_status.' }),
+  did: Schema.optionalKey(Lines(8, 160, 'What the case did, as a user would say it.')),
+  worked: Schema.optionalKey(Lines(8, 160, 'What worked.')),
+  didnt: Schema.optionalKey(Lines(8, 160, "What didn't work.")),
+  highlights: Schema.optionalKey(
+    Schema.Array(Highlight)
+      .check(Schema.isMaxLength(6, { message: 'Use at most 6 highlights per case' }))
+      .annotate({ description: 'Elements to mark on this case’s screenshots. At most 6.' }),
+  ),
+  keyMoments: Schema.optionalKey(
+    Schema.Array(KeyMoment)
+      .check(Schema.isMaxLength(8, { message: 'Use at most 8 key moments per case' }))
+      .annotate({ description: 'Moments in the video worth watching. At most 8.' }),
+  ),
+  observed: Schema.optionalKey(
+    Lines(
+      5,
+      200,
+      'Things you noticed that no step checked; the report shows them as observed, not checked.',
+    ),
+  ),
+});
+export type CaseFindings = typeof CaseFindings.Type;
+
+/** What `submit_findings` and `screw-bugs findings` take, and `findings.json` holds. */
+export const Findings = Schema.Struct({
+  version: Schema.optionalKey(Schema.Literal(1)),
+  headline: Line(
+    160,
+    'The verdict in one sentence, such as "Sign-in works, but errors are easy to miss."',
+  ),
+  fixes: Schema.Array(Fix)
+    .check(Schema.isMaxLength(10, { message: 'Use at most 10 fixes' }))
+    .annotate({ description: 'What to fix, most important first. At most 10; may be empty.' }),
+  cases: Schema.Array(CaseFindings)
+    .check(Schema.isMaxLength(100, { message: 'Use at most 100 cases' }))
+    .annotate({ description: 'Your write-up per case; leave out cases you have nothing on.' }),
+  nextTests: Schema.optionalKey(Lines(8, 200, 'What to test next.')),
+});
+export type Findings = typeof Findings.Type;

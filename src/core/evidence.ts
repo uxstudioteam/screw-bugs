@@ -1,0 +1,143 @@
+import {
+  type CaseEntry,
+  type CaseLedger,
+  casesOf,
+  type EvidenceCase,
+  type EvidencePack,
+  type EvidenceStep,
+  type Findings,
+  type JobRecord,
+} from '../schema/index.js';
+import { describeStep, withStartPage } from './steps.js';
+
+/** What every report and evidence pack says once about how cases ran. */
+export const SESSION_NOTE =
+  'Cases ran one after another, in job order, in one browser session: cookies and storage ' +
+  'carried over from one case to the next.';
+
+const stepState = (entry: CaseEntry, index: number, ran: boolean): EvidenceStep['state'] => {
+  if (entry.status === 'passed') return 'ran';
+  if (entry.step !== undefined && (entry.status === 'failed' || entry.status === 'blocked'))
+    return index < entry.step ? 'ran' : index === entry.step ? 'decided' : 'not-run';
+  return ran ? 'ran' : 'not-run';
+};
+
+/** The timecodes key moments of a case may use: its start, each step's start, and its end. */
+const timecodesOf = (entry: CaseEntry): ReadonlyArray<number> => {
+  const all = [entry.startMs, ...(entry.steps ?? []).map((s) => s.startMs), entry.endMs].flatMap(
+    (ms) => (ms === undefined ? [] : [Math.round(ms)]),
+  );
+  return [...new Set(all)].toSorted((a, b) => a - b);
+};
+
+/**
+ * The evidence pack of a run: per case what an agent needs to write it up (status, deciding step,
+ * reason, step timecodes, screenshot IDs, page facts), and the IDs its findings may use. Built
+ * from the job and ledger alone, so it is the same whoever builds it.
+ */
+export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack => {
+  const specs = new Map(casesOf(job.spec).map((spec) => [spec.id, spec]));
+  const cases = ledger.cases.map((entry): EvidenceCase => {
+    const spec = specs.get(entry.id);
+    const steps = spec ? withStartPage(spec.steps, job.spec.url) : [];
+    const offset = spec ? steps.length - spec.steps.length : 0;
+    const timings = new Map((entry.steps ?? []).map((s) => [s.index, s]));
+    return {
+      id: entry.id,
+      title: entry.title,
+      status: entry.status,
+      ...(entry.step !== undefined ? { step: entry.step } : {}),
+      ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
+      ...(spec?.success?.trim() ? { success: spec.success } : {}),
+      ...(entry.session !== undefined ? { session: entry.session } : {}),
+      ...(entry.startMs !== undefined ? { startMs: Math.round(entry.startMs) } : {}),
+      ...(entry.endMs !== undefined ? { endMs: Math.round(entry.endMs) } : {}),
+      steps: steps.map((step, i) => {
+        const index = i + 1 - offset;
+        const timing = timings.get(index);
+        return {
+          index,
+          text: describeStep(step),
+          state: stepState(entry, index, timing !== undefined),
+          ...(timing
+            ? { startMs: Math.round(timing.startMs), endMs: Math.round(timing.endMs) }
+            : {}),
+        };
+      }),
+      timecodes: timecodesOf(entry),
+      shots: (entry.shots ?? []).map((shot) => ({
+        id: shot.id,
+        name: shot.name,
+        kind: shot.kind,
+        step: shot.step,
+        path: shot.path,
+      })),
+      ...(entry.facts !== undefined ? { facts: entry.facts } : {}),
+    };
+  });
+  return {
+    version: 1,
+    jobId: ledger.jobId,
+    state: ledger.state,
+    sessionNote: SESSION_NOTE,
+    videos: (ledger.sessions ?? []).map((session) => ({
+      session: session.number,
+      ...(session.video !== undefined ? { path: session.video } : {}),
+      ...(session.videoDurationMs !== undefined ? { durationMs: session.videoDurationMs } : {}),
+      ...(session.videoProblem !== undefined ? { problem: session.videoProblem } : {}),
+    })),
+    cases,
+  };
+};
+
+const list = (values: ReadonlyArray<string | number>, max = 12) => {
+  const shown = values.slice(0, max).join(', ');
+  return values.length > max ? `${shown}, …` : shown;
+};
+
+/**
+ * Everything in `findings` that does not fit the run, one plain line each, saying what to change:
+ * case IDs, screenshot IDs and timecodes it does not have. Empty when the findings fit.
+ */
+export const checkFindings = (findings: Findings, pack: EvidencePack): ReadonlyArray<string> => {
+  const problems: Array<string> = [];
+  const cases = new Map(pack.cases.map((c) => [c.id, c]));
+  const ids = list(pack.cases.map((c) => c.id));
+  const unknownCase = (where: string, id: string) =>
+    problems.push(`${where}: "${id}" is not a case of this run; use one of: ${ids}.`);
+
+  findings.fixes.forEach((fix, i) =>
+    fix.caseIds.forEach((id, j) => {
+      if (!cases.has(id)) unknownCase(`fixes[${i}].caseIds[${j}]`, id);
+    }),
+  );
+  const seen = new Set<string>();
+  findings.cases.forEach((entry, i) => {
+    const evidence = cases.get(entry.id);
+    if (evidence === undefined) return unknownCase(`cases[${i}].id`, entry.id);
+    if (seen.has(entry.id))
+      problems.push(`cases[${i}].id: case "${entry.id}" is written up twice; merge the two.`);
+    seen.add(entry.id);
+    const shots = evidence.shots.map((s) => s.id);
+    (entry.highlights ?? []).forEach((highlight, j) => {
+      if (shots.includes(highlight.shot)) return;
+      problems.push(
+        `cases[${i}].highlights[${j}].shot: "${highlight.shot}" is not a screenshot of case ` +
+          `"${entry.id}"; ` +
+          (shots.length > 0
+            ? `use one of: ${list(shots)}.`
+            : 'it has none, so leave its highlights out.'),
+      );
+    });
+    (entry.keyMoments ?? []).forEach((moment, j) => {
+      if (evidence.timecodes.includes(moment.ms)) return;
+      problems.push(
+        `cases[${i}].keyMoments[${j}].ms: ${moment.ms} is not a timecode of case "${entry.id}"; ` +
+          (evidence.timecodes.length > 0
+            ? `use one of: ${list(evidence.timecodes)}.`
+            : 'it has none, so leave its key moments out.'),
+      );
+    });
+  });
+  return problems;
+};

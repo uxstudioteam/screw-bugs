@@ -25,6 +25,7 @@ import {
   BrowserMissing,
   browserWith,
   type FakeSite,
+  FAKE_TARGET_BOX,
   fakePage,
   NotifierSilent,
   storageAt,
@@ -81,19 +82,28 @@ const site: FakeSite = {
   frames: { 'button "Frame"': 'data:text/html,<p>framed</p>' },
 };
 
+/** A clock for the case that ticks 100 ms every time it is read. */
+const ticking = () => {
+  let ms = 0;
+  return Effect.sync(() => (ms += 100));
+};
+
+const caseOptions = (
+  overrides: Partial<Parameters<typeof runCase>[2]> = {},
+): Parameters<typeof runCase>[2] => ({
+  jobUrl,
+  caseNumber: 1,
+  evidenceFile: (fileName) => ({
+    path: `/run/evidence/${fileName}`,
+    relative: `evidence/${fileName}`,
+  }),
+  now: ticking(),
+  savePage: () => Effect.void,
+  ...overrides,
+});
+
 const runSteps = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
-  runCase(
-    fakePage(site, log),
-    { id: 'c', title: 'C', steps },
-    {
-      jobUrl,
-      caseNumber: 1,
-      evidenceFile: (fileName) => ({
-        path: `/run/evidence/${fileName}`,
-        relative: `evidence/${fileName}`,
-      }),
-    },
-  );
+  runCase(fakePage(site, log), { id: 'c', title: 'C', steps }, caseOptions());
 
 const login: ReadonlyArray<Step> = [
   { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
@@ -109,8 +119,14 @@ describe('step executor', () => {
       const log: Array<string> = [];
       const entry = yield* runSteps(login, log);
       expect(entry.status).toBe('passed');
-      expect(entry.evidence).toEqual(['evidence/01/01-done.png']);
-      expect(entry.evidenceNames).toEqual({ 'evidence/01/01-done.png': 'done' });
+      // A screenshot at each step that acts on or finds an element, and the named one.
+      expect(entry.evidence).toEqual([
+        'evidence/01/01-step1-fill.png',
+        'evidence/01/02-step2-click.png',
+        'evidence/01/03-step4-expecttext.png',
+        'evidence/01/04-done.png',
+      ]);
+      expect(entry.evidenceNames?.['evidence/01/04-done.png']).toBe('done');
       // A case that does not start with goto starts at the job URL.
       expect(log.filter((line) => !line.startsWith('settle'))[0]).toBe(`goto ${jobUrl}`);
     }),
@@ -160,7 +176,19 @@ describe('step executor', () => {
       expect(entry.reason).toBe(
         'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
       );
-      expect(entry.evidence).toEqual(['evidence/01/01-step2-failed.png']);
+      expect(entry.evidence).toEqual([
+        'evidence/01/01-step1-click.png',
+        'evidence/01/02-step2-click.png',
+        'evidence/01/03-step2-failed.png',
+      ]);
+      // The screenshot when it stopped shows the element of the step that decided it.
+      expect(entry.shots?.at(-1)).toMatchObject({
+        id: '01-03',
+        kind: 'failure',
+        step: 2,
+        fullPage: true,
+        target: FAKE_TARGET_BOX,
+      });
 
       const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
       expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
@@ -206,7 +234,7 @@ describe('step executor', () => {
       expect(script.reason).toContain('It links to a javascript: URL, so it was not clicked');
 
       // Anything else that ends up off the web (here a button) blocks the case, and no screenshot
-      // is taken of where it went.
+      // is taken of where it went: only the one of the page before the click, which was on the web.
       log.length = 0;
       const button = yield* opened([
         { action: 'click', target: { role: 'button', name: 'Local' } },
@@ -217,9 +245,13 @@ describe('step executor', () => {
         step: 1,
         reason:
           'Step 1 (click button "Local"): The page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
-        evidence: [],
+        evidence: ['evidence/01/01-step1-click.png'],
       });
-      expect(shots()).toEqual([]);
+      expect(button.facts).toBeUndefined();
+      expect(shots()).toEqual(['screenshot /run/evidence/01/01-step1-click.png']);
+      expect(log.indexOf('screenshot /run/evidence/01/01-step1-click.png')).toBeLessThan(
+        log.indexOf('click button "Local"'),
+      );
     }),
   );
 
@@ -237,13 +269,13 @@ describe('step executor', () => {
         status: 'failed',
         step: 1,
         reason: 'Step 1 (click link "Slow"): The page it opened returned HTTP 404.',
-        evidence: ['evidence/01/01-step1-failed.png'],
+        evidence: ['evidence/01/01-step1-click.png', 'evidence/01/02-step1-failed.png'],
       });
       // Settled before the next step, which never ran.
       expect(log.slice(log.indexOf('click link "Slow"'))).toEqual([
         'click link "Slow"',
         'settle 2',
-        'screenshot /run/evidence/01/01-step1-failed.png',
+        'screenshot /run/evidence/01/02-step1-failed.png',
       ]);
 
       // As the last step, it is still judged before the case is.
@@ -272,8 +304,8 @@ describe('step executor', () => {
         step: 1,
         reason:
           'Step 1 (expectText "Later"): A page load that started during this step returned HTTP 410.',
-        evidence: ['evidence/01/01-step1-failed.png'],
       });
+      expect(later.evidence.at(-1)).toBe('evidence/01/02-step1-failed.png');
 
       // One that cannot be loaded at all blocks the case.
       const dead = yield* runSteps([
@@ -320,9 +352,12 @@ describe('step executor', () => {
         step: 1,
         reason:
           'Step 1 (click button "Frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
-        evidence: [],
+        evidence: ['evidence/01/01-step1-click.png'],
       });
-      expect(log.filter((line) => line.startsWith('screenshot'))).toEqual([]);
+      // Only the screenshot from before the click, when the frame was not off the web yet.
+      expect(log.filter((line) => line.startsWith('screenshot'))).toEqual([
+        'screenshot /run/evidence/01/01-step1-click.png',
+      ]);
     }),
   );
 
@@ -365,11 +400,10 @@ describe('step executor', () => {
       const entry = yield* runCase(
         fakePage(site),
         { id: 'c', title: 'C', steps: [{ action: 'expectText', text: 'Welcome' }] },
-        {
+        caseOptions({
           jobUrl: 'https://down.dev/',
-          caseNumber: 1,
           evidenceFile: (f) => ({ path: f, relative: f }),
-        },
+        }),
       );
       expect(entry.status).toBe('blocked');
       expect(entry.step).toBe(0);
@@ -472,13 +506,13 @@ layer(NodeServices.layer)('Engine', (it) => {
         const engine = yield* Engine;
         const ledger = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url: jobUrl }));
         expect(ledger.cases).toEqual([
-          {
+          expect.objectContaining({
             id: 'page-loads',
             title: 'Page loads',
             status: 'passed',
             evidence: ['evidence/01/01-page.png'],
             evidenceNames: { 'evidence/01/01-page.png': 'page' },
-          },
+          }),
         ]);
       }).pipe(Effect.provide(engineWith(root, browserWith(site))));
     }),
@@ -779,6 +813,202 @@ layer(NodeServices.layer)('Engine', (it) => {
           ),
         ),
       );
+    }),
+  );
+
+  it.effect('runs every case in one session, in job order, and records it with its timings', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const log: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        // One session: each case starts in it, failed or not, and it closes once at the end.
+        expect(log.filter((line) => line === 'begin case')).toHaveLength(2);
+        expect(log.filter((line) => line === 'close session')).toHaveLength(1);
+        expect(log.at(-1)).toBe('close session');
+        expect(ledger.sessions).toEqual([
+          expect.objectContaining({
+            number: 1,
+            durationMs: expect.any(Number),
+            videoProblem: 'Fake browsers record no video.',
+          }),
+        ]);
+        for (const entry of ledger.cases) {
+          expect(entry.session).toBe(1);
+          expect(entry.startMs).toBeTypeOf('number');
+          expect(entry.endMs).toBeGreaterThanOrEqual(entry.startMs!);
+          expect(entry.steps?.map((s) => s.index)[0]).toBe(0);
+        }
+        expect(ledger.cases[1]?.startMs).toBeGreaterThanOrEqual(ledger.cases[0]!.endMs!);
+        // Screenshots of steps with their element and the page state saved next to them.
+        expect(ledger.cases[0]?.shots?.[0]).toMatchObject({
+          id: '01-01',
+          kind: 'step',
+          step: 1,
+          target: FAKE_TARGET_BOX,
+          page: 'evidence/01/01-step1-fill.json',
+        });
+        expect(yield* exists(`${storage.runDir(jobId)}/evidence/01/01-step1-fill.json`)).toBe(true);
+        // The evidence pack is written with the report.
+        const pack = JSON.parse(yield* readText(`${storage.runDir(jobId)}/evidence.json`));
+        expect(pack.cases.map((c: { id: string }) => c.id)).toEqual(['login', 'broken']);
+        expect(pack.videos).toEqual([{ session: 1, problem: 'Fake browsers record no video.' }]);
+        // A video problem is reported, and changes no status.
+        expect(ledger.cases.map((c) => c.status)).toEqual(['passed', 'blocked']);
+      }).pipe(
+        Effect.provide(Layer.merge(engineWith(root, browserWith(site, log)), storageAt(root))),
+      );
+    }),
+  );
+
+  it.effect('stops the session when the browser crashes; later cases are not verified', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [
+            { id: 'first', title: 'First', steps: [{ action: 'expectText', text: 'Nope' }] },
+            { id: 'crash', title: 'Crash', steps: [{ action: 'click', target: { text: 'Boom' } }] },
+            ...cases,
+          ],
+        });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.state).toBe('errored');
+        expect(ledger.error).toBe(
+          'The browser stopped working during case "crash": the page crashed.',
+        );
+        expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+          ['first', 'failed'],
+          ['crash', 'passed'],
+          ['login', 'not_verified'],
+          ['broken', 'not_verified'],
+        ]);
+        expect(ledger.cases[2]?.reason).toBe(
+          'The browser stopped working during case "crash", so this case did not run.',
+        );
+        expect(ledger.sessions?.[0]?.endedAt).toBeTypeOf('string');
+      }).pipe(
+        Effect.provide(
+          engineWith(
+            root,
+            browserWith({
+              ...site,
+              elements: [...site.elements!, 'text "Boom"'],
+              crashes: ['text "Boom"'],
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect('takes findings only for an ended run, and only when they fit it', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const log: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        const shot = ledger.cases[0]!.shots![1]!;
+        const findings = {
+          headline: 'Login works; the broken link is missing.',
+          fixes: [
+            {
+              title: 'Add the link',
+              severity: 'medium' as const,
+              caseIds: ['broken'],
+              why: 'People need it.',
+            },
+          ],
+          cases: [
+            {
+              id: 'login',
+              highlights: [
+                {
+                  shot: shot.id,
+                  target: { role: 'button', name: 'Sign in' },
+                  mark: 'green' as const,
+                },
+                { shot: shot.id, target: { text: 'Gone' }, mark: 'red' as const },
+              ],
+              keyMoments: [{ ms: ledger.cases[0]!.startMs!, label: 'Start' }],
+            },
+          ],
+        };
+
+        const rejected = yield* Effect.flip(
+          engine.submitFindings(jobId, {
+            ...findings,
+            fixes: [{ ...findings.fixes[0]!, caseIds: ['nope'] }],
+          }),
+        );
+        expect(rejected).toMatchObject({ _tag: 'FindingsRejected' });
+        expect(yield* storage.readFile(jobId, 'findings.json')).toBeUndefined();
+
+        const saved = yield* engine.submitFindings(jobId, findings);
+        expect(saved.path).toBe(`${storage.runDir(jobId)}/findings.json`);
+        expect(saved.marks[shot.id]).toEqual([
+          { mark: 'green', target: 'button "Sign in"', box: { x: 1, y: 2, width: 3, height: 4 } },
+          { mark: 'red', target: 'text "Gone"', problem: 'element not found on this screenshot' },
+        ]);
+        // A copy with the boxes drawn in, for pull requests.
+        expect(saved.annotated).toEqual([`${storage.runDir(jobId)}/annotated/${shot.id}.png`]);
+        expect(log).toContain(`annotate ${storage.runDir(jobId)}/annotated/${shot.id}.png`);
+        // The report written from now on shows them.
+        const { path, bundle } = yield* engine.writeReport(jobId);
+        expect(bundle.findings?.headline).toBe(findings.headline);
+        expect(yield* exists(path)).toBe(true);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            engineWith(
+              root,
+              browserWith(
+                {
+                  ...site,
+                  candidates: [
+                    {
+                      tag: 'button',
+                      role: 'button',
+                      name: 'Sign in',
+                      box: { x: 1, y: 2, width: 3, height: 4 },
+                    },
+                  ],
+                },
+                log,
+              ),
+            ),
+            storageAt(root),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect('does not take findings for a run that is still going', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        // The first case ends; the second never starts.
+        yield* engine
+          .status(jobId)
+          .pipe(Effect.repeat({ until: (ledger) => ledger.cases[0]?.status === 'passed' }));
+        const error = yield* Effect.flip(
+          engine.submitFindings(jobId, { headline: 'Too early.', fixes: [], cases: [] }),
+        );
+        expect(error._tag).toBe('RunNotEnded');
+        yield* engine.stopRun(jobId);
+      }).pipe(Effect.provide(engineWith(root, browserHangingAfterFirstPage(site))));
     }),
   );
 });

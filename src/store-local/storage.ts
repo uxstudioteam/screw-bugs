@@ -63,6 +63,17 @@ export const StorageLocal = (projectRoot: string) =>
         Effect.provideService(Path.Path, path),
       );
 
+      /**
+       * A path inside the run folder, for a relative path the engine gave (`evidence/01/02.json`):
+       * plain names joined by `/`, never absolute and never `..`.
+       */
+      const inRun = (jobId: JobId, relative: string) => {
+        const parts = relative.split('/');
+        if (!parts.every((part) => /^[A-Za-z0-9._-]+$/.test(part) && part !== '..' && part !== '.'))
+          throw new Error(`Not a path inside a run folder: ${relative}`);
+        return path.join(runDir(jobId), ...parts);
+      };
+
       /** Writes to a temporary file first, so a reader in another process never sees half a file. */
       const writeAtomic = (file: string, text: string) =>
         Effect.gen(function* () {
@@ -222,6 +233,51 @@ export const StorageLocal = (projectRoot: string) =>
 
         runDir,
         evidencePath: (jobId, fileName) => path.join(runDir(jobId), EVIDENCE_DIR, fileName),
+
+        filePath: inRun,
+
+        writeFile: (jobId, relative, text) =>
+          Effect.gen(function* () {
+            const file = inRun(jobId, relative);
+            yield* fs
+              .makeDirectory(path.dirname(file), { recursive: true })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new StorageFailed({ message: `Could not write ${file}.`, cause }),
+                ),
+              );
+            yield* writeAtomic(file, text);
+          }),
+
+        readFile: (jobId, relative) =>
+          Effect.suspend(() => {
+            const file = inRun(jobId, relative);
+            return fs
+              .readFileString(file)
+              .pipe(
+                Effect.catch((cause) =>
+                  isMissing(cause)
+                    ? Effect.succeed(undefined)
+                    : Effect.fail(new StorageFailed({ message: `Could not read ${file}.`, cause })),
+                ),
+              );
+          }),
+
+        probe: (jobId, relative, headBytes) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const file = yield* fs.open(inRun(jobId, relative), { flag: 'r' });
+              const size = Number((yield* file.stat).size);
+              const head =
+                headBytes > 0 && size > 0
+                  ? yield* file.readAlloc(Math.min(headBytes, size))
+                  : undefined;
+              return {
+                size,
+                head: head?._tag === 'Some' ? head.value : new Uint8Array(),
+              };
+            }),
+          ).pipe(Effect.orElseSucceed(() => undefined)),
       });
     }),
   );

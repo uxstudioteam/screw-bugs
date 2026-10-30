@@ -1,0 +1,207 @@
+/*
+ * Functions that run inside the page under test, through Playwright's `evaluate`. Playwright sends
+ * their source to the page, so each one is self-contained: no imports, no helpers from outside.
+ * The project is built without DOM types; the page's globals are reached through `globalThis`.
+ */
+
+/** An element as `captureState` returns it: a `Candidate` with its box in CSS pixels. */
+export interface CapturedCandidate {
+  readonly tag: string;
+  readonly role?: string;
+  readonly name?: string;
+  readonly text?: string;
+  readonly label?: string;
+  readonly id?: string;
+  readonly classes?: ReadonlyArray<string>;
+  readonly testId?: string;
+  readonly box: { x: number; y: number; width: number; height: number };
+  readonly parent?: number;
+}
+
+/**
+ * The elements a highlight may name, as they are now: interactive elements, headings, labelled
+ * fields and elements with a role, test ID or ARIA label first, then blocks of visible text, at
+ * most `max`, in page order. Boxes are in CSS pixels: from the top left of the page for a
+ * full-page screenshot, of the viewport otherwise. Also the device pixel ratio and scroll offsets.
+ */
+export const captureState = (options: {
+  readonly fullPage: boolean;
+  readonly max: number;
+  readonly textMax: number;
+}) => {
+  const g: any = globalThis;
+  const doc = g.document;
+  const clean = (value: unknown): string | undefined => {
+    const flat = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+    return flat ? flat.slice(0, options.textMax) : undefined;
+  };
+  const inputRoles: Record<string, string> = {
+    checkbox: 'checkbox',
+    radio: 'radio',
+    button: 'button',
+    submit: 'button',
+    reset: 'button',
+    image: 'button',
+    range: 'slider',
+    number: 'spinbutton',
+    search: 'searchbox',
+  };
+  const tagRoles: Record<string, string> = {
+    button: 'button',
+    summary: 'button',
+    h1: 'heading',
+    h2: 'heading',
+    h3: 'heading',
+    h4: 'heading',
+    h5: 'heading',
+    h6: 'heading',
+    textarea: 'textbox',
+    nav: 'navigation',
+    main: 'main',
+    dialog: 'dialog',
+    li: 'listitem',
+    ul: 'list',
+    ol: 'list',
+    table: 'table',
+    form: 'form',
+    p: 'paragraph',
+  };
+  const roleOf = (el: any, tag: string): string | undefined => {
+    const explicit = clean(el.getAttribute('role'))?.split(' ')[0];
+    if (explicit) return explicit;
+    if (tag === 'a' || tag === 'area') return el.hasAttribute('href') ? 'link' : undefined;
+    if (tag === 'input') {
+      const type = String(el.getAttribute('type') ?? 'text').toLowerCase();
+      return type === 'hidden' ? undefined : (inputRoles[type] ?? 'textbox');
+    }
+    if (tag === 'select') return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+    if (tag === 'img') return el.getAttribute('alt') === '' ? undefined : 'img';
+    return tagRoles[tag];
+  };
+  const byIds = (ids: unknown) =>
+    typeof ids === 'string'
+      ? clean(
+          ids
+            .split(/\s+/)
+            .map((id) => doc.getElementById(id)?.innerText ?? '')
+            .join(' '),
+        )
+      : undefined;
+  const isField = (tag: string) => tag === 'input' || tag === 'textarea' || tag === 'select';
+  const labelOf = (el: any, tag: string) =>
+    isField(tag)
+      ? (clean(
+          Array.from(el.labels ?? [])
+            .map((label: any) => label.innerText)
+            .join(' '),
+        ) ??
+        byIds(el.getAttribute('aria-labelledby')) ??
+        clean(el.getAttribute('aria-label')))
+      : undefined;
+  const nameOf = (el: any, tag: string, label: string | undefined) =>
+    clean(el.getAttribute('aria-label')) ??
+    byIds(el.getAttribute('aria-labelledby')) ??
+    (isField(tag)
+      ? ['submit', 'button', 'reset'].includes(el.type)
+        ? clean(el.value)
+        : (label ?? clean(el.getAttribute('placeholder')) ?? clean(el.getAttribute('title')))
+      : tag === 'img'
+        ? clean(el.getAttribute('alt'))
+        : (clean(el.innerText) ?? clean(el.getAttribute('title'))));
+  const ownText = (el: any) =>
+    Array.from(el.childNodes as ArrayLike<any>).some(
+      (node: any) => node.nodeType === 3 && String(node.textContent).trim() !== '',
+    );
+  const skip = new Set(['script', 'style', 'noscript', 'template', 'br', 'svg', 'path', 'iframe']);
+  const visible = (el: any, rect: any) =>
+    rect.width > 0 &&
+    rect.height > 0 &&
+    (typeof el.checkVisibility === 'function'
+      ? el.checkVisibility({ visibilityProperty: true })
+      : g.getComputedStyle(el).visibility !== 'hidden');
+
+  const all: ArrayLike<any> = doc.body ? doc.body.querySelectorAll('*') : [];
+  const found: Array<{
+    el: any;
+    tag: string;
+    role: string | undefined;
+    rect: any;
+    first: boolean;
+  }> = [];
+  // A page with a huge DOM is looked at only as far as this; what is beyond is rarely on screen.
+  for (let i = 0; i < Math.min(all.length, 8000); i++) {
+    const el = all[i];
+    const tag = String(el.tagName).toLowerCase();
+    if (skip.has(tag)) continue;
+    const role = roleOf(el, tag);
+    const first =
+      role !== undefined ||
+      tag === 'label' ||
+      el.hasAttribute('data-testid') ||
+      el.hasAttribute('aria-label');
+    if (!first && !ownText(el)) continue;
+    const rect = el.getBoundingClientRect();
+    if (!visible(el, rect)) continue;
+    found.push({ el, tag, role, rect, first });
+  }
+  const firsts = found.filter((f) => f.first).length;
+  let blocks = Math.max(0, options.max - firsts);
+  let kept = found.filter((f) => f.first || blocks-- > 0);
+  if (kept.length > options.max) kept = kept.slice(0, options.max);
+
+  const [dx, dy] = options.fullPage ? [g.scrollX, g.scrollY] : [0, 0];
+  const index = new Map<any, number>();
+  kept.forEach((f, i) => index.set(f.el, i));
+  const candidates = kept.map(({ el, tag, role, rect }) => {
+    let parent: number | undefined;
+    for (let up = el.parentElement; up && parent === undefined; up = up.parentElement)
+      parent = index.get(up);
+    const label = labelOf(el, tag);
+    const name = role === undefined ? undefined : nameOf(el, tag, label);
+    const text = isField(tag) ? undefined : clean(el.innerText);
+    const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
+    const testId = el.getAttribute('data-testid');
+    return {
+      tag,
+      ...(role !== undefined ? { role } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(text !== undefined ? { text } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(el.id ? { id: String(el.id) } : {}),
+      ...(classes.length > 0 ? { classes } : {}),
+      ...(testId !== null ? { testId: String(testId) } : {}),
+      box: { x: rect.left + dx, y: rect.top + dy, width: rect.width, height: rect.height },
+      ...(parent !== undefined ? { parent } : {}),
+    } satisfies CapturedCandidate;
+  });
+  return {
+    scale: Number(g.devicePixelRatio) || 1,
+    scrollX: Number(g.scrollX) || 0,
+    scrollY: Number(g.scrollY) || 0,
+    candidates,
+  };
+};
+
+/**
+ * The visible text around an element: its own, or that of the nearest of its first few ancestors
+ * with enough to read, on one line and cut to `max` characters.
+ */
+export const nearText = (element: unknown, max: number): string | undefined => {
+  let node: any = element;
+  const textOf = (n: any) =>
+    String(n?.innerText ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  for (let up = 0; up < 4 && node?.parentElement && textOf(node).length < 40; up++)
+    node = node.parentElement;
+  return textOf(node).slice(0, max) || undefined;
+};
+
+/** The start of the page's visible text, on one line and cut to `max` characters. */
+export const pageText = (max: number): string | undefined => {
+  const g: any = globalThis;
+  const text = String(g.document?.body?.innerText ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.slice(0, max) || undefined;
+};

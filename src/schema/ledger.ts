@@ -1,4 +1,6 @@
 import { Schema } from 'effect';
+import { Box, PageFacts, Session, Shot, StepTiming } from './evidence.js';
+import { Findings } from './findings.js';
 import { Device, JobId, type JobRecord, JobSpec, summaryOf } from './job.js';
 import { CaseStatus, JobState } from './status.js';
 
@@ -25,6 +27,17 @@ export const CaseEntry = Schema.Struct({
    * `step3-failed` for the screenshot taken when the case stopped. Missing in older runs.
    */
   evidenceNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The session it ran in (`Session.number`). Missing in older runs, as are the fields below. */
+  session: Schema.optionalKey(Schema.Int),
+  /** When the case started and ended, in ms from the start of its session's video. */
+  startMs: Schema.optionalKey(Schema.Number),
+  endMs: Schema.optionalKey(Schema.Number),
+  /** When each step that ran started and ended. */
+  steps: Schema.optionalKey(Schema.Array(StepTiming)),
+  /** Every screenshot of `evidence`, with what it shows. */
+  shots: Schema.optionalKey(Schema.Array(Shot)),
+  /** Short facts about the page when the case ended. */
+  facts: Schema.optionalKey(PageFacts),
 });
 export type CaseEntry = typeof CaseEntry.Type;
 
@@ -46,8 +59,26 @@ export const CaseLedger = Schema.Struct({
   pid: Schema.optionalKey(Schema.Int),
   /** The device the browser emulated, as people read it, such as `iPhone 17 (Chromium)`. */
   deviceLabel: Schema.optionalKey(Schema.String),
+  /** The browser sessions of the run, each with its video. Missing in older runs. */
+  sessions: Schema.optionalKey(Schema.Array(Session)),
+  /** The screw-bugs version that ran the job. */
+  version: Schema.optionalKey(Schema.String),
 });
 export type CaseLedger = typeof CaseLedger.Type;
+
+/**
+ * A highlight of the agent's findings as the report draws it: its box on the screenshot, or in
+ * words why it has none (the element was not found, or more than one matched). Never a guess.
+ */
+export const PlacedMark = Schema.Struct({
+  mark: Schema.Literals(['red', 'green']),
+  /** The element as the agent named it, such as `button "Sign in"`. */
+  target: Schema.String,
+  note: Schema.optionalKey(Schema.String),
+  box: Schema.optionalKey(Box),
+  problem: Schema.optionalKey(Schema.String),
+});
+export type PlacedMark = typeof PlacedMark.Type;
 
 /**
  * Everything a finished run leaves on disk. `files` paths are relative to the bundle directory,
@@ -75,6 +106,12 @@ export const ReportBundle = Schema.Struct({
     html: Schema.optionalKey(Schema.String),
     evidenceDir: Schema.String,
   }),
+  /** The agent's write-up, once it submitted one. */
+  findings: Schema.optionalKey(Findings),
+  /** The agent's highlights, placed on their screenshots by code, by screenshot ID. */
+  marks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(PlacedMark))),
+  /** Copies of screenshots with the highlights drawn in, by screenshot ID; relative paths. */
+  annotated: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type ReportBundle = typeof ReportBundle.Type;
 
@@ -87,7 +124,21 @@ export const runFiles = {
   /** The report of a run whose process is gone, written by whoever reads its status. */
   interruptedHtml: 'report-interrupted.html',
   evidenceDir: 'evidence',
+  /** The evidence pack of an ended run, written by the run. */
+  evidence: 'evidence.json',
+  /** The agent's write-up, written by `submit_findings` and `screw-bugs findings`. */
+  findings: 'findings.json',
+  /** One video per session, `video/session-<n>.webm`. */
+  videoDir: 'video',
+  /** Screenshots with the agent's highlights drawn in, `annotated/<shot ID>.png`. */
+  annotatedDir: 'annotated',
 } as const;
+
+/** Where the video of session `number` goes, relative to the run folder. */
+export const videoFile = (number: number) => `${runFiles.videoDir}/session-${number}.webm`;
+
+/** Where the annotated copy of a screenshot goes, relative to the run folder. */
+export const annotatedFile = (shotId: string) => `${runFiles.annotatedDir}/${shotId}.png`;
 
 const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
   const kind = spec.device ?? 'desktop';
@@ -95,7 +146,12 @@ const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
 };
 
 /** The report bundle of a run, from its job record and (current or final) ledger. */
-export const reportBundleOf = (job: JobRecord, ledger: CaseLedger): ReportBundle => ({
+export const reportBundleOf = (
+  job: JobRecord,
+  ledger: CaseLedger,
+  writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated'> = {},
+): ReportBundle => ({
+  ...writeUp,
   formatVersion: 1,
   jobId: job.jobId,
   spec: job.spec,

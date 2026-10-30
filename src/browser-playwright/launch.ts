@@ -1,8 +1,9 @@
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
-import { chromium } from 'playwright-core';
+import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind } from '../core/index.js';
-import { deviceLabel, newPage } from './page.js';
+import { annotateAll } from './annotate.js';
+import { deviceLabel, newSession } from './page.js';
 
 interface Candidate {
   readonly kind: BrowserKind;
@@ -34,23 +35,17 @@ const launch = (candidate: Candidate, headed: boolean) =>
     }),
   );
 
-const open = (options: { readonly headed: boolean }) =>
+/** The first browser that launches, closed with the scope. */
+const launchAny = (headed: boolean) =>
   Effect.gen(function* () {
     const errors: Array<unknown> = [];
     for (const candidate of candidates) {
       const result = yield* Effect.result(
-        Effect.acquireRelease(launch(candidate, options.headed), (browser) =>
+        Effect.acquireRelease(launch(candidate, headed), (browser) =>
           Effect.promise(() => browser.close()),
         ),
       );
-      if (result._tag === 'Success') {
-        const browser = result.success;
-        return {
-          info: { kind: candidate.kind, version: browser.version() },
-          newPage: (pageOptions: { readonly device: Device }) =>
-            newPage(browser, pageOptions.device),
-        };
-      }
+      if (result._tag === 'Success') return { candidate, browser: result.success };
       errors.push(result.failure);
     }
     return yield* new BrowserNotFound({
@@ -59,11 +54,26 @@ const open = (options: { readonly headed: boolean }) =>
     });
   });
 
+const open = (options: { readonly headed: boolean }) =>
+  launchAny(options.headed).pipe(
+    Effect.map(({ candidate, browser }: { candidate: Candidate; browser: PlaywrightBrowser }) => ({
+      info: { kind: candidate.kind, version: browser.version() },
+      newSession: (session: {
+        readonly device: Device;
+        readonly video: { readonly dir: string; readonly path: string } | undefined;
+      }) => newSession(browser, session.device, session.video),
+    })),
+  );
+
 /** Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. */
 export const BrowserPlaywright = Layer.succeed(Browser, {
   detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
   open,
   deviceLabel,
+  annotate: (jobs) =>
+    Effect.scoped(
+      launchAny(false).pipe(Effect.flatMap(({ browser }) => annotateAll(browser, jobs))),
+    ),
 });
 
 const PlaywrightPackage = Schema.Struct({ version: Schema.String });

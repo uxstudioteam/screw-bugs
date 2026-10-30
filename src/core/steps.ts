@@ -4,7 +4,11 @@ import {
   type CaseSpec,
   isWebUrl,
   schemeOf,
+  type Shot,
+  type ShotKind,
+  type ShotPage,
   type Step,
+  type StepTiming,
   type Target,
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
@@ -138,12 +142,20 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
   }
 };
 
+/**
+ * Takes the screenshot of a step that acts on or finds an element, showing that element. Called
+ * by `runStep` at the moment that shows it best: before a click (the element may go away), after a
+ * fill (with its value) and after expectText finds its text. Never fails: evidence never changes
+ * a status.
+ */
+type StepShot = (target: Target) => Effect.Effect<void>;
+
 const runStep = (
   page: BrowserPage,
   step: Step,
   jobUrl: string,
-  screenshot: (name: string) => EvidenceFile,
-  saved: (file: EvidenceFile) => void,
+  capture: (name: string) => Effect.Effect<void, PageActionFailed>,
+  stepShot: StepShot,
 ): Effect.Effect<StepOutcome> => {
   /** An action is blocked when it cannot be performed; what it loads is judged later. */
   const action = (effect: Effect.Effect<void, PageActionFailed>) =>
@@ -170,7 +182,7 @@ const runStep = (
           onFailure: (e) => Effect.succeed(blocked(e)),
           onSuccess: (scheme) =>
             scheme === undefined
-              ? action(page.click(step.target))
+              ? stepShot(step.target).pipe(Effect.andThen(action(page.click(step.target))))
               : Effect.succeed<StepOutcome>({
                   _tag: 'blocked',
                   message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
@@ -178,7 +190,9 @@ const runStep = (
         }),
       );
     case 'fill':
-      return action(page.fill(step.target, step.value));
+      return action(page.fill(step.target, step.value)).pipe(
+        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+      );
     case 'press':
       return action(page.press(step.key));
     case 'expectText':
@@ -187,6 +201,9 @@ const runStep = (
           found ? ok : { _tag: 'failed', message: `The text "${step.text}" did not appear.` },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
+        Effect.tap((outcome) =>
+          outcome._tag === 'ok' ? stepShot({ text: step.text }) : Effect.void,
+        ),
       );
     case 'expectUrl':
       return page.urlIncludes(step.includes).pipe(
@@ -202,22 +219,28 @@ const runStep = (
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
       );
-    case 'screenshot': {
-      const file = screenshot(step.name);
-      return page.screenshot(file.path).pipe(
-        Effect.tap(() => Effect.sync(() => saved(file))),
+    case 'screenshot':
+      return capture(step.name).pipe(
         Effect.as(ok),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
       );
-    }
   }
 };
+
+/** The element a step acts on, if it has one. */
+const targetOf = (step: Step): Target | undefined =>
+  step.action === 'click' || step.action === 'fill' ? step.target : undefined;
+
+/** `01-03`: the ID of the 3rd screenshot of the 1st case, as agents name screenshots. */
+export const shotId = (caseNumber: number, shot: number): string =>
+  `${pad(caseNumber)}-${pad(shot)}`;
 
 /**
  * Runs one case's steps in order and maps the outcome to a status: `passed` when every step ran
  * and every expectation held, `failed` at the first expectation that did not hold, `blocked`
  * at the first step that could not run. A case that does not pass also gets a screenshot of
- * the page as it was.
+ * the page as it was. Records when it and each step ran (`now`), every screenshot with the page
+ * state saved next to it, and a few facts about the page at the end.
  */
 export const runCase = (
   page: BrowserPage,
@@ -231,31 +254,73 @@ export const runCase = (
      * it is stored.
      */
     readonly evidenceFile: (fileName: string) => EvidenceFile;
+    /** Milliseconds since the session's video started. */
+    readonly now: Effect.Effect<number>;
+    /** Saves the page state of a screenshot (`ShotPage`) as JSON at an evidence file name. */
+    readonly savePage: (fileName: string, page: ShotPage) => Effect.Effect<void, unknown>;
   },
 ): Effect.Effect<CaseEntry> =>
   Effect.gen(function* () {
     const evidence: Array<string> = [];
     const evidenceNames: Record<string, string> = {};
-    let shots = 0;
-    const names = new Map<EvidenceFile, string>();
-    const screenshot = (name: string): EvidenceFile => {
-      const file = options.evidenceFile(evidenceFileName(options.caseNumber, ++shots, name));
-      names.set(file, name);
-      return file;
-    };
-    const saved = (file: EvidenceFile) => {
-      evidence.push(file.relative);
-      evidenceNames[file.relative] = names.get(file) ?? file.relative;
-    };
+    const shots: Array<Shot> = [];
+    const timings: Array<StepTiming> = [];
+    let count = 0;
+    const steps = withStartPage(spec.steps, options.jobUrl);
+    // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
+    const offset = steps.length - spec.steps.length;
+    /** The step running now, numbered as the ledger numbers them. */
+    let current = -offset;
+
+    /** Saves a screenshot with its page state, and records it. */
+    const capture = (
+      name: string,
+      kind: ShotKind,
+      shot: { readonly fullPage: boolean; readonly target?: Target | undefined },
+    ) =>
+      Effect.gen(function* () {
+        const number = ++count;
+        const fileName = evidenceFileName(options.caseNumber, number, name);
+        const file = options.evidenceFile(fileName);
+        const captured = yield* page.screenshot(file.path, shot);
+        const atMs = Math.round(yield* options.now);
+        evidence.push(file.relative);
+        evidenceNames[file.relative] = name;
+        const pageFile = fileName.replace(/\.png$/, '.json');
+        const saved = yield* options
+          .savePage(pageFile, {
+            version: 1,
+            url: captured.url,
+            width: captured.width,
+            height: captured.height,
+            scale: captured.scale,
+            candidates: captured.candidates,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        shots.push({
+          id: shotId(options.caseNumber, number),
+          path: file.relative,
+          name,
+          kind,
+          step: current,
+          fullPage: shot.fullPage,
+          width: captured.width,
+          height: captured.height,
+          ...(captured.target !== undefined ? { target: captured.target } : {}),
+          ...(saved ? { page: options.evidenceFile(pageFile).relative } : {}),
+          atMs,
+        });
+      });
+
     const base = { id: spec.id, title: spec.title };
     const done = (entry: Omit<CaseEntry, 'evidence' | 'evidenceNames'>): CaseEntry => ({
       ...entry,
       evidence,
       ...(evidence.length > 0 ? { evidenceNames } : {}),
     });
-    const steps = withStartPage(spec.steps, options.jobUrl);
-    // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
-    const offset = steps.length - spec.steps.length;
 
     /**
      * Set once the case's browser went somewhere it must not be captured, such as a `file:` page
@@ -267,6 +332,17 @@ export const runCase = (
       const scheme = refusedScheme(yield* page.url);
       return scheme === undefined ? undefined : ({ scheme, where: 'page' } satisfies Refusal);
     });
+
+    const stepShot: StepShot = (target) =>
+      Effect.gen(function* () {
+        // Nothing is captured from a page off the web; the step's own check reports it.
+        if ((yield* offWeb) !== undefined) return;
+        const step = steps[current - 1 + offset];
+        yield* capture(`step${current}-${step?.action ?? 'step'}`, 'step', {
+          fullPage: false,
+          target,
+        });
+      }).pipe(Effect.ignore);
 
     /** Ends the case at step `index` with `outcome`, or blocked if it went off the web. */
     const end = (index: number, outcome: Exclude<StepOutcome, { _tag: 'ok' }> | undefined) =>
@@ -283,12 +359,12 @@ export const runCase = (
             step: index + 1 - offset,
           });
         if (outcome === undefined) return undefined;
-        // A screenshot of how the page was when the case stopped.
-        const failure = screenshot(`step${index + 1 - offset}-${outcome._tag}`);
-        yield* page.screenshot(failure.path).pipe(
-          Effect.tap(() => Effect.sync(() => saved(failure))),
-          Effect.ignore,
-        );
+        // A screenshot of how the page was when the case stopped, with the step's element.
+        current = index + 1 - offset;
+        yield* capture(`step${index + 1 - offset}-${outcome._tag}`, 'failure', {
+          fullPage: true,
+          target: targetOf(steps[index]!),
+        }).pipe(Effect.ignore);
         return done({
           ...base,
           status: outcome._tag,
@@ -312,21 +388,63 @@ export const runCase = (
           ),
         );
 
-    for (const [index, step] of steps.entries()) {
-      const settled = yield* settle(index);
-      if (settled !== undefined) return settled;
-      // A page can also navigate on its own, later; so the check runs again right before a capture.
-      if (step.action === 'screenshot') {
-        const before = yield* end(index, undefined);
-        if (before !== undefined) return before;
+    const startMs = Math.round(yield* options.now);
+    /** Records when step `index` ran, from `from` until now. */
+    const timed = (index: number, from: number) =>
+      options.now.pipe(
+        Effect.map((to) => {
+          timings.push({ index: index + 1 - offset, startMs: from, endMs: Math.round(to) });
+        }),
+      );
+
+    const judged = yield* Effect.gen(function* () {
+      for (const [index, step] of steps.entries()) {
+        const settled = yield* settle(index);
+        if (settled !== undefined) return settled;
+        current = index + 1 - offset;
+        const from = Math.round(yield* options.now);
+        // A page can also navigate on its own, later; so the check runs again right before a capture.
+        if (step.action === 'screenshot') {
+          const before = yield* end(index, undefined);
+          if (before !== undefined) {
+            yield* timed(index, from);
+            return before;
+          }
+        }
+        const outcome = yield* runStep(
+          page,
+          step,
+          options.jobUrl,
+          (name) => capture(name, 'named', { fullPage: true }),
+          stepShot,
+        );
+        yield* timed(index, from);
+        if (outcome._tag === 'ok') {
+          const after = yield* end(index, undefined);
+          if (after !== undefined) return after;
+          continue;
+        }
+        return (yield* end(index, outcome))!;
       }
-      const outcome = yield* runStep(page, step, options.jobUrl, screenshot, saved);
-      if (outcome._tag === 'ok') {
-        const after = yield* end(index, undefined);
-        if (after !== undefined) return after;
-        continue;
-      }
-      return (yield* end(index, outcome))!;
-    }
-    return (yield* settle(steps.length)) ?? done({ ...base, status: 'passed' });
+      return (yield* settle(steps.length)) ?? done({ ...base, status: 'passed' });
+    });
+
+    // Facts come only from a page on the web, like screenshots.
+    const decided = judged.step === undefined ? undefined : steps[judged.step - 1 + offset];
+    const facts =
+      (yield* offWeb) === undefined
+        ? yield* page.facts({
+            target: decided === undefined ? undefined : targetOf(decided),
+            text: judged.status !== 'passed',
+          })
+        : undefined;
+    const endMs = Math.round(yield* options.now);
+    return {
+      ...judged,
+      startMs,
+      endMs,
+      steps: timings,
+      ...(shots.length > 0 ? { shots } : {}),
+      ...(facts !== undefined ? { facts } : {}),
+    };
   });

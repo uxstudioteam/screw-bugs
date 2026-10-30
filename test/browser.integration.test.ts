@@ -2,10 +2,11 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
-import { Effect, FileSystem, Layer, Path } from 'effect';
+import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
-import { Browser, Engine } from '../src/core/index.js';
+import { Browser, Engine, webmDurationMs } from '../src/core/index.js';
+import { ShotPage } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
@@ -17,6 +18,11 @@ const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  // A cookie set in one case, and a page that says whether it is there.
+  '/remember': `<!doctype html><title>Remember</title>
+    <script>document.cookie = 'who=ada; path=/'</script><p>Remembered</p>`,
+  '/who': `<!doctype html><title>Who</title><p id="who"></p>
+    <script>document.getElementById('who').textContent = document.cookie.includes('who=ada') ? 'Hello Ada' : 'Hello stranger'</script>`,
   // Links to error pages, and things that must not count as one: a hash link, a missing image
   // and a failing fetch.
   '/links': `<!doctype html><title>Links</title>
@@ -397,7 +403,13 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ...ledger.cases.flatMap((c) => c.evidence),
           ])
             yield* fs.access(path.join(dir, file));
-          expect(ledger.cases[0]?.evidence).toEqual(['evidence/01/01-dashboard.png']);
+          // A screenshot at each step that acts on an element, and the named one.
+          expect(ledger.cases[0]?.evidence).toEqual([
+            'evidence/01/01-step1-fill.png',
+            'evidence/01/02-step2-click.png',
+            'evidence/01/03-step4-expecttext.png',
+            'evidence/01/04-dashboard.png',
+          ]);
 
           const loads = yield* engine.awaitRun(yield* engine.startRun({ version: 1, url }));
           expect(loads.cases.map((c) => c.status)).toEqual(['passed']);
@@ -424,6 +436,148 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             }),
           );
           expect(mobile.cases.map((c) => [c.status, c.reason])).toEqual([['passed', undefined]]);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'records one video of the session, with boxes, page state and shared cookies',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'login',
+                title: 'Signing in',
+                steps: [
+                  { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+                  { action: 'click', target: { role: 'button', name: 'Sign in' } },
+                  { action: 'expectText', text: 'Signed in' },
+                ],
+              },
+              {
+                id: 'missing',
+                title: 'A missing page',
+                steps: [{ action: 'goto', url: '/missing' }],
+              },
+              {
+                id: 'remember',
+                title: 'Remember me',
+                steps: [{ action: 'goto', url: '/remember' }],
+              },
+              // The cookie of the last case is still there: one session, shared storage.
+              {
+                id: 'who',
+                title: 'Remembered',
+                steps: [
+                  { action: 'goto', url: '/who' },
+                  { action: 'expectText', text: 'Hello Ada' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          // A failed case does not stop the session.
+          expect(ledger.cases.map((c) => c.status)).toEqual([
+            'passed',
+            'failed',
+            'passed',
+            'passed',
+          ]);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+
+          // One video for the whole session, whole and as long as the session.
+          const [session] = ledger.sessions ?? [];
+          expect(ledger.sessions).toHaveLength(1);
+          expect(session).toMatchObject({ number: 1, video: 'video/session-1.webm' });
+          expect(session?.videoProblem).toBeUndefined();
+          const video = yield* fs.readFile(path.join(dir, 'video', 'session-1.webm'));
+          expect(video.length).toBeGreaterThan(1000);
+          const length = webmDurationMs(video)!;
+          expect(length).toBe(session?.videoDurationMs);
+          expect(length).toBeGreaterThan(session!.durationMs! - 2000);
+          // Only the session's own video: none of other tabs or raw recorder files.
+          expect(yield* fs.readDirectory(path.join(dir, 'video'))).toEqual(['session-1.webm']);
+
+          // Cases follow each other in the video.
+          const [login, missing] = ledger.cases;
+          expect(missing!.startMs!).toBeGreaterThanOrEqual(login!.endMs!);
+          expect(login!.steps!.map((s) => s.index)).toEqual([0, 1, 2, 3]);
+
+          // The click's screenshot, taken before the click, has the button's box.
+          const click = login!.shots!.find((shot) => shot.name === 'step2-click')!;
+          expect(click).toMatchObject({
+            kind: 'step',
+            step: 2,
+            fullPage: false,
+            width: 1280,
+            height: 800,
+          });
+          expect(click.target!.width).toBeGreaterThan(10);
+          expect(click.target!.height).toBeGreaterThan(5);
+          // And the page state saved with it names that button at that place.
+          const page = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))(
+            yield* fs.readFileString(path.join(dir, click.page!)),
+          );
+          const button = page.candidates.find((c) => c.role === 'button' && c.name === 'Sign in');
+          expect(button?.box).toEqual(click.target);
+          expect(
+            page.candidates.some(
+              (c) => c.role === 'heading' && c.text === 'Welcome to the fixture',
+            ),
+          ).toBe(true);
+
+          // Page facts for the failed case: where it was and the HTTP error, no DOM.
+          expect(missing!.facts).toMatchObject({
+            url: `${url}missing`,
+            httpErrors: [{ url: `${url}missing`, status: 404 }],
+            text: 'Not found',
+          });
+
+          // Highlights are placed from the saved page state and drawn onto a copy.
+          const saved = yield* engine.submitFindings(jobId, {
+            headline: 'Sign-in works.',
+            fixes: [],
+            cases: [
+              {
+                id: 'login',
+                highlights: [
+                  { shot: click.id, target: { role: 'button', name: 'Sign in' }, mark: 'green' },
+                  { shot: click.id, target: { text: 'Welcome' }, mark: 'red' },
+                  { shot: click.id, target: { text: 'Not on the page' }, mark: 'red' },
+                ],
+              },
+            ],
+          });
+          expect(saved.marks[click.id]?.map((m) => m.box !== undefined)).toEqual([
+            true,
+            true,
+            false,
+          ]);
+          expect(saved.annotated).toEqual([path.join(dir, 'annotated', `${click.id}.png`)]);
+          const copy = yield* fs.readFile(saved.annotated[0]!);
+          // A PNG as large as the screenshot.
+          const view = new DataView(copy.buffer, copy.byteOffset, copy.byteLength);
+          expect([view.getUint32(16), view.getUint32(20)]).toEqual([1280, 800]);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
@@ -517,7 +671,8 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             step: 2,
             reason:
               'Step 2 (click button "Data frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
-            evidence: [],
+            // Only the page before the click, when the frame was still on the web.
+            evidence: ['evidence/06/01-step2-click.png'],
           });
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),

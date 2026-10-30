@@ -35,9 +35,20 @@ export const ProcessId = Context.Reference<number | undefined>('screw-bugs/Proce
   defaultValue: () => undefined,
 });
 
+/**
+ * The version of screw-bugs running jobs, recorded in each ledger. The CLI provides it from its
+ * package.json; undefined leaves it out.
+ */
+export const AppVersion = Context.Reference<string | undefined>('screw-bugs/AppVersion', {
+  defaultValue: () => undefined,
+});
+
 /** Marks every case that has no result yet as not verified because the run stopped first. */
-export const markUnreached = (cases: CaseLedger['cases']): CaseLedger['cases'] =>
-  cases.map((c) => (c.status === 'not_verified' ? { ...c, reason: STOPPED_BEFORE_CASE } : c));
+export const markUnreached = (
+  cases: CaseLedger['cases'],
+  reason: string = STOPPED_BEFORE_CASE,
+): CaseLedger['cases'] =>
+  cases.map((c) => (c.status === 'not_verified' && c.reason === undefined ? { ...c, reason } : c));
 
 /**
  * The ledger as it should be reported at `nowMs`: a queued or running job whose heartbeat is

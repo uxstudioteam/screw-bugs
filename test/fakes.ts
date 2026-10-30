@@ -1,11 +1,12 @@
 import { NodeServices } from '@effect/platform-node';
-import { DateTime, Effect, FileSystem, Layer, Queue } from 'effect';
+import { Clock, DateTime, Effect, FileSystem, Layer, Queue } from 'effect';
 import {
   AccountBook,
   Browser,
   type BrowserInfo,
   BrowserNotFound,
   type BrowserPage,
+  type BrowserSessionPage,
   describeTarget,
   type LoadProblem,
   Notifier,
@@ -16,7 +17,13 @@ import {
   Storage,
   withLiveness,
 } from '../src/core/index.js';
-import { type CaseLedger, type Device, type JobId, type JobRecord } from '../src/schema/index.js';
+import {
+  type Candidate,
+  type CaseLedger,
+  type Device,
+  type JobId,
+  type JobRecord,
+} from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 
 const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
@@ -41,11 +48,25 @@ export interface FakeSite {
   readonly popups?: Record<string, string>;
   /** Elements that point a frame in the page at a URL. */
   readonly frames?: Record<string, string>;
+  /** Elements whose click crashes the browser. */
+  readonly crashes?: ReadonlyArray<string>;
+  /** What every screenshot saves as its page state. */
+  readonly candidates?: ReadonlyArray<Candidate>;
 }
 
+/** Where a fake screenshot says a step's element is. */
+export const FAKE_TARGET_BOX = { x: 10, y: 20, width: 100, height: 30 };
+
+/** A fake page with a way to start a new case on it, as a session does. */
+export type FakePage = BrowserPage & {
+  readonly reset: () => void;
+  readonly crashed: () => string | undefined;
+};
+
 /** A scripted page; `log` records every call so tests can see which steps ran. */
-export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage => {
+export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
   let url = 'about:blank';
+  let crashed: string | undefined;
   /** The step `settle` last named; loads started since are that step's. */
   let step = 0;
   let loads: Array<LoadProblem> = [];
@@ -81,6 +102,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
       find(target).pipe(
         Effect.map((name) => {
           log.push(`click ${name}`);
+          if (site.crashes?.includes(name)) crashed = 'the page crashed.';
           const popup = site.popups?.[name];
           if (popup !== undefined) {
             const scheme = refusedScheme(popup);
@@ -134,32 +156,98 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): BrowserPage =
         return first;
       }),
     refused: Effect.sync(() => refused),
-    screenshot: (path) => Effect.sync(() => void log.push(`screenshot ${path}`)),
+    screenshot: (path, options) =>
+      Effect.sync(() => {
+        log.push(`screenshot ${path}`);
+        return {
+          width: 1280,
+          height: options.fullPage ? 2000 : 800,
+          scale: 1,
+          url,
+          target: options.target === undefined ? undefined : FAKE_TARGET_BOX,
+          candidates: site.candidates ?? [],
+        };
+      }),
+    facts: ({ text }) =>
+      Effect.sync(() => ({
+        url,
+        ...(text ? { text: (site.texts ?? []).join(' ') || 'Fake page' } : {}),
+        httpErrors: [],
+      })),
+    reset: () => {
+      loads = [];
+      step = 0;
+      refused = undefined;
+    },
+    crashed: () => crashed,
   };
 };
 
+/**
+ * A session on one fake page. A case for which `hangs` says so never starts, so its run stays
+ * busy until it is interrupted.
+ */
+export const fakeSession = (
+  page: FakePage,
+  log: Array<string> = [],
+  options: { readonly hangs?: () => boolean } = {},
+): Effect.Effect<BrowserSessionPage> =>
+  Effect.gen(function* () {
+    const videoStartedAt = yield* Clock.currentTimeMillis;
+    return {
+      page,
+      beginCase: Effect.suspend(() => {
+        if (options.hangs?.()) return Effect.never;
+        log.push('begin case');
+        page.reset();
+        return Effect.void;
+      }),
+      crashed: Effect.sync(() => page.crashed()),
+      videoStartedAt,
+      close: Effect.sync(() => {
+        log.push('close session');
+        return { videoProblem: 'Fake browsers record no video.' };
+      }),
+    };
+  });
+
 export const fakeDeviceLabel = (device: Device) =>
   device === 'mobile' ? 'Fake phone' : 'Fake desktop';
+
+/** Annotating writes nothing in tests; it says it wrote every copy. */
+const fakeAnnotate = (log: Array<string>) => (jobs: ReadonlyArray<{ readonly out: string }>) =>
+  Effect.sync(() => {
+    for (const job of jobs) log.push(`annotate ${job.out}`);
+    return jobs.map((job) => job.out);
+  });
 
 export const browserWith = (site: FakeSite, log: Array<string> = []) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     open: () =>
-      Effect.succeed({ info: chrome, newPage: () => Effect.succeed(fakePage(site, log)) }),
+      Effect.succeed({
+        info: chrome,
+        newSession: () => fakeSession(fakePage(site, log), log),
+      }),
     deviceLabel: fakeDeviceLabel,
+    annotate: fakeAnnotate(log),
   });
 
-/** The first page opens; every later one never does, so the run stays busy until interrupted. */
+/**
+ * The first case runs; no later one starts, in this run or any other, so a run stays busy until
+ * it is interrupted.
+ */
 export const browserHangingAfterFirstPage = (site: FakeSite) => {
-  let pages = 0;
+  let cases = 0;
   return Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     open: () =>
       Effect.succeed({
         info: chrome,
-        newPage: () => (++pages === 1 ? Effect.succeed(fakePage(site)) : Effect.never),
+        newSession: () => fakeSession(fakePage(site), [], { hangs: () => ++cases > 1 }),
       }),
     deviceLabel: fakeDeviceLabel,
+    annotate: fakeAnnotate([]),
   });
 };
 
@@ -169,6 +257,7 @@ export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   deviceLabel: fakeDeviceLabel,
+  annotate: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
 });
 
 export const AccountBookEmpty = Layer.succeed(AccountBook, { list: Effect.succeed([]) });
@@ -197,6 +286,8 @@ export const storageInMemory = Effect.gen(function* () {
   const ledgers = new Map<JobId, CaseLedger>();
   /** Report files by path. */
   const reports = new Map<string, string>();
+  /** Other run files by absolute path. */
+  const files = new Map<string, string>();
   let created = 0;
   const found = <A>(jobId: JobId, get: () => A | undefined) =>
     Effect.suspend(() => {
@@ -245,6 +336,15 @@ export const storageInMemory = Effect.gen(function* () {
       ),
     runDir: (jobId) => `/memory/${jobId}`,
     evidencePath: (jobId, fileName) => `/memory/${jobId}/evidence/${fileName}`,
+    filePath: (jobId, relative) => `/memory/${jobId}/${relative}`,
+    writeFile: (jobId, relative, text) =>
+      Effect.sync(() => void files.set(`/memory/${jobId}/${relative}`, text)),
+    readFile: (jobId, relative) => Effect.sync(() => files.get(`/memory/${jobId}/${relative}`)),
+    probe: (jobId, relative) =>
+      Effect.sync(() => {
+        const text = files.get(`/memory/${jobId}/${relative}`);
+        return text === undefined ? undefined : { size: text.length, head: new Uint8Array() };
+      }),
   });
   return { layer: Layer.succeed(Storage, storage), reads, writes };
 });

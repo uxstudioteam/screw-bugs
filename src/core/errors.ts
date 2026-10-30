@@ -33,3 +33,17 @@ export class PageActionFailed extends Data.TaggedError('PageActionFailed')<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
+
+/** A run that has not ended yet cannot take findings: its evidence is not final. */
+export class RunNotEnded extends Data.TaggedError('RunNotEnded')<{
+  readonly jobId: string;
+}> {}
+
+/** Findings that do not fit the run: one plain line per problem, saying what to change. */
+export class FindingsRejected extends Data.TaggedError('FindingsRejected')<{
+  readonly problems: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return this.problems.join('\n');
+  }
+}

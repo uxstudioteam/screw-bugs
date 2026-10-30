@@ -123,14 +123,33 @@ export const Step = Schema.Union([
 ]);
 export type Step = typeof Step.Type;
 
+/** The longest `success` sentence a case may have. */
+export const SUCCESS_MAX = 300;
+
 /** One thing to check, written by the caller. */
 export const CaseSpec = Schema.Struct({
   id: Slug.annotate({ description: 'Short unique ID, such as login-works.' }),
   title: Schema.NonEmptyString,
-  steps: Schema.Array(Step).check(Schema.isMinLength(1)).annotate({
-    description:
-      'Run in order in a fresh browser context. If the first step is not goto, the case starts at the job URL.',
-  }),
+  steps: Schema.Array(Step)
+    .check(Schema.isMinLength(1))
+    .annotate({
+      description:
+        'Run in order. Cases run one after another in one browser session, so cookies and storage ' +
+        'carry over. If the first step is not goto, the case starts at the job URL.',
+    }),
+  /**
+   * What success looks like, in one plain sentence, written by the caller when it plans the case.
+   * Shown in the report next to the case; never interpreted, and it decides nothing.
+   */
+  success: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMaxLength(SUCCESS_MAX, { message: `Use at most ${SUCCESS_MAX} characters` }),
+    ).annotate({
+      description:
+        'One plain sentence of what success looks like, such as "A new user lands on the ' +
+        'dashboard and sees a welcome message." Shown in the report; never interpreted.',
+    }),
+  ),
 });
 export type CaseSpec = typeof CaseSpec.Type;
 

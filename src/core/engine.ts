@@ -1,20 +1,50 @@
-import { Cause, Context, DateTime, Effect, Fiber, Layer, Semaphore } from 'effect';
+import { Cause, Clock, Context, DateTime, Effect, Fiber, Layer, Schema, Semaphore } from 'effect';
 import {
   type Answer,
+  annotatedFile,
   type CaseEntry,
   type CaseLedger,
   casesOf,
+  Findings,
   type JobId,
   type JobRecord,
   type JobSpec,
+  type PlacedMark,
   type ReportBundle,
   reportBundleOf,
   runFiles,
+  type Session,
+  type Shot,
+  ShotPage,
+  videoFile,
 } from '../schema/index.js';
-import { NotImplemented, type RunNotFound, StorageFailed } from './errors.js';
-import { HEARTBEAT_INTERVAL_MS, markUnreached, ProcessId, RUN_INTERRUPTED } from './liveness.js';
-import { AccountBook, Browser, Notifier, ReportRenderer, Storage } from './services.js';
+import {
+  FindingsRejected,
+  NotImplemented,
+  RunNotEnded,
+  type RunNotFound,
+  StorageFailed,
+} from './errors.js';
+import { checkFindings, evidencePackOf } from './evidence.js';
+import {
+  AppVersion,
+  HEARTBEAT_INTERVAL_MS,
+  markUnreached,
+  ProcessId,
+  RUN_INTERRUPTED,
+} from './liveness.js';
+import { placeMarks } from './marks.js';
+import {
+  AccountBook,
+  type AnnotateJob,
+  Browser,
+  type BrowserSessionPage,
+  Notifier,
+  ReportRenderer,
+  Storage,
+} from './services.js';
 import { runCase } from './steps.js';
+import { VIDEO_HEAD_BYTES, videoProblemOf, webmDurationMs } from './video.js';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -68,6 +98,26 @@ export class Engine extends Context.Service<
       { readonly path: string; readonly bundle: ReportBundle },
       RunNotFound | StorageFailed
     >;
+    /** The report bundle of a run as it is now, with the agent's write-up if it gave one. */
+    readonly bundle: (jobId: JobId) => Effect.Effect<ReportBundle, RunNotFound | StorageFailed>;
+    /**
+     * Checks an agent's findings against an ended run (`checkFindings`), saves them as
+     * `findings.json`, and draws their highlights onto copies of the screenshots. Writes no
+     * report: whoever calls it decides which report the run may get.
+     */
+    readonly submitFindings: (
+      jobId: JobId,
+      findings: Findings,
+    ) => Effect.Effect<
+      {
+        /** Absolute path of `findings.json`. */
+        readonly path: string;
+        readonly marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>;
+        /** Absolute paths of the annotated copies written. */
+        readonly annotated: ReadonlyArray<string>;
+      },
+      RunNotFound | StorageFailed | RunNotEnded | FindingsRejected
+    >;
   }
 >()('screw-bugs/Engine') {
   static readonly layer = Layer.effect(
@@ -79,6 +129,7 @@ export class Engine extends Context.Service<
       const notifier = yield* Notifier;
       const renderer = yield* ReportRenderer;
       const pid = yield* ProcessId;
+      const version = yield* AppVersion;
       // Runs live as long as the engine: one command, or the whole MCP server process.
       const scope = yield* Effect.scope;
       const running = new Map<JobId, Fiber.Fiber<void>>();
@@ -95,19 +146,86 @@ export class Engine extends Context.Service<
           })),
         );
 
+      const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Findings));
+      const decodePage = Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage));
+
+      /** The saved findings of a run; a damaged file reads as none, so the report still renders. */
+      const findingsOf = (jobId: JobId) =>
+        storage
+          .readFile(jobId, runFiles.findings)
+          .pipe(
+            Effect.flatMap((text) =>
+              text === undefined
+                ? Effect.succeed(undefined)
+                : decodeFindings(text).pipe(Effect.orElseSucceed(() => undefined)),
+            ),
+          );
+
+      const shotsOf = (ledger: CaseLedger) =>
+        new Map(ledger.cases.flatMap((c) => (c.shots ?? []).map((shot) => [shot.id, shot])));
+
+      /** Places the highlights of `findings`, reading the page state of the screenshots they use. */
+      const marksOf = (jobId: JobId, ledger: CaseLedger, findings: Findings) =>
+        Effect.gen(function* () {
+          const shots = shotsOf(ledger);
+          const used = new Set(
+            findings.cases.flatMap((c) => (c.highlights ?? []).map((h) => h.shot)),
+          );
+          const withPages = new Map<string, { shot: Shot; page: ShotPage | undefined }>();
+          for (const id of used) {
+            const shot = shots.get(id);
+            if (shot === undefined) continue;
+            const text =
+              shot.page === undefined ? undefined : yield* storage.readFile(jobId, shot.page);
+            const page =
+              text === undefined
+                ? undefined
+                : yield* decodePage(text).pipe(Effect.orElseSucceed(() => undefined));
+            withPages.set(id, { shot, page });
+          }
+          return placeMarks(findings, withPages);
+        });
+
+      /** The report bundle: the run, plus the agent's write-up and its placed marks, if any. */
+      const assemble = (job: JobRecord, ledger: CaseLedger) =>
+        Effect.gen(function* () {
+          const findings = yield* findingsOf(job.jobId);
+          if (findings === undefined) return reportBundleOf(job, ledger);
+          const marks = yield* marksOf(job.jobId, ledger, findings);
+          const annotated: Record<string, string> = {};
+          for (const [id, placed] of Object.entries(marks)) {
+            if (!placed.some((m) => m.box !== undefined)) continue;
+            const file = annotatedFile(id);
+            if ((yield* storage.probe(job.jobId, file, 0)) !== undefined) annotated[id] = file;
+          }
+          return reportBundleOf(job, ledger, { findings, marks, annotated });
+        });
+
       const renderReport = (job: JobRecord, ledger: CaseLedger, interrupted = false) =>
-        Effect.suspend(() => {
-          const own = reportBundleOf(job, ledger);
+        Effect.gen(function* () {
+          const own = yield* assemble(job, ledger);
           if (!interrupted)
-            return bounded(runFiles.html, storage.writeReport(job.jobId, renderer.html(own))).pipe(
-              Effect.map((path) => ({ path, bundle: own })),
-            );
+            return yield* bounded(
+              runFiles.html,
+              storage.writeReport(job.jobId, renderer.html(own)),
+            ).pipe(Effect.map((path) => ({ path, bundle: own })));
           const bundle = { ...own, files: { ...own.files, html: runFiles.interruptedHtml } };
-          return bounded(
+          return yield* bounded(
             runFiles.interruptedHtml,
             storage.writeInterruptedReport(job.jobId, renderer.html(bundle)),
           ).pipe(Effect.map((path) => ({ path, bundle })));
         });
+
+      /** Writes `evidence.json`, the evidence pack an agent writes its findings from. */
+      const writeEvidence = (job: JobRecord, ledger: CaseLedger) =>
+        bounded(
+          runFiles.evidence,
+          storage.writeFile(
+            job.jobId,
+            runFiles.evidence,
+            `${JSON.stringify(evidencePackOf(job, ledger), null, 2)}\n`,
+          ),
+        );
 
       /**
        * Writes the report of a run that just ended. The report is derived from the ledger and can
@@ -116,7 +234,9 @@ export class Engine extends Context.Service<
        */
       const reportOnEnd = (ledger: CaseLedger) =>
         storage.readJob(ledger.jobId).pipe(
-          Effect.flatMap((job) => renderReport(job, ledger)),
+          Effect.flatMap((job) =>
+            writeEvidence(job, ledger).pipe(Effect.andThen(renderReport(job, ledger))),
+          ),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.failCause(cause)
@@ -152,6 +272,7 @@ export class Engine extends Context.Service<
             startedAt: yield* now,
             cases: notVerified(spec),
             ...device(spec),
+            ...(version !== undefined ? { version } : {}),
           };
           /**
            * One write at a time, each finished even when interrupted (but bounded, see
@@ -172,18 +293,73 @@ export class Engine extends Context.Service<
             );
           const update = (change: (current: CaseLedger) => CaseLedger) => write(change, false);
           const save = (next: CaseLedger) => update(() => next);
-          /** The final write: report.html, then the ended ledger. */
+          /** The final write: evidence.json and report.html, then the ended ledger. */
           const end = (next: CaseLedger) => write(() => next, true);
 
-          /** Ends the job early: whatever has not run stays not verified, with this reason. */
-          const stop = (error: string) =>
+          /** The session that is open, if one is: its number, video and when its video started. */
+          let open:
+            | { readonly number: number; readonly video: string; startedAt: number }
+            | undefined;
+
+          /**
+           * Checks the video of the open session once its browser is closed: it exists, is not
+           * empty, and is about as long as the session ran (`videoProblemOf`).
+           */
+          const sessionEnd = Effect.gen(function* () {
+            if (open === undefined) return undefined;
+            const { number, video, startedAt } = open;
+            open = undefined;
+            const durationMs = Math.round((yield* Clock.currentTimeMillis) - startedAt);
+            const file = yield* storage.probe(jobId, video, VIDEO_HEAD_BYTES);
+            const videoDurationMs = file === undefined ? undefined : webmDurationMs(file.head);
+            const problem = videoProblemOf(
+              file === undefined ? undefined : { size: file.size, durationMs: videoDurationMs },
+              durationMs,
+            );
+            return {
+              number,
+              fields: {
+                endedAt: yield* now,
+                durationMs,
+                ...(file !== undefined && file.size > 0 ? { video } : {}),
+                ...(videoDurationMs !== undefined ? { videoDurationMs } : {}),
+                ...(problem !== undefined ? { videoProblem: problem } : {}),
+              } satisfies Partial<Session>,
+            };
+          });
+
+          /** The sessions of `current` with the one that just ended filled in. */
+          const withSession = (
+            current: CaseLedger,
+            ended: Effect.Success<typeof sessionEnd>,
+            videoProblem?: string,
+          ): Pick<CaseLedger, 'sessions'> =>
+            current.sessions === undefined
+              ? {}
+              : {
+                  sessions: current.sessions.map((s) =>
+                    s.number !== ended?.number
+                      ? s
+                      : {
+                          ...s,
+                          ...ended.fields,
+                          // The browser's own reason, such as recording not being possible, says more.
+                          ...(videoProblem !== undefined ? { videoProblem } : {}),
+                        },
+                  ),
+                };
+
+          /** Ends the job early: whatever has not run stays not verified, with `reason`. */
+          const stop = (error: string, reason?: string) =>
             Effect.gen(function* () {
+              const ended = yield* sessionEnd;
               yield* end({
                 ...ledger,
                 state: 'errored',
                 finishedAt: yield* now,
                 error,
-                cases: markUnreached(ledger.cases),
+                cases: markUnreached(ledger.cases, reason),
+                ...withSession(ledger, ended),
               });
               yield* notifier.notify({ jobId, state: 'errored', message: error });
             });
@@ -199,27 +375,84 @@ export class Engine extends Context.Service<
                 Effect.forkScoped,
               );
               yield* notifier.notify({ jobId, state: 'running', message: 'Run started.' });
-              const session = yield* browser.open({ headed: false });
+              const browserSession = yield* browser.open({ headed: false });
+              // One session: one test user in one browser, recorded as one video. Its cases run
+              // one after another in job order and share cookies and storage.
+              const video = videoFile(1);
+              const session: BrowserSessionPage = yield* browserSession.newSession({
+                device: spec.device ?? 'desktop',
+                video: {
+                  dir: storage.filePath(jobId, runFiles.videoDir),
+                  path: storage.filePath(jobId, video),
+                },
+              });
+              open = { number: 1, video, startedAt: session.videoStartedAt };
+              const startedAt = yield* now;
+              yield* update((current) => ({
+                ...current,
+                sessions: [
+                  {
+                    number: 1,
+                    startedAt,
+                    ...(spec.account !== undefined ? { account: spec.account } : {}),
+                  },
+                ],
+              }));
+              const sinceVideo = Clock.currentTimeMillis.pipe(
+                Effect.map((ms) => ms - session.videoStartedAt),
+              );
+              let crash: { readonly caseId: string; readonly message: string } | undefined;
               for (const [index, caseSpec] of cases.entries()) {
-                const entry = yield* Effect.scoped(
-                  Effect.gen(function* () {
-                    const page = yield* session.newPage({ device: spec.device ?? 'desktop' });
-                    return yield* runCase(page, caseSpec, {
-                      jobUrl: spec.url,
-                      caseNumber: index + 1,
-                      evidenceFile: (fileName) => ({
-                        path: storage.evidencePath(jobId, fileName),
-                        relative: `evidence/${fileName}`,
-                      }),
-                    });
+                yield* session.beginCase;
+                const entry = yield* runCase(session.page, caseSpec, {
+                  jobUrl: spec.url,
+                  caseNumber: index + 1,
+                  evidenceFile: (fileName) => ({
+                    path: storage.evidencePath(jobId, fileName),
+                    relative: `${runFiles.evidenceDir}/${fileName}`,
                   }),
-                );
+                  now: sinceVideo,
+                  savePage: (fileName, page) =>
+                    storage.writeFile(
+                      jobId,
+                      `${runFiles.evidenceDir}/${fileName}`,
+                      JSON.stringify(page),
+                    ),
+                });
                 yield* update((current) => ({
                   ...current,
-                  cases: current.cases.with(index, entry),
+                  cases: current.cases.with(index, { ...entry, session: 1 }),
                 }));
+                // A failed or blocked case does not stop the session; a browser that is gone does.
+                const crashed = yield* session.crashed;
+                if (crashed !== undefined) {
+                  crash = { caseId: caseSpec.id, message: crashed };
+                  break;
+                }
               }
-              yield* end({ ...ledger, state: 'finished', finishedAt: yield* now });
+              const { videoProblem } = yield* session.close;
+              const ended = yield* sessionEnd;
+              if (crash !== undefined) {
+                const error = `The browser stopped working during case "${crash.caseId}": ${crash.message}`;
+                yield* end({
+                  ...ledger,
+                  state: 'errored',
+                  finishedAt: yield* now,
+                  error,
+                  cases: markUnreached(
+                    ledger.cases,
+                    `The browser stopped working during case "${crash.caseId}", so this case did not run.`,
+                  ),
+                  ...withSession(ledger, ended, videoProblem),
+                });
+                return yield* notifier.notify({ jobId, state: 'errored', message: error });
+              }
+              yield* end({
+                ...ledger,
+                state: 'finished',
+                finishedAt: yield* now,
+                ...withSession(ledger, ended, videoProblem),
+              });
               yield* notifier.notify({ jobId, state: 'finished', message: 'Run finished.' });
             }),
           );
@@ -243,6 +476,34 @@ export class Engine extends Context.Service<
         });
 
       const status = (jobId: JobId) => storage.readLedger(jobId);
+
+      /** Draws the placed marks onto copies of their screenshots; returns the copies written. */
+      const bake = (
+        jobId: JobId,
+        ledger: CaseLedger,
+        marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>,
+      ) =>
+        Effect.gen(function* () {
+          const shots = shotsOf(ledger);
+          const jobs: Array<AnnotateJob> = [];
+          for (const [id, placed] of Object.entries(marks)) {
+            const shot = shots.get(id);
+            const boxed = placed.flatMap((m, i) =>
+              m.box === undefined ? [] : [{ box: m.box, color: m.mark, label: String(i + 1) }],
+            );
+            if (shot === undefined || boxed.length === 0) continue;
+            jobs.push({
+              image: storage.filePath(jobId, shot.path),
+              out: storage.filePath(jobId, annotatedFile(id)),
+              width: shot.width,
+              height: shot.height,
+              marks: boxed,
+            });
+          }
+          if (jobs.length === 0) return [];
+          // Copies are a convenience for pull requests; without a browser there are none.
+          return yield* browser.annotate(jobs).pipe(Effect.orElseSucceed(() => []));
+        });
 
       return Engine.of({
         startRun: (spec) =>
@@ -281,6 +542,29 @@ export class Engine extends Context.Service<
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
             return yield* renderReport(job, yield* status(jobId), options?.interrupted);
+          }),
+
+        bundle: (jobId) =>
+          Effect.gen(function* () {
+            const job = yield* storage.readJob(jobId);
+            return yield* assemble(job, yield* status(jobId));
+          }),
+
+        submitFindings: (jobId, findings) =>
+          Effect.gen(function* () {
+            const job = yield* storage.readJob(jobId);
+            const ledger = yield* status(jobId);
+            if (ledger.state !== 'finished' && ledger.state !== 'errored')
+              return yield* new RunNotEnded({ jobId });
+            const problems = checkFindings(findings, evidencePackOf(job, ledger));
+            if (problems.length > 0) return yield* new FindingsRejected({ problems });
+            yield* bounded(
+              runFiles.findings,
+              storage.writeFile(jobId, runFiles.findings, `${JSON.stringify(findings, null, 2)}\n`),
+            );
+            const marks = yield* marksOf(jobId, ledger, findings);
+            const annotated = yield* bake(jobId, ledger, marks);
+            return { path: storage.filePath(jobId, runFiles.findings), marks, annotated };
           }),
       });
     }),

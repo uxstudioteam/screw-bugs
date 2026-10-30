@@ -1,11 +1,14 @@
 import { Context, type Effect, type Scope } from 'effect';
 import type {
+  Box,
+  Candidate,
   CaseLedger,
   Device,
   JobId,
   JobRecord,
   JobSpec,
   JobState,
+  PageFacts,
   ReportBundle,
   Target,
 } from '../schema/index.js';
@@ -46,9 +49,22 @@ export interface Refusal {
   readonly where: 'page' | 'frame' | 'window';
 }
 
+/** What a screenshot captured besides the image: its size and the page state for highlights. */
+export interface ShotCapture {
+  /** Image size in pixels, and image pixels per CSS pixel. */
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly url: string;
+  /** The box of the `target` asked for, when it could be measured; never a guess. */
+  readonly target: Box | undefined;
+  /** Elements on the page a highlight may name (see `ShotPage`), at most `CANDIDATES_MAX`. */
+  readonly candidates: ReadonlyArray<Candidate>;
+}
+
 /**
- * One tab in its own browser context, so cases share no cookies or storage. The adapter owns
- * the timeouts; every operation gives up after a few seconds rather than hanging.
+ * The tab a session's cases run in, one after another. The adapter owns the timeouts; every
+ * operation gives up after a few seconds rather than hanging.
  */
 export interface BrowserPage {
   /**
@@ -82,17 +98,73 @@ export interface BrowserPage {
    * case's pages may be captured.
    */
   readonly refused: Effect.Effect<Refusal | undefined>;
-  /** Saves a full-page PNG at `path`, an absolute file path. */
-  readonly screenshot: (path: string) => Effect.Effect<void, PageActionFailed>;
+  /**
+   * Saves a PNG at `path`, an absolute file path: the whole page, or what is in the viewport. With
+   * `target`, the box of that element is measured too, without waiting for it.
+   */
+  readonly screenshot: (
+    path: string,
+    options: { readonly fullPage: boolean; readonly target?: Target | undefined },
+  ) => Effect.Effect<ShotCapture, PageActionFailed>;
+  /**
+   * Short facts about the page now (see `PageFacts`); with `text`, the visible text near
+   * `target`, or the start of the page's when there is none or it is not found. Never fails.
+   */
+  readonly facts: (options: {
+    readonly target: Target | undefined;
+    readonly text: boolean;
+  }) => Effect.Effect<PageFacts>;
+}
+
+/**
+ * One test user in one browser, start to end: one context and one tab, recorded as one
+ * continuous video. Cases share its cookies and storage. Closed when its scope closes.
+ */
+export interface BrowserSessionPage {
+  readonly page: BrowserPage;
+  /**
+   * Called before each case: closes tabs and windows the last case opened and starts watching
+   * page loads afresh, so nothing of the last case is judged against this one.
+   */
+  readonly beginCase: Effect.Effect<void>;
+  /** Why the browser stopped working (it crashed or closed), once it has. */
+  readonly crashed: Effect.Effect<string | undefined>;
+  /** When the video started, in epoch ms from `Clock`. */
+  readonly videoStartedAt: number;
+  /**
+   * Closes the session and saves its video at the path it was opened with. Resolves with why
+   * there is no video, when recording was not possible. Safe to call more than once.
+   */
+  readonly close: Effect.Effect<{ readonly videoProblem: string | undefined }>;
 }
 
 /** An open browser. Closed when its scope closes. */
 export interface BrowserSession {
   readonly info: BrowserInfo;
-  /** A fresh page in a fresh context, closed when its scope closes. */
-  readonly newPage: (options: {
+  /**
+   * A session in a fresh context. With `video`, it is recorded: the recorder works in `dir` (an
+   * absolute folder path), and the video is saved at `path` (an absolute file path inside it).
+   */
+  readonly newSession: (options: {
     readonly device: Device;
-  }) => Effect.Effect<BrowserPage, PageActionFailed, Scope.Scope>;
+    readonly video: { readonly dir: string; readonly path: string } | undefined;
+  }) => Effect.Effect<BrowserSessionPage, PageActionFailed, Scope.Scope>;
+}
+
+/** A screenshot to draw boxes on, for copies people can paste where no overlay is possible. */
+export interface AnnotateJob {
+  /** Absolute paths of the screenshot and the copy to write. */
+  readonly image: string;
+  readonly out: string;
+  /** Image size in pixels. */
+  readonly width: number;
+  readonly height: number;
+  readonly marks: ReadonlyArray<{
+    readonly box: Box;
+    readonly color: 'red' | 'green';
+    /** Short text drawn by the box, such as its number. */
+    readonly label: string;
+  }>;
 }
 
 /** Finds and launches a browser. Headless unless `headed` is set (used for logins). */
@@ -105,6 +177,13 @@ export class Browser extends Context.Service<
     }) => Effect.Effect<BrowserSession, BrowserNotFound, Scope.Scope>;
     /** What `device` emulates, for people reading a run: "Desktop", "iPhone 17 (Chromium)". */
     readonly deviceLabel: (device: Device) => string;
+    /**
+     * Draws the boxes onto copies of screenshots, in a browser of its own that opens nothing but
+     * them. Resolves with the copies it wrote; one that fails is left out.
+     */
+    readonly annotate: (
+      jobs: ReadonlyArray<AnnotateJob>,
+    ) => Effect.Effect<ReadonlyArray<string>, BrowserNotFound>;
   }
 >()('screw-bugs/Browser') {}
 
@@ -153,6 +232,28 @@ export class Storage extends Context.Service<
      * `evidence/<fileName>`. Missing folders on the way are created by whoever writes the file.
      */
     readonly evidencePath: (jobId: JobId, fileName: string) => string;
+    /** Absolute path of a file in the run folder, such as `video/session-1.webm`. */
+    readonly filePath: (jobId: JobId, relative: string) => string;
+    /**
+     * Writes a text file in the run folder (`evidence.json`, `findings.json`, a screenshot's page
+     * state), creating folders on the way; atomically, like the ledger.
+     */
+    readonly writeFile: (
+      jobId: JobId,
+      relative: string,
+      text: string,
+    ) => Effect.Effect<void, StorageFailed>;
+    /** A text file in the run folder; undefined when it does not exist. */
+    readonly readFile: (
+      jobId: JobId,
+      relative: string,
+    ) => Effect.Effect<string | undefined, StorageFailed>;
+    /** The size and first `headBytes` bytes of a file in the run folder, if it exists. */
+    readonly probe: (
+      jobId: JobId,
+      relative: string,
+      headBytes: number,
+    ) => Effect.Effect<{ readonly size: number; readonly head: Uint8Array } | undefined>;
   }
 >()('screw-bugs/Storage') {}
 
