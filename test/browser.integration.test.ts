@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
-import { devices } from 'playwright-core';
+import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { Browser, Engine, webmDurationMs } from '../src/core/index.js';
 import { ShotPage } from '../src/schema/index.js';
@@ -830,6 +830,139 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ]);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'says in words when screenshots and the video cannot load, and hides the boxes over them',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const dir = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'login',
+                title: 'Signing in',
+                steps: [
+                  { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
+                  { action: 'screenshot', name: 'filled' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          const shot = ledger.cases[0]!.shots!.find((s) => s.name === 'filled')!;
+          yield* engine.submitFindings(jobId, {
+            headline: 'Sign-in form works.',
+            fixes: [],
+            cases: [
+              {
+                id: 'login',
+                highlights: [
+                  { shot: shot.id, target: { text: 'Email' }, mark: 'red' },
+                  { shot: shot.id, target: { label: 'Email' }, mark: 'green' },
+                ],
+              },
+            ],
+          });
+          return path.join(root, '.screw-bugs', 'runs', jobId);
+        }).pipe(Effect.provide(engine));
+        // The same page with nothing beside it, as in a viewer that shows only the HTML.
+        const bare = path.join(root, 'bare');
+        yield* fs.makeDirectory(bare);
+        yield* fs.copyFile(path.join(dir, 'report.html'), path.join(bare, 'report.html'));
+
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const look = (file: string) =>
+          Effect.tryPromise(async () => {
+            const page = await browser.newPage();
+            await page.goto(`file://${file}`);
+            // Every image now, not when scrolled to. (Page code as text: the project has no DOM types.)
+            await page.evaluate(
+              `document.querySelectorAll('img').forEach((img) => (img.loading = 'eager'))`,
+            );
+            await page.waitForLoadState('load');
+            await page.waitForFunction(
+              `[...document.querySelectorAll('img')].every((img) => img.complete)`,
+            );
+            await page.waitForTimeout(300);
+            const visible = async (selector: string) => {
+              const all = await page.locator(selector).all();
+              const shown = await Promise.all(all.map((l) => l.isVisible()));
+              return { all: all.length, shown: shown.filter(Boolean).length };
+            };
+            const result = {
+              shots: await page.locator('figure.shot').count(),
+              broken: await page.locator('figure.shot.broken, figure.crop.broken').count(),
+              boxes: await visible('.mk'),
+              images: await visible('figure img'),
+              // The messages a reader sees: shown, and not under an image that loaded.
+              messages: await page.evaluate<ReadonlyArray<string>>(
+                `[...document.querySelectorAll('.unloaded')].flatMap((el) => {
+                  el.scrollIntoView({ block: 'center' });
+                  const box = el.getBoundingClientRect();
+                  if (box.width === 0) return [];
+                  const top = document.elementFromPoint(box.x + box.width / 2, box.y + 4);
+                  return top && el.contains(top) ? [el.textContent.replace(/\\s+/g, ' ').trim()] : [];
+                })`,
+              ),
+              hiddenFromReaders: await page
+                .locator('.frame > .unloaded[aria-hidden="true"]')
+                .count(),
+              video: await visible('video'),
+              playerBroken: await page.locator('figure.player.broken').count(),
+            };
+            await page.close();
+            return result;
+          });
+
+        const whole = yield* look(path.join(dir, 'report.html'));
+        expect(whole.shots).toBeGreaterThan(0);
+        expect(whole.broken).toBe(0);
+        expect(whole.messages).toEqual([]);
+        expect(whole.boxes.shown).toBeGreaterThan(0);
+        expect(whole.images.shown).toBe(whole.images.all);
+        expect(whole.video).toEqual({ all: 1, shown: 1 });
+        expect(whole.playerBroken).toBe(0);
+
+        const alone = yield* look(path.join(bare, 'report.html'));
+        expect(alone.broken).toBe(alone.images.all);
+        expect(alone.images.shown).toBe(0);
+        expect(alone.boxes).toMatchObject({ shown: 0 });
+        expect(alone.boxes.all).toBeGreaterThan(0);
+        expect(alone.hiddenFromReaders).toBe(0);
+        expect(alone.video.shown).toBe(0);
+        expect(alone.playerBroken).toBe(1);
+        expect(alone.messages).toContain(
+          "Video didn't load: video/session-1.webm. Open this report from its run folder in a browser, or open the file directly.",
+        );
+        expect(alone.messages).toContain(
+          "Screenshot didn't load: evidence/01/02-filled.png. Open this report from its run folder in a browser.",
+        );
+        expect(alone.messages).toHaveLength(alone.images.all + 1);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
 });

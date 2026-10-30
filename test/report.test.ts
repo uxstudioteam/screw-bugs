@@ -531,6 +531,47 @@ describe('investigation report', () => {
     expect(taken.match(/class="mk mk-green/g)).toBeNull();
   });
 
+  it('says in words when a screenshot or the video cannot load, with or without script', () => {
+    const taken = section('taken');
+    // Every screenshot frame holds the words under its image, so they show only if it fails;
+    // until the script finds that, they are kept from screen readers.
+    const frames = page.match(/<a\s+class="frame[^]*?<\/a\s*>/g) ?? [];
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) {
+      const src = /<img\s+src="([^"]+)"/.exec(frame)![1]!;
+      expect(frame).toMatch(
+        new RegExp(
+          `<span class="unloaded" aria-hidden="true"\\s*><strong>Screenshot didn't load:</strong> <code>${src.replaceAll('.', '\\.')}</code>\\. Open this report from its run folder in a browser\\.</span\\s*><img`,
+        ),
+      );
+    }
+    // The file path under each screenshot is a link to it.
+    expect(taken).toMatch(
+      /<span class="file"\s*><a href="evidence\/02\/01-step3-failed\.png" target="_blank" rel="noopener">evidence\/02\/01-step3-failed\.png<\/a>/,
+    );
+    // The video's words are hidden until the script finds it cannot load; they keep its link.
+    expect(taken).toMatch(
+      /<\/video>\s*<p class="unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this report from its run folder in a browser, or\s+open the file directly\.\s*<\/p>/,
+    );
+    expect(taken).toMatch(/<a class="file" href="video\/session-1\.webm">/);
+    // Distinct from a video the run itself found missing or incomplete.
+    expect(taken).not.toContain('Video missing or incomplete');
+    // The script listens for errors as they happen (they do not bubble, so in the capture phase),
+    // looks for media that failed before it ran, hides the boxes, and leaves a failed video's
+    // timecodes to open the file.
+    expect(REPORT_SCRIPT).toContain("d.addEventListener('error',");
+    expect(REPORT_SCRIPT).toContain(
+      "t.matches('figure img,figure video,figure source'))bad(t)},true)",
+    );
+    expect(REPORT_SCRIPT).toContain('i.complete&&i.naturalWidth===0');
+    expect(REPORT_SCRIPT).toContain('v.error||(v.networkState===3&&v.currentSrc)');
+    expect(REPORT_SCRIPT).toContain("if(!v||v.closest('.broken'))return");
+    expect(styles).toContain(
+      '.broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }',
+    );
+    expect(styles).toContain('.player.broken video { display: none; }');
+  });
+
   it('lists the next tests as the agent wrote them', () => {
     expect(page).toMatch(/What to test next[^]*?A taken email in another letter case/);
   });
@@ -725,6 +766,91 @@ describe('labels on drawn boxes', () => {
     expect(placeLabels(frame, [{ box: whole, label }], gap)).toEqual([
       { spot: 'inside', shift: 0 },
     ]);
+  });
+
+  describe('a field and its own label, both marked, one just above the other', () => {
+    // A red box on the label "Name", 4px above a green box on its field; the step acted on the
+    // field too. The boxes are drawn a little outside their elements, so they nearly touch.
+    const name = { x: 400, y: 270, width: 52, height: 24 };
+    const field = { x: 400, y: 298, width: 300, height: 40 };
+    const number = { width: 22, height: 20 };
+    const step = { width: 60, height: 20 };
+    const place = (fieldBox = field, nameBox = name) =>
+      placeLabels(
+        frame,
+        [
+          { box: nameBox, label: number },
+          { box: fieldBox, label: number },
+          { box: fieldBox, label: step, prefer: 'below' },
+        ],
+        gap,
+      );
+    const areas = (places: ReadonlyArray<LabelPlace>, fieldBox = field, nameBox = name) => [
+      labelArea(nameBox, number, places[0]!, gap),
+      labelArea(fieldBox, number, places[1]!, gap),
+      labelArea(fieldBox, step, places[2]!, gap),
+    ];
+    /** Whether a label lies in the rows between the two boxes. */
+    const inGap = (area: Box, top: Box, bottom: Box) =>
+      area.y < bottom.y && area.y + area.height > top.y + top.height;
+
+    it('puts each label on the far side from the other box, never in the gap', () => {
+      const places = place();
+      expect(places).toEqual([
+        { spot: 'above-start', shift: 0 },
+        { spot: 'below-start', shift: 0 },
+        { spot: 'below-end', shift: 0 },
+      ]);
+      const [first, second, third] = areas(places);
+      for (const area of [first!, second!, third!]) {
+        expect(inGap(area, name, field)).toBe(false);
+        expect(inFrame(area)).toBe(true);
+        for (const box of [name, field]) expect(overlaps(area, box)).toBe(false);
+      }
+      for (const [a, b] of [
+        [first!, second!],
+        [first!, third!],
+        [second!, third!],
+      ] as const)
+        expect(overlaps(a, b)).toBe(false);
+    });
+
+    it('goes beside the field when the box of the next label is just below it too', () => {
+      const email = { x: 400, y: 342, width: 52, height: 24 };
+      const places = placeLabels(
+        frame,
+        [
+          { box: name, label: number },
+          { box: email, label: number },
+          { box: field, label: step, prefer: 'below' },
+        ],
+        gap,
+      );
+      expect(places[2]).toEqual({ spot: 'right', shift: 0 });
+      // The label of "Email" goes below it, away from the field.
+      expect(places[1]!.spot.startsWith('below')).toBe(true);
+    });
+
+    it('keeps out of the gap when the field fills the image, so nothing fits beside it', () => {
+      const narrow = { width: 300, height: 400 };
+      const wideField = { x: 0, y: 160, width: 300, height: 40 };
+      const label = { x: 0, y: 132, width: 52, height: 24 };
+      const places = placeLabels(
+        narrow,
+        [
+          { box: label, label: number },
+          { box: wideField, label: number },
+          { box: wideField, label: step, prefer: 'below' },
+        ],
+        gap,
+      );
+      const [first, second, third] = areas(places, wideField, label);
+      for (const area of [first!, second!, third!]) {
+        expect(inGap(area, label, wideField)).toBe(false);
+        expect(area.x >= 0 && area.y >= 0 && area.x + area.width <= narrow.width).toBe(true);
+      }
+      expect(places.map((p) => p.spot)).toEqual(['above-start', 'below-start', 'below-end']);
+    });
   });
 
   it('places the labels of the drawn-in copies the same way, outside their boxes', () => {

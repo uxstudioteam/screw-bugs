@@ -141,7 +141,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .fix p { margin: 0 0 10px; overflow-wrap: anywhere; }
 .fix-cases { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .crop { margin: 14px 0 0; }
-.crop .frame { position: relative; display: block; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule-2); background: var(--paper); }
+.crop .frame { position: relative; display: grid; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule-2); background: var(--paper); }
 .crop figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13.5px; color: var(--ink-2); }
 
 .details { margin-top: 48px; }
@@ -175,6 +175,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .player video { display: block; width: 100%; max-height: 560px; background: var(--player); border-radius: 6px; }
 .filebar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding-top: 8px; font-size: 13.5px; color: var(--ink-2); }
 .file { font: 12px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.file a, a.file { color: inherit; }
 .video-problem { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--blocked); border-left-width: 4px; background: var(--blocked-bg); border-radius: 4px; }
 
 .tc { display: inline-block; font: 600 0.92em/1.3 var(--sans); color: var(--marker-ink); background: var(--marker); border-radius: 2px; padding: 1px 6px 1px 5px; text-decoration: none; white-space: nowrap; }
@@ -200,9 +201,21 @@ a.tc:hover { background: var(--marker-hover); }
 .observed h4 { margin-top: 0; color: var(--blocked); }
 
 .shot { margin: 0; position: relative; }
-.shot .frame { position: relative; display: block; border-radius: 4px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--rule-2); }
+.shot .frame { position: relative; display: grid; border-radius: 4px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--rule-2); }
 .shot img { display: block; width: 100%; height: auto; }
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
+/* What a frame says when its image cannot load: under the image, so it shows only then. At the
+   top, clear of the boxes a zoomed frame has in its middle; the script centers it and hides them. */
+.frame { text-decoration: none; }
+.frame > img, .frame > .unloaded { grid-area: 1 / 1; }
+.frame > img { color: transparent; }
+.frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 12px 16px; font-size: 13px; line-height: 1.45; text-align: center; color: var(--ink-2); overflow-wrap: anywhere; }
+.unloaded code { font: 12px var(--mono); }
+.broken .frame { background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule-2); }
+.broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }
+.broken .frame > .unloaded { align-self: center; color: var(--ink); }
+.player .unloaded { margin: 0; padding: 28px 20px; border: 1px dashed var(--rule-2); border-radius: 6px; background: var(--paper); text-align: center; overflow-wrap: anywhere; }
+.player.broken video { display: none; }
 .zoomed { font-family: var(--sans); }
 .shot figcaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 13px; color: var(--ink-2); }
 .cap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

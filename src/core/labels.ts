@@ -76,13 +76,67 @@ const within = (area: Box, frame: Size) =>
   area.x + area.width <= frame.width &&
   area.y + area.height <= frame.height;
 
+const grow = (box: Box, by: number): Box => ({
+  x: box.x - by,
+  y: box.y - by,
+  width: box.width + 2 * by,
+  height: box.height + 2 * by,
+});
+
+/** Whether two boxes mark one element (or nearly): they share at least half of the smaller one. */
+const sameElement = (a: Box, b: Box) =>
+  common(a, b) >= 0.5 * Math.min(a.width * a.height, b.width * b.height);
+
+type Side = 'above' | 'below' | 'left' | 'right';
+
+const sideOf = (spot: LabelSpot): Side | undefined =>
+  spot === 'inside'
+    ? undefined
+    : spot === 'right' || spot === 'left'
+      ? spot
+      : spot.startsWith('above')
+        ? 'above'
+        : 'below';
+
+/**
+ * The sides of `box` with another box too close for a label to fit between them with room: such as
+ * a field's own label, marked just above the field. A label on that side would sit squeezed in the
+ * gap, so each box's label goes to its far side from the other.
+ */
+const crowdedSides = (box: Box, others: ReadonlyArray<Box>, label: Size, gap: number) => {
+  const sides = new Set<Side>();
+  const [top, bottom, left, right] = [box.y, box.y + box.height, box.x, box.x + box.width];
+  for (const other of others) {
+    if (sameElement(box, other)) continue;
+    const [oTop, oBottom, oLeft, oRight] = [
+      other.y,
+      other.y + other.height,
+      other.x,
+      other.x + other.width,
+    ];
+    const [midY, midX] = [(oTop + oBottom) / 2, (oLeft + oRight) / 2];
+    const across = oLeft < right && left < oRight;
+    const along = oTop < bottom && top < oBottom;
+    const tall = label.height + 2 * gap;
+    const wide = label.width + 2 * gap;
+    if (across && midY < top && top - oBottom < tall) sides.add('above');
+    if (across && midY > bottom && oTop - bottom < tall) sides.add('below');
+    if (along && midX < left && left - oRight < wide) sides.add('left');
+    if (along && midX > right && oLeft - right < wide) sides.add('right');
+  }
+  return sides;
+};
+
 /**
  * A place for each box's label, in the boxes' order. Preferred: above the box, then below it (or
  * the other way round), lined up with its start, its end, or right after a label already there
- * (when two boxes mark one element); then beside it. The first that stays in the image and covers no label placed before
- * it and no other box. When none does, the one that does least harm: leaving the image is worst
- * (the label would be cut off), then sitting in its own box, then covering another label, then
- * covering other boxes, the less of them the better. Sizes and `gap` are in the image's pixels.
+ * (when two boxes mark one element); then beside it. The first that stays in the image, covers no
+ * label placed before it and no other box, and has room: not on a side where another box is too
+ * close for the label to fit between them (it goes to the far side from that box, or beside its
+ * own box), and not touching another box. When none does, the one that does least harm: leaving
+ * the image is worst (the label would be cut off), then sitting in its own box, then covering
+ * another label, then covering other boxes (the less of them the better), then being squeezed
+ * against one. Sizes and `gap` are in the image's pixels.
  */
 export const placeLabels = (
   frame: Size,
@@ -96,6 +150,10 @@ export const placeLabels = (
 ): ReadonlyArray<LabelPlace> => {
   const taken: Array<Box> = [];
   return boxes.map(({ box, label, prefer }, i) => {
+    const others = boxes.filter((_, j) => j !== i).map((other) => other.box);
+    const crowded = crowdedSides(box, others, label, gap);
+    // Other boxes a label may not touch: not those of this box's own element.
+    const apart = others.filter((other) => !sameElement(box, other));
     // After a label already placed that starts over this box (the other box on the element).
     const after = (spot: LabelSpot): ReadonlyArray<LabelPlace> =>
       taken
@@ -124,14 +182,20 @@ export const placeLabels = (
       // How much of the label lies over other boxes, as a share of it: less is better.
       const covered = Math.min(
         1,
-        boxes.reduce((sum, other, j) => (j === i ? sum : sum + common(area, other.box)), 0) /
+        others.reduce((sum, other) => sum + common(area, other), 0) /
           Math.max(1, area.width * area.height),
       );
+      const side = sideOf(place.spot);
+      // Within a gap of another box (its edge is less than `gap` away), or on a crowded side.
+      const squeezed =
+        (side !== undefined && crowded.has(side)) ||
+        apart.some((other) => overlap(grow(area, gap * 0.9), other));
       const harm =
         (within(area, frame) ? 0 : 16) +
         (place.spot === 'inside' ? 8 : 0) +
         (taken.some((other) => overlap(area, other)) ? 4 : 0) +
-        (covered > 0 ? 1 + covered / 2 : 0);
+        (covered > 0 ? 1 + covered / 2 : 0) +
+        (squeezed ? 0.5 : 0);
       if (harm < least) [best, least] = [place, harm];
       if (harm === 0) break;
     }

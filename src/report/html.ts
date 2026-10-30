@@ -76,10 +76,15 @@ const safeRelative = (path: string | undefined): string | undefined =>
  * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme
  * (light, dark, or the system's) before anything is painted and keeps the choice where the browser
  * allows (a page opened from disk may not); it shows the theme switch, which is hidden without
- * script; and it makes timecode links seek the case's video in place instead of opening the file.
- * Without it, the theme follows the system and timecodes still open the video at their time.
+ * script; it makes timecode links seek the case's video in place instead of opening the file; and
+ * when a screenshot or video cannot load (the page opened where its run folder is not, as in a viewer
+ * that shows only the HTML), it says so in its figure and hides the boxes drawn over it. Errors can
+ * come before it runs, so it also looks for media that already failed (a video has no source yet
+ * while it starts loading, so only one that has picked its file and has none counts). Without it, the theme follows
+ * the system, timecodes still open the video at their time, and a screenshot that cannot load shows
+ * the same words, which lie under the image.
  */
-export const REPORT_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false});d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v)return;e.preventDefault();d.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause()});v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}})})();`;
+export const REPORT_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};const bad=e=>{const f=e.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>{u.hidden=false;u.removeAttribute('aria-hidden')})};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,figure video,figure source'))bad(t)},true);const scan=()=>{d.querySelectorAll('figure img').forEach(i=>{if(i.complete&&i.naturalWidth===0)bad(i)});d.querySelectorAll('figure video').forEach(v=>{if(v.error||(v.networkState===3&&v.currentSrc))bad(v)})};d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false;scan()});addEventListener('load',scan);d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v||v.closest('.broken'))return;e.preventDefault();d.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause()});v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}})})();`;
 
 /** Built outside `html` so no formatter ever adds whitespace inside: the hash is of exact text. */
 const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
@@ -264,6 +269,19 @@ const zoomedStyle = (frame: Box, imageWidth: number) =>
 
 const markWord = { red: 'Problem', green: 'As expected' } as const;
 
+/** Where to open a report whose screenshots or video cannot load. */
+const OPEN_FROM_RUN_FOLDER = 'Open this report from its run folder in a browser';
+
+/**
+ * What a screenshot's frame says when its image cannot load. It lies under the image, so without
+ * script it shows only then; the page's script also hides the boxes drawn over the frame and lets
+ * assistive technology read it.
+ */
+const unloadedShot = (href: string) =>
+  html`<span class="unloaded" aria-hidden="true"
+    ><strong>Screenshot didn't load:</strong> <code>${href}</code>. ${OPEN_FROM_RUN_FOLDER}.</span
+  >`;
+
 /** The narrowest a thumbnail in the grid is shown, and a screenshot as wide as the case. */
 const THUMB_MIN = 260;
 const WIDE_MIN = 300;
@@ -320,7 +338,7 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
       target="_blank"
       rel="noopener"
       ${frame ? html` style="${`aspect-ratio:${frame.width} / ${frame.height}`}"` : ''}
-      >${image}${size && frame ? overlays(items, frame, size.width, wide ? WIDE_MIN : THUMB_MIN) : ''}</a
+      >${unloadedShot(href)}${image}${size && frame ? overlays(items, frame, size.width, wide ? WIDE_MIN : THUMB_MIN) : ''}</a
     >
     <figcaption>
       <span class="cap">
@@ -330,7 +348,9 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
         ${hasMarks ? html`<label class="mk-switch" for="${toggleId}">Marks</label>` : ''}
       </span>
       <span class="file"
-        >${href}${zoom ? html` <span class="zoomed">(zoomed in; opens whole)</span>` : ''}</span
+        ><a href="${href}" target="_blank" rel="noopener">${href}</a>${
+          zoom ? html` <span class="zoomed">(zoomed in; opens whole)</span>` : ''
+        }</span
       >
     </figcaption>
     ${
@@ -431,6 +451,10 @@ const videoBlock = (view: CaseView) => {
       playsinline
       src="${`${href}#t=${fragmentSeconds(start)}`}"
     ></video>
+    <p class="unloaded" hidden>
+      <strong>Video didn't load:</strong> <a href="${href}">${href}</a>. ${OPEN_FROM_RUN_FOLDER}, or
+      open the file directly.
+    </p>
     <figcaption class="filebar">
       <span
         >Session ${video.session.number} video, from
@@ -438,7 +462,7 @@ const videoBlock = (view: CaseView) => {
           entry.endMs !== undefined ? html` to ${formatTimecode(entry.endMs)}` : ''
         }</span
       >
-      <span class="file">${href}</span>
+      <a class="file" href="${href}">${href}</a>
     </figcaption>
     ${problem}
   </figure>`;
@@ -554,7 +578,7 @@ const cropFigure = (view: CaseView, shot: ShotView) => {
       class="frame zoom"
       href="${`#${caseAnchor(view.entry.id)}`}"
       style="${`aspect-ratio:${frame.width} / ${frame.height}`}"
-      ><img
+      >${unloadedShot(href)}<img
         src="${href}"
         alt="${`Part of screenshot ${record.id} of case ${view.entry.id}, with marks`}"
         loading="lazy"
