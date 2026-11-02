@@ -1,5 +1,5 @@
 import { DateTime, Duration, Option } from 'effect';
-import { withStartPage } from '../core/index.js';
+import { clipBox, withStartPage } from '../core/index.js';
 import {
   type Box,
   type CaseEntry,
@@ -245,8 +245,9 @@ export interface CropOptions {
   readonly maxZoom: number;
   /**
    * The height in CSS pixels the shortest box should have at `frame`. A box too wide for that,
-   * such as a line of text across the whole page, is shown from its start (where its text is),
-   * and the rest of it is cut off by the crop's edge; the whole image is a click away.
+   * such as a line of text across the whole page, is shown around its text and images (its
+   * `content`), and the rest of it is cut off by the crop's edges; the whole image is a click
+   * away. A box whose content is not known is shown whole rather than cut where its text may not be.
    */
   readonly readable?: number;
   /** The tallest shape the crop may have, as width / height. */
@@ -260,6 +261,11 @@ const ROOM_LABEL = 34;
 /** How far a crop zooms in on boxes that are readable without more: it keeps their surroundings. */
 const ZOOM = 2.5;
 
+/** A box to zoom in on, with where its text and images are inside it, when known. */
+export interface CropBox extends Box {
+  readonly content?: Box | undefined;
+}
+
 /**
  * The part of a `width` × `height` screenshot a frame shows, zoomed in on `boxes`: all of them
  * with room around (for their lines and labels), at least a `1 / maxZoom` share of the image's
@@ -269,7 +275,7 @@ const ZOOM = 2.5;
 export const cropAround = (
   width: number,
   height: number,
-  boxes: ReadonlyArray<Box>,
+  boxes: ReadonlyArray<CropBox>,
   { frame, maxZoom, readable, minShape }: CropOptions = { frame: 300, maxZoom: 2.5, minShape: 1.6 },
 ): Box | undefined => {
   if (boxes.length === 0 || width <= 0 || height <= 0) return undefined;
@@ -278,22 +284,29 @@ export const cropAround = (
     const y = Math.max(0, b.y);
     const w = Math.min(width, b.x + b.width) - x;
     const h = Math.min(height, b.y + b.height) - y;
-    return w > 0 && h > 0 ? [{ x, y, width: w, height: h }] : [];
+    return w > 0 && h > 0 ? [{ box: { x, y, width: w, height: h }, content: b.content }] : [];
   });
   if (shown.length === 0) return undefined;
   // Rooms as shares of the crop's width, as they are CSS pixels at `frame`.
   const [side, label] = [ROOM_SIDE / frame, ROOM_LABEL / frame];
   // The widest crop at which the shortest box is still `readable` tall; a box wider than fits in
-  // it with its room is cut to its start.
+  // it with its room is cut to that width around the middle of its content, kept inside it.
   const legible =
     readable === undefined
       ? Infinity
-      : (frame * Math.min(...shown.map((b) => b.height))) / readable;
+      : (frame * Math.min(...shown.map(({ box }) => box.height))) / readable;
   const cap = legible * (1 - 2 * side);
-  const left = Math.min(...shown.map((b) => b.x));
-  const right = Math.max(...shown.map((b) => b.x + Math.min(b.width, cap)));
-  const top = Math.min(...shown.map((b) => b.y));
-  const bottom = Math.max(...shown.map((b) => b.y + b.height));
+  const spans = shown.map(({ box, content }) => {
+    const end = box.x + box.width;
+    const inside = content && clipBox(content, box);
+    if (box.width <= cap || inside === undefined || inside.width <= 0) return [box.x, end] as const;
+    const at = Math.min(Math.max(box.x, inside.x + inside.width / 2 - cap / 2), end - cap);
+    return [at, at + cap] as const;
+  });
+  const left = Math.min(...spans.map(([start]) => start));
+  const right = Math.max(...spans.map(([, end]) => end));
+  const top = Math.min(...shown.map(({ box }) => box.y));
+  const bottom = Math.max(...shown.map(({ box }) => box.y + box.height));
   const shape = Math.max(width / height, minShape);
   const least = Math.max(width / maxZoom, Math.min(legible, width / ZOOM));
   let w = Math.min(width, Math.max(least, (right - left) / (1 - 2 * side)));

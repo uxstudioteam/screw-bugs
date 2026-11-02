@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import {
   checkFindings,
+  contentWithin,
   evidencePackOf,
   parseSimpleSelector,
   placeMarks,
@@ -455,6 +456,46 @@ describe('placing highlights', () => {
       candidates: [],
     };
     expect(Schema.decodeUnknownSync(ShotPage)(old).truncated).toBeUndefined();
+  });
+
+  it("carries where an element's text is, cut to the element and the image, into its mark", () => {
+    const centred = page([
+      {
+        tag: 'p',
+        role: 'status',
+        text: 'Please enter a valid email address.',
+        box: box(0, 254, 1280, 18),
+        content: box(515, 255, 250, 16),
+      },
+      {
+        tag: 'p',
+        text: 'Past the edge',
+        box: box(1000, 300, 280, 18),
+        content: box(1100, 300, 400, 18),
+      },
+    ]);
+    expect(resolveTarget({ role: 'status' }, centred)).toEqual({
+      _tag: 'found',
+      box: box(0, 254, 1280, 18),
+      content: box(515, 255, 250, 16),
+    });
+    expect(resolveTarget({ text: 'Past the edge' }, centred)).toEqual({
+      _tag: 'found',
+      box: box(1000, 300, 280, 18),
+      content: box(1100, 300, 180, 18),
+    });
+    const [mark] = placeMarks(
+      findings({
+        cases: [
+          { id: 'login', highlights: [{ shot: '01-01', target: { role: 'status' }, mark: 'red' }] },
+        ],
+      }),
+      new Map([['01-01', { shot: ledger.cases[0]!.shots![0]!, page: centred }]]),
+    )['01-01']!;
+    expect(mark).toMatchObject({ box: box(0, 254, 1280, 18), content: box(515, 255, 250, 16) });
+    // Sidecars from before it was saved still read, with no content.
+    expect(contentWithin(undefined, box(0, 0))).toBeUndefined();
+    expect(resolveTarget({ css: '#email' }, shotPage)).not.toHaveProperty('content');
   });
 
   it('supports a documented subset of CSS', () => {

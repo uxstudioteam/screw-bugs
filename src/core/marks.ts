@@ -10,6 +10,7 @@ import {
   type Target,
   type Truncated,
 } from '../schema/index.js';
+import { clipBox } from './labels.js';
 import { describeTarget } from './steps.js';
 
 /*
@@ -20,7 +21,7 @@ import { describeTarget } from './steps.js';
 
 /** Where a highlight's element is on a screenshot, or why it has no box. */
 export type Resolution =
-  | { readonly _tag: 'found'; readonly box: Box }
+  | { readonly _tag: 'found'; readonly box: Box; readonly content?: Box }
   | { readonly _tag: 'missing'; readonly reason: string }
   | { readonly _tag: 'ambiguous'; readonly reason: string };
 
@@ -159,6 +160,19 @@ export const clampBox = (box: Box, width: number, height: number): Box | undefin
 };
 
 /**
+ * The part of an element's `content` (its text and images) inside its `box`, which is already on
+ * the image; undefined when it has none there, or none was saved.
+ */
+export const contentWithin = (content: Box | undefined, box: Box): Box | undefined => {
+  if (content === undefined) return undefined;
+  const part = clipBox(content, box);
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return part.width > 0 && part.height > 0
+    ? { x: round(part.x), y: round(part.y), width: round(part.width), height: round(part.height) }
+    : undefined;
+};
+
+/**
  * Finds `target` among the elements saved with a screenshot. When several match, an element
  * inside another match wins over that one (text is in every ancestor too), then an exact name or
  * text over a partial one. More than one left, unless they share one box, is ambiguous.
@@ -205,9 +219,10 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
       : doubt(target, css, first, page.truncated, page.candidates.length);
   if (unsure !== undefined) return { _tag: 'ambiguous', reason: unsure };
   const box = clampBox(first.c.box, page.width, page.height);
-  return box === undefined
-    ? { _tag: 'missing', reason: 'the element is outside this screenshot' }
-    : { _tag: 'found', box };
+  if (box === undefined)
+    return { _tag: 'missing', reason: 'the element is outside this screenshot' };
+  const content = contentWithin(first.c.content, box);
+  return { _tag: 'found', box, ...(content !== undefined ? { content } : {}) };
 };
 
 /**
@@ -235,7 +250,11 @@ export const placeMarks = (
           : resolveTarget(highlight.target, found.page);
       (placed[highlight.shot] ??= []).push(
         resolution._tag === 'found'
-          ? { ...base, box: resolution.box }
+          ? {
+              ...base,
+              box: resolution.box,
+              ...(resolution.content !== undefined ? { content: resolution.content } : {}),
+            }
           : { ...base, problem: resolution.reason },
       );
     }

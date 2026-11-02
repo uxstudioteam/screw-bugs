@@ -103,6 +103,15 @@ const pages: Record<string, string> = {
       <button>Create account</button>
     </form>
     <p role="status">Please enter a valid email address.</p></main>`,
+  // The same error across the whole page, with its text in the middle or at the right.
+  ...Object.fromEntries(
+    ['center', 'right'].map((align) => [
+      `/error-${align}`,
+      `<!doctype html><title>Sign up</title><main><h1>Create your account</h1>
+        <button>Create account</button>
+        <p role="status" style="text-align:${align}">Please enter a valid email address.</p></main>`,
+    ]),
+  ),
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -1097,6 +1106,125 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(desktop.same).toBe(true);
         expect(overlaps(desktop.badge, desktop.box)).toBe(false);
         expect(overlaps(desktop.badge, desktop.shownButton)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'zooms a phone-width figure in on a full-width line around its text, centred or at the right',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const aligns = ['center', 'right'] as const;
+        const { dir, sidecars } = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: aligns.map((align) => ({
+              id: align,
+              title: `An error at the ${align}`,
+              steps: [
+                { action: 'goto' as const, url: `/error-${align}` },
+                { action: 'expectText' as const, text: 'Welcome' },
+              ],
+            })),
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          const shots = ledger.cases.map((c) => c.shots!.find((s) => s.kind === 'failure')!);
+          yield* engine.submitFindings(jobId, {
+            headline: 'Signing up fails with an error.',
+            fixes: [],
+            cases: aligns.map((align, i) => ({
+              id: align,
+              highlights: [
+                { shot: shots[i]!.id, target: { role: 'status' }, mark: 'red' as const },
+              ],
+            })),
+          });
+          yield* engine.writeReport(jobId);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          return { dir, sidecars: shots.map((shot) => path.join(dir, shot.page!)) };
+        }).pipe(Effect.provide(engine));
+        const texts = yield* Effect.forEach(sidecars, (sidecar) =>
+          fs.readFileString(sidecar).pipe(
+            Effect.map((json) => {
+              const page = Schema.decodeUnknownSync(Schema.fromJsonString(ShotPage))(json);
+              const status = page.candidates.find((c) => c.role === 'status')!;
+              return { page, box: status.box, content: status.content! };
+            }),
+          ),
+        );
+        // The line goes across the page; its text was saved where the page put it.
+        const [centre, right] = texts;
+        for (const { page, box, content } of texts) {
+          expect(box.width).toBeGreaterThan(page.width * 0.9);
+          expect(content.width).toBeLessThan(box.width / 3);
+        }
+        expect(centre!.content.x + centre!.content.width / 2).toBeCloseTo(
+          centre!.box.x + centre!.box.width / 2,
+          -1,
+        );
+        expect(right!.content.x + right!.content.width).toBeCloseTo(
+          right!.box.x + right!.box.width,
+          -1,
+        );
+
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const shown = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext({
+            viewport: { width: 390, height: 900 },
+            deviceScaleFactor: 2,
+          });
+          const tab = await context.newPage();
+          await tab.goto(`file://${path.join(dir, 'report.html')}`);
+          const figures = await Promise.all(
+            aligns.map(async (align) => {
+              const frame = tab.locator(`#case-${align} figure.shot.prominent .frame:visible`);
+              await frame.scrollIntoViewIfNeeded();
+              return {
+                narrow: (await frame.getAttribute('class'))!.includes('v-narrow'),
+                frame: (await frame.boundingBox())!,
+                image: (await frame.locator('img').boundingBox())!,
+                mark: (await frame.locator('.mk-red').boundingBox())!,
+              };
+            }),
+          );
+          await context.close();
+          return figures;
+        });
+        shown.forEach(({ narrow, frame, image, mark }, i) => {
+          const { page, content } = texts[i]!;
+          expect(narrow).toBe(true);
+          // Zoomed in to read, and the marked text is in the frame, not cut off by its edges.
+          expect(mark.height).toBeGreaterThanOrEqual(16);
+          const scale = image.width / page.width;
+          const [left, end] = [
+            image.x + content.x * scale,
+            image.x + (content.x + content.width) * scale,
+          ];
+          expect(left).toBeGreaterThanOrEqual(frame.x);
+          expect(end).toBeLessThanOrEqual(frame.x + frame.width);
+        });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

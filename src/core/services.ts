@@ -62,6 +62,8 @@ export interface ShotCapture {
    * image; never a guess.
    */
   readonly target: Box | undefined;
+  /** Where the text and images of `target` are inside it (see `Candidate.content`), when measured. */
+  readonly targetContent?: Box | undefined;
   /** Why `target` has no box although it was measured, such as it being off the image. */
   readonly targetProblem?: string | undefined;
   /** Elements on the page a highlight may name (see `ShotPage`), at most `CANDIDATES_MAX`. */

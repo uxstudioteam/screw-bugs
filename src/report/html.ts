@@ -2,6 +2,7 @@ import { Layer } from 'effect';
 import {
   clampBox,
   clipBox,
+  contentWithin,
   outsetBox,
   placeLabels,
   ReportRenderer,
@@ -215,6 +216,8 @@ const boxStyle = (box: Box, frame: Box) =>
 interface Overlay {
   readonly kind: 'red' | 'green' | 'step';
   readonly box: Box;
+  /** Where its element's text and images are inside it, when known: a crop keeps them in. */
+  readonly content?: Box | undefined;
   readonly label: string;
 }
 
@@ -237,17 +240,20 @@ const LABEL_GAP = 4;
 
 /**
  * The sides of `box` that are cut by the frame (`cut-*`: the element goes on past it, so its line
- * there is not shown) or on the edge of the image (`fl-*`: no room outside, so its line there is
- * drawn inside). Labels line up with the frame's edge on either.
+ * there is not shown) or, where the frame shows it whole, on the edge of the image (`fl-*`: no
+ * room outside, so its line there is drawn inside). A side the frame cuts is never drawn, even
+ * when the element reaches the image's edge further on: a line there would cover what is marked
+ * and say the element ends where it does not. Labels line up with the frame's edge on either.
  */
 const edgeSides = (box: Box, frame: Box, width: number, height: number) => {
-  const side = (name: string, atImage: boolean, pastFrame: boolean) =>
-    atImage ? ` fl-${name}` : pastFrame ? ` cut-${name}` : '';
+  const side = (name: string, pastFrame: boolean, atImage: boolean) =>
+    pastFrame ? ` cut-${name}` : atImage ? ` fl-${name}` : '';
+  const [right, bottom] = [box.x + box.width, box.y + box.height];
   return [
-    side('l', box.x <= 0.5, box.x < frame.x),
-    side('t', box.y <= 0.5, box.y < frame.y),
-    side('r', box.x + box.width >= width - 0.5, box.x + box.width > frame.x + frame.width),
-    side('b', box.y + box.height >= height - 0.5, box.y + box.height > frame.y + frame.height),
+    side('l', box.x < frame.x - 0.5, box.x <= 0.5),
+    side('t', box.y < frame.y - 0.5, box.y <= 0.5),
+    side('r', right > frame.x + frame.width + 0.5, right >= width - 0.5),
+    side('b', bottom > frame.y + frame.height + 0.5, bottom >= height - 0.5),
   ].join('');
 };
 
@@ -344,7 +350,7 @@ const framesOf = (options: {
   readonly alt: (zoomed: boolean) => string;
 }) => {
   const { src, link, external, size, items, elements, alt } = options;
-  const boxes = items.map((item) => item.box);
+  const boxes = items.map((item) => ({ ...item.box, content: item.content }));
   const [wide, narrow] = size
     ? [WIDE, NARROW].map((crop) => cropAround(size.width, size.height, boxes, crop))
     : [undefined, undefined];
@@ -408,9 +414,21 @@ const shotFigure = (view: CaseView, shot: ShotView, prominent: boolean) => {
   const toggleId = `marks-${record?.id ?? href.replace(/[^A-Za-z0-9]/g, '-')}`;
   const hasMarks = drawn.length > 0 || targetBox !== undefined;
   const items: ReadonlyArray<Overlay> = [
-    ...drawn.map(({ mark, n }) => ({ kind: mark.mark, box: mark.box!, label: String(n) })),
+    ...drawn.map(({ mark, n }) => ({
+      kind: mark.mark,
+      box: mark.box!,
+      content: mark.content,
+      label: String(n),
+    })),
     ...(targetBox
-      ? [{ kind: 'step' as const, box: targetBox, label: `Step ${record?.step}` }]
+      ? [
+          {
+            kind: 'step' as const,
+            box: targetBox,
+            content: contentWithin(record?.targetContent, targetBox),
+            label: `Step ${record?.step}`,
+          },
+        ]
       : []),
   ];
   const on =
@@ -661,7 +679,12 @@ const cropFigure = (view: CaseView, shot: ShotView) => {
     link: `#${caseAnchor(view.entry.id)}`,
     external: false,
     size: record.width > 0 && record.height > 0 ? record : undefined,
-    items: placed.map(({ mark, n }) => ({ kind: mark.mark, box: mark.box!, label: String(n) })),
+    items: placed.map(({ mark, n }) => ({
+      kind: mark.mark,
+      box: mark.box!,
+      content: mark.content,
+      label: String(n),
+    })),
     elements: shot.elements,
     alt: () => `Part of screenshot ${record.id} of case ${view.entry.id}, with marks`,
   });

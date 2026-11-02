@@ -31,7 +31,7 @@ import {
   isWebUrl,
   type Target,
 } from '../schema/index.js';
-import { captureState, nearText } from './capture.js';
+import { captureState, contentOf, nearText } from './capture.js';
 
 /** Waiting for an element to appear before acting on it. */
 export const ACTION_TIMEOUT_MS = 5_000;
@@ -498,6 +498,20 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
+        // Where its text is inside it, relative to its own box; best effort, as the box is.
+        const inside =
+          target === undefined || measured === undefined || measured === null
+            ? undefined
+            : yield* within(
+                MEASURE_TIMEOUT_MS + 250,
+                attempt(
+                  () =>
+                    locate(page, target).evaluate(contentOf, undefined, {
+                      timeout: MEASURE_TIMEOUT_MS,
+                    }),
+                  firstLine,
+                ),
+              );
         const bytes = yield* attempt(
           () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
           (error) => `Could not take a screenshot: ${firstLine(error)}`,
@@ -510,6 +524,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           measured === undefined || measured === null
             ? undefined
             : scaled({ ...measured, x: measured.x + dx, y: measured.y + dy }, scale);
+        const content =
+          measured === undefined || measured === null || inside === undefined
+            ? undefined
+            : scaled(
+                { ...inside, x: measured.x + dx + inside.x, y: measured.y + dy + inside.y },
+                scale,
+              );
         // A box off the image would point at nothing; say so instead of drawing it.
         const onImage = box !== undefined && clampBox(box, width, height) !== undefined;
         return {
@@ -518,12 +539,14 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           scale,
           url: page.url(),
           target: onImage ? box : undefined,
+          ...(onImage && content !== undefined ? { targetContent: content } : {}),
           ...(box !== undefined && !onImage
             ? { targetProblem: 'the element was outside this screenshot' }
             : {}),
           candidates: (state?.candidates ?? []).map((c): Candidate => ({
             ...c,
             box: scaled(c.box, scale),
+            ...(c.content !== undefined ? { content: scaled(c.content, scale) } : {}),
           })),
           ...(state?.truncated !== undefined ? { truncated: state.truncated } : {}),
         } satisfies ShotCapture;

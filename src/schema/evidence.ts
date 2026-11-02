@@ -42,6 +42,8 @@ export const Shot = Schema.Struct({
   height: Schema.Int,
   /** Where the element the step acted on was, when it had one and it could be measured. */
   target: Schema.optionalKey(Box),
+  /** Where its text and images were inside `target` (see `Candidate.content`), when measured. */
+  targetContent: Schema.optionalKey(Box),
   /** Why the element the step acted on has no box here although it was measured, in words. */
   targetProblem: Schema.optionalKey(Schema.String),
   /** The page state saved with it (a {@link ShotPage}), relative to the run folder. */
@@ -120,6 +122,11 @@ export const Candidate = Schema.Struct({
   testId: Schema.optionalKey(Schema.String),
   /** On the screenshot, in image pixels. */
   box: Box,
+  /**
+   * The part of `box` its visible text and images take up, in image pixels: a wide element's text
+   * may be centred, right-aligned or right-to-left. Missing when it has none, and in older sidecars.
+   */
+  content: Schema.optionalKey(Box),
   /** Index of the nearest candidate that contains this one in the page. */
   parent: Schema.optionalKey(Schema.Int),
 });

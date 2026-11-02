@@ -1130,23 +1130,128 @@ describe('lines that never cover what they mark', () => {
     expect(boxes).toHaveLength(4);
   });
 
-  it('crops a narrow figure so a line across the whole page reads, from its start', () => {
-    const narrow = cropAround(1280, 800, [errorLine], CROP_NARROW)!;
+  /** The line's text where the page put it: a box of `width` at `x`, as its sidecar saves it. */
+  const textAt = (x: number, width = 250): Box => ({ x, y: 255, width, height: 16 });
+  const contains = (outer: Box, inner: Box) =>
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height;
+
+  it('crops a narrow figure so a line across the whole page reads, around its text', () => {
+    const line = { ...errorLine, content: textAt(12) };
+    const narrow = cropAround(1280, 800, [line], CROP_NARROW)!;
     // At the narrowest frame the line is at least as tall as asked for.
     const shown = (errorLine.height * CROP_NARROW.frame) / narrow.width;
     expect(shown).toBeGreaterThanOrEqual(CROP_NARROW.readable!);
-    // Its start, where its text is, is in the crop; the rest goes on past the crop's edge.
+    // Its text, at its start, is in the crop; the rest of the line goes on past the crop's edge.
+    expect(contains(narrow, line.content)).toBe(true);
     expect(narrow.x).toBeLessThanOrEqual(errorLine.x);
     expect(narrow.x + narrow.width).toBeLessThan(errorLine.x + errorLine.width);
     expect(narrow.y).toBeLessThan(errorLine.y);
     expect(narrow.y + narrow.height).toBeGreaterThan(errorLine.y + errorLine.height);
     // Wide figures zoom in too, less; without a height to read at, the line gives no crop.
-    const wide = cropAround(1280, 800, [errorLine], CROP_WIDE)!;
+    const wide = cropAround(1280, 800, [line], CROP_WIDE)!;
     expect((errorLine.height * CROP_WIDE.frame) / wide.width).toBeGreaterThanOrEqual(
       CROP_WIDE.readable!,
     );
+    expect(contains(wide, line.content)).toBe(true);
     expect(wide.width).toBeGreaterThan(narrow.width);
-    expect(cropAround(1280, 800, [errorLine])).toBeUndefined();
+    expect(cropAround(1280, 800, [line])).toBeUndefined();
+  });
+
+  it.each([
+    // Centred: the middle of the page.
+    ['centred', textAt(515)],
+    // Right-aligned, and right-to-left text, which lines up at the right by default.
+    ['right-aligned', textAt(1010)],
+    ['right-to-left', textAt(1060, 200)],
+  ])('crops a line across the page around its %s text, not its blank start', (_, content) => {
+    const narrow = cropAround(1280, 800, [{ ...errorLine, content }], CROP_NARROW)!;
+    expect((errorLine.height * CROP_NARROW.frame) / narrow.width).toBeGreaterThanOrEqual(
+      CROP_NARROW.readable!,
+    );
+    expect(contains(narrow, content)).toBe(true);
+    // The crop is cut around the text, inside the line, never past the image.
+    expect(narrow.x).toBeGreaterThan(errorLine.x);
+    expect(narrow.x + narrow.width).toBeLessThanOrEqual(1280);
+  });
+
+  it('centres the cut on text wider than the crop, and keeps it inside the element', () => {
+    const narrow = cropAround(
+      1280,
+      800,
+      [{ ...errorLine, content: textAt(300, 680) }],
+      CROP_NARROW,
+    )!;
+    expect(narrow.x + narrow.width / 2).toBeCloseTo(300 + 680 / 2, -1);
+    // Text the sidecar says reaches past the element is cut to it first.
+    const past = cropAround(
+      1280,
+      800,
+      [{ ...errorLine, content: textAt(1200, 400) }],
+      CROP_NARROW,
+    )!;
+    expect(past.x + past.width).toBe(1280);
+  });
+
+  it('shows a line across the page whole when where its text is is not known', () => {
+    // Older sidecars, and step boxes measured without it: no guess at where its text starts.
+    expect(cropAround(1280, 800, [errorLine], CROP_NARROW)).toBeUndefined();
+    const wide = cropAround(1280, 800, [errorLine], CROP_WIDE);
+    expect(wide === undefined || contains(wide, errorLine)).toBe(true);
+    const page = cropAround(1280, 3000, [{ ...errorLine, y: 1500 }], CROP_NARROW)!;
+    expect(page.x).toBeLessThanOrEqual(errorLine.x);
+    expect(page.x + page.width).toBeGreaterThanOrEqual(errorLine.x + errorLine.width);
+  });
+
+  it('leaves the side a crop cuts open, also when the element reaches the image edge past it', () => {
+    // A line across the whole image: its left side is on the image's edge, its right one on the
+    // narrow crop's edge, a long way before the image's.
+    const box = { x: 0, y: 254, width: 1280, height: 18 };
+    const bundle = reportBundleOf(
+      job,
+      {
+        ...recorded,
+        cases: recorded.cases.map((c) =>
+          c.id === 'taken'
+            ? {
+                ...c,
+                shots: [
+                  {
+                    id: '02-01',
+                    path: 'evidence/02/01-step3-failed.png',
+                    name: 'step3-failed',
+                    kind: 'failure' as const,
+                    step: 3,
+                    fullPage: false,
+                    width: 1280,
+                    height: 800,
+                  },
+                ],
+              }
+            : c,
+        ),
+      },
+      {
+        findings,
+        marks: {
+          '02-01': [{ mark: 'red', target: 'text "Wrong"', box, content: textAt(12) }],
+        },
+      },
+    );
+    const page = renderHtmlReport(bundle);
+    const from = page.indexOf('class="frame zoom v-narrow"');
+    expect(from).toBeGreaterThan(0);
+    const narrow = page.slice(from, page.indexOf('</a', from));
+    const classes = narrow.match(/class="(mk mk-red[^"]*)"/)![1]!.split(' ');
+    expect(classes).toContain('fl-l');
+    expect(classes).toContain('cut-r');
+    expect(classes).not.toContain('fl-r');
+    // The wide crop is cut on the right too; only the whole image shows the line's right end.
+    const wideFrom = page.indexOf('class="frame zoom v-wide"');
+    const wide = page.slice(wideFrom, page.indexOf('</a', wideFrom));
+    expect(wide.match(/class="(mk mk-red[^"]*)"/)![1]!.split(' ')).not.toContain('fl-r');
   });
 });
 

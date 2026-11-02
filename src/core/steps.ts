@@ -311,6 +311,9 @@ export const runCase = (
           width: captured.width,
           height: captured.height,
           ...(captured.target !== undefined ? { target: captured.target } : {}),
+          ...(captured.target !== undefined && captured.targetContent !== undefined
+            ? { targetContent: captured.targetContent }
+            : {}),
           ...(captured.targetProblem !== undefined
             ? { targetProblem: captured.targetProblem }
             : {}),

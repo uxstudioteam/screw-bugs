@@ -76,6 +76,8 @@ export const PlacedMark = Schema.Struct({
   target: Schema.String,
   note: Schema.optionalKey(Schema.String),
   box: Schema.optionalKey(Box),
+  /** Where the element's text and images are inside `box` (`Candidate.content`), when known. */
+  content: Schema.optionalKey(Box),
   problem: Schema.optionalKey(Schema.String),
 });
 export type PlacedMark = typeof PlacedMark.Type;

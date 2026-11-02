@@ -15,6 +15,7 @@ export interface CapturedCandidate {
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
   readonly box: { x: number; y: number; width: number; height: number };
+  readonly content?: { x: number; y: number; width: number; height: number };
   readonly parent?: number;
 }
 
@@ -33,6 +34,7 @@ export interface CapturedTruncation {
  * full-page screenshot, of the viewport otherwise. Also the device pixel ratio and scroll offsets.
  * When it found more than it kept, or the page was too big to look at whole, `truncated` says so,
  * with how many elements not kept share each key (as `candidateKeys` makes them) of a kept one.
+ * Each element's `content` is where its visible text and images are, as in `contentOf`.
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
@@ -170,6 +172,64 @@ export const captureState = (options: {
       ? el.checkVisibility({ visibilityProperty: true })
       : g.getComputedStyle(el).visibility !== 'hidden');
 
+  /*
+   * Where an element's visible text and images are, in CSS pixels of the viewport: the union of
+   * its text's and its images' and fields' boxes. A wide element's text may be centred,
+   * right-aligned or right-to-left. Undefined when it has none, or too much to look at quickly.
+   * The same as `contentOf`; each function must stand alone.
+   */
+  const replaced = new Set([
+    'img',
+    'svg',
+    'video',
+    'canvas',
+    'picture',
+    'iframe',
+    'embed',
+    'object',
+    'input',
+    'select',
+    'textarea',
+    'meter',
+    'progress',
+  ]);
+  const unseen = new Set(['script', 'style', 'noscript', 'template']);
+  const contentOf = (root: any) => {
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    let budget = 200;
+    const add = (r: any) => {
+      if (r.width <= 0 && r.height <= 0) return;
+      [left, top] = [Math.min(left, r.left), Math.min(top, r.top)];
+      [right, bottom] = [Math.max(right, r.right), Math.max(bottom, r.bottom)];
+    };
+    const range = doc.createRange();
+    const walk = (node: any): boolean => {
+      if (--budget < 0) return false;
+      if (node.nodeType === 3) {
+        if (String(node.data).trim() === '') return true;
+        range.selectNodeContents(node);
+        add(range.getBoundingClientRect());
+        return true;
+      }
+      if (node.nodeType !== 1 || unseen.has(node.localName)) return true;
+      if (
+        node !== root &&
+        !node.checkVisibility?.({ visibilityProperty: true }) &&
+        g.getComputedStyle(node).display !== 'contents'
+      )
+        return true;
+      if (node !== root && replaced.has(node.localName)) {
+        add(node.getBoundingClientRect());
+        return true;
+      }
+      for (const child of Array.from(node.childNodes as ArrayLike<any>))
+        if (!walk(child)) return false;
+      return true;
+    };
+    if (!walk(root) || right <= left || bottom <= top) return undefined;
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  };
+
   const all: ArrayLike<any> = doc.body ? doc.body.querySelectorAll('*') : [];
   const found: Array<{
     el: any;
@@ -236,6 +296,7 @@ export const captureState = (options: {
       parent = index.get(up);
     const { label, name, text, testId } = describe(el, tag, role);
     const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
+    const content = contentOf(el);
     return {
       tag,
       ...(role !== undefined ? { role } : {}),
@@ -246,6 +307,9 @@ export const captureState = (options: {
       ...(classes.length > 0 ? { classes } : {}),
       ...(testId !== undefined ? { testId } : {}),
       box: { x: rect.left + dx, y: rect.top + dy, width: rect.width, height: rect.height },
+      ...(content !== undefined
+        ? { content: { ...content, x: content.x + dx, y: content.y + dy } }
+        : {}),
       ...(parent !== undefined ? { parent } : {}),
     } satisfies CapturedCandidate;
   });
@@ -333,4 +397,67 @@ export const nearText = (element: unknown, max: number): string | undefined => {
     text = textOf(node);
   }
   return text.slice(0, max) || undefined;
+};
+
+/**
+ * Where an element's visible text and images are, relative to the top left of its own box, in CSS
+ * pixels: the union of its text's and its images' and fields' boxes, as `captureState` saves
+ * them. Undefined when it has none, or too much to look at quickly.
+ */
+export const contentOf = (
+  element: unknown,
+): { x: number; y: number; width: number; height: number } | undefined => {
+  const g: any = globalThis;
+  const doc = g.document;
+  const root: any = element;
+  const unseen = new Set(['script', 'style', 'noscript', 'template']);
+  const replaced = new Set([
+    'img',
+    'svg',
+    'video',
+    'canvas',
+    'picture',
+    'iframe',
+    'embed',
+    'object',
+    'input',
+    'select',
+    'textarea',
+    'meter',
+    'progress',
+  ]);
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  let budget = 200;
+  const add = (r: any) => {
+    if (r.width <= 0 && r.height <= 0) return;
+    [left, top] = [Math.min(left, r.left), Math.min(top, r.top)];
+    [right, bottom] = [Math.max(right, r.right), Math.max(bottom, r.bottom)];
+  };
+  const range = doc.createRange();
+  const walk = (node: any): boolean => {
+    if (--budget < 0) return false;
+    if (node.nodeType === 3) {
+      if (String(node.data).trim() === '') return true;
+      range.selectNodeContents(node);
+      add(range.getBoundingClientRect());
+      return true;
+    }
+    if (node.nodeType !== 1 || unseen.has(node.localName)) return true;
+    if (
+      node !== root &&
+      !node.checkVisibility?.({ visibilityProperty: true }) &&
+      g.getComputedStyle(node).display !== 'contents'
+    )
+      return true;
+    if (node !== root && replaced.has(node.localName)) {
+      add(node.getBoundingClientRect());
+      return true;
+    }
+    for (const child of Array.from(node.childNodes as ArrayLike<any>))
+      if (!walk(child)) return false;
+    return true;
+  };
+  if (!walk(root) || right <= left || bottom <= top) return undefined;
+  const own = root.getBoundingClientRect();
+  return { x: left - own.left, y: top - own.top, width: right - left, height: bottom - top };
 };
