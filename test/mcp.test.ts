@@ -5,13 +5,7 @@ import { Clock, DateTime, Effect, Fiber, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
-import {
-  formatDoctor,
-  formatStatus,
-  LISTED_CASES,
-  makeMcpServer,
-  REASON_MAX,
-} from '../src/cli/mcp.js';
+import { formatDoctor, formatStatus, LISTED_CASES, makeMcpServer } from '../src/cli/mcp.js';
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import {
@@ -21,7 +15,7 @@ import {
   PROCESS_GONE,
   Storage,
 } from '../src/core/index.js';
-import type { CaseLedger, EvidencePack, JobId } from '../src/schema/index.js';
+import { type CaseLedger, type EvidencePack, type JobId, REASON_MAX } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {

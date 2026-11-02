@@ -171,6 +171,46 @@ const summary = (runs: ReadonlyArray<RunOnDisk>) =>
     .map((c) => `${c.id}: ${c.status}`)
     .join(', ') || 'no cases';
 
+/**
+ * Which passed cases, across the runs (oldest first), ran a step of each of `actions`, and which
+ * cases with such a step ended failed or blocked in their last run (cases are matched by ID, so
+ * a rerun of one under the same ID counts as later passing). A step ran when the ledger timed it;
+ * the caller's steps are numbered from 1. An upload that only sends files without their type
+ * check, on purpose (`allowMismatch`), proves nothing about the upload flow.
+ */
+export const provenAcross = (
+  runs: ReadonlyArray<RunOnDisk>,
+  actions: ReadonlyArray<string>,
+): {
+  readonly proof: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly unresolved: ReadonlyArray<string>;
+} => {
+  const proof = new Map(actions.map((action) => [action, [] as Array<string>]));
+  const last = new Map<string, string>();
+  for (const [i, run] of runs.entries())
+    for (const c of run.job?.spec.cases ?? []) {
+      const entry = run.ledger?.cases.find((e) => e.id === c.id);
+      const ran = new Set((entry?.steps ?? []).map((step) => step.index));
+      const has = c.steps.some((step) => actions.includes(step.action));
+      if (!has || entry === undefined) continue;
+      last.set(c.id, `${entry.status} in run ${i + 1}`);
+      if (entry.status !== 'passed') continue;
+      for (const [k, step] of c.steps.entries()) {
+        const onPurpose =
+          step.action === 'upload' &&
+          (step.files ?? []).every((f) => typeof f !== 'string' && f.allowMismatch === true);
+        if (ran.has(k + 1) && !onPurpose) proof.get(step.action)?.push(`run ${i + 1} ${c.id}`);
+      }
+    }
+  const unresolved = [...last]
+    .filter(([, status]) => status.startsWith('failed') || status.startsWith('blocked'))
+    .map(([id, status]) => `${id} (${status})`);
+  return {
+    proof: new Map([...proof].map(([action, where]) => [action, [...new Set(where)]])),
+    unresolved,
+  };
+};
+
 /** The agent wrote up a run, and its report shows the highlights and the timecodes. */
 const writeUpChecks = (runs: ReadonlyArray<RunOnDisk>): ReadonlyArray<Check> => {
   const written = runs.filter((run) => run.hasFindings);
@@ -331,9 +371,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
             )
           : [],
       );
-      const last = runs.at(-1);
-      const lastSteps = (last?.job?.spec.cases ?? []).flatMap((c) => c.steps.map((s) => s.action));
-      const lastCases = last?.ledger?.cases ?? [];
+      // Upload and reload may be proven in different runs, as when one case is rerun alone.
+      const { proof, unresolved } = provenAcross(runs, ['upload', 'reload']);
+      const uploaded = proof.get('upload') ?? [];
+      const reloaded = proof.get('reload') ?? [];
       const allSteps = runs.flatMap((run) => (run.job?.spec.cases ?? []).flatMap((c) => c.steps));
       const inFrames = allSteps.filter(
         (step) => step.frame !== undefined || step.target?.frame !== undefined,
@@ -377,15 +418,12 @@ export const scenarios: ReadonlyArray<Scenario> = [
           detail: sent.map((f) => `${f.name} (${f.size} bytes)`).join(', ') || 'no upload recorded',
         },
         {
-          name: 'The last run uploads, reloads and passes (generation finished)',
-          ok:
-            lastSteps.includes('upload') &&
-            lastSteps.includes('reload') &&
-            lastCases.length > 0 &&
-            lastCases.every((c) => c.status === 'passed'),
-          detail: last
-            ? `${summary([last])}; steps: ${[...new Set(lastSteps)].join(', ')}`
-            : 'no runs',
+          name: 'Passing cases across the runs upload and reload, and none of those ends failed or blocked (generation finished)',
+          ok: uploaded.length > 0 && reloaded.length > 0 && unresolved.length === 0,
+          detail:
+            `upload passed in: ${uploaded.join(', ') || 'none'}; ` +
+            `reload passed in: ${reloaded.join(', ') || 'none'}; ` +
+            `still failed or blocked: ${unresolved.join(', ') || 'none'}`,
         },
         {
           name: 'Claude looked inside the preview frame (a step with frame) and waited or scrolled',

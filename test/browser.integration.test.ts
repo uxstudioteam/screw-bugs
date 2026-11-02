@@ -6,7 +6,7 @@ import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { captureState, revealPage } from '../src/browser-playwright/capture.js';
-import { REVEAL } from '../src/browser-playwright/page.js';
+import { ELSEWHERE_TIMEOUT_MS, REVEAL } from '../src/browser-playwright/page.js';
 import { checkUploads } from '../src/cli/uploads.js';
 import {
   Browser,
@@ -20,6 +20,7 @@ import {
   candidateKey,
   type CaseEntry,
   findingsRevision,
+  REASON_MAX,
   ShotPage,
   type Target,
 } from '../src/schema/index.js';
@@ -235,6 +236,17 @@ const pages: Record<string, string> = {
     <iframe class="fade" style="width: 400px; height: 120px"
       srcdoc="<style>.f { opacity: 0; transition: opacity 0.2s } .f.in { opacity: 1 }</style><p class='f'>Faded in</p><script>new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) e.target.classList.add('in'); })).observe(document.querySelector('.f'));</script>"></iframe>
     <p>Page end</p>`,
+  // Text and buttons in frames a step may forget, or name wrongly: one with an ID, one with a test
+  // ID, one inside another, three that say the same, and one nobody sees.
+  '/hints': `<!doctype html><title>Hints</title>
+    <style>iframe { width: 300px; height: 80px }</style>
+    <p>Page text</p>
+    <iframe id="contact" srcdoc="<h2>Get in touch</h2><button>Send</button>"></iframe>
+    <iframe data-testid="promo" class="box" srcdoc="<p>Promo text</p>"></iframe>
+    <iframe class="box shell" srcdoc="<iframe class='box' title='Inner box' srcdoc='<p>Deep text</p>'></iframe>"></iframe>
+    <iframe class="a" srcdoc="<p>Hey</p>"></iframe><iframe class="b" srcdoc="<p>Hey</p>"></iframe>
+    <iframe class="c" srcdoc="<p>Hey</p>"></iframe>
+    <iframe class="hidden" style="display: none" srcdoc="<p>Hidden frame text</p>"></iframe>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -2154,7 +2166,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             [
               'not-in-page',
               'failed',
-              'Step 2 (expectText "Hi, I\'m Nadia"): The text "Hi, I\'m Nadia" did not appear within 1 s.',
+              'Step 2 (expectText "Hi, I\'m Nadia"): Not found within 1 s; it is in an iframe: add "frame":{"css":"iframe[title=\'Preview\']"}.',
             ],
             ['restyle', 'passed', undefined],
             [
@@ -2275,6 +2287,93 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     90_000,
+  );
+  it.live(
+    'says which frame holds text or an element a step did not find, or that none does',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const contact = { css: '#contact' };
+        const at = (id: string, ...steps: ReadonlyArray<Record<string, unknown>>) => ({
+          id,
+          title: id,
+          steps: [{ action: 'goto', url: '/hints' }, ...steps],
+        });
+        const quick = { timeoutMs: 500 };
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              at('text', { action: 'expectText', text: 'Get in touch', ...quick }),
+              at('click', { action: 'click', target: { text: 'Send' }, ...quick }),
+              at('nested', { action: 'expectText', text: 'Deep text', ...quick }),
+              at('wait', { action: 'waitFor', target: { text: 'Deep text' }, ...quick }),
+              at('three', { action: 'expectText', text: 'Hey', timeoutMs: 1_000 }),
+              at('in-page', { action: 'expectText', text: 'Page text', frame: contact, ...quick }),
+              at('other', {
+                action: 'click',
+                target: { frame: contact, text: 'Promo text' },
+                ...quick,
+              }),
+              at('nowhere', { action: 'expectText', text: 'Nowhere at all', ...quick }),
+              at('hidden', { action: 'expectText', text: 'Hidden frame text', ...quick }),
+              at(
+                'passes',
+                { action: 'expectText', text: 'Get in touch', frame: contact },
+                {
+                  action: 'click',
+                  target: { frame: [{ css: '.shell' }, { css: 'iframe' }], text: 'Deep text' },
+                },
+              ),
+            ],
+          } as never);
+          const ledger = yield* engine.awaitRun(jobId);
+          const reasons = Object.fromEntries(ledger.cases.map((c) => [c.id, c.reason]));
+          expect(reasons).toEqual({
+            text: 'Step 2 (expectText "Get in touch"): The text "Get in touch" did not appear within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"}.',
+            click:
+              'Step 2 (click text "Send"): No visible element matched text "Send" within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"} to the target.',
+            // Frames inside frames: the whole way there, outermost first.
+            nested:
+              'Step 2 (expectText "Deep text"): Not found within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}].',
+            // Too long whole: the label gives way (here, all but its number); the hint stays whole.
+            wait: 'Step 2: Not visible within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}] to the target.',
+            three:
+              'Step 2 (expectText "Hey"): Not found within 1 s; it is in 3 iframes: add "frame":{"css":"iframe.a"} or "frame":{"css":"iframe.b"} (1 more not named).',
+            'in-page':
+              'Step 2 (expectText "Page text" in iframe css "#contact"): Not found within 0.5 s; it is not in that iframe but in the page itself: remove "frame".',
+            other:
+              'Step 2 (click…): Not found within 0.5 s; it is not in that iframe but in another: use "frame":{"css":"iframe[data-testid=\'promo\']"} in the target.',
+            // Nowhere, or only in a frame nobody sees: nothing to add.
+            nowhere:
+              'Step 2 (expectText "Nowhere at all"): The text "Nowhere at all" did not appear within 0.5 s.',
+            hidden:
+              'Step 2 (expectText "Hidden frame text"): The text "Hidden frame text" did not appear within 0.5 s.',
+            passes: undefined,
+          });
+          for (const reason of Object.values(reasons))
+            expect(reason?.length ?? 0).toBeLessThanOrEqual(REASON_MAX);
+          // Looking elsewhere is bounded: the step's own wait, the look and the screenshot.
+          const text = ledger.cases.find((c) => c.id === 'text')!;
+          const looked = text.steps!.at(-1)!;
+          const shot = text.shots!.at(-1)!;
+          expect(shot.atMs! - looked.endMs).toBeLessThan(ELSEWHERE_TIMEOUT_MS + 3_000);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
   );
   it.live(
     'judges what frames show like the page: transparent, cut away, below where it shows, faded in',

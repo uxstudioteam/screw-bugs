@@ -88,6 +88,27 @@ export type ScrollTo =
   | { readonly _tag: 'end'; readonly to: 'top' | 'bottom'; readonly frames: Frames }
   | { readonly _tag: 'by'; readonly by: number; readonly frames: Frames };
 
+/** What a step looked for and did not find: a text, or an element. */
+export type Sought =
+  | { readonly _tag: 'text'; readonly text: string }
+  | { readonly _tag: 'element'; readonly target: ElementTarget };
+
+/**
+ * Where something a step did not find is after all, outside where the step looked
+ * (see `BrowserPage.findElsewhere`).
+ */
+export interface Elsewhere {
+  /** In the page itself, outside every frame. Only looked for when the step named a frame. */
+  readonly inPage: boolean;
+  /**
+   * Up to 2 of the visible frames it is in, each as the frames that lead to it, outermost first,
+   * found the way a person would name them (see `frameSelector`).
+   */
+  readonly frames: ReadonlyArray<Frames>;
+  /** How many of the visible frames looked in hold it. */
+  readonly count: number;
+}
+
 /** How long an operation may wait; without one, the adapter's default for it. */
 export interface Wait {
   readonly timeoutMs?: number | undefined;
@@ -177,6 +198,13 @@ export interface BrowserPage {
    * case's pages may be captured.
    */
   readonly refused: Effect.Effect<Refusal | undefined>;
+  /**
+   * Looks for `sought`, which a step did not find in `frames` (the page itself when empty), in the
+   * page itself and in the visible frames, as they are now, without waiting. Bounded in time and in
+   * how many frames it reads; undefined when it is nowhere else, or when that could not be told.
+   * Never fails.
+   */
+  readonly findElsewhere: (sought: Sought, frames: Frames) => Effect.Effect<Elsewhere | undefined>;
   /**
    * Saves a PNG at `path`, an absolute file path: the whole page, or what is in the viewport. With
    * `target`, that element is scrolled into view first when it can be, and its box is measured,

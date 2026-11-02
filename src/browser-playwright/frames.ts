@@ -110,3 +110,43 @@ export const scrollDocument = (
     });
   return Number(win.scrollY) || 0;
 };
+
+/**
+ * A short CSS selector that finds `element`, an `<iframe>`, and nothing else in its document, as a
+ * person would write it: by its ID, test ID, name, title or ARIA label, else by a class (or a few),
+ * else by its `src`, else as the only frame there. Its position among the frames is the last
+ * resort (Playwright's `:nth-match`). Values longer than 60 characters are not used.
+ */
+export const frameSelector = (element: unknown): string => {
+  const el: any = element;
+  const doc = el.ownerDocument;
+  const tag = String(el.tagName).toLowerCase();
+  const usable = (value: unknown): value is string =>
+    typeof value === 'string' && value.trim() !== '' && value.length <= 60;
+  const quoted = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  const ident = /^-?[A-Za-z_][\w-]*$/;
+  const tries: Array<string> = [];
+  if (usable(el.id)) tries.push(ident.test(el.id) ? `#${el.id}` : `${tag}[id=${quoted(el.id)}]`);
+  for (const attribute of ['data-testid', 'name', 'title', 'aria-label']) {
+    const value = el.getAttribute(attribute);
+    if (usable(value)) tries.push(`${tag}[${attribute}=${quoted(value)}]`);
+  }
+  const classes = Array.from(el.classList as ArrayLike<string>).filter(
+    (name) => ident.test(name) && name.length <= 30,
+  );
+  for (const name of classes) tries.push(`${tag}.${name}`);
+  if (classes.length > 1) tries.push(`${tag}.${classes.slice(0, 3).join('.')}`);
+  const src = el.getAttribute('src');
+  if (usable(src)) tries.push(`${tag}[src=${quoted(src)}]`);
+  tries.push(tag);
+  for (const selector of tries) {
+    try {
+      const all = doc.querySelectorAll(selector);
+      if (all.length === 1 && all[0] === el) return selector;
+    } catch {
+      // Not a selector this browser takes; try the next.
+    }
+  }
+  const same = Array.from(doc.querySelectorAll(tag) as ArrayLike<unknown>);
+  return `:nth-match(${tag}, ${same.indexOf(el) + 1})`;
+};

@@ -32,6 +32,8 @@ export class StorageFailed extends Data.TaggedError('StorageFailed')<{
 export class PageActionFailed extends Data.TaggedError('PageActionFailed')<{
   readonly message: string;
   readonly cause?: unknown;
+  /** Set when what the step acts on was not there in time: no element matched it. */
+  readonly notFound?: boolean;
 }> {}
 
 /** A run that has not ended yet cannot take findings: its evidence is not final. */

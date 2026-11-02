@@ -12,6 +12,7 @@ import {
   type EvidencePack,
   Findings,
   type PlacedMark,
+  REASON_MAX,
 } from '../schema/index.js';
 import type { Failure } from './failure.js';
 import { type FindingsResult, MAX_WAIT_SECONDS, Operations } from './operations.js';
@@ -79,9 +80,6 @@ export const allPassed = (ledger: CaseLedger): boolean =>
 
 /** A status reply lists at most this many cases, those that did not pass first; the rest are counted. */
 export const LISTED_CASES = 10;
-
-/** Each listed reason is cut to this many characters. */
-export const REASON_MAX = 150;
 
 /** Screenshot IDs and timecodes listed per case; evidence.json has them all. */
 export const SHOTS_LISTED = 8;

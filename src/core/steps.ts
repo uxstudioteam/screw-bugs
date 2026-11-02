@@ -5,9 +5,11 @@ import {
   type CaseSpec,
   DEFAULT_WAIT_MS,
   type ElementTarget,
+  elementOf,
   framesOf,
   isWebUrl,
   loadTimeoutOf,
+  REASON_MAX,
   schemeOf,
   type Shot,
   type ShotKind,
@@ -21,10 +23,12 @@ import {
 import type { PageActionFailed } from './errors.js';
 import type {
   BrowserPage,
+  Elsewhere,
   Frames,
   LoadProblem,
   Refusal,
   ScrollTo,
+  Sought,
   UploadSource,
 } from './services.js';
 
@@ -61,11 +65,27 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const evidenceFileName = (caseNumber: number, shot: number, name: string): string =>
   `${pad(caseNumber)}/${pad(shot)}-${fileSlug(name)}.png`;
 
-/** What a step decided. `ok` continues the case; anything else ends it with that status. */
+/**
+ * What a step looked for and did not find, so that `runCase` can look for it elsewhere: in a
+ * frame the step did not name, or outside the one it did.
+ */
+interface Missing {
+  readonly sought: Sought;
+  readonly frames: Frames;
+  /** Whether `frame` belongs on the step's target, rather than on the step itself. */
+  readonly inTarget: boolean;
+  /** The message in fewer words, for when the reason would not fit with the hint otherwise. */
+  readonly short: string;
+}
+
+/**
+ * What a step decided. `ok` continues the case; anything else ends it with that status. `missing`
+ * is set when it ended because what it looked for was not there.
+ */
 type StepOutcome =
   | { readonly _tag: 'ok' }
-  | { readonly _tag: 'failed'; readonly message: string }
-  | { readonly _tag: 'blocked'; readonly message: string };
+  | { readonly _tag: 'failed'; readonly message: string; readonly missing?: Missing | undefined }
+  | { readonly _tag: 'blocked'; readonly message: string; readonly missing?: Missing | undefined };
 
 const ok: StepOutcome = { _tag: 'ok' };
 
@@ -146,9 +166,93 @@ const wentOff: Record<Refusal['where'], string> = {
 export const withStartPage = (steps: ReadonlyArray<Step>, jobUrl: string): ReadonlyArray<Step> =>
   steps[0]?.action === 'goto' ? steps : [{ action: 'goto', url: jobUrl }, ...steps];
 
-const blocked = (error: PageActionFailed): StepOutcome => ({
+/** A step that could not run; `missing` counts only when what it looked for was not there. */
+const blocked = (error: PageActionFailed, missing?: Missing): StepOutcome => ({
   _tag: 'blocked',
   message: error.message,
+  ...(error.notFound === true && missing !== undefined ? { missing } : {}),
+});
+
+/** Where `frame` goes in a hint, as a step gives it: one frame, or a list outermost first. */
+const frameJson = (frames: Frames): string =>
+  `"frame":${JSON.stringify(frames.length === 1 ? frames[0] : frames)}`;
+
+/**
+ * What to change when a step did not find its text or element where it looked (`given`, the
+ * page itself when empty) but it is somewhere else (`found`): the `frame` to add, to use instead,
+ * or to remove. Up to `named` frames are named, and how many hold it. `inTarget` says that `frame`
+ * goes on the step's target. Undefined when there is nothing to say.
+ */
+export const frameHint = (
+  found: Elsewhere,
+  given: Frames,
+  inTarget: boolean,
+  named = 2,
+): string | undefined => {
+  if (given.length > 0 && found.inPage)
+    return `it is not in that iframe but in the page itself: remove "frame"${inTarget ? ' from the target' : ''}`;
+  if (found.frames.length === 0) return undefined;
+  const [intro, verb, where] =
+    given.length === 0
+      ? [
+          found.count === 1 ? 'it is in an iframe' : `it is in ${found.count} iframes`,
+          'add',
+          ' to the target',
+        ]
+      : [
+          found.count === 1
+            ? 'it is not in that iframe but in another'
+            : `it is not in that iframe but in ${found.count} others`,
+          'use',
+          ' in the target',
+        ];
+  const shown = found.frames.slice(0, Math.max(1, named));
+  const rest = found.count - shown.length;
+  return (
+    `${intro}: ${verb} ${shown.map(frameJson).join(' or ')}${inTarget ? where : ''}` +
+    (rest > 0 ? ` (${rest} more not named)` : '')
+  );
+};
+
+/**
+ * A reason with a hint after it (see `frameHint`), kept within `REASON_MAX` so the hint shows
+ * whole where reasons are cut. `hints` says the same in fewer words each, most first; the first
+ * that fits is used, with the step's own message, else with `short`. When none fits, the
+ * shortest is used, with `label` cut at a word (or only its step number).
+ */
+export const withHint = (
+  label: string,
+  message: string,
+  short: string,
+  hints: ReadonlyArray<string>,
+): string => {
+  const join = (head: string, said: string, hint: string) =>
+    `${head}: ${said.replace(/\.$/, '')}; ${hint}.`;
+  for (const hint of hints)
+    for (const said of [message, short]) {
+      const reason = join(label, said, hint);
+      if (reason.length <= REASON_MAX) return reason;
+    }
+  // Still too long: the shortest hint, and the label cut at a word, such as `Step 2 (click text…)`.
+  const hint = hints.at(-1) ?? '';
+  const brief = join(label, short, hint);
+  const room = REASON_MAX - (brief.length - label.length);
+  const step = label.split(' (')[0]!;
+  const sliced = label.slice(0, Math.max(0, room - 2));
+  const cut = /\s/.test(label.charAt(room - 2)) ? sliced.trimEnd() : sliced.replace(/\s*\S*$/, '');
+  return cut.length > step.length + 2
+    ? join(`${cut}…)`, short, hint)
+    : step.length <= room
+      ? join(step, short, hint)
+      : brief;
+};
+
+/** An element a step looked for, with `short` for when a hint needs the room. */
+const lookedFor = (target: Target, short: string): Missing => ({
+  sought: { _tag: 'element', target: elementOf(target) },
+  frames: framesOf(target.frame),
+  inTarget: true,
+  short,
 });
 
 /** Steps that act on the page, so a page load during one is taken to be theirs. */
@@ -230,12 +334,16 @@ const runStep = (
   stepShot: StepShot,
   uploads: (path: string) => UploadSource | undefined,
 ): Effect.Effect<StepOutcome> => {
-  /** An action is blocked when it cannot be performed; what it loads is judged later. */
-  const action = (effect: Effect.Effect<void, PageActionFailed>) =>
+  /**
+   * An action is blocked when it cannot be performed; what it loads is judged later. `missing`
+   * is what it acted on, for when that was not there.
+   */
+  const action = (effect: Effect.Effect<void, PageActionFailed>, missing?: Missing) =>
     effect.pipe(
       Effect.as(ok),
-      Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
+      Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e, missing))),
     );
+  const noMatch = `Not found within ${seconds('timeoutMs' in step ? step.timeoutMs : undefined)}`;
   switch (step.action) {
     case 'goto': {
       const url = resolveUrl(step.url, jobUrl);
@@ -254,11 +362,16 @@ const runStep = (
       return page.linkUrl(step.target, { timeoutMs: step.timeoutMs }).pipe(
         Effect.map((href) => (href === undefined ? undefined : refusedScheme(href))),
         Effect.matchEffect({
-          onFailure: (e) => Effect.succeed(blocked(e)),
+          onFailure: (e) => Effect.succeed(blocked(e, lookedFor(step.target, noMatch))),
           onSuccess: (scheme) =>
             scheme === undefined
               ? stepShot(step.target).pipe(
-                  Effect.andThen(action(page.click(step.target, { timeoutMs: step.timeoutMs }))),
+                  Effect.andThen(
+                    action(
+                      page.click(step.target, { timeoutMs: step.timeoutMs }),
+                      lookedFor(step.target, noMatch),
+                    ),
+                  ),
                 )
               : Effect.succeed<StepOutcome>({
                   _tag: 'blocked',
@@ -267,7 +380,10 @@ const runStep = (
         }),
       );
     case 'fill':
-      return action(page.fill(step.target, step.value, { timeoutMs: step.timeoutMs })).pipe(
+      return action(
+        page.fill(step.target, step.value, { timeoutMs: step.timeoutMs }),
+        lookedFor(step.target, noMatch),
+      ).pipe(
         Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
       );
     case 'upload': {
@@ -285,6 +401,7 @@ const runStep = (
           sources.map((source) => source!.absolute),
           { timeoutMs: step.timeoutMs },
         ),
+        lookedFor(step.target, `No file input or file chooser within ${seconds(step.timeoutMs)}`),
       ).pipe(
         Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
       );
@@ -300,6 +417,12 @@ const runStep = (
             : {
                 _tag: 'failed',
                 message: `The text "${step.text}" did not appear${describeFrames(frames)} within ${seconds(step.timeoutMs)}.`,
+                missing: {
+                  sought: { _tag: 'text', text: step.text },
+                  frames,
+                  inTarget: false,
+                  short: `Not found within ${seconds(step.timeoutMs)}`,
+                },
               },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
@@ -319,7 +442,21 @@ const runStep = (
         Effect.map((reached): StepOutcome =>
           reached
             ? ok
-            : { _tag: 'failed', message: notReached(step.target, state, step.timeoutMs) },
+            : {
+                _tag: 'failed',
+                message: notReached(step.target, state, step.timeoutMs),
+                // Only an element that never showed up may be somewhere else.
+                ...(state === 'visible' || state === 'attached'
+                  ? {
+                      missing: lookedFor(
+                        step.target,
+                        state === 'visible'
+                          ? `Not visible within ${seconds(step.timeoutMs)}`
+                          : `Not in the page within ${seconds(step.timeoutMs)}`,
+                      ),
+                    }
+                  : {}),
+              },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
         // What the page shows once it got there; with the element when it is meant to be seen.
@@ -331,7 +468,10 @@ const runStep = (
       );
     }
     case 'scroll':
-      return action(page.scroll(scrollOf(step), { timeoutMs: step.timeoutMs })).pipe(
+      return action(
+        page.scroll(scrollOf(step), { timeoutMs: step.timeoutMs }),
+        step.target === undefined ? undefined : lookedFor(step.target, noMatch),
+      ).pipe(
         // What is in view after scrolling, below the first screen or inside a frame.
         Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
       );
@@ -496,8 +636,15 @@ export const runCase = (
         });
       }).pipe(Effect.ignore);
 
-    /** Ends the case at step `index` with `outcome`, or blocked if it went off the web. */
-    const end = (index: number, outcome: Exclude<StepOutcome, { _tag: 'ok' }> | undefined) =>
+    /**
+     * Ends the case at step `index` with `outcome`, or blocked if it went off the web. `hints`
+     * say where else what the step did not find is (see `withHint`).
+     */
+    const end = (
+      index: number,
+      outcome: Exclude<StepOutcome, { _tag: 'ok' }> | undefined,
+      hints: ReadonlyArray<string> = [],
+    ) =>
       Effect.gen(function* () {
         const label = `Step ${index + 1 - offset} (${describeStep(steps[index]!)})`;
         const refused = yield* offWeb;
@@ -520,7 +667,10 @@ export const runCase = (
         return done({
           ...base,
           status: outcome._tag,
-          reason: `${label}: ${outcome.message}`,
+          reason:
+            hints.length > 0 && outcome.missing !== undefined
+              ? withHint(label, outcome.message, outcome.missing.short, hints)
+              : `${label}: ${outcome.message}`,
           step: index + 1 - offset,
         });
       });
@@ -592,7 +742,23 @@ export const runCase = (
           if (after !== undefined) return after;
           continue;
         }
-        return (yield* end(index, outcome))!;
+        // Only now, once the step's own wait is over, so a case that passes pays nothing for it.
+        const { missing } = outcome;
+        const found =
+          missing === undefined || (yield* offWeb) !== undefined
+            ? undefined
+            : yield* page.findElsewhere(missing.sought, missing.frames);
+        const hints =
+          found === undefined || missing === undefined
+            ? []
+            : [
+                ...new Set(
+                  [2, 1].flatMap(
+                    (named) => frameHint(found, missing.frames, missing.inTarget, named) ?? [],
+                  ),
+                ),
+              ];
+        return (yield* end(index, outcome, hints))!;
       }
       return (yield* settle(steps.length)) ?? done({ ...base, status: 'passed' });
     });

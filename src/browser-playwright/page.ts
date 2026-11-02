@@ -16,6 +16,7 @@ import {
   clampBox,
   describeFrames,
   describeTarget,
+  type Elsewhere,
   type Frames,
   type LoadProblem,
   PageActionFailed,
@@ -46,7 +47,7 @@ import {
   type Target,
 } from '../schema/index.js';
 import { captureState, contentOf, nearText, revealPage } from './capture.js';
-import { frameElementInfo, scrollDocument } from './frames.js';
+import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
 export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
@@ -109,7 +110,7 @@ export const REVEAL = {
 } as const;
 
 /** The page, or the document of a frame in it. */
-type Scope = Page | FrameLocator;
+type Scope = Page | Frame | FrameLocator;
 
 /** Every element `target` matches in `scope`, visible or not, in page order. */
 const matchesIn = (scope: Scope, target: ElementTarget) =>
@@ -522,6 +523,13 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
     return { listed, found };
   });
 
+/**
+ * How long looking for what a step did not find elsewhere may take, all together (see
+ * `findElsewhere`), and how long finding the frame the step named may take within it.
+ */
+export const ELSEWHERE_TIMEOUT_MS = 1_000;
+const NAMED_FRAME_MS = 250;
+
 /** The little of a file input `upload` reads; this project is built without DOM types. */
 interface FileInputElement {
   readonly multiple: boolean;
@@ -536,12 +544,16 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
   const element = (target: Target, timeout: number) =>
     Effect.gen(function* () {
       const locator = locate(page, target);
-      yield* attempt(
-        () => locator.waitFor({ state: 'visible', timeout }),
-        (error) =>
-          isTimeout(error)
-            ? `No visible element matched ${describeTarget(target)} within ${seconds(timeout)}.`
-            : firstLine(error),
+      yield* attempt(() => locator.waitFor({ state: 'visible', timeout }), firstLine).pipe(
+        Effect.mapError((error) =>
+          isTimeout(error.cause)
+            ? new PageActionFailed({
+                message: `No visible element matched ${describeTarget(target)} within ${seconds(timeout)}.`,
+                cause: error.cause,
+                notFound: true,
+              })
+            : error,
+        ),
       );
       return locator;
     });
@@ -629,7 +641,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           () => input.or(visible).first().waitFor({ state: 'attached', timeout }),
           firstLine,
         ).pipe(untilTimeout);
-        if (!found) return yield* fail(none);
+        if (!found)
+          return yield* Effect.fail(new PageActionFailed({ message: none, notFound: true }));
         const remaining = Math.max(
           MEASURE_TIMEOUT_MS,
           timeout - ((yield* Clock.currentTimeMillis) - startedAt),
@@ -971,6 +984,77 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             : {}),
         } satisfies ShotCapture;
       }),
+
+    findElsewhere: (sought, frames) =>
+      within(
+        ELSEWHERE_TIMEOUT_MS,
+        Effect.gen(function* () {
+          /** Whether a document (not the frames in it) shows what was sought now. */
+          const holds = (frame: Frame) =>
+            attempt(
+              () =>
+                (sought._tag === 'text'
+                  ? frame.getByText(sought.text)
+                  : matchesIn(frame, sought.target)
+                )
+                  .visible()
+                  .count(),
+              firstLine,
+            ).pipe(Effect.map((n) => n > 0));
+          // The frame the step named, if it leads to one; there after all, there is nothing to say.
+          const [last] = frames.slice(-1);
+          const named =
+            last === undefined
+              ? undefined
+              : yield* attempt(async () => {
+                  const handle = await matchesIn(scopeOf(page, frames.slice(0, -1)), last)
+                    .visible()
+                    .first()
+                    .elementHandle({ timeout: NAMED_FRAME_MS });
+                  try {
+                    return (await handle.contentFrame()) ?? undefined;
+                  } finally {
+                    await handle.dispose();
+                  }
+                }, firstLine).pipe(Effect.orElseSucceed(() => undefined));
+          if (named !== undefined && (yield* holds(named))) return undefined;
+          const inPage = frames.length > 0 && (yield* holds(page.mainFrame()));
+          // The same frames a screenshot reads, wherever they are in the page; seen ones only.
+          const { listed } = yield* visibleFrames(page, EVERYWHERE, FRAMES_MAX);
+          const holding: Array<number> = [];
+          for (const [index, frame] of listed.entries())
+            if (
+              frame.frame !== named &&
+              frame.opacity >= SEEN_OPACITY &&
+              (yield* holds(frame.frame))
+            )
+              holding.push(index);
+          if (!inPage && holding.length === 0) return undefined;
+          /** The frames that lead to a listed one, outermost first, each as a person names it. */
+          const pathOf = (index: number) =>
+            Effect.gen(function* () {
+              const path: Array<{ css: string }> = [];
+              for (let at: number | undefined = index; at !== undefined; at = listed[at]!.parent) {
+                const frame = listed[at]!.frame;
+                const css = yield* attempt(async () => {
+                  const handle = await frame.frameElement();
+                  try {
+                    return await handle.evaluate(frameSelector);
+                  } finally {
+                    await handle.dispose();
+                  }
+                }, firstLine);
+                path.unshift({ css });
+              }
+              return path;
+            });
+          return {
+            inPage,
+            frames: yield* Effect.forEach(holding.slice(0, 2), pathOf),
+            count: holding.length,
+          } satisfies Elsewhere;
+        }),
+      ),
 
     facts: ({ target, text }) =>
       Effect.gen(function* () {

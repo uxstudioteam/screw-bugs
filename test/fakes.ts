@@ -9,6 +9,7 @@ import {
   type BrowserSessionPage,
   describeFrames,
   describeTarget,
+  type Elsewhere,
   type LoadProblem,
   Notifier,
   PageActionFailed,
@@ -54,6 +55,11 @@ export interface FakeSite {
   readonly popups?: Record<string, string>;
   /** Elements that point a frame in the page at a URL. */
   readonly frames?: Record<string, string>;
+  /**
+   * Where else a text or element a step did not find is, by what was sought (`text "Hi"` or an
+   * element as `describeTarget` prints it without its frame).
+   */
+  readonly elsewhere?: Record<string, Elsewhere>;
   /** Elements whose click crashes the browser. */
   readonly crashes?: ReadonlyArray<string>;
   /** What every screenshot saves as its page state. */
@@ -99,7 +105,9 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
     const name = describeTarget(target);
     return site.elements?.includes(name)
       ? Effect.succeed(name)
-      : Effect.fail(new PageActionFailed({ message: `No visible element matched ${name}.` }));
+      : Effect.fail(
+          new PageActionFailed({ message: `No visible element matched ${name}.`, notFound: true }),
+        );
   };
   return {
     goto: (to, wait) =>
@@ -155,6 +163,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           return Effect.fail(
             new PageActionFailed({
               message: `No file input or file chooser for ${name} within 5 s.`,
+              notFound: true,
             }),
           );
         if (!input.multiple && files.length > 1)
@@ -217,6 +226,13 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         return first;
       }),
     refused: Effect.sync(() => refused),
+    findElsewhere: (sought, frames) =>
+      Effect.sync(() => {
+        const what =
+          sought._tag === 'text' ? `text "${sought.text}"` : describeTarget(sought.target);
+        log.push(`findElsewhere ${what}${describeFrames(frames)}`);
+        return site.elsewhere?.[what];
+      }),
     screenshot: (path, options) =>
       Effect.sync(() => {
         log.push(`screenshot ${path}`);

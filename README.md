@@ -249,6 +249,20 @@ work. Reasons and reports name the frame: `click text "Contact" in iframe css "i
 Text inside a frame is never found without `frame`, as in the browser, where the page's own
 document does not hold it.
 
+When a step did not find its text or element, and it is in a visible frame the step did not
+name (or, for a step with `frame`, in the page itself or in another frame), the reason says what
+to change, in the form a step takes it:
+
+```text
+Step 4 (expectText "Get in touch"): Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe[title='Portfolio preview']"}.
+```
+
+The frame is named as a person would: by its ID, test ID, name, title or ARIA label, else by a
+class, as a selector that matches only it; up to 2 are named when several hold it. This is looked
+for only after the step's own wait is over, for at most a second, so passing runs never pay for
+it. A reason with a hint fits within the 150 characters `run_status` shows, so it is never cut:
+the step's message is shortened first.
+
 Screenshots save the elements of the frames that show on them, judged as the page's own are: an
 element is not visible when it is almost transparent with its `<iframe>` and what is around that,
 or in a part of the frame that a box around the `<iframe>` cuts away. The scroll-through before a

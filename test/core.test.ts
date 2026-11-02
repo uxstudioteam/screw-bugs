@@ -16,15 +16,18 @@ import {
   evidenceFileName,
   evidencePackOf,
   fileSlug,
+  frameHint,
   ReportRenderer,
   runCase,
   Storage,
+  withHint,
 } from '../src/core/index.js';
 import {
   annotatedFile,
   type CaseSpec,
   findingsRevision,
   type JobId,
+  REASON_MAX,
   type Step,
 } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
@@ -843,6 +846,163 @@ describe('frames, waitFor and scroll', () => {
       );
     }),
   );
+
+  describe('hints when the text or element is in another frame', () => {
+    const outer = { css: '#outer' };
+    const inner = { css: 'iframe.inner' };
+
+    it('names the frame to add, in the form a step takes it', () => {
+      const one = { inPage: false, frames: [[preview]], count: 1 };
+      expect(frameHint(one, [], false)).toBe(
+        'it is in an iframe: add "frame":{"css":"iframe.preview"}',
+      );
+      expect(frameHint(one, [], true)).toBe(
+        'it is in an iframe: add "frame":{"css":"iframe.preview"} to the target',
+      );
+      // Frames inside frames are a list, outermost first.
+      expect(frameHint({ inPage: false, frames: [[outer, inner]], count: 1 }, [], false)).toBe(
+        'it is in an iframe: add "frame":[{"css":"#outer"},{"css":"iframe.inner"}]',
+      );
+      // At most 2 named; how many there are in all.
+      const many = { inPage: false, frames: [[preview], [outer]], count: 3 };
+      expect(frameHint(many, [], false)).toBe(
+        'it is in 3 iframes: add "frame":{"css":"iframe.preview"} or "frame":{"css":"#outer"} (1 more not named)',
+      );
+      expect(frameHint({ ...many, count: 2 }, [], false)).toBe(
+        'it is in 2 iframes: add "frame":{"css":"iframe.preview"} or "frame":{"css":"#outer"}',
+      );
+      // In fewer words: only the first is named.
+      expect(frameHint(many, [], true, 1)).toBe(
+        'it is in 3 iframes: add "frame":{"css":"iframe.preview"} to the target (2 more not named)',
+      );
+    });
+
+    it('says to remove or change a frame that does not hold it', () => {
+      expect(frameHint({ inPage: true, frames: [], count: 0 }, [preview], false)).toBe(
+        'it is not in that iframe but in the page itself: remove "frame"',
+      );
+      // The page itself comes first, even when other frames hold it too.
+      expect(frameHint({ inPage: true, frames: [[outer]], count: 1 }, [preview], true)).toBe(
+        'it is not in that iframe but in the page itself: remove "frame" from the target',
+      );
+      expect(frameHint({ inPage: false, frames: [[outer]], count: 1 }, [preview], true)).toBe(
+        'it is not in that iframe but in another: use "frame":{"css":"#outer"} in the target',
+      );
+      expect(
+        frameHint({ inPage: false, frames: [[outer], [outer, inner]], count: 2 }, [preview], false),
+      ).toBe(
+        'it is not in that iframe but in 2 others: use "frame":{"css":"#outer"} or "frame":[{"css":"#outer"},{"css":"iframe.inner"}]',
+      );
+      expect(frameHint({ inPage: false, frames: [], count: 0 }, [preview], false)).toBeUndefined();
+    });
+
+    it('keeps the reason with its hint within what run_status shows', () => {
+      const hint = 'it is in an iframe: add "frame":{"css":"iframe.preview"}';
+      expect(
+        withHint(
+          'Step 4 (expectText "Get in touch")',
+          'The text "Get in touch" did not appear within 5 s.',
+          'Not found within 5 s',
+          [hint],
+        ),
+      ).toBe(
+        'Step 4 (expectText "Get in touch"): The text "Get in touch" did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
+      );
+      // Too long with the whole message: the short one.
+      const click = withHint(
+        'Step 2 (click text "Get in touch")',
+        'No visible element matched text "Get in touch" within 5 s.',
+        'Not found within 5 s',
+        [`${hint} to the target`],
+      );
+      expect(click).toBe(
+        'Step 2 (click text "Get in touch"): Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+      );
+      expect(click.length).toBeLessThanOrEqual(REASON_MAX);
+      // Two frames named do not fit even so: one is.
+      const two =
+        'it is in 2 iframes: add "frame":{"css":"iframe.preview"} or "frame":{"css":"iframe.preview-2"}';
+      const one = 'it is in 2 iframes: add "frame":{"css":"iframe.preview"} (1 more not named)';
+      expect(
+        withHint(
+          'Step 4 (expectText "Get in touch")',
+          'The text "Get in touch" did not appear within 5 s.',
+          'Not found within 5 s',
+          [two, one],
+        ),
+      ).toBe(`Step 4 (expectText "Get in touch"): Not found within 5 s; ${one}.`);
+      // Too long even so: the label is cut, the hint stays whole.
+      const text = 'A very long heading that someone copied whole from the page';
+      const cut = withHint(
+        `Step 3 (expectText "${text}")`,
+        `The text "${text}" did not appear within 5 s.`,
+        'Not found within 5 s',
+        [hint],
+      );
+      expect(cut).toBe(
+        `Step 3 (expectText "A very long heading that someone copied whole…): Not found within 5 s; ${hint}.`,
+      );
+      expect(cut.length).toBeLessThanOrEqual(REASON_MAX);
+      expect(cut.endsWith(`; ${hint}.`)).toBe(true);
+    });
+
+    it.effect('looks elsewhere only after a step did not find what it looked for', () =>
+      Effect.gen(function* () {
+        const log: Array<string> = [];
+        const page = fakePage(
+          {
+            ...frameSite,
+            elsewhere: {
+              'text "Get in touch"': { inPage: false, frames: [[preview]], count: 1 },
+              'text "Send"': { inPage: false, frames: [[preview]], count: 1 },
+              'text "Welcome"': { inPage: true, frames: [], count: 0 },
+            },
+          },
+          log,
+        );
+        const run = (steps: ReadonlyArray<Step>) =>
+          runCase(page, { id: 'c', title: 'C', steps }, caseOptions());
+        const text = yield* run([{ action: 'expectText', text: 'Get in touch' }]);
+        expect(text.reason).toBe(
+          'Step 1 (expectText "Get in touch"): The text "Get in touch" did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
+        );
+        const click = yield* run([{ action: 'click', target: { text: 'Send' } }]);
+        expect(click.status).toBe('blocked');
+        expect(click.reason).toBe(
+          'Step 1 (click text "Send"): No visible element matched text "Send"; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+        );
+        // Too long whole: in fewer words, so the hint is not cut where reasons are.
+        const waited = yield* run([{ action: 'waitFor', target: { text: 'Send' } }]);
+        expect(waited.reason).toBe(
+          'Step 1 (waitFor text "Send" to be visible): Not visible within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+        );
+        const framed = yield* run([{ action: 'expectText', text: 'Welcome', frame: preview }]);
+        expect(framed.reason).toBe(
+          'Step 1 (expectText "Welcome" in iframe css "iframe.preview"): Not found within 5 s; it is not in that iframe but in the page itself: remove "frame".',
+        );
+        expect(log.filter((line) => line.startsWith('findElsewhere'))).toEqual([
+          'findElsewhere text "Get in touch"',
+          'findElsewhere text "Send"',
+          'findElsewhere text "Send"',
+          'findElsewhere text "Welcome" in iframe css "iframe.preview"',
+        ]);
+        log.length = 0;
+        // Nowhere else: the reason stays as it was.
+        const nowhere = yield* run([{ action: 'expectText', text: 'Bye' }]);
+        expect(nowhere.reason).toBe(
+          'Step 1 (expectText "Bye"): The text "Bye" did not appear within 5 s.',
+        );
+        // A case that passes, an element still there and a step that failed for another reason
+        // never look.
+        yield* run([{ action: 'expectText', text: 'Welcome' }]);
+        yield* run([{ action: 'waitFor', target: { css: '.ready' }, state: 'hidden' }]);
+        yield* run([{ action: 'goto', url: 'https://down.dev/' }]);
+        expect(log.filter((line) => line.startsWith('findElsewhere'))).toEqual([
+          'findElsewhere text "Bye"',
+        ]);
+      }),
+    );
+  });
 });
 
 const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));

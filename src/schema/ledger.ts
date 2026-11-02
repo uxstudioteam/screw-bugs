@@ -4,6 +4,12 @@ import { Findings } from './findings.js';
 import { Device, JobId, type JobRecord, JobSpec, summaryOf } from './job.js';
 import { CaseStatus, JobState } from './status.js';
 
+/**
+ * `run_status` cuts each listed reason to this many characters. A reason with a hint about where
+ * else its text or element is (see `withHint` in core) is kept within it, so the hint shows.
+ */
+export const REASON_MAX = 150;
+
 /** One row of the case ledger. Evidence entries are paths relative to the run directory. */
 export const CaseEntry = Schema.Struct({
   id: Schema.NonEmptyString,
