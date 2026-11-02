@@ -87,6 +87,12 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .verdict { margin: 30px 0 0; font-weight: 600; font-size: 15px; color: var(--ink-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .verdict.good { color: var(--passed); }
 .verdict.bad { color: var(--failed); }
+.verdict.partial { color: var(--blocked); }
+.not-tested { margin: 16px 0 0; padding: 12px 16px 12px 18px; background: var(--blocked-bg); border: 1px dashed var(--blocked); border-left: 3px dashed var(--blocked); border-radius: 4px; }
+.not-tested h2 { margin: 0 0 6px; font: 600 15.5px/1.3 var(--sans); color: var(--blocked); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.not-tested ul { margin: 0; padding-left: 20px; }
+.not-tested li { margin-bottom: 3px; overflow-wrap: anywhere; }
+.not-tested .why { color: var(--ink-2); }
 
 .alert { margin: 20px 0 0; padding: 12px 16px; border: 1px solid var(--failed); border-left-width: 4px; background: var(--failed-bg); border-radius: 4px; overflow-wrap: anywhere; }
 
@@ -174,7 +180,15 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .case > .label { margin-top: 24px; }
 
 .player { margin: 18px 0 0; }
-.player video { display: block; width: 100%; max-height: 560px; background: var(--player); border-radius: 6px; }
+.player video { display: block; width: 100%; max-height: 560px; aspect-ratio: auto 16 / 10; background: var(--player); border-radius: 6px; }
+.device-mobile .player video { aspect-ratio: auto 9 / 19.5; }
+/* Players load nothing until played: a clear button says so, and where the case starts. */
+.screen { position: relative; }
+.play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px 10px 14px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font: 600 15px/1.2 var(--sans); text-decoration: none; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.play:hover { background: rgba(0,0,0,.86); }
+.play .icon { width: 18px; height: 18px; fill: currentColor; }
+.play strong { font-weight: 700; }
+.started .play { display: none; }
 .filebar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding-top: 8px; font-size: 13.5px; color: var(--ink-2); }
 .file { font: 12px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
 .file a, a.file { color: inherit; }
@@ -220,7 +234,7 @@ a.tc:hover { background: var(--marker-hover); }
 .broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }
 .broken .frame > .unloaded { align-self: center; color: var(--ink); }
 .player .unloaded { margin: 0; padding: 28px 20px; border: 1px dashed var(--rule-2); border-radius: 6px; background: var(--paper); text-align: center; overflow-wrap: anywhere; }
-.player.broken video { display: none; }
+.player.broken .screen { display: none; }
 .zoomed { font-family: var(--sans); }
 .shot figcaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 13px; color: var(--ink-2); }
 .cap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

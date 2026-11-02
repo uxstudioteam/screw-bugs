@@ -31,6 +31,7 @@ import {
   formatTime,
   formatTimecode,
   fragmentSeconds,
+  notTestedCount,
   type ShotView,
   type StepState,
   severityLabel,
@@ -86,15 +87,20 @@ const safeRelative = (path: string | undefined): string | undefined =>
  * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme
  * (light, dark, or the system's) before anything is painted and keeps the choice where the browser
  * allows (a page opened from disk may not); it shows the theme switch, which is hidden without
- * script; it makes timecode links seek the case's video in place instead of opening the file; and
- * when a screenshot or video cannot load (the page opened where its run folder is not, as in a viewer
- * that shows only the HTML), it says so in its figure and hides the boxes drawn over it. Errors can
- * come before it runs, so it also looks for media that already failed (a video has no source yet
- * while it starts loading, so only one that has picked its file and has none counts). Without it, the theme follows
- * the system, timecodes still open the video at their time, and a screenshot that cannot load shows
- * the same words, which lie under the image.
+ * script; it makes timecode links (and each player's "Play from" button) seek the case's video in
+ * place instead of opening the file; and when a screenshot or video cannot load (the page opened
+ * where its run folder is not, as in a viewer that shows only the HTML), it says so in its figure
+ * and hides the boxes drawn over it. Errors can come before it runs, so it also looks for media
+ * that already failed (a video has no source yet while it starts loading, so only one that has
+ * picked its file and has none counts). Players load nothing until played (`preload="none"`), so a
+ * video that was never played is never called broken, and it plays one video at a time: when one
+ * starts, every other that loaded anything lets go of its file. On a server without HTTP range
+ * requests, a video that has started holds a connection for as long as it is loaded, and a few of
+ * those would keep the screenshots from ever loading. Without script, the theme follows the
+ * system, timecodes and "Play from" still open the video at their time, and a screenshot that
+ * cannot load shows the same words, which lie under the image.
  */
-export const REPORT_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};const bad=e=>{const f=e.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>{u.hidden=false;u.removeAttribute('aria-hidden')})};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,figure video,figure source'))bad(t)},true);const scan=()=>{d.querySelectorAll('figure img').forEach(i=>{if(i.complete&&i.naturalWidth===0)bad(i)});d.querySelectorAll('figure video').forEach(v=>{if(v.error||(v.networkState===3&&v.currentSrc))bad(v)})};d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false;scan()});addEventListener('load',scan);d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v||v.closest('.broken'))return;e.preventDefault();d.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause()});v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}})})();`;
+export const REPORT_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};const bad=e=>{const f=e.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>{u.hidden=false;u.removeAttribute('aria-hidden')})};const off=o=>{if(o.readyState===0&&o.networkState!==2)return;const s=o.getAttribute('src');o.pause();o.removeAttribute('src');o.load();if(s!==null)o.setAttribute('src',s);const f=o.closest('figure');if(f)f.classList.remove('started')};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,figure video,figure source'))bad(t)},true);d.addEventListener('play',e=>{const v=e.target;if(!(v instanceof HTMLVideoElement))return;const f=v.closest('figure');if(f)f.classList.add('started');d.querySelectorAll('video').forEach(o=>{if(o!==v)off(o)})},true);const scan=()=>{d.querySelectorAll('figure img').forEach(i=>{if(i.complete&&i.naturalWidth===0)bad(i)});d.querySelectorAll('figure video').forEach(v=>{if(v.error||(v.networkState===3&&v.currentSrc))bad(v)})};d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false;scan()});addEventListener('load',scan);d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v||v.closest('.broken'))return;e.preventDefault();if(a.closest('figure')!==v.closest('figure'))v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.play().catch(()=>{})}})})();`;
 
 /** Built outside `html` so no formatter ever adds whitespace inside: the hash is of exact text. */
 const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
@@ -109,7 +115,7 @@ export const REPORT_CSP =
   `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
 /* One distinct shape per status, so a status never depends on color alone. */
-const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip', Markup> = {
+const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip' | 'play', Markup> = {
   passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
   failed: html`<path d="M5 5l6 6M11 5l-6 6" />`,
   blocked: html`<path d="M4 8h8" />`,
@@ -118,6 +124,7 @@ const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip', Markup> = 
   skipped: html``,
   pen: html`<path d="M3 13l1-3.5 6.5-6.5 2.5 2.5-6.5 6.5zM9.5 4l2.5 2.5" />`,
   chip: html`<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /><path d="M6 6.5h4M6 9.5h4" />`,
+  play: html`<path d="M5 3.5l7.5 4.5-7.5 4.5z" />`,
 };
 
 const icon = (kind: keyof typeof icons, extraClass = '') =>
@@ -479,7 +486,13 @@ const markLegend = (mark: PlacedMark, n: number) =>
     <span
       ><strong>${markWord[mark.mark]}</strong>${mark.note ? html`: ${mark.note}` : ''}
       <span class="note"
-        >(${mark.target}${mark.box ? '' : html`; not drawn: ${mark.problem ?? 'not found'}`})</span
+        >(${mark.target}${
+          mark.box
+            ? mark.ignored
+              ? `; ${mark.ignored}`
+              : ''
+            : html`; not drawn: ${mark.problem ?? 'not found'}`
+        })</span
       ></span
     >
   </li>`;
@@ -552,14 +565,25 @@ const videoBlock = (view: CaseView) => {
       </p>`
     : '';
   if (href === undefined) return problem;
+  const from = fragmentSeconds(start);
   return html`<figure class="player">
-    <video
-      id="${videoId(entry)}"
-      controls
-      preload="metadata"
-      playsinline
-      src="${`${href}#t=${fragmentSeconds(start)}`}"
-    ></video>
+    <div class="screen">
+      <video
+        id="${videoId(entry)}"
+        controls
+        preload="none"
+        playsinline
+        src="${`${href}#t=${from}`}"
+      ></video>
+      <a
+        class="play"
+        href="${`${href}#t=${from}`}"
+        data-v="${videoId(entry)}"
+        data-t="${from}"
+        aria-label="${`Play the video from ${formatTimecode(start)}, where this case starts`}"
+        >${icon('play')}<span>Play from <strong>${formatTimecode(start)}</strong></span></a
+      >
+    </div>
     <p class="unloaded" hidden>
       <strong>Video didn't load:</strong> <a href="${href}">${href}</a>. ${OPEN_FROM_RUN_FOLDER}, or
       open the file directly.
@@ -625,14 +649,31 @@ const caseSection = (view: CaseView, position: number) => {
   </section>`;
 };
 
+/**
+ * The counts in a sentence. With areas the agent did not test, a run whose cases all passed says
+ * `7 of 7 cases passed · 3 areas not tested`, never that all passed.
+ */
 const verdict = (bundle: ReportBundle): string => {
   const { cases, state } = bundle.ledger;
   const passed = cases.filter((c: CaseEntry) => c.status === 'passed').length;
   if (state !== 'finished' && state !== 'errored')
     return `In progress: ${passed} of ${cases.length} passed so far`;
-  if (state === 'finished' && passed === cases.length)
+  const gaps = notTestedCount(bundle);
+  if (state === 'finished' && passed === cases.length && gaps === undefined)
     return cases.length === 1 ? 'The case passed' : `All ${cases.length} cases passed`;
-  return `${passed} of ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} passed`;
+  return `${passed} of ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} passed${gaps ? ` · ${gaps}` : ''}`;
+};
+
+/** What the agent did not test and why, by the counts, so a green run is not read as complete. */
+const notTestedBlock = (bundle: ReportBundle) => {
+  const items = bundle.findings?.notTested ?? [];
+  if (items.length === 0) return '';
+  return html`<section class="not-tested" id="not-tested" aria-labelledby="not-tested-title">
+    <h2 id="not-tested-title">Not tested ${byAgent}</h2>
+    <ul>
+      ${items.map((item) => html`<li><strong>${item.what}</strong> <span class="why">${item.why}</span></li>`)}
+    </ul>
+  </section>`;
 };
 
 /** The counts and one row per case, all decided by code. */
@@ -800,6 +841,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
   const views = caseViews(bundle);
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
   const allPassed = ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
+  const untested = notTestedCount(bundle) !== undefined;
   const instructions = spec.instructions?.trim();
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
   const host = URL.canParse(spec.url) ? new URL(spec.url).host : spec.url;
@@ -820,7 +862,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
       </head>
       <body>
         ${scriptTag}
-        <div class="page">
+        <div class="${`page device-${bundle.device.kind}`}">
           <header class="masthead">
             <span class="brand">screw-bugs <span class="brand-sub">QA report</span></span>
             <span class="job"><code>${bundle.jobId}</code></span>
@@ -847,9 +889,10 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
                   </blockquote>`
                 : ''
             }
-            <p class="verdict ${allPassed ? 'good' : ended ? 'bad' : ''}">
+            <p class="verdict ${allPassed ? (untested ? 'partial' : 'good') : ended ? 'bad' : ''}">
               ${byCode} ${verdict(bundle)}
             </p>
+            ${notTestedBlock(bundle)}
             ${
               ledger.error
                 ? html`<div class="alert" role="note">

@@ -17,6 +17,7 @@ export interface CapturedCandidate {
   readonly box: { x: number; y: number; width: number; height: number };
   readonly content?: { x: number; y: number; width: number; height: number };
   readonly parent?: number;
+  readonly visible?: boolean;
 }
 
 /** What `captureState` found but did not keep; the `Truncated` of the screenshot's page state. */
@@ -34,7 +35,8 @@ export interface CapturedTruncation {
  * full-page screenshot, of the viewport otherwise. Also the device pixel ratio and scroll offsets.
  * When it found more than it kept, or the page was too big to look at whole, `truncated` says so,
  * with how many elements not kept share each key (as `candidateKeys` makes them) of a kept one.
- * Each element's `content` is where its visible text and images are, as in `contentOf`.
+ * Each element's `content` is where its visible text and images are, as in `contentOf`. An
+ * element that is there but not seen (see `seen`) is kept with `visible: false`.
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
@@ -230,6 +232,40 @@ export const captureState = (options: {
     return { x: left, y: top, width: right - left, height: bottom - top };
   };
 
+  /*
+   * Whether an element can be seen, beyond having a size and `visibility: visible` (elements
+   * without those are not kept at all): not almost transparent with its ancestors' opacity (as a
+   * section that fades in on scroll is until it does), and not cut away whole by an ancestor that
+   * clips its overflow. The page itself scrolls, so its root and body do not clip here.
+   */
+  const opacities = new Map<any, number>();
+  const opacityOf = (el: any): number => {
+    if (!el || el === doc.documentElement) return 1;
+    const known = opacities.get(el);
+    if (known !== undefined) return known;
+    const own = Number.parseFloat(g.getComputedStyle(el).opacity);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    opacities.set(el, value);
+    return value;
+  };
+  const clips = (style: any) =>
+    [style.overflowX, style.overflowY].some((o: string) => o !== 'visible');
+  const seen = (el: any, rect: any) => {
+    if (opacityOf(el) < 0.1) return false;
+    for (let up = el.parentElement; up && up !== doc.body; up = up.parentElement) {
+      if (!clips(g.getComputedStyle(up))) continue;
+      const r = up.getBoundingClientRect();
+      if (
+        rect.right <= r.left ||
+        rect.left >= r.right ||
+        rect.bottom <= r.top ||
+        rect.top >= r.bottom
+      )
+        return false;
+    }
+    return true;
+  };
+
   const all: ArrayLike<any> = doc.body ? doc.body.querySelectorAll('*') : [];
   const found: Array<{
     el: any;
@@ -311,6 +347,7 @@ export const captureState = (options: {
         ? { content: { ...content, x: content.x + dx, y: content.y + dy } }
         : {}),
       ...(parent !== undefined ? { parent } : {}),
+      ...(seen(el, rect) ? {} : { visible: false }),
     } satisfies CapturedCandidate;
   });
 
@@ -350,6 +387,59 @@ export const captureState = (options: {
     candidates,
     ...(truncated !== undefined ? { truncated } : {}),
   };
+};
+
+/**
+ * Scrolls through the whole page, a viewport at a time, and back to where it was, so that what a
+ * page shows only once it is scrolled to (sections that fade in, lazy images, counters) is there
+ * for a full-page screenshot. At most `steps` viewports, `stepMs` apart; then waits for images
+ * still loading while `budgetMs` from the start allows, and gives what came in, once it has
+ * scrolled back, `settleMs` to finish (such as a fade-in). Never takes longer than `budgetMs` and a frame or two.
+ * Smooth scrolling of the page is turned off meanwhile, so each step lands at once.
+ */
+export const revealPage = async (options: {
+  readonly steps: number;
+  readonly stepMs: number;
+  readonly settleMs: number;
+  readonly budgetMs: number;
+}): Promise<void> => {
+  const g: any = globalThis;
+  const doc = g.document;
+  const root = doc.scrollingElement ?? doc.documentElement;
+  if (!root) return;
+  const start = g.performance.now();
+  const left = () => options.budgetMs - (g.performance.now() - start);
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => g.setTimeout(resolve, Math.max(0, Math.min(ms, left()))));
+  const frame = () =>
+    new Promise<void>((resolve) => {
+      g.requestAnimationFrame(() => resolve());
+      g.setTimeout(resolve, 50);
+    });
+  const [x, y] = [g.scrollX, g.scrollY];
+  const smooth = root.style.scrollBehavior;
+  root.style.scrollBehavior = 'auto';
+  try {
+    const step = Math.max(1, g.innerHeight * 0.85);
+    for (
+      let i = 1;
+      i <= options.steps &&
+      left() > options.settleMs &&
+      g.scrollY + g.innerHeight < root.scrollHeight - 1;
+      i++
+    ) {
+      g.scrollTo(x, Math.min(i * step, root.scrollHeight));
+      await frame();
+      await sleep(options.stepMs);
+    }
+    const images = Array.from(doc.images as ArrayLike<any>);
+    while (images.some((img) => !img.complete) && left() > options.settleMs) await sleep(50);
+  } finally {
+    g.scrollTo(x, y);
+    root.style.scrollBehavior = smooth;
+  }
+  await frame();
+  await sleep(options.settleMs);
 };
 
 /**

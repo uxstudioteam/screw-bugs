@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-ak87NrJO+h1BHcbrra6g32XGz/m9vViTvL4qOuFRZvw=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-Z8UDlbtBV1UqC6HacqESiYw0J5T+q/mEpXnd4Zt+Hs8=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <title>
           1 of 3 cases passed · screw-bugs report 20261029-104857-3f9a
         </title>
@@ -98,6 +98,12 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .verdict { margin: 30px 0 0; font-weight: 600; font-size: 15px; color: var(--ink-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .verdict.good { color: var(--passed); }
 .verdict.bad { color: var(--failed); }
+.verdict.partial { color: var(--blocked); }
+.not-tested { margin: 16px 0 0; padding: 12px 16px 12px 18px; background: var(--blocked-bg); border: 1px dashed var(--blocked); border-left: 3px dashed var(--blocked); border-radius: 4px; }
+.not-tested h2 { margin: 0 0 6px; font: 600 15.5px/1.3 var(--sans); color: var(--blocked); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.not-tested ul { margin: 0; padding-left: 20px; }
+.not-tested li { margin-bottom: 3px; overflow-wrap: anywhere; }
+.not-tested .why { color: var(--ink-2); }
 
 .alert { margin: 20px 0 0; padding: 12px 16px; border: 1px solid var(--failed); border-left-width: 4px; background: var(--failed-bg); border-radius: 4px; overflow-wrap: anywhere; }
 
@@ -185,7 +191,15 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .case > .label { margin-top: 24px; }
 
 .player { margin: 18px 0 0; }
-.player video { display: block; width: 100%; max-height: 560px; background: var(--player); border-radius: 6px; }
+.player video { display: block; width: 100%; max-height: 560px; aspect-ratio: auto 16 / 10; background: var(--player); border-radius: 6px; }
+.device-mobile .player video { aspect-ratio: auto 9 / 19.5; }
+/* Players load nothing until played: a clear button says so, and where the case starts. */
+.screen { position: relative; }
+.play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px 10px 14px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font: 600 15px/1.2 var(--sans); text-decoration: none; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.play:hover { background: rgba(0,0,0,.86); }
+.play .icon { width: 18px; height: 18px; fill: currentColor; }
+.play strong { font-weight: 700; }
+.started .play { display: none; }
 .filebar { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding-top: 8px; font-size: 13.5px; color: var(--ink-2); }
 .file { font: 12px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
 .file a, a.file { color: inherit; }
@@ -231,7 +245,7 @@ a.tc:hover { background: var(--marker-hover); }
 .broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }
 .broken .frame > .unloaded { align-self: center; color: var(--ink); }
 .player .unloaded { margin: 0; padding: 28px 20px; border: 1px dashed var(--rule-2); border-radius: 6px; background: var(--paper); text-align: center; overflow-wrap: anywhere; }
-.player.broken video { display: none; }
+.player.broken .screen { display: none; }
 .zoomed { font-family: var(--sans); }
 .shot figcaption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 13px; color: var(--ink-2); }
 .cap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -326,8 +340,8 @@ a.tc:hover { background: var(--marker-hover); }
         </style>
       </head>
       <body>
-        <script>(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};const bad=e=>{const f=e.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>{u.hidden=false;u.removeAttribute('aria-hidden')})};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,figure video,figure source'))bad(t)},true);const scan=()=>{d.querySelectorAll('figure img').forEach(i=>{if(i.complete&&i.naturalWidth===0)bad(i)});d.querySelectorAll('figure video').forEach(v=>{if(v.error||(v.networkState===3&&v.currentSrc))bad(v)})};d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false;scan()});addEventListener('load',scan);d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v||v.closest('.broken'))return;e.preventDefault();d.querySelectorAll('video').forEach(o=>{if(o!==v)o.pause()});v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}})})();</script>
-        <div class="page">
+        <script>(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};const bad=e=>{const f=e.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>{u.hidden=false;u.removeAttribute('aria-hidden')})};const off=o=>{if(o.readyState===0&&o.networkState!==2)return;const s=o.getAttribute('src');o.pause();o.removeAttribute('src');o.load();if(s!==null)o.setAttribute('src',s);const f=o.closest('figure');if(f)f.classList.remove('started')};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,figure video,figure source'))bad(t)},true);d.addEventListener('play',e=>{const v=e.target;if(!(v instanceof HTMLVideoElement))return;const f=v.closest('figure');if(f)f.classList.add('started');d.querySelectorAll('video').forEach(o=>{if(o!==v)off(o)})},true);const scan=()=>{d.querySelectorAll('figure img').forEach(i=>{if(i.complete&&i.naturalWidth===0)bad(i)});d.querySelectorAll('figure video').forEach(v=>{if(v.error||(v.networkState===3&&v.currentSrc))bad(v)})};d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const t=d.getElementById('theme');if(t)t.hidden=false;scan()});addEventListener('load',scan);d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(b){set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}return}const a=e.target.closest('a[data-v]');if(!a)return;const v=d.getElementById(a.dataset.v);if(!v||v.closest('.broken'))return;e.preventDefault();if(a.closest('figure')!==v.closest('figure'))v.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});const go=()=>{v.currentTime=Number(a.dataset.t);v.play().catch(()=>{})};if(v.readyState>0)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.play().catch(()=>{})}})})();</script>
+        <div class="page device-desktop">
           <header class="masthead">
             <span class="brand">screw-bugs <span class="brand-sub">QA report</span></span>
             <span class="job"><code>20261029-104857-3f9a</code></span>
@@ -350,6 +364,7 @@ a.tc:hover { background: var(--marker-hover); }
             <p class="verdict bad">
               <span class="by by-code"><svg class="icon " viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /><path d="M6 6.5h4M6 9.5h4" /></svg>Decided by code</span> 1 of 3 cases passed
             </p>
+            
             
             <div class="results" aria-labelledby="results-title">
     <h2 id="results-title" class="label">Results</h2>

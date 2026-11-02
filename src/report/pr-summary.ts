@@ -3,6 +3,7 @@ import {
   countsOf,
   fixesOf,
   formatTimecode,
+  notTestedCount,
   severityLabel,
   statuses,
   statusLabel,
@@ -47,11 +48,13 @@ export const renderPrSummary = (
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
   const allPassed = ledger.state === 'finished' && counts.passed === total;
   const mood = !ended ? '🕒' : allPassed ? mark.passed : mark.failed;
+  const gaps = notTestedCount(bundle);
   const verdict = !ended
     ? `still running, ${counts.passed} of ${total} passed so far`
-    : allPassed
+    : allPassed && gaps === undefined
       ? `${total === 1 ? 'the case' : `all ${total} cases`} passed`
-      : `${counts.passed} of ${total} ${total === 1 ? 'case' : 'cases'} passed`;
+      : `${counts.passed} of ${total} ${total === 1 ? 'case' : 'cases'} passed${gaps ? ` · ${gaps}` : ''}`;
+  const notTested = findings?.notTested ?? [];
   const headline = findings ? inline(findings.headline) : verdict;
   const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
   const runDir = `.screw-bugs/runs/${bundle.jobId}`;
@@ -74,12 +77,23 @@ export const renderPrSummary = (
     `### ${mood} screw-bugs: ${headline}`,
     '',
     ...(findings
-      ? [`**Code decided:** ${verdict}. _The headline and fixes are the agent's write-up._`, '']
+      ? [
+          `**Code decided:** ${verdict}. _The ${notTested.length > 0 ? 'headline, fixes and what was not tested' : 'headline and fixes'} are the agent's write-up._`,
+          '',
+        ]
       : []),
     `${inline(bundle.summary.text)}${bundle.summary.derived ? ' _(summarized from case titles)_' : ''}`,
     '',
     statuses.map((s) => `${mark[s]} ${counts[s]} ${statusLabel[s].toLowerCase()}`).join(' · '),
     ...(ledger.error ? ['', `**The run stopped early:** ${inline(ledger.error)}`] : []),
+    ...(notTested.length > 0
+      ? [
+          '',
+          "#### Not tested _(agent's write-up)_",
+          '',
+          ...notTested.map((item) => `- **${inline(item.what)}:** ${inline(item.why)}`),
+        ]
+      : []),
     ...(fixes.length > 0
       ? [
           '',

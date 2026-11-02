@@ -31,7 +31,7 @@ import {
   isWebUrl,
   type Target,
 } from '../schema/index.js';
-import { captureState, contentOf, nearText } from './capture.js';
+import { captureState, contentOf, nearText, revealPage } from './capture.js';
 
 /** Waiting for an element to appear before acting on it. */
 export const ACTION_TIMEOUT_MS = 5_000;
@@ -81,6 +81,17 @@ export const CLOSE_TIMEOUT_MS = 30_000;
 export const MEASURE_TIMEOUT_MS = 1_000;
 /** How long saving what a screenshot needs besides the image may take. */
 export const CAPTURE_TIMEOUT_MS = 3_000;
+/**
+ * Scrolling through a page before a full-page screenshot (see `revealPage`): at most this many
+ * viewports, this far apart, and this long in all, the last part of it for what the scrolling
+ * revealed to settle once the page is back where it was.
+ */
+export const REVEAL = {
+  steps: 20,
+  stepMs: 120,
+  settleMs: 400,
+  budgetMs: 3_000,
+} as const;
 
 const locate = (page: Page, target: Target) => {
   const locator =
@@ -479,6 +490,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               () => locate(page, target).scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
               firstLine,
             ),
+          );
+        // A full-page screenshot does not scroll, so what shows only once scrolled to would be
+        // blank in it: scroll through the page first. Best effort, and bounded.
+        if (fullPage)
+          yield* within(
+            REVEAL.budgetMs + 500,
+            attempt(() => page.evaluate(revealPage, REVEAL), firstLine),
           );
         // What the page holds is read right before the image, so the two match.
         const state = yield* within(

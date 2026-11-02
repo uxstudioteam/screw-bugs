@@ -21,7 +21,13 @@ import { describeTarget } from './steps.js';
 
 /** Where a highlight's element is on a screenshot, or why it has no box. */
 export type Resolution =
-  | { readonly _tag: 'found'; readonly box: Box; readonly content?: Box }
+  | {
+      readonly _tag: 'found';
+      readonly box: Box;
+      readonly content?: Box;
+      /** Other matches left out as not on the screenshot, in words (see `PlacedMark.ignored`). */
+      readonly ignored?: string;
+    }
   | { readonly _tag: 'missing'; readonly reason: string }
   | { readonly _tag: 'ambiguous'; readonly reason: string };
 
@@ -172,10 +178,35 @@ export const contentWithin = (content: Box | undefined, box: Box): Box | undefin
     : undefined;
 };
 
+/** Why a mark is refused on an element that was in the page but not seen on the screenshot. */
+export const NOT_VISIBLE = 'the element was not visible when the screenshot was taken';
+
+/** Matches left out as not on the screenshot, in words: `1 more match outside ... was ignored`. */
+const ignoredText = (outside: number, unseen: number): string | undefined => {
+  const parts = [
+    ...(outside > 0
+      ? [`${outside} more ${outside === 1 ? 'match' : 'matches'} outside this screenshot`]
+      : []),
+    ...(unseen > 0
+      ? [
+          outside > 0
+            ? `${unseen} that ${unseen === 1 ? 'was' : 'were'} not visible`
+            : `${unseen} more ${unseen === 1 ? 'match that was' : 'matches that were'} not visible`,
+        ]
+      : []),
+  ];
+  return parts.length === 0
+    ? undefined
+    : `${parts.join(' and ')} ${outside + unseen === 1 ? 'was' : 'were'} ignored`;
+};
+
 /**
  * Finds `target` among the elements saved with a screenshot. When several match, an element
  * inside another match wins over that one (text is in every ancestor too), then an exact name or
- * text over a partial one. More than one left, unless they share one box, is ambiguous.
+ * text over a partial one. Then, when some of those left are on the screenshot (on its image, and
+ * visible when it was taken), the others are left out and said so: a copy far below a viewport
+ * screenshot, or one that is transparent, is not what the agent saw. More than one left, unless
+ * they share one box, is ambiguous; an element the page had but did not show gets no mark.
  */
 export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
   const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
@@ -207,6 +238,14 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
   let left = matched.filter((m) => !holders.has(m.index));
   if (left.length > 1 && left.some((m) => m.how === 'exact'))
     left = left.filter((m) => m.how === 'exact');
+  const onImage = (c: Candidate) => clampBox(c.box, page.width, page.height) !== undefined;
+  const shown = left.filter((m) => m.c.visible !== false && onImage(m.c));
+  let ignored: string | undefined;
+  if (shown.length > 0 && shown.length < left.length) {
+    const outside = left.filter((m) => !onImage(m.c)).length;
+    ignored = ignoredText(outside, left.length - shown.length - outside);
+    left = shown;
+  }
   const [first] = left;
   if (first === undefined || left.some((m) => !sameBox(m.c.box, first.c.box)))
     return {
@@ -221,8 +260,14 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
   const box = clampBox(first.c.box, page.width, page.height);
   if (box === undefined)
     return { _tag: 'missing', reason: 'the element is outside this screenshot' };
+  if (first.c.visible === false) return { _tag: 'missing', reason: NOT_VISIBLE };
   const content = contentWithin(first.c.content, box);
-  return { _tag: 'found', box, ...(content !== undefined ? { content } : {}) };
+  return {
+    _tag: 'found',
+    box,
+    ...(content !== undefined ? { content } : {}),
+    ...(ignored !== undefined ? { ignored } : {}),
+  };
 };
 
 /**
@@ -254,6 +299,7 @@ export const placeMarks = (
               ...base,
               box: resolution.box,
               ...(resolution.content !== undefined ? { content: resolution.content } : {}),
+              ...(resolution.ignored !== undefined ? { ignored: resolution.ignored } : {}),
             }
           : { ...base, problem: resolution.reason },
       );

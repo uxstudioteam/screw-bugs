@@ -243,7 +243,9 @@ const SubmitFindingsInput = Schema.Struct({
       'Your write-up, from run_status: a one-sentence headline, fixes (most important first, by ' +
       'case ID), per case what you did, what worked and what did not, highlights (an element on ' +
       'one of its screenshot IDs, named like a step target, red for a problem, green for as ' +
-      'expected) and key moments (its timecodes), and next tests. Use only IDs and timecodes ' +
+      'expected) and key moments (its timecodes), what you did not test and why (notTested: ' +
+      'what and why; a passing run covers only what its cases did), and next tests. Short ' +
+      'texts and capped lists; see the field limits. Use only IDs and timecodes ' +
       'from run_status. Statuses are decided by the run; you cannot change them.',
   }),
 });

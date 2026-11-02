@@ -95,6 +95,7 @@ fixed slots with short texts:
       "observed": ["The button stays enabled while signing in."]
     }
   ],
+  "notTested": [{ "what": "Password reset", "why": "The test inbox was not available." }],
   "nextTests": ["A locked account"]
 }
 ```
@@ -107,10 +108,30 @@ for what is as expected. One it cannot place unambiguously is reported in words,
 so is one on a page with more elements than were saved with the screenshot, unless none of those
 could match it too.
 CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
-spaces. `observed` lines are shown as "observed, not checked by a step". The findings go to
-`findings.json`; screenshots with highlights get a copy with the boxes drawn in, under
-`annotated/` (named for that write-up, so a copy drawn for an earlier one is never shown), and
-the report is written again, so it shows the write-up, labelled as the agent's.
+spaces. A highlight is drawn only on what the screenshot shows: an element that was in the page
+but not visible when it was taken (transparent, such as a section that had not faded in yet, or
+cut away by its box) gets no box and says why; and when another match is on the screenshot, matches
+outside it (a copy far below a viewport screenshot) or not visible are left out, and the legend says
+how many. `notTested` lists what the run did not cover and why; the report shows it next to the
+counts, and a run whose cases all passed then reads "7 of 7 cases passed · 3 areas not tested"
+rather than "All 7 cases passed". `observed` lines are shown as "observed, not checked by a step".
+The findings go to `findings.json`; screenshots with highlights get a copy with the boxes drawn in,
+under `annotated/` (named for that write-up, so a copy drawn for an earlier one is never shown),
+and the report is written again, so it shows the write-up, labelled as the agent's.
+
+Limits (each text is one line, not blank; findings past them are rejected with what to change):
+
+| Field                               | Limit                                                            |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `headline`                          | 160 characters                                                   |
+| `fixes`                             | at most 10; `title` 120 characters, `why` 240, `caseIds` 1 to 10 |
+| `cases`                             | at most 100                                                      |
+| `did`, `worked`, `didnt` (per case) | at most 8 lines each, 160 characters a line                      |
+| `highlights` (per case)             | at most 6; `note` 120 characters                                 |
+| `keyMoments` (per case)             | at most 8; `label` 80 characters                                 |
+| `observed` (per case)               | at most 5 lines, 200 characters a line                           |
+| `notTested`                         | at most 8; `what` 100 characters, `why` 160                      |
+| `nextTests`                         | at most 8 lines, 200 characters a line                           |
 
 ## Jobs, cases and steps
 
@@ -166,6 +187,11 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 
 A case may also have `success`: one plain sentence of what success looks like, shown in the report
 next to the case and never interpreted.
+
+Before a full-page screenshot (a `screenshot` step, or the one taken when a case stops), screw-bugs
+scrolls through the page a viewport at a time and back (at most 3 seconds), so sections that only
+appear once scrolled to (fade-ins, lazy images, counters) are in it. The scrolling shows in the
+video.
 
 Expectations must prove the behavior: expect what only shows when it worked (or failed), such as
 the exact success or error message or a URL change. `{"action": "expectText", "text": "Welcome,
@@ -283,19 +309,23 @@ deletes the interrupted report once it has written its own.
 ### Report
 
 Every run that ends, finished or errored, writes `report.html` into its folder. It reads like a QA
-write-up: the headline verdict and the counts; what to fix, most severe first; run details (target,
-device, times, video, version); then each case with its status, the session video starting at the
-case with timecodes to jump to, what was done and what worked and what didn't, its screenshots
-with the highlights drawn over them (a checkbox hides them), and its steps with their timecodes;
-then what to test next. Code lays out the page and decides every status; the agent's write-up
-fills fixed slots and is labelled as its own. Without a write-up the report shows the run alone.
+write-up: the headline verdict and the counts, with what was not tested and why; what to fix,
+most severe first; run details (target, device, times, video, version); then each case with its
+status, the session video starting at the case with timecodes to jump to, what was done and what
+worked and what didn't, its screenshots with the highlights drawn over them (a checkbox hides
+them), and its steps with their timecodes; then what to test next. Code lays out the page and
+decides every status; the agent's write-up fills fixed slots and is labelled as its own. Without a
+write-up the report shows the run alone.
 
 It is one self-contained file: inline styles, one small inline script allowed by its hash in the
 Content Security Policy, no fonts or network requests. Screenshots and the video load by relative
 paths, so it opens from disk and still works when the run folder is zipped or moved. It has a light
 and a dark theme: it follows the system, and a switch picks one (kept in the browser where it
 allows). Without script it follows the system, and timecodes are plain links that open the video
-at that time. `run`, `status` and the MCP tool `run_status` give its path once the run has ended.
+at that time. Each case has its own player, which loads nothing until played (its "Play from"
+button shows where the case starts), and only one video plays at a time; so the screenshots load
+from any static server, also one without HTTP range requests such as `python3 -m http.server`.
+`run`, `status` and the MCP tool `run_status` give its path once the run has ended.
 
 Only the run writes its `report.html`, plus `report` and `findings` under the rules below. For a
 run whose process is gone (see above), `status` and

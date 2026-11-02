@@ -89,6 +89,13 @@ export const CaseFindings = Schema.Struct({
 });
 export type CaseFindings = typeof CaseFindings.Type;
 
+/** Something the run did not test, and why: a passing run covers only what its cases did. */
+export const NotTested = Schema.Struct({
+  what: Line(100, 'An area, flow or claim no case covered, such as "Exporting a portfolio".'),
+  why: Line(160, 'Why it was not tested, such as "It needs a paid account".'),
+});
+export type NotTested = typeof NotTested.Type;
+
 /** What `submit_findings` and `screw-bugs findings` take, and `findings.json` holds. */
 export const Findings = Schema.Struct({
   version: Schema.optionalKey(Schema.Literal(1)),
@@ -102,6 +109,15 @@ export const Findings = Schema.Struct({
   cases: Schema.Array(CaseFindings)
     .check(Schema.isMaxLength(100, { message: 'Use at most 100 cases' }))
     .annotate({ description: 'Your write-up per case; leave out cases you have nothing on.' }),
+  notTested: Schema.optionalKey(
+    Schema.Array(NotTested)
+      .check(Schema.isMaxLength(8, { message: 'Use at most 8 areas not tested' }))
+      .annotate({
+        description:
+          'What the run did not test, and why, so that passing cases are not read as full ' +
+          'coverage. At most 8.',
+      }),
+  ),
   nextTests: Schema.optionalKey(Lines(8, 200, 'What to test next.')),
 });
 export type Findings = typeof Findings.Type;

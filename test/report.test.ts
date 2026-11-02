@@ -591,7 +591,7 @@ describe('investigation report', () => {
     );
     // The video's words are hidden until the script finds it cannot load; they keep its link.
     expect(taken).toMatch(
-      /<\/video>\s*<p class="unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this report from its run folder in a browser, or\s+open the file directly\.\s*<\/p>/,
+      /<\/a\s*>\s*<\/div>\s*<p class="unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this report from its run folder in a browser, or\s+open the file directly\.\s*<\/p>/,
     );
     expect(taken).toMatch(/<a class="file" href="video\/session-1\.webm">/);
     // Distinct from a video the run itself found missing or incomplete.
@@ -609,7 +609,100 @@ describe('investigation report', () => {
     expect(styles).toContain(
       '.broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }',
     );
-    expect(styles).toContain('.player.broken video { display: none; }');
+    expect(styles).toContain('.player.broken .screen { display: none; }');
+  });
+
+  it('loads no video until it is played, so videos never hold up the screenshots', () => {
+    const taken = section('taken');
+    // Nothing is fetched for a player until it is played: on a server without range requests,
+    // each player that loads holds a connection, and a few would starve the screenshots.
+    expect(page.match(/<video[^>]*>/g)!.every((tag) => tag.includes('preload="none"'))).toBe(true);
+    expect(page).not.toContain('preload="metadata"');
+    // A clear button to play it, from where the case starts, with or without script.
+    expect(taken).toMatch(
+      /<a\s+class="play"\s+href="video\/session-1\.webm#t=5"\s+data-v="video-taken"\s+data-t="5"\s+aria-label="Play the video from 0:05\.0, where this case starts"\s*>[^]*?Play from <strong>0:05\.0<\/strong>/,
+    );
+    expect(styles).toContain('.started .play { display: none; }');
+    // One video at a time: when one plays, the others that loaded anything let go of their file.
+    expect(REPORT_SCRIPT).toContain("d.addEventListener('play',");
+    expect(REPORT_SCRIPT).toContain("o.removeAttribute('src');o.load()");
+    // A player that was never played is not called broken: only an error or no source counts.
+    expect(REPORT_SCRIPT).toContain('v.error||(v.networkState===3&&v.currentSrc)');
+  });
+
+  it('puts what was not tested next to the counts, and never says all passed then', () => {
+    const allPassed: CaseLedger = {
+      ...recorded,
+      cases: recorded.cases.map((c) => ({ ...c, status: 'passed' as const })),
+    };
+    const gaps = renderHtmlReport(
+      reportBundleOf(job, allPassed, {
+        findings: {
+          ...findings,
+          notTested: [
+            { what: 'Exporting a portfolio', why: 'It needs a paid account.' },
+            { what: 'Mobile layout', why: 'The run used a desktop browser only.' },
+            { what: 'Signing in with Google', why: 'No test account.' },
+          ],
+        },
+      }),
+    );
+    expect(gaps).toMatch(
+      /<p class="verdict partial">\s*<span class="by by-code">[^]*?<\/span>\s*3 of 3 cases passed · 3 areas not tested\s*<\/p>/,
+    );
+    expect(gaps).not.toContain('All 3 cases passed');
+    const block = gaps.slice(gaps.indexOf('<section class="not-tested"'));
+    expect(gaps.indexOf('<section class="not-tested"')).toBeLessThan(
+      gaps.indexOf('id="results-title"'),
+    );
+    expect(block).toMatch(/<h2 id="not-tested-title">Not tested <span class="by by-agent">/);
+    expect(block).toMatch(
+      /<li><strong>Exporting a portfolio<\/strong> <span class="why">It needs a paid account\.<\/span><\/li>/,
+    );
+    // Without any, a run whose cases all passed says so, as before.
+    const none = renderHtmlReport(reportBundleOf(job, allPassed, { findings }));
+    expect(none).toMatch(/<p class="verdict good">[^]*?All 3 cases passed/);
+    expect(none).not.toContain('class="not-tested"');
+    // One area is one.
+    const one = renderHtmlReport(
+      reportBundleOf(job, allPassed, {
+        findings: { ...findings, notTested: [{ what: 'Billing', why: 'Out of scope.' }] },
+      }),
+    );
+    expect(one).toContain('3 of 3 cases passed · 1 area not tested');
+    // The PR summary says the same, and lists them as the agent's.
+    const markdown = renderPrSummary(
+      reportBundleOf(job, allPassed, {
+        findings: { ...findings, notTested: [{ what: 'Billing', why: 'Out of scope.' }] },
+      }),
+    );
+    expect(markdown).toContain(
+      "**Code decided:** 3 of 3 cases passed · 1 area not tested. _The headline, fixes and what was not tested are the agent's write-up._",
+    );
+    expect(markdown).toContain(
+      "#### Not tested _(agent's write-up)_\n\n- **Billing:** Out of scope.",
+    );
+  });
+
+  it('says in the legend when other matches were left out as not on the screenshot', () => {
+    const ignoring = renderHtmlReport(
+      reportBundleOf(job, recorded, {
+        findings,
+        marks: {
+          '02-01': [
+            {
+              mark: 'red',
+              target: 'button "Save"',
+              box: { x: 128, y: 100, width: 256, height: 50 },
+              ignored: '1 more match outside this screenshot was ignored',
+            },
+          ],
+        },
+      }),
+    );
+    expect(ignoring).toMatch(
+      /\(button &quot;Save&quot;; 1 more match outside this screenshot was ignored\)/,
+    );
   });
 
   it('lists the next tests as the agent wrote them', () => {

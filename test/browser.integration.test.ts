@@ -5,7 +5,8 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
-import { captureState } from '../src/browser-playwright/capture.js';
+import { captureState, revealPage } from '../src/browser-playwright/capture.js';
+import { REVEAL } from '../src/browser-playwright/page.js';
 import { Browser, Engine, resolveTarget, webmDurationMs } from '../src/core/index.js';
 import { annotatedFile, candidateKey, findingsRevision, ShotPage } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
@@ -112,6 +113,36 @@ const pages: Record<string, string> = {
         <p role="status" style="text-align:${align}">Please enter a valid email address.</p></main>`,
     ]),
   ),
+  // Sections that fade in once scrolled to, a counter that counts up then, a lazy image that
+  // loads then, a section that never shows, and text cut away by its box's overflow.
+  '/reveal': `<!doctype html><title>Reveal</title>
+    <style>
+      .fade { opacity: 0; transition: opacity 0.2s }
+      .fade.in { opacity: 1 }
+      .spacer { height: 2400px }
+    </style>
+    <h1>Make your portfolio</h1>
+    <div class="spacer"></div>
+    <section class="fade" id="join"><p id="count">Join 0+ UXers</p>
+      <img loading="lazy" src="/pic.png" width="40" height="40" alt="Avatar"></section>
+    <div class="spacer"></div>
+    <section class="fade never"><p>Never shown</p></section>
+    <div style="overflow: hidden; height: 20px"><div style="height: 40px"></div><p>Clipped away</p></div>
+    <script>
+      const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+        if (e.isIntersecting && !e.target.classList.contains('never')) e.target.classList.add('in');
+      }));
+      document.querySelectorAll('.fade').forEach((s) => io.observe(s));
+      // The counter shows its number once the lazy image has loaded.
+      document.querySelector('img').addEventListener('load', () => {
+        document.getElementById('count').textContent = 'Join 1200+ UXers';
+      });
+    </script>`,
+  // The same button twice: one at the top, and a copy far below the fold.
+  '/twice': `<!doctype html><title>Twice</title>
+    <button onclick="document.body.append('Generating')">Generate</button>
+    <div style="height: 3000px"></div>
+    <button>Generate</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -123,6 +154,12 @@ const pages: Record<string, string> = {
       ].join(' ');
     </script>`,
 };
+
+/** A 1 × 1 PNG. */
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
 
 /** A port nothing listens on: one the system handed out and that was closed again. */
 let closedPort = 0;
@@ -149,6 +186,10 @@ const serve = () =>
           'content-disposition': 'attachment; filename="file.bin"',
         });
         return response.end('file');
+      }
+      if (path === '/pic.png') {
+        response.writeHead(200, { 'content-type': 'image/png' });
+        return response.end(PIXEL);
       }
       if (path === '/moved') {
         response.writeHead(302, { location: '/missing' });
@@ -937,7 +978,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ),
           (browser) => Effect.promise(() => browser.close()),
         );
-        const capture = (max: number) =>
+        const capture = (max: number, height = 720) =>
           Effect.tryPromise(async () => {
             const page = await browser.newPage();
             await page.goto(`${url}many`);
@@ -947,7 +988,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               version: 1,
               url: `${url}many`,
               width: 1280,
-              height: 720,
+              height,
               scale: state.scale,
               candidates: state.candidates,
               ...(state.truncated !== undefined ? { truncated: state.truncated } : {}),
@@ -965,10 +1006,17 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(resolveTarget({ role: 'button', name: 'Unique' }, cut)).toMatchObject({
           _tag: 'found',
         });
-        // Everything kept: nothing to record, and the two buttons are told apart as before.
+        // Everything kept: nothing to record. The second button is below the viewport, so on a
+        // screenshot of it, the one on the image is the element.
         const whole = yield* capture(400);
         expect(whole.truncated).toBeUndefined();
         expect(resolveTarget({ role: 'button', name: 'Save' }, whole)).toMatchObject({
+          _tag: 'found',
+          ignored: '1 more match outside this screenshot was ignored',
+        });
+        // On an image tall enough to hold both, the two are told apart as before.
+        const tall = yield* capture(400, 2_000);
+        expect(resolveTarget({ role: 'button', name: 'Save' }, tall)).toMatchObject({
           _tag: 'ambiguous',
           reason: '2 elements match on this screenshot; name it more precisely',
         });
@@ -1334,8 +1382,23 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               video: await visible('video'),
               playerBroken: await page.locator('figure.player.broken').count(),
             };
+            // Players load nothing until played; then a video that cannot load says so.
+            await page.locator('figure.player .play').click();
+            await page
+              .locator('figure.player.broken, figure.player.started video[src]')
+              .first()
+              .waitFor({ timeout: 5_000 });
+            await page.waitForTimeout(500);
+            const played = {
+              playerBroken: await page.locator('figure.player.broken').count(),
+              videoMessage: await page.locator('figure.player .unloaded').isVisible(),
+              videoText: (await page.locator('figure.player .unloaded').textContent())
+                ?.replace(/\s+/g, ' ')
+                .trim(),
+              time: await page.evaluate<number>(`document.querySelector('video').currentTime`),
+            };
             await page.close();
-            return result;
+            return { ...result, played };
           });
 
         const whole = yield* look(path.join(dir, 'report.html'));
@@ -1347,6 +1410,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(whole.frames.shown).toBe(whole.withImages);
         expect(whole.video).toEqual({ all: 1, shown: 1 });
         expect(whole.playerBroken).toBe(0);
+        // Played from where its case starts, in place.
+        expect(whole.played.playerBroken).toBe(0);
+        expect(whole.played.videoMessage).toBe(false);
+        expect(whole.played.time).toBeGreaterThan(0);
 
         const alone = yield* look(path.join(bare, 'report.html'));
         expect(alone.broken).toBe(alone.withImages);
@@ -1354,15 +1421,330 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(alone.boxes).toMatchObject({ shown: 0 });
         expect(alone.boxes.all).toBeGreaterThan(0);
         expect(alone.hiddenFromReaders).toBe(0);
-        expect(alone.video.shown).toBe(0);
-        expect(alone.playerBroken).toBe(1);
-        expect(alone.messages).toContain(
-          "Video didn't load: video/session-1.webm. Open this report from its run folder in a browser, or open the file directly.",
-        );
+        // A video that was never played is not called broken: it was never asked for.
+        expect(alone.video.shown).toBe(1);
+        expect(alone.playerBroken).toBe(0);
         expect(alone.messages).toContain(
           "Screenshot didn't load: evidence/01/02-filled.png. Open this report from its run folder in a browser.",
         );
-        expect(alone.messages).toHaveLength(alone.frames.shown + 1);
+        expect(alone.messages).toHaveLength(alone.frames.shown);
+        // Played, it says it cannot load.
+        expect(alone.played.playerBroken).toBe(1);
+        expect(alone.played.videoMessage).toBe(true);
+        expect(alone.played.videoText).toBe(
+          "Video didn't load: video/session-1.webm. Open this report from its run folder in a browser, or open the file directly.",
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'loads every screenshot from a static server without range requests, whatever the players do',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        // More cases than a browser opens connections to one server: a player for each.
+        const dir = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}dashboard`,
+            cases: Array.from({ length: 7 }, (_, i) => ({
+              id: `case-${i + 1}`,
+              title: `Case ${i + 1}`,
+              steps: [{ action: 'screenshot' as const, name: 'page' }],
+            })),
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => c.status)).toEqual(Array(7).fill('passed'));
+          expect(ledger.sessions?.[0]?.video).toBe('video/session-1.webm');
+          return path.join(root, '.screw-bugs', 'runs', jobId);
+        }).pipe(Effect.provide(engine));
+        const files = new Map<string, Uint8Array>();
+        for (const file of yield* fs.readDirectory(dir, { recursive: true }))
+          if ((yield* fs.stat(path.join(dir, file))).type === 'File')
+            files.set(file, yield* fs.readFile(path.join(dir, file)));
+
+        // Boundary: Node's HTTP server is callbacks. A static server that ignores range requests,
+        // on a slow link: a video is sent whole, and never finishes. It serves at most 6
+        // requests at once, as a browser opens at most 6 connections to one server; the rest wait.
+        const stats = { videoRequests: 0, openVideos: 0 };
+        const server = yield* Effect.acquireRelease(
+          Effect.callback<Server>((resume) => {
+            let open = 0;
+            const waiting: Array<() => void> = [];
+            const types: Record<string, string> = {
+              html: 'text/html',
+              png: 'image/png',
+              json: 'application/json',
+            };
+            const server = createServer((request, response) => {
+              const start = () => {
+                open++;
+                response.on('close', () => {
+                  open--;
+                  waiting.shift()?.();
+                });
+                const file = decodeURIComponent(
+                  new URL(request.url ?? '/', 'http://x').pathname,
+                ).slice(1);
+                const body = files.get(file);
+                if (body === undefined) {
+                  response.writeHead(404);
+                  return response.end();
+                }
+                if (file.endsWith('.webm')) {
+                  stats.videoRequests++;
+                  stats.openVideos++;
+                  response.on('close', () => stats.openVideos--);
+                  response.writeHead(200, {
+                    'content-type': 'video/webm',
+                    'content-length': body.length,
+                  });
+                  // Half of it: a short run's video is small enough to be sent whole at once.
+                  response.write(body.subarray(0, Math.floor(body.length / 2)));
+                  return;
+                }
+                response.writeHead(200, {
+                  'content-type': types[file.split('.').at(-1) ?? ''] ?? 'text/plain',
+                  'content-length': body.length,
+                });
+                response.end(body);
+              };
+              if (open < 6) start();
+              else waiting.push(start);
+            });
+            server.listen(0, '127.0.0.1', () => resume(Effect.succeed(server)));
+          }),
+          (server) =>
+            Effect.callback<void>((resume) => {
+              server.closeAllConnections();
+              server.close(() => resume(Effect.void));
+            }),
+        );
+        const report = `http://127.0.0.1:${(server.address() as AddressInfo).port}/report.html`;
+
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        // (Page code as text: the project has no DOM types.)
+        const images = `[...document.querySelectorAll('figure img')]`;
+        const loaded = `${images}.filter((img) => img.complete && img.naturalWidth > 0).length`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage();
+          await page.goto(report);
+          await page.evaluate(`${images}.forEach((img) => (img.loading = 'eager'))`);
+          const total = await page.evaluate<number>(`${images}.length`);
+          await page
+            .waitForFunction(`${loaded} === ${total}`, undefined, { timeout: 10_000 })
+            .catch(() => undefined);
+          const first = { total, loaded: await page.evaluate<number>(loaded) };
+          const requestedBeforePlay = stats.videoRequests;
+          // Every player played in turn: each starts loading the whole video, and holds it.
+          for (const play of await page.locator('figure.player .play').all()) {
+            await play.click();
+            await page.waitForTimeout(300);
+          }
+          await page.waitForTimeout(500);
+          const afterPlays = { requested: stats.videoRequests, open: stats.openVideos };
+          // A screenshot asked for now still loads.
+          const again = await page.evaluate<boolean>(
+            `new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => resolve(true);
+              img.onerror = () => resolve(false);
+              setTimeout(() => resolve(false), 5000);
+              img.src = document.querySelector('figure img').getAttribute('src') + '?again';
+            })`,
+          );
+          const broken = await page.locator('figure.broken').count();
+          await page.close();
+          return { first, requestedBeforePlay, afterPlays, again, broken };
+        });
+        expect(result.first.total).toBeGreaterThanOrEqual(7);
+        expect(result.first.loaded).toBe(result.first.total);
+        // No player asks for the video until it is played.
+        expect(result.requestedBeforePlay).toBe(0);
+        // Played, one at a time: the others let go of the file.
+        expect(result.afterPlays.requested).toBeGreaterThanOrEqual(7);
+        expect(result.afterPlays.open).toBeLessThanOrEqual(1);
+        expect(result.again).toBe(true);
+        expect(result.broken).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    90_000,
+  );
+
+  it.live(
+    'scrolls through a page before a full-page screenshot, and records what was not visible',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const { sidecar, html } = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}reveal`,
+            cases: [
+              {
+                id: 'reveal',
+                title: 'The whole landing page',
+                steps: [{ action: 'screenshot', name: 'whole' }],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases[0]?.status).toBe('passed');
+          const shot = ledger.cases[0]!.shots!.find((s) => s.name === 'whole')!;
+          expect(shot.fullPage).toBe(true);
+          yield* engine.submitFindings(jobId, {
+            headline: 'The landing page shows its sections.',
+            fixes: [],
+            cases: [
+              {
+                id: 'reveal',
+                highlights: [
+                  { shot: shot.id, target: { text: 'Join 1200+ UXers' }, mark: 'green' },
+                  { shot: shot.id, target: { text: 'Never shown' }, mark: 'red' },
+                ],
+              },
+            ],
+          });
+          const { path: report } = yield* engine.writeReport(jobId);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          return {
+            sidecar: path.join(dir, shot.page!),
+            html: yield* fs.readFileString(report),
+          };
+        }).pipe(Effect.provide(engine));
+        const page = Schema.decodeUnknownSync(Schema.fromJsonString(ShotPage))(
+          yield* fs.readFileString(sidecar),
+        );
+        const byText = (start: string) => page.candidates.find((c) => c.text?.startsWith(start));
+        // Scrolled to, the section faded in and its lazy image loaded, so the counter counted.
+        expect(byText('Join')?.text).toBe('Join 1200+ UXers');
+        expect(byText('Join')).not.toHaveProperty('visible');
+        expect(byText('Make your portfolio')).not.toHaveProperty('visible');
+        // There, but not seen: transparent, or cut away by its box.
+        expect(byText('Never shown')?.visible).toBe(false);
+        expect(byText('Clipped away')?.visible).toBe(false);
+        expect(html).toMatch(/class="mk mk-green/);
+        expect(html).toContain(
+          'not drawn: the element was not visible when the screenshot was taken',
+        );
+
+        // Bounded, and back where the page was.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const scrolled = yield* Effect.tryPromise(async () => {
+          const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await tab.goto(`${url}reveal`);
+          await tab.evaluate(`window.scrollTo(0, 300)`);
+          const started = Date.now();
+          await tab.evaluate(revealPage, REVEAL);
+          const took = Date.now() - started;
+          const at = await tab.evaluate<number>(`window.scrollY`);
+          const shown = await tab.evaluate<boolean>(
+            `document.getElementById('join').classList.contains('in')`,
+          );
+          await tab.close();
+          return { took, at, shown };
+        });
+        expect(scrolled.at).toBe(300);
+        expect(scrolled.shown).toBe(true);
+        expect(scrolled.took).toBeLessThan(REVEAL.budgetMs + 500);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'leaves out a copy below a viewport screenshot when the element is on it, and says so',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const html = yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}twice`,
+            cases: [
+              {
+                id: 'generate',
+                title: 'Generating',
+                steps: [
+                  { action: 'click', target: { role: 'button', name: 'Generate' } },
+                  { action: 'expectText', text: 'Generating' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases[0]?.status).toBe('passed');
+          const shot = ledger.cases[0]!.shots!.find((s) => s.kind === 'step')!;
+          expect(shot.fullPage).toBe(false);
+          yield* engine.submitFindings(jobId, {
+            headline: 'Generating starts.',
+            fixes: [],
+            cases: [
+              {
+                id: 'generate',
+                highlights: [
+                  { shot: shot.id, target: { role: 'button', name: 'Generate' }, mark: 'green' },
+                ],
+              },
+            ],
+          });
+          const { path } = yield* engine.writeReport(jobId);
+          return yield* fs.readFileString(path);
+        }).pipe(Effect.provide(engine));
+        expect(html).toMatch(/class="mk mk-green/);
+        expect(html).toContain(
+          '(button &quot;Generate&quot;; 1 more match outside this screenshot was ignored)',
+        );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

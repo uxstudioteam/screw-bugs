@@ -205,6 +205,15 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   });
 };
 
+/**
+ * `3 areas not tested`, when the agent's write-up names any: next to the counts, so passing cases
+ * are not read as everything working.
+ */
+export const notTestedCount = (bundle: ReportBundle): string | undefined => {
+  const n = bundle.findings?.notTested?.length ?? 0;
+  return n === 0 ? undefined : `${n} ${n === 1 ? 'area' : 'areas'} not tested`;
+};
+
 const severityRank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 
 /** The agent's fixes, most severe first; the agent's own order within a severity. */

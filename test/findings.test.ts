@@ -190,6 +190,25 @@ describe('findings', () => {
     ]);
   });
 
+  it('takes what was not tested and why, short and capped', () => {
+    const notTested = [{ what: 'Exporting a portfolio', why: 'It needs a paid account.' }];
+    expect(Exit.isSuccess(decode(findings({ notTested })))).toBe(true);
+    // Older findings without it still read.
+    expect(Exit.isSuccess(decode(findings()))).toBe(true);
+    const problems = (input: unknown) =>
+      schemaProblems(
+        Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(Findings)(input, { errors: 'all' })))
+          .message,
+      );
+    expect(problems({ ...findings(), notTested: [{ what: 'x'.repeat(101), why: ' ' }] })).toEqual([
+      'notTested[0].what: Use at most 100 characters',
+      'notTested[0].why: Must not be blank',
+    ]);
+    expect(
+      problems({ ...findings(), notTested: Array.from({ length: 9 }, () => notTested[0]) }),
+    ).toEqual(['notTested: Use at most 8 areas not tested']);
+  });
+
   it('rejects a highlight with coordinates instead of a target, or a mark color it does not know', () => {
     const exit = decode(
       findings({
@@ -444,6 +463,132 @@ describe('placing highlights', () => {
       reason:
         'element not found among the 2 elements saved with this screenshot; the page had more',
     });
+  });
+
+  it('leaves out a copy outside a viewport screenshot when another match is on it, and says so', () => {
+    const button = (y: number): Candidate => ({
+      tag: 'button',
+      role: 'button',
+      name: 'Generate',
+      text: 'Generate',
+      box: box(10, y),
+    });
+    // The second "Generate" button is far below the 800 px tall image.
+    const twice = page([button(80), button(2_400)]);
+    expect(resolveTarget({ role: 'button', name: 'Generate' }, twice)).toEqual({
+      _tag: 'found',
+      box: box(10, 80),
+      ignored: '1 more match outside this screenshot was ignored',
+    });
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Generate' },
+        page([button(80), button(900), button(2_400)]),
+      ),
+    ).toMatchObject({ ignored: '2 more matches outside this screenshot were ignored' });
+    // Two on the image are still two, whatever is outside it.
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Generate' },
+        page([button(80), button(300), button(2_400)]),
+      ),
+    ).toEqual({
+      _tag: 'ambiguous',
+      reason: '2 elements match on this screenshot; name it more precisely',
+    });
+    // Only outside: said as before.
+    expect(resolveTarget({ role: 'button', name: 'Generate' }, page([button(2_400)]))).toEqual({
+      _tag: 'missing',
+      reason: 'the element is outside this screenshot',
+    });
+    // An exact match outside does not give way to a partial one on the image.
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Generate' },
+        page([{ ...button(80), name: 'Generate again' }, button(2_400)]),
+      ),
+    ).toEqual({ _tag: 'missing', reason: 'the element is outside this screenshot' });
+    // A match that was not saved still keeps the one on the image from being proven unique.
+    expect(
+      resolveTarget(
+        { role: 'button', name: 'Generate' },
+        {
+          ...twice,
+          truncated: {
+            found: 500,
+            complete: true,
+            unsaved: { [candidateKey.roleName('button', 'Generate')]: 1 },
+            nested: [],
+          },
+        },
+      ),
+    ).toMatchObject({
+      _tag: 'ambiguous',
+      reason: expect.stringContaining('1 more element that was not saved matches too'),
+    });
+    // The legend gets the words with the box.
+    const [mark] = placeMarks(
+      findings({
+        cases: [
+          {
+            id: 'login',
+            highlights: [
+              { shot: '01-01', target: { role: 'button', name: 'Generate' }, mark: 'red' },
+            ],
+          },
+        ],
+      }),
+      new Map([['01-01', { shot: ledger.cases[0]!.shots![0]!, page: twice }]]),
+    )['01-01']!;
+    expect(mark).toMatchObject({
+      box: box(10, 80),
+      ignored: '1 more match outside this screenshot was ignored',
+    });
+  });
+
+  it('refuses a mark on an element that was not visible when the screenshot was taken', () => {
+    const shown: Candidate = { tag: 'p', text: 'Join 0+ UXers', box: box(10, 100, 300, 20) };
+    // A counter in a section that fades in once scrolled to, before it did.
+    const counter: Candidate = { ...shown, box: box(10, 600, 300, 20), visible: false };
+    expect(resolveTarget({ text: 'Join' }, page([counter]))).toEqual({
+      _tag: 'missing',
+      reason: 'the element was not visible when the screenshot was taken',
+    });
+    // A visible match wins over one that was not, and the legend says so.
+    expect(resolveTarget({ text: 'Join' }, page([counter, shown]))).toEqual({
+      _tag: 'found',
+      box: box(10, 100, 300, 20),
+      ignored: '1 more match that was not visible was ignored',
+    });
+    expect(
+      resolveTarget({ text: 'Join' }, page([counter, shown, { ...shown, box: box(10, 900) }])),
+    ).toMatchObject({
+      ignored: '1 more match outside this screenshot and 1 that was not visible were ignored',
+    });
+    const [mark] = placeMarks(
+      findings({
+        cases: [
+          { id: 'login', highlights: [{ shot: '01-01', target: { text: 'Join' }, mark: 'red' }] },
+        ],
+      }),
+      new Map([['01-01', { shot: ledger.cases[0]!.shots![0]!, page: page([counter]) }]]),
+    )['01-01']!;
+    expect(mark).toEqual({
+      mark: 'red',
+      target: 'text "Join"',
+      problem: 'the element was not visible when the screenshot was taken',
+    });
+    // Sidecars from before visibility was saved still read; their elements count as visible.
+    const old = Schema.decodeUnknownSync(ShotPage)({
+      version: 1,
+      url: 'https://a.dev/',
+      width: 1280,
+      height: 800,
+      scale: 1,
+      candidates: [{ tag: 'p', text: 'Join', box: box(10, 600) }],
+    });
+    expect(old.candidates[0]).not.toHaveProperty('visible');
+    expect(resolveTarget({ text: 'Join' }, old)).toMatchObject({ _tag: 'found' });
   });
 
   it('reads page state saved before cut-short pages were recorded', () => {

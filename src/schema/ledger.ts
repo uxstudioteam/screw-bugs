@@ -79,6 +79,11 @@ export const PlacedMark = Schema.Struct({
   /** Where the element's text and images are inside `box` (`Candidate.content`), when known. */
   content: Schema.optionalKey(Box),
   problem: Schema.optionalKey(Schema.String),
+  /**
+   * Other matches that were left out because they were not on the screenshot, in words, such as
+   * `1 more match outside this screenshot was ignored`.
+   */
+  ignored: Schema.optionalKey(Schema.String),
 });
 export type PlacedMark = typeof PlacedMark.Type;
 

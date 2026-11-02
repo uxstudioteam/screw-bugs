@@ -98,8 +98,8 @@ const contains = (outer: Box, inner: Box) =>
 
 /**
  * The boxes of the elements saved with a screenshot that labels should keep off: the innermost
- * ones (elements with no saved element inside them), on the image, rounded to whole pixels. Outer
- * ones such as a form or the page's main area would leave a label nowhere to go.
+ * ones (elements with no saved element inside them), visible and on the image, rounded to whole
+ * pixels. Outer ones such as a form or the page's main area would leave a label nowhere to go.
  */
 export const elementBoxes = (page: ShotPage): ReadonlyArray<Box> => {
   const holders = new Set(
@@ -107,7 +107,7 @@ export const elementBoxes = (page: ShotPage): ReadonlyArray<Box> => {
   );
   const seen = new Set<string>();
   return page.candidates.flatMap((c, i) => {
-    if (holders.has(i)) return [];
+    if (holders.has(i) || c.visible === false) return [];
     const x = Math.max(0, Math.floor(c.box.x));
     const y = Math.max(0, Math.floor(c.box.y));
     const right = Math.min(page.width, Math.ceil(c.box.x + c.box.width));

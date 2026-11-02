@@ -129,6 +129,12 @@ export const Candidate = Schema.Struct({
   content: Schema.optionalKey(Box),
   /** Index of the nearest candidate that contains this one in the page. */
   parent: Schema.optionalKey(Schema.Int),
+  /**
+   * False when the element was in the page but not visible when the screenshot was taken: almost
+   * transparent (such as a section that fades in on scroll), or cut away by an ancestor's
+   * overflow. Missing when it was visible, and in older sidecars.
+   */
+  visible: Schema.optionalKey(Schema.Boolean),
 });
 export type Candidate = typeof Candidate.Type;
 
