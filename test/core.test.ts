@@ -12,7 +12,9 @@ import {
   WRITE_TIMEOUT_MS,
   Notifier,
   ProcessId,
+  describeStep,
   evidenceFileName,
+  evidencePackOf,
   fileSlug,
   ReportRenderer,
   runCase,
@@ -152,7 +154,7 @@ describe('step executor', () => {
       expect(entry.status).toBe('failed');
       expect(entry.step).toBe(1);
       expect(entry.reason).toBe(
-        'Step 1 (expectText "Goodbye"): The text "Goodbye" did not appear.',
+        'Step 1 (expectText "Goodbye"): The text "Goodbye" did not appear within 5 s.',
       );
       expect(log).not.toContain('press Enter');
       expect(entry.evidence).toEqual(['evidence/01/01-step1-failed.png']);
@@ -480,6 +482,210 @@ const engineWith = (
       ),
     ),
   );
+
+describe('upload, reload and timeoutMs', () => {
+  const uploadSite: FakeSite = {
+    ...site,
+    elements: [...(site.elements ?? []), 'button "Upload"'],
+    uploads: { 'label "Résumé"': { multiple: false }, 'button "Upload"': { multiple: true } },
+    texts: ['Welcome', 'Ready'],
+  };
+  const sources = {
+    'fixtures/resume.pdf': {
+      path: 'fixtures/resume.pdf',
+      absolute: '/p/fixtures/resume.pdf',
+      size: 2048,
+    },
+    'fixtures/photo.png': {
+      path: 'fixtures/photo.png',
+      absolute: '/p/fixtures/photo.png',
+      size: 512,
+    },
+  } as Record<string, { path: string; absolute: string; size: number }>;
+  const run = (steps: ReadonlyArray<Step>, log: Array<string>, site: FakeSite = uploadSite) =>
+    runCase(
+      fakePage(site, log),
+      { id: 'c', title: 'C', steps },
+      caseOptions({ uploads: (path) => sources[path] }),
+    );
+
+  it('describes upload and reload steps in plain words', () => {
+    expect(
+      describeStep({
+        action: 'upload',
+        target: { label: 'Upload' },
+        files: ['fixtures/resume.pdf', { path: 'img/photo.png', about: 'A photo' }],
+      }),
+    ).toBe('upload resume.pdf, photo.png to label "Upload"');
+    expect(describeStep({ action: 'reload', timeoutMs: 30_000 })).toBe('reload');
+  });
+
+  it.effect('uploads the checked files, records their names and sizes, and shows the target', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* run(
+        [
+          {
+            action: 'upload',
+            target: { role: 'button', name: 'Upload' },
+            files: ['fixtures/resume.pdf', { path: 'fixtures/photo.png', about: 'A photo' }],
+          },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('passed');
+      expect(log).toContain('upload button "Upload" /p/fixtures/resume.pdf /p/fixtures/photo.png');
+      expect(entry.steps?.find((s) => s.index === 1)?.files).toEqual([
+        { name: 'resume.pdf', size: 2048 },
+        { name: 'photo.png', size: 512 },
+      ]);
+      // Other steps record no files.
+      expect(entry.steps?.find((s) => s.index === 0)).not.toHaveProperty('files');
+      expect(entry.shots).toEqual([
+        expect.objectContaining({
+          name: 'step1-upload',
+          kind: 'step',
+          step: 1,
+          target: FAKE_TARGET_BOX,
+        }),
+      ]);
+    }),
+  );
+
+  it.effect('blocks an upload with no file input or chooser, or too many files for one', () =>
+    Effect.gen(function* () {
+      const none = yield* run(
+        [{ action: 'upload', target: { label: 'Nope' }, files: ['fixtures/resume.pdf'] }],
+        [],
+      );
+      expect(none.status).toBe('blocked');
+      expect(none.reason).toBe(
+        'Step 1 (upload resume.pdf to label "Nope"): No file input or file chooser for label "Nope" within 5 s.',
+      );
+      const many = yield* run(
+        [
+          {
+            action: 'upload',
+            target: { label: 'Résumé' },
+            files: ['fixtures/resume.pdf', 'fixtures/photo.png'],
+          },
+        ],
+        [],
+      );
+      expect(many.status).toBe('blocked');
+      expect(many.reason).toContain('takes one file, but 2 were given.');
+      // The failure screenshot shows the step's element.
+      expect(many.shots?.at(-1)).toEqual(expect.objectContaining({ kind: 'failure', step: 1 }));
+    }),
+  );
+
+  it.effect('never sends a file that was not checked before the run', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* run(
+        [{ action: 'upload', target: { label: 'Résumé' }, files: ['secret/other.pdf'] }],
+        log,
+      );
+      expect(entry.status).toBe('blocked');
+      expect(entry.reason).toContain('The file secret/other.pdf was not checked before the run');
+      expect(log.some((line) => line.startsWith('upload'))).toBe(false);
+    }),
+  );
+
+  it.effect('reloads the page and judges its load like goto', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const ok = yield* run([{ action: 'reload' }, { action: 'expectText', text: 'Welcome' }], log);
+      expect(ok.status).toBe('passed');
+      expect(log).toContain('reload');
+      const broken = yield* run([{ action: 'reload' }], [], { ...uploadSite, reloadStatus: 500 });
+      expect(broken.status).toBe('failed');
+      expect(broken.reason).toBe('Step 1 (reload): The page returned HTTP 500.');
+    }),
+  );
+
+  it.effect('passes each step its own timeout, and gives page loads at least the default', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* run(
+        [
+          { action: 'goto', url: '/', timeoutMs: 30_000 },
+          { action: 'fill', target: { label: 'Email' }, value: 'a', timeoutMs: 2_000 },
+          {
+            action: 'upload',
+            target: { label: 'Résumé' },
+            files: ['fixtures/resume.pdf'],
+            timeoutMs: 60_000,
+          },
+          { action: 'click', target: { role: 'button', name: 'Sign in' }, timeoutMs: 120_000 },
+          { action: 'expectText', text: 'Ready', timeoutMs: 180_000 },
+          { action: 'reload', timeoutMs: 45_000 },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('passed');
+      expect(log).toEqual(
+        expect.arrayContaining([
+          'settle 0 (load 30000)',
+          `goto ${jobUrl} (timeout 30000)`,
+          'settle 1',
+          'fill label "Email" (timeout 2000)',
+          'settle 2 (load 60000)',
+          'upload label "Résumé" /p/fixtures/resume.pdf (timeout 60000)',
+          'settle 3 (load 120000)',
+          'click button "Sign in" (timeout 120000)',
+          'settle 4 (load 180000)',
+          'hasText Ready (timeout 180000)',
+          'settle 5 (load 45000)',
+          'reload (timeout 45000)',
+        ]),
+      );
+      const failed = yield* run([{ action: 'expectText', text: 'Never', timeoutMs: 10_000 }], []);
+      expect(failed.reason).toBe(
+        'Step 1 (expectText "Never"): The text "Never" did not appear within 10 s.',
+      );
+    }),
+  );
+
+  it('lists the files of upload steps in the evidence pack, by name', () => {
+    const pack = evidencePackOf(
+      {
+        jobId: 'j' as JobId,
+        createdAt: '2026-11-02T10:00:00.000Z',
+        spec: {
+          version: 1,
+          url: jobUrl,
+          cases: [
+            {
+              id: 'up',
+              title: 'Upload',
+              steps: [
+                { action: 'goto', url: '/' },
+                {
+                  action: 'upload',
+                  target: { text: 'Upload' },
+                  files: ['fixtures/resume.pdf', { path: 'b/photo.png', about: 'A photo' }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        jobId: 'j' as JobId,
+        state: 'finished',
+        cases: [{ id: 'up', title: 'Upload', status: 'passed', evidence: [] }],
+      },
+    );
+    expect(pack.cases[0]?.steps[1]).toEqual(
+      expect.objectContaining({
+        text: 'upload resume.pdf, photo.png to text "Upload"',
+        files: ['resume.pdf', 'photo.png'],
+      }),
+    );
+    expect(pack.cases[0]?.steps[0]).not.toHaveProperty('files');
+  });
+});
 
 const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
 const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));

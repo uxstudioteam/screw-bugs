@@ -143,6 +143,36 @@ const pages: Record<string, string> = {
     <button onclick="document.body.append('Generating')">Generate</button>
     <div style="height: 3000px"></div>
     <button>Generate</button>`,
+  // A dropzone: a styled label in front of a hidden file input that takes several files.
+  '/upload-label': `<!doctype html><meta charset="utf-8"><title>Upload</title>
+    <style>#cv { display: none } .drop { display: inline-block; padding: 24px; border: 2px dashed #888 }</style>
+    <label class="drop" for="cv">Upload résumé</label>
+    <input id="cv" type="file" multiple>
+    <p id="out"></p>
+    <script>document.getElementById('cv').addEventListener('change', (e) => {
+      document.getElementById('out').textContent =
+        'Got ' + [...e.target.files].map((f) => f.name + ' (' + f.size + ' bytes)').join(', ');
+    })</script>`,
+  // A button whose script opens the file chooser of a hidden, unlabelled single-file input.
+  '/upload-button': `<!doctype html><title>Upload</title>
+    <input id="f" type="file" style="display:none">
+    <button onclick="document.getElementById('f').click()">Choose file</button>
+    <button>Nothing</button>
+    <p id="out"></p>
+    <script>document.getElementById('f').addEventListener('change', (e) => {
+      document.getElementById('out').textContent = 'Chose ' + e.target.files[0].name;
+    })</script>`,
+  // A visible single-file input.
+  '/upload-single': `<!doctype html><title>Upload</title>
+    <label for="photo">Photo</label> <input id="photo" type="file">`,
+  // Work that takes about 7 s, longer than the default wait.
+  '/slow-ready': `<!doctype html><title>Slow</title><p>Generating…</p>
+    <script>setTimeout(() => document.body.append('Ready'), 7_000)</script>`,
+  // Counts its own loads in this tab.
+  '/count': `<!doctype html><title>Count</title><p id="n"></p>
+    <script>const n = Number(sessionStorage.getItem('loads') || 0) + 1;
+      sessionStorage.setItem('loads', String(n));
+      document.getElementById('n').textContent = 'Loads: ' + n;</script>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -160,6 +190,9 @@ const PIXEL = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64',
 );
+
+/** How often `/flaky` was asked for: it answers 500 from the second time on. */
+let flakyHits = 0;
 
 /** A port nothing listens on: one the system handed out and that was closed again. */
 let closedPort = 0;
@@ -194,6 +227,11 @@ const serve = () =>
       if (path === '/moved') {
         response.writeHead(302, { location: '/missing' });
         return response.end();
+      }
+      if (path === '/flaky') {
+        flakyHits++;
+        response.writeHead(flakyHits > 1 ? 500 : 200, { 'content-type': 'text/html' });
+        return response.end('<p>Flaky</p>');
       }
       const html = pages[path]?.replace('CLOSED_PORT', String(closedPort));
       const send = () => {
@@ -356,6 +394,184 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
+  );
+
+  it.live(
+    'uploads through hidden inputs and file choosers, waits long, and reloads',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        yield* fs.makeDirectory(path.join(root, 'fixtures'));
+        const resume = path.join(root, 'fixtures', 'resume.pdf');
+        const photo = path.join(root, 'fixtures', 'photo.png');
+        yield* fs.writeFileString(resume, '%PDF-1.4\n%%EOF\n');
+        yield* fs.writeFile(photo, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+        const uploads = [
+          { path: 'fixtures/resume.pdf', absolute: resume, size: 15 },
+          { path: 'fixtures/photo.png', absolute: photo, size: 7 },
+        ];
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const both = ['fixtures/resume.pdf', 'fixtures/photo.png'];
+          const jobId = yield* engine.startRun(
+            {
+              version: 1,
+              url,
+              cases: [
+                {
+                  id: 'hidden-input',
+                  title: 'A hidden input behind a label',
+                  steps: [
+                    { action: 'goto', url: '/upload-label' },
+                    { action: 'upload', target: { label: 'Upload résumé' }, files: both },
+                    {
+                      action: 'expectText',
+                      text: 'Got resume.pdf (15 bytes), photo.png (7 bytes)',
+                    },
+                  ],
+                },
+                {
+                  id: 'chooser',
+                  title: 'A button that opens the file chooser',
+                  steps: [
+                    { action: 'goto', url: '/upload-button' },
+                    {
+                      action: 'upload',
+                      target: { role: 'button', name: 'Choose file' },
+                      files: ['fixtures/resume.pdf'],
+                    },
+                    { action: 'expectText', text: 'Chose resume.pdf' },
+                  ],
+                },
+                {
+                  id: 'chooser-too-many',
+                  title: 'Two files for a single-file chooser',
+                  steps: [
+                    { action: 'goto', url: '/upload-button' },
+                    {
+                      action: 'upload',
+                      target: { role: 'button', name: 'Choose file' },
+                      files: both,
+                    },
+                  ],
+                },
+                {
+                  id: 'input-too-many',
+                  title: 'Two files for a single-file input',
+                  steps: [
+                    { action: 'goto', url: '/upload-single' },
+                    { action: 'upload', target: { label: 'Photo' }, files: both },
+                  ],
+                },
+                {
+                  id: 'no-input',
+                  title: 'A button that opens nothing',
+                  steps: [
+                    { action: 'goto', url: '/upload-button' },
+                    {
+                      action: 'upload',
+                      target: { role: 'button', name: 'Nothing' },
+                      files: ['fixtures/resume.pdf'],
+                      timeoutMs: 1_000,
+                    },
+                  ],
+                },
+                {
+                  id: 'slow-default',
+                  title: 'Slow work with the default wait',
+                  steps: [
+                    { action: 'goto', url: '/slow-ready' },
+                    { action: 'expectText', text: 'Ready' },
+                  ],
+                },
+                {
+                  id: 'slow-long',
+                  title: 'Slow work with a longer wait',
+                  steps: [
+                    { action: 'goto', url: '/slow-ready' },
+                    { action: 'expectText', text: 'Ready', timeoutMs: 10_000 },
+                  ],
+                },
+                {
+                  id: 'reload',
+                  title: 'A reload loads the page again',
+                  steps: [
+                    { action: 'goto', url: '/count' },
+                    { action: 'expectText', text: 'Loads: 1' },
+                    { action: 'reload' },
+                    { action: 'expectText', text: 'Loads: 2' },
+                  ],
+                },
+                {
+                  id: 'reload-error',
+                  title: 'A reload that gets an HTTP error',
+                  steps: [{ action: 'goto', url: '/flaky' }, { action: 'reload' }],
+                },
+              ],
+            },
+            { uploads },
+          );
+          const ledger = yield* engine.awaitRun(jobId);
+          const byId = Object.fromEntries(ledger.cases.map((c) => [c.id, c]));
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+            ['hidden-input', 'passed'],
+            ['chooser', 'passed'],
+            ['chooser-too-many', 'blocked'],
+            ['input-too-many', 'blocked'],
+            ['no-input', 'blocked'],
+            ['slow-default', 'failed'],
+            ['slow-long', 'passed'],
+            ['reload', 'passed'],
+            ['reload-error', 'failed'],
+          ]);
+          expect(byId['chooser-too-many']?.reason).toBe(
+            'Step 2 (upload resume.pdf, photo.png to button "Choose file"): The file chooser that button "Choose file" opens takes one file, but 2 were given.',
+          );
+          expect(byId['input-too-many']?.reason).toBe(
+            'Step 2 (upload resume.pdf, photo.png to label "Photo"): The file input for label "Photo" takes one file, but 2 were given.',
+          );
+          expect(byId['no-input']?.reason).toBe(
+            'Step 2 (upload resume.pdf to button "Nothing"): No file input or file chooser for button "Nothing" within 1 s.',
+          );
+          expect(byId['slow-default']?.reason).toBe(
+            'Step 2 (expectText "Ready"): The text "Ready" did not appear within 5 s.',
+          );
+          expect(byId['reload-error']?.reason).toBe('Step 2 (reload): The page returned HTTP 500.');
+          // Names and sizes, never contents; and a screenshot after the upload.
+          expect(byId['hidden-input']?.steps?.find((s) => s.index === 2)?.files).toEqual([
+            { name: 'resume.pdf', size: 15 },
+            { name: 'photo.png', size: 7 },
+          ]);
+          expect(byId['chooser']?.shots).toEqual([
+            expect.objectContaining({ name: 'step2-upload', kind: 'step', step: 2 }),
+            expect.objectContaining({ name: 'step3-expectText', kind: 'step', step: 3 }),
+          ]);
+          // The button the chooser came from has its box on the screenshot.
+          expect(byId['chooser']?.shots?.[0]?.target).toBeDefined();
+          // The files are never copied into the run folder.
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          const all = yield* fs.readDirectory(dir, { recursive: true });
+          expect(all.some((file) => /resume|photo/.test(file))).toBe(false);
+          const report = yield* fs.readFileString(path.join(dir, 'report.html'));
+          expect(report).toContain('Reload the page');
+          expect(report).toContain('(waited up to 10 s)');
+          expect(report).toContain('<code>resume.pdf</code>');
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    90_000,
   );
 
   it.live(

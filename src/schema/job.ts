@@ -75,6 +75,83 @@ export const Target = Schema.Struct({
   });
 export type Target = typeof Target.Type;
 
+/** How long an element or expectation step waits by default (see `timeoutMs`). */
+export const DEFAULT_WAIT_MS = 5_000;
+/** How long a page load may take by default, from its start (see `timeoutMs`). */
+export const DEFAULT_LOAD_MS = 15_000;
+/** The bounds of `timeoutMs`. */
+export const TIMEOUT_MIN_MS = 100;
+export const TIMEOUT_MAX_MS = 180_000;
+
+const timeoutMs = (what: string) =>
+  Schema.optionalKey(
+    // A plain number checked here, so a fraction gets the same plain error as one out of range.
+    Schema.Number.check(
+      Schema.makeFilter((ms) =>
+        Number.isInteger(ms) && ms >= TIMEOUT_MIN_MS && ms <= TIMEOUT_MAX_MS
+          ? undefined
+          : `timeoutMs must be a whole number of milliseconds from ${TIMEOUT_MIN_MS} to ${TIMEOUT_MAX_MS} (180 s)`,
+      ),
+    ).annotate({
+      description: `Optional, ${TIMEOUT_MIN_MS}-${TIMEOUT_MAX_MS} ms: how long to wait ${what}.`,
+    }),
+  );
+
+/** The most files one upload step may give, and the largest a file may be. */
+export const UPLOAD_FILES_MAX = 10;
+export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+/** The longest `about` an upload file may have. */
+export const ABOUT_MAX = 200;
+
+/**
+ * Why an upload path is not one screw-bugs takes, judged from its text alone: it must be relative
+ * to the project and stay inside it. Whether the file is there, and what it holds, is checked
+ * against the disk before a run starts (see `FileNeeded`).
+ */
+export const uploadPathProblem = (path: string): string | undefined => {
+  if (path.includes('\0')) return 'A file path must not contain a NUL character';
+  if (/^([\\/]|[A-Za-z]:)/.test(path))
+    return `"${path}" is absolute; give a path relative to the project, such as fixtures/resume.pdf`;
+  if (path.split(/[\\/]/).includes('..'))
+    return `"${path}" leaves the project; ".." is not allowed in a file path`;
+  if (/[\\/]$/.test(path)) return `"${path}" is a folder; give the path of a file`;
+  return undefined;
+};
+
+const UploadPath = Schema.NonEmptyString.check(Schema.makeFilter(uploadPathProblem)).annotate({
+  description: 'Path of a file in the project, relative to it, such as fixtures/resume.pdf.',
+});
+
+/**
+ * One file an upload step sends: its path, or its path and what it is. `about` is the caller's
+ * plain sentence of what the file holds, shown next to the step in the report and in the reply
+ * that asks for a missing file; never interpreted.
+ */
+export const UploadFile = Schema.Union([
+  UploadPath,
+  Schema.Struct({
+    path: UploadPath,
+    about: Schema.optionalKey(
+      Schema.String.check(
+        Schema.isMaxLength(ABOUT_MAX, { message: `Use at most ${ABOUT_MAX} characters` }),
+      ).annotate({
+        description:
+          'One plain sentence of what the file holds, such as "A 2-page PDF résumé of a fictional designer". Shown in the report; never interpreted.',
+      }),
+    ),
+  }),
+]);
+export type UploadFile = typeof UploadFile.Type;
+
+/** An upload file as path and `about`, whichever form it was given in. */
+export const uploadFileOf = (
+  file: UploadFile,
+): { readonly path: string; readonly about?: string } =>
+  typeof file === 'string' ? { path: file } : file;
+
+/** The last part of a path, such as `resume.pdf` for `fixtures/resume.pdf`. */
+export const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
+
 /**
  * One deterministic browser action or check. The vocabulary is deliberately small: the caller
  * (usually a coding agent) decides what to test and writes these; screw-bugs only executes them.
@@ -85,20 +162,62 @@ export const Step = Schema.Union([
     url: Schema.NonEmptyString.annotate({
       description: 'Absolute URL, or a path resolved against the job URL (such as /login).',
     }),
+    timeoutMs: timeoutMs('for the page to load (default 15000)'),
   }).annotate({ description: 'Open a URL. An HTTP error status (400 or above) fails the case.' }),
-  Schema.Struct({ action: Schema.Literal('click'), target: Target }).annotate({
+  Schema.Struct({
+    action: Schema.Literal('reload'),
+    timeoutMs: timeoutMs('for the page to load (default 15000)'),
+  }).annotate({
+    description:
+      'Reload the page. Judged like goto: an HTTP error status fails the case, a page that ' +
+      'cannot load blocks it.',
+  }),
+  Schema.Struct({
+    action: Schema.Literal('click'),
+    target: Target,
+    timeoutMs: timeoutMs('for the element (default 5000); a page it opens gets at least 15000'),
+  }).annotate({
     description:
       'Click an element. If it opens a page with an HTTP error status, here or in a new tab or ' +
       'window, the case fails. Later steps act on this page, not a new tab.',
   }),
-  Schema.Struct({ action: Schema.Literal('fill'), target: Target, value: Schema.String }).annotate({
+  Schema.Struct({
+    action: Schema.Literal('fill'),
+    target: Target,
+    value: Schema.String,
+    timeoutMs: timeoutMs('for the element (default 5000)'),
+  }).annotate({
     description: 'Replace the value of an input or textarea.',
+  }),
+  Schema.Struct({
+    action: Schema.Literal('upload'),
+    target: Target,
+    files: Schema.Array(UploadFile)
+      .check(
+        Schema.makeFilter((files) =>
+          files.length >= 1 && files.length <= UPLOAD_FILES_MAX
+            ? undefined
+            : `Give 1-${UPLOAD_FILES_MAX} files`,
+        ),
+      )
+      .annotate({
+        description:
+          `1-${UPLOAD_FILES_MAX} files, each a path relative to the project (such as ` +
+          'fixtures/resume.pdf) or {"path","about"}. You create them, with synthetic content; ' +
+          'they are sent to the site under test.',
+      }),
+    timeoutMs: timeoutMs('for the file input or file chooser (default 5000)'),
+  }).annotate({
+    description:
+      'Choose files for a file input: the target is the input itself (hidden ones too) or the ' +
+      'control that opens the file chooser, such as an "Upload" button.',
   }),
   Schema.Struct({
     action: Schema.Literal('press'),
     key: Schema.NonEmptyString.annotate({
       description: 'A key or chord for the focused element, such as Enter, Tab or Control+A.',
     }),
+    timeoutMs: timeoutMs('for a page it opens to load (default 15000)'),
   }).annotate({
     description:
       'Press a key. If it opens a page with an HTTP error status, here or in a new tab or window, ' +
@@ -107,6 +226,7 @@ export const Step = Schema.Union([
   Schema.Struct({
     action: Schema.Literal('expectText'),
     text: Schema.NonEmptyString.annotate({ description: 'Case-insensitive substring.' }),
+    timeoutMs: timeoutMs('for the text (default 5000)'),
   }).annotate({
     description:
       'Expect this text to become visible on the page. Use text that proves the behavior, such ' +
@@ -115,6 +235,7 @@ export const Step = Schema.Union([
   Schema.Struct({
     action: Schema.Literal('expectUrl'),
     includes: Schema.NonEmptyString.annotate({ description: 'Substring of the full URL.' }),
+    timeoutMs: timeoutMs('for the URL (default 5000)'),
   }).annotate({ description: 'Expect the page URL to contain this.' }),
   Schema.Struct({
     action: Schema.Literal('screenshot'),
@@ -122,6 +243,44 @@ export const Step = Schema.Union([
   }).annotate({ description: 'Save a full-page screenshot as evidence.' }),
 ]);
 export type Step = typeof Step.Type;
+
+/**
+ * How long a page load that starts during `step` may take, from its start to its response:
+ * `timeoutMs` for steps that load a page themselves (goto, reload, press), and for other steps at
+ * least `DEFAULT_LOAD_MS`, so a long wait for an element never shortens one.
+ */
+export const loadTimeoutOf = (step: Step | undefined): number => {
+  if (step === undefined || step.action === 'screenshot') return DEFAULT_LOAD_MS;
+  if (step.action === 'goto' || step.action === 'reload' || step.action === 'press')
+    return step.timeoutMs ?? DEFAULT_LOAD_MS;
+  return Math.max(DEFAULT_LOAD_MS, step.timeoutMs ?? 0);
+};
+
+/** The `timeoutMs` of a step when it is not that step's default, for reports to mention. */
+export const customTimeoutOf = (step: Step): number | undefined => {
+  if (step.action === 'screenshot' || step.timeoutMs === undefined) return undefined;
+  const fallback =
+    step.action === 'goto' || step.action === 'reload' || step.action === 'press'
+      ? DEFAULT_LOAD_MS
+      : DEFAULT_WAIT_MS;
+  return step.timeoutMs === fallback ? undefined : step.timeoutMs;
+};
+
+/** Every upload file the steps of `cases` give, in order, each path once. */
+export const uploadFilesOf = (
+  cases: ReadonlyArray<CaseSpec>,
+): ReadonlyArray<{ readonly path: string; readonly about?: string }> => {
+  const files = new Map<string, { readonly path: string; readonly about?: string }>();
+  for (const c of cases)
+    for (const step of c.steps)
+      if (step.action === 'upload')
+        for (const file of step.files.map(uploadFileOf)) {
+          const before = files.get(file.path);
+          if (before === undefined || (before.about === undefined && file.about !== undefined))
+            files.set(file.path, file);
+        }
+  return [...files.values()];
+};
 
 /** The longest `success` sentence a case may have. */
 export const SUCCESS_MAX = 300;

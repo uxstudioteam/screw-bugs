@@ -24,6 +24,8 @@ import {
   type Box,
   CANDIDATES_MAX,
   type Candidate,
+  DEFAULT_LOAD_MS,
+  DEFAULT_WAIT_MS,
   type Device,
   FACT_TEXT_MAX,
   type HttpErrorFact,
@@ -33,15 +35,15 @@ import {
 } from '../schema/index.js';
 import { captureState, contentOf, nearText, revealPage } from './capture.js';
 
-/** Waiting for an element to appear before acting on it. */
-export const ACTION_TIMEOUT_MS = 5_000;
+/** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
+export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
 /**
- * Loading a page: goto waits up to its `load` event; any other page load gets this long from its
- * start to its response.
+ * Loading a page: goto and reload wait up to its `load` event; any other page load gets this long
+ * from its start to its response. A step's `timeoutMs` changes it (see `loadTimeoutOf`).
  */
-export const NAVIGATION_TIMEOUT_MS = 15_000;
-/** How long expectText and expectUrl wait for the page to get there. */
-export const EXPECT_TIMEOUT_MS = 5_000;
+export const NAVIGATION_TIMEOUT_MS = DEFAULT_LOAD_MS;
+/** How long expectText and expectUrl wait for the page to get there, unless given `timeoutMs`. */
+export const EXPECT_TIMEOUT_MS = DEFAULT_WAIT_MS;
 export const SCREENSHOT_TIMEOUT_MS = 10_000;
 /**
  * How long a click or key press waits after it is dispatched, so that a navigation it causes
@@ -93,20 +95,20 @@ export const REVEAL = {
   budgetMs: 3_000,
 } as const;
 
-const locate = (page: Page, target: Target) => {
-  const locator =
-    target.role !== undefined
-      ? page.getByRole(
-          target.role as Parameters<Page['getByRole']>[0],
-          target.name !== undefined ? { name: target.name } : {},
-        )
-      : target.text !== undefined
-        ? page.getByText(target.text)
-        : target.label !== undefined
-          ? page.getByLabel(target.label)
-          : page.locator(target.css ?? '');
-  return locator.visible().first();
-};
+/** Every element `target` matches, visible or not, in page order. */
+const matches = (page: Page, target: Target) =>
+  target.role !== undefined
+    ? page.getByRole(
+        target.role as Parameters<Page['getByRole']>[0],
+        target.name !== undefined ? { name: target.name } : {},
+      )
+    : target.text !== undefined
+      ? page.getByText(target.text)
+      : target.label !== undefined
+        ? page.getByLabel(target.label)
+        : page.locator(target.css ?? '');
+
+const locate = (page: Page, target: Target) => matches(page, target).visible().first();
 
 /**
  * Playwright messages carry call logs over several lines; only the first line is kept so a
@@ -159,6 +161,8 @@ interface Load {
   readonly step: number;
   readonly inNewTab: boolean;
   readonly startedAt: number;
+  /** How long it may take from its start, as its step gives (see `loadTimeoutOf`). */
+  readonly timeoutMs: number;
   /** Unset while it is loading. */
   outcome: { readonly status: number } | { readonly error: string } | 'ignored' | undefined;
 }
@@ -174,7 +178,8 @@ interface Load {
  * subresources (images, XHR) and child frames are not main-frame documents, so none of them is
  * a load. `settle` waits for loads and judges them:
  * - A load is in flight from its request until its final response or its failure. It is waited
- *   for up to `NAVIGATION_TIMEOUT_MS` from its start; one still in flight then did not finish.
+ *   for up to its step's load timeout from its start (`NAVIGATION_TIMEOUT_MS` unless the step gives
+ *   `timeoutMs`); one still in flight then did not finish.
  * - A final response of 400 or above is an HTTP error; any other response is fine. A failure
  *   reported after the response is ignored: the response already decided. That is how Chromium
  *   ends a download (a response with `content-disposition: attachment`, then `ERR_ABORTED`), so a
@@ -196,6 +201,8 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
   /** Loads since the last settle, by the first request of their redirect chain. */
   let loads = new Map<Request, Load>();
   let step = 0;
+  /** How long loads of `step` may take. */
+  let stepTimeoutMs = NAVIGATION_TIMEOUT_MS;
   /** How many loads have ended so far, so a wait cannot miss one that ends as it starts. */
   let endings = 0;
   let refused: Refusal | undefined;
@@ -239,6 +246,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
       step,
       inNewTab: kind === 'popup',
       startedAt: clock.currentTimeMillisUnsafe(),
+      timeoutMs: stepTimeoutMs,
       outcome: undefined,
     });
   });
@@ -276,7 +284,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     const now = clock.currentTimeMillisUnsafe();
     let deadline: number | undefined;
     for (const load of loads.values()) {
-      const end = load.startedAt + NAVIGATION_TIMEOUT_MS;
+      const end = load.startedAt + load.timeoutMs;
       if (load.outcome === undefined && end > now) deadline = Math.min(deadline ?? end, end);
     }
     return deadline === undefined ? undefined : deadline - now;
@@ -295,8 +303,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
   const problemOf = (load: Load): LoadProblem | undefined => {
     const { outcome } = load;
     const base = { step: load.step, inNewTab: load.inNewTab };
-    if (outcome === undefined)
-      return { ...base, _tag: 'Unfinished', timeoutMs: NAVIGATION_TIMEOUT_MS };
+    if (outcome === undefined) return { ...base, _tag: 'Unfinished', timeoutMs: load.timeoutMs };
     if (outcome === 'ignored') return undefined;
     if ('error' in outcome) return { ...base, _tag: 'LoadFailed', error: outcome.error };
     return outcome.status >= 400
@@ -305,7 +312,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
   };
 
   return {
-    settle: (next: number) =>
+    settle: (next: number, loadTimeoutMs: number) =>
       Effect.gen(function* () {
         for (let wait = nextDeadline(); wait !== undefined; wait = nextDeadline())
           yield* Effect.timeoutOption(anyEnds(endings), wait);
@@ -313,6 +320,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
         const judged = [...loads.values()];
         loads = new Map();
         step = next;
+        stepTimeoutMs = loadTimeoutMs;
         let first: LoadProblem | undefined;
         for (const load of judged) {
           const problem = problemOf(load);
@@ -333,6 +341,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     reset: () => {
       loads = new Map();
       step = 0;
+      stepTimeoutMs = NAVIGATION_TIMEOUT_MS;
       refused = undefined;
       httpErrors = [];
     },
@@ -367,18 +376,25 @@ const within = <A>(ms: number, effect: Effect.Effect<A, PageActionFailed>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+/** The little of a file input `upload` reads; this project is built without DOM types. */
+interface FileInputElement {
+  readonly multiple: boolean;
+}
+
+const FILE_INPUT = 'input[type=file]';
+
 const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): BrowserPage => {
   const { settle, refused } = watch;
 
   /** Finds the first visible match, or fails with a plain "not found". */
-  const element = (target: Target) =>
+  const element = (target: Target, timeout: number) =>
     Effect.gen(function* () {
       const locator = locate(page, target);
       yield* attempt(
-        () => locator.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT_MS }),
+        () => locator.waitFor({ state: 'visible', timeout }),
         (error) =>
           isTimeout(error)
-            ? `No visible element matched ${describeTarget(target)} within ${seconds(ACTION_TIMEOUT_MS)}.`
+            ? `No visible element matched ${describeTarget(target)} within ${seconds(timeout)}.`
             : firstLine(error),
       );
       return locator;
@@ -387,45 +403,124 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
   /** Gives a navigation the input causes time to start during its step. */
   const thenPause = Effect.andThen(Effect.sleep(NAVIGATION_START_MS));
 
+  const fail = (message: string) => Effect.fail(new PageActionFailed({ message }));
+
   return {
-    goto: (url) =>
-      attempt(
-        () => page.goto(url, { timeout: NAVIGATION_TIMEOUT_MS, waitUntil: 'load' }),
+    goto: (url, wait) => {
+      const timeout = wait?.timeoutMs ?? NAVIGATION_TIMEOUT_MS;
+      return attempt(
+        () => page.goto(url, { timeout, waitUntil: 'load' }),
         (error) =>
           isTimeout(error)
-            ? `The page did not load within ${seconds(NAVIGATION_TIMEOUT_MS)}.`
+            ? `The page did not load within ${seconds(timeout)}.`
             : `Could not open ${url}: ${firstLine(error)}`,
-      ).pipe(Effect.asVoid),
+      ).pipe(Effect.asVoid);
+    },
 
-    click: (target) =>
-      element(target).pipe(
+    reload: (wait) => {
+      const timeout = wait?.timeoutMs ?? NAVIGATION_TIMEOUT_MS;
+      return attempt(
+        () => page.reload({ timeout, waitUntil: 'load' }),
+        (error) =>
+          isTimeout(error)
+            ? `The page did not reload within ${seconds(timeout)}.`
+            : `Could not reload the page: ${firstLine(error)}`,
+      ).pipe(Effect.asVoid);
+    },
+
+    click: (target, wait) => {
+      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+      return element(target, timeout).pipe(
         Effect.flatMap((locator) =>
           attempt(
             // `noWaitAfter`: return once the click is dispatched rather than wait for a
             // navigation it starts, so a timeout here always means the click did not happen.
             // Page loads are waited for and judged by `settle`.
-            () => locator.click({ timeout: ACTION_TIMEOUT_MS, noWaitAfter: true }),
+            () => locator.click({ timeout, noWaitAfter: true }),
             (error) =>
               isTimeout(error)
-                ? `The element was found but could not be clicked within ${seconds(ACTION_TIMEOUT_MS)}.`
+                ? `The element was found but could not be clicked within ${seconds(timeout)}.`
                 : firstLine(error),
           ),
         ),
         thenPause,
-      ),
+      );
+    },
 
-    fill: (target, value) =>
-      element(target).pipe(
+    fill: (target, value, wait) => {
+      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+      return element(target, timeout).pipe(
         Effect.flatMap((locator) =>
           attempt(
-            () => locator.fill(value, { timeout: ACTION_TIMEOUT_MS }),
+            () => locator.fill(value, { timeout }),
             (error) =>
               isTimeout(error)
-                ? `The element was found but could not be filled within ${seconds(ACTION_TIMEOUT_MS)}.`
+                ? `The element was found but could not be filled within ${seconds(timeout)}.`
                 : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
           ),
         ),
-      ),
+      );
+    },
+
+    /*
+     * A file input among the matches or inside one, visible or not (styled dropzones hide theirs),
+     * gets the files directly. Otherwise the first visible match is clicked while waiting for the
+     * file chooser it opens, and the chooser gets them. Whichever comes first within the timeout.
+     */
+    upload: (target, files, wait) =>
+      Effect.gen(function* () {
+        const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+        const what = describeTarget(target);
+        const none = `No file input or file chooser for ${what} within ${seconds(timeout)}.`;
+        const tooMany = (where: string) =>
+          `${where} takes one file, but ${files.length} were given.`;
+        const startedAt = yield* Clock.currentTimeMillis;
+        const all = matches(page, target);
+        const input = all.and(page.locator(FILE_INPUT)).or(all.locator(FILE_INPUT)).first();
+        const visible = all.visible().first();
+        const found = yield* attempt(
+          () => input.or(visible).first().waitFor({ state: 'attached', timeout }),
+          firstLine,
+        ).pipe(untilTimeout);
+        if (!found) return yield* fail(none);
+        const remaining = Math.max(
+          MEASURE_TIMEOUT_MS,
+          timeout - ((yield* Clock.currentTimeMillis) - startedAt),
+        );
+
+        if ((yield* attempt(() => input.count(), firstLine)) > 0) {
+          const multiple = yield* attempt(
+            () =>
+              input.evaluate((el) => (el as unknown as FileInputElement).multiple, undefined, {
+                timeout: remaining,
+              }),
+            firstLine,
+          );
+          if (!multiple && files.length > 1)
+            return yield* fail(tooMany(`The file input for ${what}`));
+          return yield* attempt(
+            () => input.setInputFiles([...files], { timeout: remaining }),
+            (error) =>
+              `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
+          );
+        }
+
+        // Both promises are subscribed at once: the chooser may open before the click returns.
+        const chooser = yield* attempt(
+          () =>
+            Promise.all([
+              page.waitForEvent('filechooser', { timeout: remaining }),
+              visible.click({ timeout: remaining, noWaitAfter: true }),
+            ]).then(([opened]) => opened),
+          (error) => (isTimeout(error) ? none : firstLine(error)),
+        );
+        if (!chooser.isMultiple() && files.length > 1)
+          return yield* fail(tooMany(`The file chooser that ${what} opens`));
+        yield* attempt(
+          () => chooser.setFiles([...files], { timeout: remaining }),
+          (error) => `The files could not be chosen for ${what}: ${firstLine(error)}`,
+        );
+      }).pipe(thenPause),
 
     // The keyboard never waits for navigations; it returns once the key is dispatched.
     press: (key) =>
@@ -434,8 +529,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         (error) => `Could not press ${key}: ${firstLine(error)}`,
       ).pipe(thenPause),
 
-    linkUrl: (target) =>
-      element(target).pipe(
+    linkUrl: (target, wait) => {
+      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+      return element(target, timeout).pipe(
         Effect.flatMap((locator) =>
           attempt(
             // Runs in the page. `href` there is already resolved against the page's URL.
@@ -444,30 +540,31 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 (element): unknown =>
                   (element as unknown as PageElement).closest('a[href], area[href]')?.href,
                 undefined,
-                { timeout: ACTION_TIMEOUT_MS },
+                { timeout },
               ),
             firstLine,
           ),
         ),
         Effect.map((href) => (typeof href === 'string' ? href : undefined)),
-      ),
+      );
+    },
 
-    hasText: (text) =>
+    hasText: (text, wait) =>
       attempt(
         () =>
           page
             .getByText(text)
             .visible()
             .first()
-            .waitFor({ state: 'visible', timeout: EXPECT_TIMEOUT_MS }),
+            .waitFor({ state: 'visible', timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS }),
         firstLine,
       ).pipe(untilTimeout),
 
-    urlIncludes: (includes) =>
+    urlIncludes: (includes, wait) =>
       attempt(
         () =>
           page.waitForURL((url) => url.href.includes(includes), {
-            timeout: EXPECT_TIMEOUT_MS,
+            timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS,
             waitUntil: 'commit',
           }),
         firstLine,
@@ -479,8 +576,18 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
 
     refused,
 
-    screenshot: (path, { fullPage, target }) =>
+    screenshot: (path, { fullPage, target: asked }) =>
       Effect.gen(function* () {
+        // Nothing is waited for: an element that is not visible now (gone, or a hidden file input
+        // an upload set) gets no box, at once.
+        const visible =
+          asked === undefined
+            ? 0
+            : ((yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(() => locate(page, asked).count(), firstLine),
+              )) ?? 0);
+        const target = visible > 0 ? asked : undefined;
         // Playwright scrolls to an element only as it acts on it, after this screenshot; scroll
         // first, so the image shows the element the step acts on. Best effort: it may be gone.
         if (target !== undefined)

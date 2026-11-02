@@ -52,6 +52,10 @@ export interface FakeSite {
   readonly crashes?: ReadonlyArray<string>;
   /** What every screenshot saves as its page state. */
   readonly candidates?: ReadonlyArray<Candidate>;
+  /** Elements that take uploads, and whether they take more than one file. */
+  readonly uploads?: Record<string, { readonly multiple: boolean }>;
+  /** The HTTP status a reload gets; the page's own status when not set. */
+  readonly reloadStatus?: number;
 }
 
 /** Where a fake screenshot says a step's element is. */
@@ -80,6 +84,9 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
     else if (statusOf(to) >= 400)
       loads.push({ step, inNewTab, _tag: 'HttpError', status: statusOf(to) });
   };
+  /** ` (timeout 120000)` when a step gave its own timeout, so tests can see it passed through. */
+  const waited = (wait: { readonly timeoutMs?: number | undefined } | undefined) =>
+    wait?.timeoutMs === undefined ? '' : ` (timeout ${wait.timeoutMs})`;
   const find = (
     target: Parameters<BrowserPage['click']>[0],
   ): Effect.Effect<string, PageActionFailed> => {
@@ -89,19 +96,25 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
       : Effect.fail(new PageActionFailed({ message: `No visible element matched ${name}.` }));
   };
   return {
-    goto: (to) =>
+    goto: (to, wait) =>
       Effect.suspend(() => {
-        log.push(`goto ${to}`);
+        log.push(`goto ${to}${waited(wait)}`);
         if (site.unreachable?.includes(to))
           return Effect.fail(new PageActionFailed({ message: `Could not open ${to}.` }));
         url = to;
         load(to, false);
         return Effect.void;
       }),
-    click: (target) =>
+    reload: (wait) =>
+      Effect.sync(() => {
+        log.push(`reload${waited(wait)}`);
+        const status = site.reloadStatus ?? statusOf(url);
+        if (status >= 400) loads.push({ step, inNewTab: false, _tag: 'HttpError', status });
+      }),
+    click: (target, wait) =>
       find(target).pipe(
         Effect.map((name) => {
-          log.push(`click ${name}`);
+          log.push(`click ${name}${waited(wait)}`);
           if (site.crashes?.includes(name)) crashed = 'the page crashed.';
           const popup = site.popups?.[name];
           if (popup !== undefined) {
@@ -122,12 +135,31 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           if (!to.includes('#')) load(to, false, site.never?.includes(name));
         }),
       ),
-    fill: (target) =>
+    fill: (target, _value, wait) =>
       find(target).pipe(
         Effect.map((name) => {
-          log.push(`fill ${name}`);
+          log.push(`fill ${name}${waited(wait)}`);
         }),
       ),
+    upload: (target, files, wait) =>
+      Effect.suspend(() => {
+        const name = describeTarget(target);
+        const input = site.uploads?.[name];
+        if (input === undefined)
+          return Effect.fail(
+            new PageActionFailed({
+              message: `No file input or file chooser for ${name} within 5 s.`,
+            }),
+          );
+        if (!input.multiple && files.length > 1)
+          return Effect.fail(
+            new PageActionFailed({
+              message: `The file input for ${name} takes one file, but ${files.length} were given.`,
+            }),
+          );
+        log.push(`upload ${name} ${files.join(' ')}${waited(wait)}`);
+        return Effect.void;
+      }),
     press: (key) =>
       Effect.sync(() => {
         log.push(`press ${key}`);
@@ -139,17 +171,18 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           return to === undefined || site.scripted?.includes(name) ? undefined : to;
         }),
       ),
-    hasText: (text) =>
+    hasText: (text, wait) =>
       Effect.sync(() => {
+        if (wait?.timeoutMs !== undefined) log.push(`hasText ${text}${waited(wait)}`);
         const to = site.loadsWhileWaiting?.[text];
         if (to !== undefined) load(to, false);
         return site.texts?.includes(text) ?? false;
       }),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),
-    settle: (next) =>
+    settle: (next, loadTimeoutMs) =>
       Effect.sync(() => {
-        log.push(`settle ${next}`);
+        log.push(`settle ${next}${loadTimeoutMs === 15_000 ? '' : ` (load ${loadTimeoutMs})`}`);
         const first = loads.toSorted((a, b) => a.step - b.step)[0];
         loads = [];
         step = next;

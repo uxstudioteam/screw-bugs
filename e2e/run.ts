@@ -31,7 +31,9 @@ import {
   REPORT_FILE,
   VIDEO_FILE,
   scenarios,
+  type ProjectFile,
   type RunOnDisk,
+  uploadPathsOf,
 } from './scenarios.ts';
 import { startSite } from './site.ts';
 
@@ -197,6 +199,7 @@ const main = Effect.gen(function* () {
           cwd: projectDir,
           mcpConfigPath,
           model: flags.model,
+          writeFiles: scenario.writeFiles === true,
         });
 
         // 4. Check the outcome and copy the run folders next to the results page.
@@ -207,7 +210,20 @@ const main = Effect.gen(function* () {
           yield* fs.copy(run.dir, path.join(resultsDir, href), { overwrite: true });
           copied.push({ ...run, href });
         }
-        const checks = [...commonChecks(session, runs), ...scenario.expect(runs)];
+        // The files the runs' upload steps named, as Claude left them in the project.
+        const uploads: Array<ProjectFile> = [];
+        for (const relative of uploadPathsOf(runs)) {
+          const file = path.resolve(projectDir, relative);
+          const inside = !path.relative(projectDir, file).startsWith('..');
+          uploads.push({
+            path: relative,
+            bytes: inside && (yield* fs.exists(file)) ? yield* fs.readFile(file) : undefined,
+          });
+        }
+        const checks = [
+          ...commonChecks(session, runs),
+          ...scenario.expect(runs, { session, uploads }),
+        ];
         results.push({ name: scenario.name, prompt, projectDir, session, runs: copied, checks });
 
         yield* Console.log('');

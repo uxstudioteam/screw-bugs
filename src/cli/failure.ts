@@ -8,6 +8,10 @@ export class Failure extends Data.TaggedError('Failure')<{
   /** Machine-readable reason for `--json` output. */
   readonly reason: string;
   readonly message: string;
+  /** Absolute paths to give after the message, one per line. */
+  readonly paths?: ReadonlyArray<string> | undefined;
+  /** More machine-readable fields for the `--json` error, such as the files a job needs. */
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
 }> {}
 
 export const notImplemented = (command: string) =>

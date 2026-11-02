@@ -187,6 +187,9 @@ layer(platform)('MCP server', (it) => {
         'answer_question',
       ]);
       for (const tool of result.tools) expect(tool.description).not.toContain('\n');
+      expect(result.tools.find((t: any) => t.name === 'start_run').description).toContain(
+        'Upload files are yours to create in the project (such as fixtures/), with synthetic content.',
+      );
     }),
   );
 
@@ -287,8 +290,14 @@ layer(platform)('MCP server', (it) => {
         'expectText',
         'expectUrl',
         'screenshot',
+        'reload',
+        'upload',
       ])
         expect(schema).toContain(`"${action}"`);
+      // Long waits, and where upload files come from.
+      expect(schema).toContain('timeoutMs (100-180000');
+      expect(schema).toContain('relative to the project this server runs in');
+      expect(schema).toContain('synthetic content');
       // How to write expectations that prove something, with one good and one bad example.
       expect(schema).toContain('Expectations must prove the behavior');
       expect(schema).toContain('Good, after clicking');
@@ -545,6 +554,83 @@ layer(platform)('MCP server', (it) => {
       });
       expect(response.result.isError).toBe(true);
       expect(text(response)).toBe('No run.');
+    }),
+  );
+
+  it.effect('start_run lists the upload files it needs instead of starting', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const app = Operations.layer(root).pipe(
+        Layer.provide(Engine.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            browserHangingAfterFirstPage({}),
+            storageAt(root),
+            AccountBookLocal(root),
+            NotifierSilent,
+            ReportRendererHtml,
+          ),
+        ),
+        Layer.provideMerge(platform),
+      );
+      yield* Effect.gen(function* () {
+        const request = yield* connect(yield* Operations);
+        const response = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: {
+            url: 'https://a.dev/',
+            summary: 'A résumé upload generates a portfolio.',
+            cases: [
+              {
+                id: 'upload',
+                title: 'Upload a résumé',
+                steps: [
+                  {
+                    action: 'upload',
+                    target: { role: 'button', name: 'Upload' },
+                    files: [
+                      {
+                        path: 'fixtures/resume.pdf',
+                        about: 'A 2-page PDF résumé of a fictional product designer',
+                      },
+                    ],
+                    timeoutMs: 10_000,
+                  },
+                  { action: 'expectText', text: 'Your portfolio is ready', timeoutMs: 120_000 },
+                ],
+              },
+            ],
+          },
+        });
+        expect(response.result.isError).toBe(true);
+        expect(text(response)).toBe(
+          [
+            'Nothing was started: 1 upload file is missing or unusable.',
+            '- fixtures/resume.pdf (PDF): missing. About: A 2-page PDF résumé of a fictional product designer',
+            'Create it at that path in the project with synthetic test content (no real personal data), then start the run again.',
+            root,
+          ].join('\n'),
+        );
+        // An absolute path is the job's mistake, not a missing file: a plain validation error.
+        const absolute = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: {
+            url: 'https://a.dev/',
+            summary: 'Uploads work.',
+            cases: [
+              {
+                id: 'up',
+                title: 'Up',
+                steps: [{ action: 'upload', target: { text: 'Up' }, files: ['/etc/passwd'] }],
+              },
+            ],
+          },
+        });
+        expect(absolute.result.isError).toBe(true);
+        expect(text(absolute)).toContain(
+          '"/etc/passwd" is absolute; give a path relative to the project',
+        );
+      }).pipe(Effect.provide(app));
     }),
   );
 

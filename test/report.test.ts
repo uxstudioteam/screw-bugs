@@ -127,6 +127,77 @@ describe('HTML report', () => {
     expect(page).toContain('every case starts at the job URL');
   });
 
+  it('shows uploads with their files, sizes and abouts, reloads, and non-default waits', () => {
+    const uploadJob: JobRecord = {
+      ...job,
+      spec: {
+        version: 1,
+        url: 'https://a.dev/',
+        cases: [
+          {
+            id: 'portfolio',
+            title: 'A résumé becomes a portfolio',
+            steps: [
+              { action: 'goto', url: '/new', timeoutMs: 15_000 },
+              {
+                action: 'upload',
+                target: { role: 'button', name: 'Upload' },
+                files: [
+                  { path: 'fixtures/resume.pdf', about: 'A 2-page <b>PDF</b> résumé' },
+                  'fixtures/photo.png',
+                ],
+              },
+              { action: 'expectText', text: 'Ready', timeoutMs: 120_000 },
+              { action: 'reload', timeoutMs: 30_000 },
+              { action: 'expectText', text: 'Ready', timeoutMs: 5_000 },
+              { action: 'expectText', text: 'Shared', timeoutMs: 60_000 },
+            ],
+          },
+        ],
+      },
+    };
+    const uploadLedger: CaseLedger = {
+      jobId: job.jobId,
+      state: 'finished',
+      cases: [
+        {
+          id: 'portfolio',
+          title: 'A résumé becomes a portfolio',
+          status: 'failed',
+          step: 5,
+          evidence: [],
+          steps: [
+            { index: 1, startMs: 0, endMs: 900 },
+            {
+              index: 2,
+              startMs: 900,
+              endMs: 1_400,
+              files: [
+                { name: 'resume.pdf', size: 24_576 },
+                { name: 'photo.png', size: 900 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const html = renderHtmlReport(reportBundleOf(uploadJob, uploadLedger));
+    expect(html).toContain(
+      'Upload <q class="value">resume.pdf, photo.png</q> to button <q class="value">Upload</q>',
+    );
+    expect(html).toMatch(
+      /<code>resume\.pdf<\/code>\s*<span class="note">24 KB<\/span>: A 2-page &lt;b&gt;PDF&lt;\/b&gt; résumé/,
+    );
+    expect(html).toMatch(/<code>photo\.png<\/code>\s*<span class="note">900 B<\/span><\/span/);
+    expect(html).toContain('Reload the page');
+    expect(html).toContain('(waited up to 120 s)');
+    expect(html).toContain('(waited up to 30 s)');
+    // Not run yet: it would have waited; defaults are not mentioned.
+    expect(html).toContain('(waits up to 60 s)');
+    expect(html).not.toContain('up to 15 s');
+    expect(html).not.toContain('up to 5 s');
+  });
+
   it('references screenshots by paths relative to the run folder', () => {
     expect(page).toContain('src="evidence/01/01-dashboard.png"');
     expect(page).toContain('src="evidence/02/01-step3-failed.png"');

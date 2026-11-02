@@ -6,6 +6,9 @@ export const SERVER = 'screw-bugs';
 export const TOOL_PREFIX = `mcp__${SERVER}__`;
 const TOOLS = ['doctor', 'start_run', 'run_status', 'submit_findings', 'answer_question'];
 
+/** The permission rule for `writeFiles`: writing files under the working directory only. */
+export const WRITE_IN_PROJECT = 'Edit(./**)';
+
 /** A session gives up after this long, so a stuck run cannot hang the whole e2e. */
 const SESSION_TIMEOUT = '15 minutes';
 
@@ -110,6 +113,12 @@ export interface ClaudeOptions {
   readonly cwd: string;
   readonly mcpConfigPath: string;
   readonly model: string;
+  /**
+   * Lets Claude create files, with the Write tool only, inside `cwd` (the scenario's project) and
+   * nowhere else: for a scenario that needs upload files screw-bugs asks for. Every other
+   * scenario has no built-in tools at all.
+   */
+  readonly writeFiles?: boolean;
 }
 
 /** The exact command line, also shown in the results page. */
@@ -125,10 +134,15 @@ export const claudeArgs = (options: ClaudeOptions): ReadonlyArray<string> => [
   options.mcpConfigPath,
   '--strict-mcp-config',
   // No built-in tools at all (no Bash, Read, Edit, Write, WebFetch, ...): only the MCP server's.
+  // With `writeFiles`, only Write, allowed for paths under the project (`Edit` rules govern every
+  // tool that writes files); anything else it tries is denied, since -p has no one to ask.
   '--tools',
-  '',
+  options.writeFiles ? 'Write' : '',
   '--allowedTools',
-  TOOLS.map((tool) => TOOL_PREFIX + tool).join(','),
+  [
+    ...TOOLS.map((tool) => TOOL_PREFIX + tool),
+    ...(options.writeFiles ? [WRITE_IN_PROJECT] : []),
+  ].join(','),
   // Keep the developer's personal settings, hooks and plugins out of the session.
   '--setting-sources',
   'project',

@@ -28,9 +28,14 @@ const handle =
         (asJson
           ? printJson({
               ok: false,
-              error: { reason: failure.reason, message: failure.message, exitCode: failure.code },
+              error: {
+                reason: failure.reason,
+                message: failure.message,
+                exitCode: failure.code,
+                ...failure.details,
+              },
             })
-          : Console.error(`screw-bugs: ${failure.message}`)
+          : Console.error([`screw-bugs: ${failure.message}`, ...(failure.paths ?? [])].join('\n'))
         ).pipe(Effect.andThen(Effect.fail(new ExitWith({ code: failure.code })))),
       ),
     );

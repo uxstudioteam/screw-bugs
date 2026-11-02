@@ -1,4 +1,5 @@
 import {
+  baseName,
   type CaseEntry,
   type CaseLedger,
   casesOf,
@@ -7,6 +8,7 @@ import {
   type EvidenceStep,
   type Findings,
   type JobRecord,
+  uploadFileOf,
 } from '../schema/index.js';
 import { describeStep, withStartPage } from './steps.js';
 
@@ -59,6 +61,9 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
           index,
           text: describeStep(step),
           state: stepState(entry, index, timing !== undefined),
+          ...(step.action === 'upload'
+            ? { files: step.files.map((file) => baseName(uploadFileOf(file).path)) }
+            : {}),
           ...(timing
             ? { startMs: Math.round(timing.startMs), endMs: Math.round(timing.endMs) }
             : {}),

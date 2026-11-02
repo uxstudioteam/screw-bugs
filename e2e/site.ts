@@ -9,7 +9,9 @@ import { Effect } from 'effect';
  *   check does not allow a dot after the @.
  * - The header links to /blog, which returns 404.
  *
- * Everything else works: /, /pricing and the /contact form.
+ * Everything else works: /, /pricing, the /contact form and /portfolio, an "AI portfolio
+ * generator" that takes a PDF résumé and shows a portfolio about 8 seconds later, also when the
+ * page is reloaded while it generates.
  */
 
 const page = (title: string, body: string) => `<!doctype html>
@@ -93,6 +95,50 @@ ${form(
 )}`,
   ),
 };
+
+/** How long the portfolio generator "works" after a PDF is uploaded. */
+export const GENERATION_MS = 8_000;
+
+/*
+ * The upload is a styled button in front of a hidden file input, as real dropzones are. Only a
+ * real PDF (it starts with %PDF-) is taken. The generation lives in sessionStorage, so a reload
+ * while it runs picks it up where it was.
+ */
+pages['/portfolio'] = page(
+  'Portfolio generator',
+  `<h1>Turn your résumé into a portfolio</h1>
+<input id="file" type="file" accept="application/pdf,.pdf" style="display:none">
+<button id="pick" type="button">Upload résumé</button>
+<p id="status" role="status"></p>
+<script>
+  const status = document.getElementById('status');
+  const file = document.getElementById('file');
+  document.getElementById('pick').addEventListener('click', () => file.click());
+  const show = () => {
+    const job = JSON.parse(sessionStorage.getItem('portfolio') || 'null');
+    if (!job) return;
+    const left = job.startedAt + ${GENERATION_MS} - Date.now();
+    if (left > 0) {
+      status.textContent = 'Generating your portfolio from ' + job.name + '…';
+      setTimeout(show, left);
+    } else {
+      status.textContent = 'Your portfolio is ready: 3 projects found in ' + job.name + '.';
+    }
+  };
+  file.addEventListener('change', async () => {
+    const chosen = file.files[0];
+    if (!chosen) return;
+    const head = new TextDecoder().decode(await chosen.slice(0, 5).arrayBuffer());
+    if (head !== '%PDF-') {
+      status.textContent = 'That is not a PDF. Please upload your résumé as a PDF.';
+      return;
+    }
+    sessionStorage.setItem('portfolio', JSON.stringify({ name: chosen.name, startedAt: Date.now() }));
+    show();
+  });
+  show();
+</script>`,
+);
 
 const notFound = page('Not found', '<h1>404</h1><p>This page does not exist.</p>');
 

@@ -43,6 +43,13 @@ All code must:
   (cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
   video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
+- A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
+  missing or unusable starts nothing and lists the files needed. First line: the count sentence;
+  then at most 10 lines `- <path> (<type>): <why>`, plus `. About: <about>` (cut to 120 characters)
+  when the job gave one; then `- and N more.`; then one sentence asking the caller to create them
+  with synthetic test content and start again; then the project folder. Never DOM or logs.
+  `screw-bugs run` exits with `FilesNeeded` (7), and `--json` lists the files. screw-bugs never
+  creates the files itself.
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.

@@ -28,6 +28,7 @@ import {
   cropAround,
   durationOf,
   fixesOf,
+  formatBytes,
   formatTime,
   formatTimecode,
   fragmentSeconds,
@@ -39,7 +40,9 @@ import {
   statuses,
   stepParts,
   type TextPart,
+  uploadNotes,
   type VideoView,
+  waitNote,
 } from './view.js';
 
 /** Markup that is already safe. Everything else that goes into the page is escaped. */
@@ -175,7 +178,27 @@ const stepStateLabel: Record<StepState, string> = {
   unknown: '',
 };
 
+/** The files an upload step sends: name, size once it ran, and what the job says each is. */
+const uploadFiles = (step: CaseView['steps'][number]) => {
+  const files = uploadNotes(step.step, step.timing?.files);
+  return files.length === 0
+    ? ''
+    : html`<span class="step-files"
+        >${files.map(
+          (file) =>
+            html`<span class="step-file"
+              ><code>${file.name}</code>${
+                file.size !== undefined
+                  ? html` <span class="note">${formatBytes(file.size)}</span>`
+                  : ''
+              }${file.about !== undefined ? html`: ${file.about}` : ''}</span
+            >`,
+        )}</span
+      >`;
+};
+
 const stepRow = (view: CaseView, step: CaseView['steps'][number]) => {
+  const wait = waitNote(step.step, step.state === 'done' || step.state === 'decided');
   const marker =
     step.state === 'decided'
       ? icon(view.entry.status)
@@ -193,7 +216,7 @@ const stepRow = (view: CaseView, step: CaseView['steps'][number]) => {
         step.implicit
           ? html` <span class="note">(added: every case starts at the job URL)</span>`
           : ''
-      }</span
+      }${wait !== undefined ? html` <span class="note">(${wait})</span>` : ''}${uploadFiles(step)}</span
     >
     <span class="step-time"
       >${step.timing ? timecode(view.video, view.entry, step.timing.startMs) : ''}</span

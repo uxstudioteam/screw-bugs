@@ -1,8 +1,11 @@
 import { Effect } from 'effect';
 import {
+  baseName,
   type CaseEntry,
   type CaseSpec,
+  DEFAULT_WAIT_MS,
   isWebUrl,
+  loadTimeoutOf,
   schemeOf,
   type Shot,
   type ShotKind,
@@ -10,9 +13,10 @@ import {
   type Step,
   type StepTiming,
   type Target,
+  uploadFileOf,
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
-import type { BrowserPage, LoadProblem, Refusal } from './services.js';
+import type { BrowserPage, LoadProblem, Refusal, UploadSource } from './services.js';
 
 /** Where a screenshot goes: `path` is absolute, `relative` is what the ledger records. */
 export interface EvidenceFile {
@@ -67,10 +71,14 @@ export const describeStep = (step: Step): string => {
   switch (step.action) {
     case 'goto':
       return `goto ${step.url}`;
+    case 'reload':
+      return 'reload';
     case 'click':
       return `click ${describeTarget(step.target)}`;
     case 'fill':
       return `fill ${describeTarget(step.target)}`;
+    case 'upload':
+      return `upload ${step.files.map((f) => baseName(uploadFileOf(f).path)).join(', ')} to ${describeTarget(step.target)}`;
     case 'press':
       return `press ${step.key}`;
     case 'expectText':
@@ -117,16 +125,16 @@ const blocked = (error: PageActionFailed): StepOutcome => ({
 /**
  * What a page load that went wrong means for the step during which it started: an HTTP error
  * fails it; a load that failed or did not finish blocks it. Every page load is counted against
- * the step that was running when it started (`BrowserPage.settle`). An action (goto, click, fill,
- * press) is taken to have caused it; during an expectation or a screenshot, which cause nothing,
+ * the step that was running when it started (`BrowserPage.settle`). An action (goto, reload,
+ * click, fill, upload, press) is taken to have caused it; during an expectation or a screenshot, which cause nothing,
  * the page did it on its own, so the reason says only when it started.
  */
 const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _tag: 'ok' }> => {
   const tab = problem.inNewTab ? ' in a new tab or window' : '';
   const subject =
-    step.action === 'goto' && !problem.inNewTab
+    (step.action === 'goto' || step.action === 'reload') && !problem.inNewTab
       ? 'The page'
-      : ['goto', 'click', 'fill', 'press'].includes(step.action)
+      : ['goto', 'reload', 'click', 'fill', 'upload', 'press'].includes(step.action)
         ? `The page it opened${tab}`
         : `A page load${tab} that started during this step`;
   switch (problem._tag) {
@@ -145,7 +153,7 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
 /**
  * Takes the screenshot of a step that acts on or finds an element, showing that element. Called
  * by `runStep` at the moment that shows it best: before a click (the element may go away), after a
- * fill (with its value) and after expectText finds its text. Never fails: evidence never changes
+ * fill (with its value) or an upload (with the files chosen) and after expectText finds its text. Never fails: evidence never changes
  * a status.
  */
 type StepShot = (target: Target) => Effect.Effect<void>;
@@ -156,6 +164,7 @@ const runStep = (
   jobUrl: string,
   capture: (name: string) => Effect.Effect<void, PageActionFailed>,
   stepShot: StepShot,
+  uploads: (path: string) => UploadSource | undefined,
 ): Effect.Effect<StepOutcome> => {
   /** An action is blocked when it cannot be performed; what it loads is judged later. */
   const action = (effect: Effect.Effect<void, PageActionFailed>) =>
@@ -168,21 +177,25 @@ const runStep = (
       const url = resolveUrl(step.url, jobUrl);
       const scheme = refusedScheme(url);
       return scheme === undefined
-        ? action(page.goto(url))
+        ? action(page.goto(url, { timeoutMs: step.timeoutMs }))
         : Effect.succeed({
             _tag: 'blocked',
             message: `Refused to open a ${scheme} URL; ${ONLY_WEB}.`,
           });
     }
+    case 'reload':
+      return action(page.reload({ timeoutMs: step.timeoutMs }));
     case 'click':
       // A link is checked before it is followed, rather than after the page has gone there.
-      return page.linkUrl(step.target).pipe(
+      return page.linkUrl(step.target, { timeoutMs: step.timeoutMs }).pipe(
         Effect.map((href) => (href === undefined ? undefined : refusedScheme(href))),
         Effect.matchEffect({
           onFailure: (e) => Effect.succeed(blocked(e)),
           onSuccess: (scheme) =>
             scheme === undefined
-              ? stepShot(step.target).pipe(Effect.andThen(action(page.click(step.target))))
+              ? stepShot(step.target).pipe(
+                  Effect.andThen(action(page.click(step.target, { timeoutMs: step.timeoutMs }))),
+                )
               : Effect.succeed<StepOutcome>({
                   _tag: 'blocked',
                   message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
@@ -190,15 +203,39 @@ const runStep = (
         }),
       );
     case 'fill':
-      return action(page.fill(step.target, step.value)).pipe(
+      return action(page.fill(step.target, step.value, { timeoutMs: step.timeoutMs })).pipe(
         Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
       );
+    case 'upload': {
+      // Every file was checked before the run started; one that was not is never sent.
+      const sources = step.files.map((file) => uploads(uploadFileOf(file).path));
+      const unchecked = step.files.find((_, i) => sources[i] === undefined);
+      if (unchecked !== undefined)
+        return Effect.succeed<StepOutcome>({
+          _tag: 'blocked',
+          message: `The file ${uploadFileOf(unchecked).path} was not checked before the run, so it was not sent.`,
+        });
+      return action(
+        page.upload(
+          step.target,
+          sources.map((source) => source!.absolute),
+          { timeoutMs: step.timeoutMs },
+        ),
+      ).pipe(
+        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+      );
+    }
     case 'press':
       return action(page.press(step.key));
     case 'expectText':
-      return page.hasText(step.text).pipe(
+      return page.hasText(step.text, { timeoutMs: step.timeoutMs }).pipe(
         Effect.map((found): StepOutcome =>
-          found ? ok : { _tag: 'failed', message: `The text "${step.text}" did not appear.` },
+          found
+            ? ok
+            : {
+                _tag: 'failed',
+                message: `The text "${step.text}" did not appear within ${(step.timeoutMs ?? DEFAULT_WAIT_MS) / 1000} s.`,
+              },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
         Effect.tap((outcome) =>
@@ -206,7 +243,7 @@ const runStep = (
         ),
       );
     case 'expectUrl':
-      return page.urlIncludes(step.includes).pipe(
+      return page.urlIncludes(step.includes, { timeoutMs: step.timeoutMs }).pipe(
         Effect.flatMap((found) =>
           found
             ? Effect.succeed(ok)
@@ -229,7 +266,9 @@ const runStep = (
 
 /** The element a step acts on, if it has one. */
 const targetOf = (step: Step): Target | undefined =>
-  step.action === 'click' || step.action === 'fill' ? step.target : undefined;
+  step.action === 'click' || step.action === 'fill' || step.action === 'upload'
+    ? step.target
+    : undefined;
 
 /** `01-03`: the ID of the 3rd screenshot of the 1st case, as agents name screenshots. */
 export const shotId = (caseNumber: number, shot: number): string =>
@@ -258,6 +297,11 @@ export const runCase = (
     readonly now: Effect.Effect<number>;
     /** Saves the page state of a screenshot (`ShotPage`) as JSON at an evidence file name. */
     readonly savePage: (fileName: string, page: ShotPage) => Effect.Effect<void, unknown>;
+    /**
+     * The checked file behind an upload path as the job gives it; undefined for one that was not
+     * checked, which is never sent.
+     */
+    readonly uploads?: ((path: string) => UploadSource | undefined) | undefined;
   },
 ): Effect.Effect<CaseEntry> =>
   Effect.gen(function* () {
@@ -386,7 +430,7 @@ export const runCase = (
      */
     const settle = (next: number) =>
       page
-        .settle(next)
+        .settle(next, loadTimeoutOf(steps[next]))
         .pipe(
           Effect.flatMap((problem) =>
             problem === undefined
@@ -396,11 +440,26 @@ export const runCase = (
         );
 
     const startMs = Math.round(yield* options.now);
-    /** Records when step `index` ran, from `from` until now. */
+    const uploads = options.uploads ?? (() => undefined);
+    /** Records when step `index` ran, from `from` until now, and the files an upload sent. */
     const timed = (index: number, from: number) =>
       options.now.pipe(
         Effect.map((to) => {
-          timings.push({ index: index + 1 - offset, startMs: from, endMs: Math.round(to) });
+          const step = steps[index];
+          const files =
+            step?.action === 'upload'
+              ? step.files.flatMap((file) => {
+                  const { path } = uploadFileOf(file);
+                  const source = uploads(path);
+                  return source === undefined ? [] : [{ name: baseName(path), size: source.size }];
+                })
+              : [];
+          timings.push({
+            index: index + 1 - offset,
+            startMs: from,
+            endMs: Math.round(to),
+            ...(files.length > 0 ? { files } : {}),
+          });
         }),
       );
 
@@ -424,6 +483,7 @@ export const runCase = (
           options.jobUrl,
           (name) => capture(name, 'named', { fullPage: true }),
           stepShot,
+          uploads,
         );
         yield* timed(index, from);
         if (outcome._tag === 'ok') {

@@ -45,6 +45,7 @@ import {
   Notifier,
   ReportRenderer,
   Storage,
+  type UploadSource,
 } from './services.js';
 import { runCase } from './steps.js';
 import { VIDEO_HEAD_BYTES, videoProblemOf, webmDurationMs } from './video.js';
@@ -84,8 +85,15 @@ const bounded = <A>(what: string, write: Effect.Effect<A, StorageFailed>) =>
 export class Engine extends Context.Service<
   Engine,
   {
-    /** Returns as soon as the job is recorded; the run continues in the background. */
-    readonly startRun: (spec: JobSpec) => Effect.Effect<JobId, NotImplemented | StorageFailed>;
+    /**
+     * Returns as soon as the job is recorded; the run continues in the background. `uploads` are
+     * the files its upload steps send, checked by the caller beforehand; an upload step whose
+     * file is not among them is blocked.
+     */
+    readonly startRun: (
+      spec: JobSpec,
+      options?: { readonly uploads?: ReadonlyArray<UploadSource> | undefined },
+    ) => Effect.Effect<JobId, NotImplemented | StorageFailed>;
     /** Waits for a run this process started, then returns its final ledger. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     /**
@@ -325,9 +333,10 @@ export class Engine extends Context.Service<
         }));
 
       /** Every case starts not verified; each is replaced by its result as soon as it ends. */
-      const execute = (jobId: JobId, spec: JobSpec) =>
+      const execute = (jobId: JobId, spec: JobSpec, uploads: ReadonlyArray<UploadSource>) =>
         Effect.gen(function* () {
           const cases = casesOf(spec);
+          const sources = new Map(uploads.map((source) => [source.path, source]));
           let ledger: CaseLedger = {
             jobId,
             state: 'running',
@@ -480,6 +489,7 @@ export class Engine extends Context.Service<
                       `${runFiles.evidenceDir}/${fileName}`,
                       JSON.stringify(page),
                     ),
+                  uploads: (path) => sources.get(path),
                 });
                 yield* update((current) => ({
                   ...current,
@@ -574,7 +584,7 @@ export class Engine extends Context.Service<
         });
 
       return Engine.of({
-        startRun: (spec) =>
+        startRun: (spec, options) =>
           Effect.gen(function* () {
             if (spec.account !== undefined)
               return yield* new NotImplemented({ feature: 'Logging in with a saved account' });
@@ -582,7 +592,7 @@ export class Engine extends Context.Service<
             yield* storage.writeLedger(
               yield* stamped({ jobId, state: 'queued', cases: notVerified(spec), ...device(spec) }),
             );
-            const fiber = yield* execute(jobId, spec).pipe(
+            const fiber = yield* execute(jobId, spec, options?.uploads ?? []).pipe(
               Effect.ensuring(Effect.sync(() => running.delete(jobId))),
               Effect.forkIn(scope),
             );

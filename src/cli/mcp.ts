@@ -20,9 +20,11 @@ import { PackageInfo } from './package-info.js';
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
  * caller is a coding agent with a limited context window, and the details live in the run folder.
- * The one exception is run_status for an ended run, which gives a compact evidence pack: per case
- * its status and reason, screenshot IDs, timecodes and a few page facts (see `formatEvidence`),
- * capped and one line per field; the full pack is evidence.json.
+ * Two exceptions. run_status for an ended run gives a compact evidence pack: per case its status
+ * and reason, screenshot IDs, timecodes and a few page facts (see `formatEvidence`), capped and
+ * one line per field; the full pack is evidence.json. start_run whose upload files are missing or
+ * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
+ * one sentence asking the agent to create them, then the project folder.
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -33,7 +35,7 @@ const reply = (text: string, paths: ReadonlyArray<string> = []): CallToolResult 
 });
 
 const replyFailure = (failure: Failure): CallToolResult => ({
-  ...reply(failure.message),
+  ...reply(failure.message, failure.paths),
   isError: true,
 });
 
@@ -225,7 +227,15 @@ const StartRunInput = Schema.Struct({
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
         '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
         '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
-        '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}. ' +
+        '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}, ' +
+        '{"action":"reload"}, ' +
+        '{"action":"upload","target":{"role":"button","name":"Upload"},"files":[{"path":"fixtures/resume.pdf","about":"A 2-page PDF résumé of a fictional designer"}]}. ' +
+        'Steps that wait (goto, reload, click, fill, upload, press, expectText, expectUrl) take ' +
+        'timeoutMs (100-180000; default 5000 for elements and text, 15000 for page loads), such as ' +
+        '{"action":"expectText","text":"Your portfolio is ready","timeoutMs":120000} for slow work. ' +
+        'Upload paths are relative to the project this server runs in; you create those files ' +
+        'yourself (such as in fixtures/), with synthetic content and no real personal data, and ' +
+        'they are sent to the site under test. ' +
         'A case is failed when an expectation does not hold, blocked when a step cannot run. ' +
         'Expectations must prove the behavior: assert what only shows when it worked (or failed), ' +
         'such as the exact success or error message or a URL change, never text that is always ' +
@@ -291,7 +301,7 @@ export const makeMcpServer = Effect.gen(function* () {
     'start_run',
     {
       description:
-        'Run your QA cases (structured steps) in a headless browser; returns a job ID immediately.',
+        'Run your QA cases (structured steps) in a headless browser; returns a job ID immediately. Upload files are yours to create in the project (such as fixtures/), with synthetic content.',
       inputSchema: input(StartRunInput),
     },
     (args) =>

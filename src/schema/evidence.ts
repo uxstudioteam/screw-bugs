@@ -58,6 +58,10 @@ export const StepTiming = Schema.Struct({
   index: Schema.Int,
   startMs: Schema.Number,
   endMs: Schema.Number,
+  /** For an upload step: the files it sent, by name and size in bytes (never their contents). */
+  files: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, size: Schema.Number })),
+  ),
 });
 export type StepTiming = typeof StepTiming.Type;
 
@@ -215,6 +219,8 @@ export const EvidenceStep = Schema.Struct({
   state: Schema.Literals(['ran', 'decided', 'not-run']),
   startMs: Schema.optionalKey(Schema.Number),
   endMs: Schema.optionalKey(Schema.Number),
+  /** For an upload step: the names of the files it sends. */
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type EvidenceStep = typeof EvidenceStep.Type;
 

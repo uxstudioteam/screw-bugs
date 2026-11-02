@@ -8,8 +8,11 @@ import {
   JobSpec,
   NewJobSpec,
   ReportBundle,
+  customTimeoutOf,
+  loadTimeoutOf,
   Step,
   summaryOf,
+  uploadFilesOf,
 } from '../src/schema/index.js';
 
 const decodeJob = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(JobSpec)(input));
@@ -248,5 +251,139 @@ describe('schema', () => {
         summary: 'Checkout and the cart work.',
       }),
     ).toEqual(casesOf({ version: 1, url: 'https://a.dev' }));
+  });
+
+  describe('upload, reload and timeoutMs', () => {
+    const upload = (files: unknown, extra: object = {}) =>
+      decodeStep({ action: 'upload', target: { text: 'Upload' }, files, ...extra });
+    const failsWith = (exit: Exit.Exit<unknown, unknown>, message: string) => {
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain(message);
+    };
+
+    it.effect('takes upload files as paths or as path and about', () =>
+      Effect.gen(function* () {
+        const files = [
+          'fixtures/resume.pdf',
+          { path: 'fixtures/photo.png', about: 'A square photo of a fictional designer.' },
+          { path: './a b/ü.txt' },
+        ];
+        const step = yield* Schema.decodeUnknownEffect(Step)({
+          action: 'upload',
+          target: { role: 'button', name: 'Upload' },
+          files,
+          timeoutMs: 120_000,
+        });
+        expect(step).toEqual({
+          action: 'upload',
+          target: { role: 'button', name: 'Upload' },
+          files,
+          timeoutMs: 120_000,
+        });
+      }),
+    );
+
+    it.effect('rejects upload paths that are absolute or leave the project, as plain errors', () =>
+      Effect.gen(function* () {
+        for (const path of [
+          '/etc/passwd',
+          '\\\\server\\share\\a.pdf',
+          'C:\\Users\\a.pdf',
+          'C:a.pdf',
+        ])
+          failsWith(yield* upload([path]), 'is absolute; give a path relative to the project');
+        for (const path of ['../secret.pdf', 'fixtures/../../x.pdf', 'a\\..\\..\\b.pdf'])
+          failsWith(yield* upload([path]), 'leaves the project; ".." is not allowed');
+        failsWith(yield* upload(['fixtures/']), 'is a folder; give the path of a file');
+        failsWith(yield* upload([{ path: '/abs.pdf', about: 'x' }]), 'is absolute');
+        expect(Exit.isFailure(yield* upload(['']))).toBe(true);
+        expect(Exit.isSuccess(yield* upload(['fixtures/..pdf']))).toBe(true);
+      }),
+    );
+
+    it.effect('takes 1 to 10 files, and an about of at most 200 characters', () =>
+      Effect.gen(function* () {
+        failsWith(yield* upload([]), 'Give 1-10 files');
+        const eleven = Array.from({ length: 11 }, (_, i) => `f${i}.txt`);
+        failsWith(yield* upload(eleven), 'Give 1-10 files');
+        expect(Exit.isSuccess(yield* upload(eleven.slice(0, 10)))).toBe(true);
+        failsWith(
+          yield* upload([{ path: 'a.pdf', about: 'x'.repeat(201) }]),
+          'Use at most 200 characters',
+        );
+        expect(Exit.isSuccess(yield* upload([{ path: 'a.pdf', about: 'x'.repeat(200) }]))).toBe(
+          true,
+        );
+        expect(Exit.isFailure(yield* decodeStep({ action: 'upload', files: ['a.pdf'] }))).toBe(
+          true,
+        );
+      }),
+    );
+
+    it.effect('takes reload, with or without timeoutMs', () =>
+      Effect.gen(function* () {
+        expect(Exit.isSuccess(yield* decodeStep({ action: 'reload' }))).toBe(true);
+        expect(Exit.isSuccess(yield* decodeStep({ action: 'reload', timeoutMs: 60_000 }))).toBe(
+          true,
+        );
+      }),
+    );
+
+    it.effect('takes timeoutMs from 100 to 180000 on every step that waits', () =>
+      Effect.gen(function* () {
+        const waiting = [
+          { action: 'goto', url: '/' },
+          { action: 'reload' },
+          { action: 'click', target: { text: 'Go' } },
+          { action: 'fill', target: { label: 'Name' }, value: 'Ada' },
+          { action: 'upload', target: { text: 'Upload' }, files: ['a.pdf'] },
+          { action: 'press', key: 'Enter' },
+          { action: 'expectText', text: 'Ready' },
+          { action: 'expectUrl', includes: '/done' },
+        ];
+        for (const step of waiting) {
+          for (const timeoutMs of [100, 10_000, 180_000])
+            expect(Exit.isSuccess(yield* decodeStep({ ...step, timeoutMs }))).toBe(true);
+          for (const timeoutMs of [99, 180_001, 1.5, -1, 0])
+            failsWith(
+              yield* decodeStep({ ...step, timeoutMs }),
+              'timeoutMs must be a whole number of milliseconds from 100 to 180000 (180 s)',
+            );
+          expect(Exit.isFailure(yield* decodeStep({ ...step, timeoutMs: '5000' }))).toBe(true);
+        }
+      }),
+    );
+
+    it('gives page loads at least the default time, and names only non-default timeouts', () => {
+      expect(loadTimeoutOf({ action: 'goto', url: '/' })).toBe(15_000);
+      expect(loadTimeoutOf({ action: 'goto', url: '/', timeoutMs: 1_000 })).toBe(1_000);
+      expect(loadTimeoutOf({ action: 'reload', timeoutMs: 90_000 })).toBe(90_000);
+      expect(loadTimeoutOf({ action: 'press', key: 'Enter', timeoutMs: 60_000 })).toBe(60_000);
+      expect(loadTimeoutOf({ action: 'click', target: { text: 'a' }, timeoutMs: 1_000 })).toBe(
+        15_000,
+      );
+      expect(loadTimeoutOf({ action: 'expectText', text: 'a', timeoutMs: 120_000 })).toBe(120_000);
+      expect(loadTimeoutOf({ action: 'screenshot', name: 'a' })).toBe(15_000);
+      expect(loadTimeoutOf(undefined)).toBe(15_000);
+      expect(
+        customTimeoutOf({ action: 'expectText', text: 'a', timeoutMs: 5_000 }),
+      ).toBeUndefined();
+      expect(customTimeoutOf({ action: 'expectText', text: 'a', timeoutMs: 120_000 })).toBe(
+        120_000,
+      );
+      expect(customTimeoutOf({ action: 'goto', url: '/', timeoutMs: 15_000 })).toBeUndefined();
+      expect(customTimeoutOf({ action: 'goto', url: '/', timeoutMs: 5_000 })).toBe(5_000);
+    });
+
+    it('lists each upload file of a job once, keeping an about', () => {
+      const step = (files: ReadonlyArray<unknown>) =>
+        ({ action: 'upload', target: { text: 'Up' }, files }) as Step;
+      expect(
+        uploadFilesOf([
+          { id: 'a', title: 'A', steps: [step(['f/a.pdf', 'f/b.png'])] },
+          { id: 'b', title: 'B', steps: [step([{ path: 'f/a.pdf', about: 'A résumé' }])] },
+        ]),
+      ).toEqual([{ path: 'f/a.pdf', about: 'A résumé' }, { path: 'f/b.png' }]);
+    });
   });
 });

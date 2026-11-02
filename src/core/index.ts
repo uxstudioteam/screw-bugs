@@ -7,3 +7,4 @@ export * from './services.js';
 export * from './steps.js';
 export * from './liveness.js';
 export * from './video.js';
+export * from './uploads.js';

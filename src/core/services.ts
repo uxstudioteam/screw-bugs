@@ -72,36 +72,71 @@ export interface ShotCapture {
   readonly truncated?: Truncated | undefined;
 }
 
+/** How long an operation may wait; without one, the adapter's default for it. */
+export interface Wait {
+  readonly timeoutMs?: number | undefined;
+}
+
 /**
- * The tab a session's cases run in, one after another. The adapter owns the timeouts; every
- * operation gives up after a few seconds rather than hanging.
+ * A file an upload step sends, as checked before the run started: `path` as the job gives it,
+ * `absolute` where it really is (links resolved), and its size in bytes.
+ */
+export interface UploadSource {
+  readonly path: string;
+  readonly absolute: string;
+  readonly size: number;
+}
+
+/**
+ * The tab a session's cases run in, one after another. The adapter owns the default timeouts
+ * (`DEFAULT_WAIT_MS`, `DEFAULT_LOAD_MS`); a step's `timeoutMs` replaces them. Every operation gives
+ * up rather than hanging.
  */
 export interface BrowserPage {
   /**
-   * goto, click, fill and press fail only when the action itself could not be performed. What
-   * the documents they load come to is judged by `settle`.
+   * goto, reload, click, fill, upload and press fail only when the action itself could not be
+   * performed. What the documents they load come to is judged by `settle`.
    */
-  readonly goto: (url: string) => Effect.Effect<void, PageActionFailed>;
-  readonly click: (target: Target) => Effect.Effect<void, PageActionFailed>;
-  readonly fill: (target: Target, value: string) => Effect.Effect<void, PageActionFailed>;
+  readonly goto: (url: string, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
+  readonly reload: (wait?: Wait) => Effect.Effect<void, PageActionFailed>;
+  readonly click: (target: Target, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
+  readonly fill: (
+    target: Target,
+    value: string,
+    wait?: Wait,
+  ) => Effect.Effect<void, PageActionFailed>;
+  /**
+   * Sets `files` (absolute paths) on the file input `target` matches, hidden or not, or else
+   * clicks `target` and sets them on the file chooser that opens. Fails when there is neither,
+   * or when a single-file input or chooser is given more than one file.
+   */
+  readonly upload: (
+    target: Target,
+    files: ReadonlyArray<string>,
+    wait?: Wait,
+  ) => Effect.Effect<void, PageActionFailed>;
   readonly press: (key: string) => Effect.Effect<void, PageActionFailed>;
   /**
    * The absolute URL the element links to, when it is (or is inside) a link with an `href`, so
    * a click can be refused before it goes anywhere. Waits for the element like `click` does.
    */
-  readonly linkUrl: (target: Target) => Effect.Effect<string | undefined, PageActionFailed>;
-  /** Waits briefly for the text to be visible. False means it never was. */
-  readonly hasText: (text: string) => Effect.Effect<boolean, PageActionFailed>;
-  /** Waits briefly for the URL to contain `includes`. */
-  readonly urlIncludes: (includes: string) => Effect.Effect<boolean, PageActionFailed>;
+  readonly linkUrl: (
+    target: Target,
+    wait?: Wait,
+  ) => Effect.Effect<string | undefined, PageActionFailed>;
+  /** Waits for the text to be visible. False means it never was. */
+  readonly hasText: (text: string, wait?: Wait) => Effect.Effect<boolean, PageActionFailed>;
+  /** Waits for the URL to contain `includes`. */
+  readonly urlIncludes: (includes: string, wait?: Wait) => Effect.Effect<boolean, PageActionFailed>;
   readonly url: Effect.Effect<string>;
   /**
    * Called before step `next` runs, and before the case is judged. Waits until no main-frame
-   * document of any of the case's pages is loading (each for a bounded time from when it
+   * document of any of the case's pages is loading (each for the time it was given from when it
    * started), then judges every one that started since the last call, and from now on counts
-   * new ones as step `next`'s. Resolves with the problem of the earliest step, if any.
+   * new ones as step `next`'s, giving each `loadTimeoutMs` (see `loadTimeoutOf`). Resolves with
+   * the problem of the earliest step, if any.
    */
-  readonly settle: (next: number) => Effect.Effect<LoadProblem | undefined>;
+  readonly settle: (next: number, loadTimeoutMs: number) => Effect.Effect<LoadProblem | undefined>;
   /**
    * The first navigation of the case to a URL that is not http or https, in any frame of any of
    * its pages (popups included); undefined while there was none. From then on nothing of the

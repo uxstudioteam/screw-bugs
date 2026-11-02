@@ -42,6 +42,7 @@ import { runDoctor } from './doctor.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, fromNotImplemented } from './failure.js';
 import { PackageInfo } from './package-info.js';
+import { checkUploads, filesNeeded } from './uploads.js';
 
 /** How often a status call that waits rereads the ledger. */
 export const STATUS_POLL_MS = 500;
@@ -399,7 +400,10 @@ export class Operations extends Context.Service<
                 ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
                 ...(input.summary !== undefined ? { summary: input.summary } : {}),
               }).pipe(Effect.mapError(invalidInput));
-              const jobId = yield* engine.startRun(spec).pipe(
+              // Upload files are the caller's to make; nothing starts until every one will do.
+              const uploads = yield* platform(checkUploads(projectRoot, spec));
+              if (uploads.needed.length > 0) return yield* filesNeeded(projectRoot, uploads.needed);
+              const jobId = yield* engine.startRun(spec, { uploads: uploads.sources }).pipe(
                 Effect.catchTags({
                   NotImplemented: (e) => Effect.fail(fromNotImplemented(e)),
                   StorageFailed: (e) => Effect.fail(storageFailure(e)),

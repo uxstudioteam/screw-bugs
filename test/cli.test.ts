@@ -765,6 +765,119 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('run lists missing or fake upload files and exits 7, starting nothing', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(path.join(root, 'photo.png'), 'not an image');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          url: 'https://a.dev/',
+          cases: [
+            {
+              id: 'up',
+              title: 'Upload',
+              steps: [
+                {
+                  action: 'upload',
+                  target: { text: 'Upload' },
+                  files: [
+                    {
+                      path: 'fixtures/resume.pdf',
+                      about: 'A 2-page PDF résumé of a fictional designer',
+                    },
+                    'photo.png',
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      const json = capturing();
+      expect(yield* json.run(exitCodeIn(root, ['run', '--spec', spec, '--json']))).toBe(
+        ExitCode.FilesNeeded,
+      );
+      expect(ExitCode.FilesNeeded).toBe(7);
+      const { error } = JSON.parse(json.printed.at(-1)!);
+      expect(error).toMatchObject({
+        reason: 'files_needed',
+        exitCode: 7,
+        projectRoot: root,
+        files: [
+          {
+            path: 'fixtures/resume.pdf',
+            type: 'PDF',
+            about: 'A 2-page PDF résumé of a fictional designer',
+            problem: 'missing',
+            reason: 'missing',
+          },
+          { path: 'photo.png', type: 'PNG image', problem: 'wrong_type' },
+        ],
+      });
+      expect(error.message.split('\n')[0]).toBe(
+        'Nothing was started: 2 upload files are missing or unusable.',
+      );
+
+      const said: Array<string> = [];
+      const errors = { ...console, error: (...args: Array<unknown>) => said.push(args.join(' ')) };
+      expect(
+        yield* exitCodeIn(root, ['run', '--spec', spec]).pipe(
+          Effect.provideService(Console.Console, errors),
+        ),
+      ).toBe(ExitCode.FilesNeeded);
+      expect(said.at(-1)!.split('\n')).toEqual([
+        'screw-bugs: Nothing was started: 2 upload files are missing or unusable.',
+        '- fixtures/resume.pdf (PDF): missing. About: A 2-page PDF résumé of a fictional designer',
+        '- photo.png (PNG image): not really a PNG image; its content does not match its extension',
+        'Create them at those paths in the project with synthetic test content (no real personal data), then start the run again.',
+        root,
+      ]);
+      expect(yield* exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
+    }),
+  );
+
+  it.effect('run sends checked upload files to the page by their real path', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      yield* fs.makeDirectory(path.join(root, 'fixtures'));
+      yield* writeText(path.join(root, 'fixtures', 'notes.txt'), 'Synthetic notes.\n');
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          url: 'https://a.dev/',
+          cases: [
+            {
+              id: 'up',
+              title: 'Upload',
+              steps: [
+                { action: 'upload', target: { text: 'Upload' }, files: ['fixtures/notes.txt'] },
+              ],
+            },
+          ],
+        }),
+      );
+      const { printed, run } = capturing();
+      expect(
+        yield* run(
+          exitCodeIn(root, ['run', '--spec', spec, '--json'], {
+            env: { CI: 'true' },
+            browser: browserWith({ uploads: { 'text "Upload"': { multiple: false } } }),
+          }),
+        ),
+      ).toBe(ExitCode.Ok);
+      const { ledger } = JSON.parse(printed.at(-1)!);
+      expect(ledger.cases[0].steps[1].files).toEqual([{ name: 'notes.txt', size: 17 }]);
+    }),
+  );
+
   it.effect('run says where a spec file is not valid JSON', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

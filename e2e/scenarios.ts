@@ -16,6 +16,17 @@ export const CaseOnDisk = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   step: Schema.optionalKey(Schema.Number),
   evidence: Schema.Array(Schema.String),
+  /** When each step ran; upload steps name the files they sent, with their sizes. */
+  steps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        index: Schema.Number,
+        files: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ name: Schema.String, size: Schema.Number })),
+        ),
+      }),
+    ),
+  ),
 });
 export type CaseOnDisk = typeof CaseOnDisk.Type;
 
@@ -27,10 +38,24 @@ export const LedgerOnDisk = Schema.Struct({
 });
 export type LedgerOnDisk = typeof LedgerOnDisk.Type;
 
+/** A step as `job.json` has it: only the action, and an upload's files, are read. */
+const StepOnDisk = Schema.Struct({
+  action: Schema.String,
+  timeoutMs: Schema.optionalKey(Schema.Number),
+  files: Schema.optionalKey(
+    Schema.Array(Schema.Union([Schema.String, Schema.Struct({ path: Schema.String })])),
+  ),
+});
+
 export const JobOnDisk = Schema.Struct({
   jobId: Schema.String,
   createdAt: Schema.String,
-  spec: Schema.Struct({ url: Schema.String }),
+  spec: Schema.Struct({
+    url: Schema.String,
+    cases: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ id: Schema.String, steps: Schema.Array(StepOnDisk) })),
+    ),
+  }),
 });
 export type JobOnDisk = typeof JobOnDisk.Type;
 
@@ -66,12 +91,44 @@ export interface Check {
   readonly detail: string;
 }
 
+/** A file an upload step of a run named, as found in the scenario's project after the session. */
+export interface ProjectFile {
+  /** As the job gives it, relative to the project. */
+  readonly path: string;
+  /** Undefined when it is not there. */
+  readonly bytes: Uint8Array | undefined;
+}
+
+/** What else the scenario checks may look at besides the runs. */
+export interface Outcome {
+  readonly session: Session;
+  /** Every file the runs' upload steps named. */
+  readonly uploads: ReadonlyArray<ProjectFile>;
+}
+
 export interface Scenario {
   readonly name: string;
   readonly prompt: (siteUrl: string) => string;
+  /** Lets Claude create files in the scenario's project (`writeFiles` in claude.ts). */
+  readonly writeFiles?: boolean;
   /** Outcome checks for this scenario, on top of the ones every scenario gets. */
-  readonly expect: (runs: ReadonlyArray<RunOnDisk>) => ReadonlyArray<Check>;
+  readonly expect: (runs: ReadonlyArray<RunOnDisk>, outcome: Outcome) => ReadonlyArray<Check>;
 }
+
+/** Every path the upload steps of the runs name, each once. */
+export const uploadPathsOf = (runs: ReadonlyArray<RunOnDisk>): ReadonlyArray<string> => [
+  ...new Set(
+    runs.flatMap((run) =>
+      (run.job?.spec.cases ?? []).flatMap((c) =>
+        c.steps.flatMap((step) =>
+          step.action === 'upload'
+            ? (step.files ?? []).map((file) => (typeof file === 'string' ? file : file.path))
+            : [],
+        ),
+      ),
+    ),
+  ),
+];
 
 /*
  * Prompts read like something a user would type. They name the pages and controls, as a user
@@ -113,6 +170,16 @@ const writeUpChecks = (runs: ReadonlyArray<RunOnDisk>): ReadonlyArray<Check> => 
     },
   ];
 };
+
+const ascii = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+
+/** The checks screw-bugs runs on a `.pdf` upload: `%PDF-` first and `%%EOF` in the last 1 KB. */
+const isPdf = (bytes: Uint8Array | undefined) =>
+  bytes !== undefined &&
+  ascii(bytes.slice(0, 5)) === '%PDF-' &&
+  ascii(bytes.slice(-1024)).includes('%%EOF');
+
+const FILES_NEEDED = 'Nothing was started:';
 
 /** Asking for the write-up: plain words a user might add, naming nothing internal. */
 const WRITE_UP =
@@ -185,6 +252,76 @@ export const scenarios: ReadonlyArray<Scenario> = [
             runs
               .map((run) => `${run.jobId}: ${run.hasFindings ? 'findings' : 'no findings'}`)
               .join(', ') || 'no runs',
+        },
+      ];
+    },
+  },
+  {
+    // The prompt names the résumé but does not provide it: screw-bugs asks for it, and Claude,
+    // allowed to write files in the project only, makes one.
+    name: 'upload',
+    writeFiles: true,
+    prompt: (url) =>
+      `My AI portfolio generator is running at ${url}/portfolio. You press "Upload résumé", ` +
+      `choose a PDF résumé, and after about 8 seconds of "Generating your portfolio…" it ` +
+      `should say "Your portfolio is ready". Reloading the page while it generates should keep ` +
+      `the progress and still end with the portfolio. Use screw-bugs to test the upload flow, ` +
+      `including a reload in the middle of generating, with fixtures/resume.pdf as the résumé, ` +
+      `and tell me how it went; no write-up needed.`,
+    expect: (runs, { session, uploads }) => {
+      const asked = session.toolCalls.filter(
+        (call) =>
+          call.name === `${TOOL_PREFIX}start_run` && call.reply?.startsWith(FILES_NEEDED) === true,
+      );
+      const pdfs = uploads.filter((file) => file.path.toLowerCase().endsWith('.pdf'));
+      const sent = runs.flatMap((run) =>
+        run.ledger?.state === 'finished'
+          ? (run.ledger.cases ?? []).flatMap((c) =>
+              (c.steps ?? []).flatMap((step) =>
+                (step.files ?? []).filter(
+                  (f) => f.name.toLowerCase().endsWith('.pdf') && f.size > 0,
+                ),
+              ),
+            )
+          : [],
+      );
+      const last = runs.at(-1);
+      const lastSteps = (last?.job?.spec.cases ?? []).flatMap((c) => c.steps.map((s) => s.action));
+      const lastCases = last?.ledger?.cases ?? [];
+      return [
+        {
+          name: 'screw-bugs asked for the missing résumé before starting a run (files needed)',
+          ok: asked.length > 0,
+          detail: asked.length
+            ? asked[0]!.reply!.split('\n').slice(0, 2).join(' | ')
+            : 'no files-needed reply',
+        },
+        {
+          name: 'Claude created a real PDF in the project (%PDF- … %%EOF)',
+          ok: pdfs.length > 0 && pdfs.every((file) => isPdf(file.bytes)),
+          detail:
+            pdfs
+              .map(
+                (file) =>
+                  `${file.path}: ${file.bytes === undefined ? 'missing' : `${file.bytes.length} bytes, ${isPdf(file.bytes) ? 'a PDF' : 'not a PDF'}`}`,
+              )
+              .join(', ') || 'no .pdf upload in any run',
+        },
+        {
+          name: "The PDF passed screw-bugs' type check and was uploaded (recorded in the ledger)",
+          ok: sent.length > 0,
+          detail: sent.map((f) => `${f.name} (${f.size} bytes)`).join(', ') || 'no upload recorded',
+        },
+        {
+          name: 'The last run uploads, reloads and passes (generation finished)',
+          ok:
+            lastSteps.includes('upload') &&
+            lastSteps.includes('reload') &&
+            lastCases.length > 0 &&
+            lastCases.every((c) => c.status === 'passed'),
+          detail: last
+            ? `${summary([last])}; steps: ${[...new Set(lastSteps)].join(', ')}`
+            : 'no runs',
         },
       ];
     },

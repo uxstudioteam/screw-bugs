@@ -13,6 +13,11 @@ export const ExitCode = {
   NotImplemented: 5,
   /** Findings were not valid for the run; nothing was saved. The message says what to fix. */
   InvalidFindings: 6,
+  /**
+   * Files the job's upload steps give are missing or unusable, so nothing was started. The
+   * message (and `--json`) lists each with why; create them and start the run again.
+   */
+  FilesNeeded: 7,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**

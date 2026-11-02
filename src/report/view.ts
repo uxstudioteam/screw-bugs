@@ -15,6 +15,9 @@ import {
   type Step,
   type StepTiming,
   type Target,
+  baseName,
+  customTimeoutOf,
+  uploadFileOf,
 } from '../schema/index.js';
 
 /* What both reports show, worked out once. Plain data: escaping is each format's job. */
@@ -59,12 +62,21 @@ export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
   switch (step.action) {
     case 'goto':
       return [t('Go to '), c(step.url)];
+    case 'reload':
+      return [t('Reload the page')];
     case 'click':
       return [t('Click '), ...targetParts(step.target)];
     case 'fill':
       return step.value === ''
         ? [t('Clear '), ...targetParts(step.target)]
         : [t('Fill '), ...targetParts(step.target), t(' with '), v(step.value)];
+    case 'upload':
+      return [
+        t('Upload '),
+        v(step.files.map((file) => baseName(uploadFileOf(file).path)).join(', ')),
+        t(' to '),
+        ...targetParts(step.target),
+      ];
     case 'press':
       return [t('Press '), c(step.key)];
     case 'expectText':
@@ -80,6 +92,41 @@ export const stepText = (step: Step): string =>
   stepParts(step)
     .map((p) => p.text)
     .join('');
+
+/** A step's own `timeoutMs` in words, when it is not the default, such as `waited up to 120 s`. */
+export const waitNote = (step: Step, ran: boolean): string | undefined => {
+  const ms = customTimeoutOf(step);
+  return ms === undefined ? undefined : `${ran ? 'waited' : 'waits'} up to ${ms / 1000} s`;
+};
+
+/**
+ * The files an upload step sends, each with its size once it ran and what the job says it is.
+ * `sizes` come from the ledger (`StepTiming.files`), by file name.
+ */
+export const uploadNotes = (
+  step: Step,
+  sizes: ReadonlyArray<{ readonly name: string; readonly size: number }> = [],
+): ReadonlyArray<{ readonly name: string; readonly size?: number; readonly about?: string }> =>
+  step.action !== 'upload'
+    ? []
+    : step.files.map((file) => {
+        const { path, about } = uploadFileOf(file);
+        const name = baseName(path);
+        const size = sizes.find((s) => s.name === name)?.size;
+        return {
+          name,
+          ...(size !== undefined ? { size } : {}),
+          ...(about?.trim() ? { about } : {}),
+        };
+      });
+
+/** A file size as people read it: `840 B`, `12 KB`, `3.4 MB`. */
+export const formatBytes = (bytes: number): string =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
 /** Whether a step ran, decided the case, or never ran. `unknown` when the ledger cannot say. */
 export type StepState = 'done' | 'decided' | 'not-run' | 'unknown';

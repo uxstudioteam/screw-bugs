@@ -31,7 +31,10 @@ claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
 server), `run_status`, `submit_findings`, `answer_question`. `start_run` takes the same job as a
-`--spec` file, without `version`, and there `summary` is required.
+`--spec` file, without `version`, and there `summary` is required. Upload paths are relative to the
+project the MCP server runs in; the agent creates those files there with synthetic content (see
+[Uploads](#uploads)), and when one is missing or unusable, `start_run` starts nothing and replies
+with the files needed.
 
 The loop has two passes. The agent plans: it submits cases, each with a plain `success` sentence
 of what success looks like. screw-bugs runs them in a real browser, records a video, captures
@@ -182,12 +185,77 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | Step         | Fields            | What it does                                                    |
 | ------------ | ----------------- | --------------------------------------------------------------- |
 | `goto`       | `url`             | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
+| `reload`     |                   | Reload the page; judged like `goto`                             |
 | `click`      | `target`          | Click an element; a page it opens with HTTP 400+ fails          |
 | `fill`       | `target`, `value` | Replace the value of an input                                   |
+| `upload`     | `target`, `files` | Choose files for a file input (see [Uploads](#uploads))         |
 | `press`      | `key`             | Press a key, such as `Enter`; a page it opens with 400+ fails   |
 | `expectText` | `text`            | Expect the text to become visible (case-insensitive substring)  |
 | `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
 | `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
+
+Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from 100 to 180000
+(three minutes): how long to wait for its element, text or URL (default 5000), or for the page it
+loads (`goto`, `reload`, `press`; default 15000). A page that a `click`, `fill`, `upload` or an
+expectation starts loading gets at least the default 15 seconds, or the step's `timeoutMs` when
+that is longer. Use it for slow work, such as generation that takes a minute:
+`{ "action": "expectText", "text": "Your portfolio is ready", "timeoutMs": 120000 }`. A failed
+expectation says how long it waited (`did not appear within 5 s`), and the report shows a timeout
+that is not the default next to its step (`waited up to 120 s`).
+
+### Uploads
+
+```json
+{
+  "action": "upload",
+  "target": { "role": "button", "name": "Upload résumé" },
+  "files": [
+    {
+      "path": "fixtures/resume.pdf",
+      "about": "A 2-page PDF résumé of a fictional product designer: name, 3 jobs, 3 projects"
+    },
+    "fixtures/photo.png"
+  ],
+  "timeoutMs": 10000
+}
+```
+
+`files` holds 1 to 10 files, each a path or `{ "path", "about" }`. Paths are relative to the project
+(the folder with `screw-bugs.json`, where `run` or the MCP server runs); absolute paths and `..`
+are rejected. `about` is one plain sentence (at most 200 characters) of what the file holds, shown
+next to the step in the report and in the reply that asks for a missing file; never interpreted.
+
+screw-bugs never makes these files: whoever writes the cases creates them in the project, such as
+in `fixtures/`, with synthetic test content and no real personal data. **The files are sent to the
+site under test.** Before anything starts, every file is checked: it must exist inside the project
+(a link that resolves outside it is refused), be a file, not be empty, be at most 50 MB, and have
+content that matches its extension, by its first and last bytes: `%PDF-` and `%%EOF` for `.pdf`,
+the PNG signature and end chunk for `.png`, JPEG, GIF and WebP signatures, a ZIP archive for
+`.docx`, `.pptx` and `.xlsx`, and valid UTF-8 text without NUL bytes for `.txt`, `.csv`, `.json`
+and `.md`. Files of other types are checked for existence and size only. When any file does not
+do, nothing starts, and the reply lists the files needed (`run` exits with code 7):
+
+```text
+Nothing was started: 1 upload file is missing or unusable.
+- fixtures/resume.pdf (PDF): missing. About: A 2-page PDF résumé of a fictional product designer: name, 3 jobs, 3 projects
+Create it at that path in the project with synthetic test content (no real personal data), then start the run again.
+/path/to/project
+```
+
+Other reasons are `a folder, not a file`, `empty`, `too big (63.0 MB; at most 50 MB)`,
+`not really a PDF; its content does not match its extension`, `outside the project (it links to a
+file elsewhere)` and `could not be read`. With `--json`, the error also has `projectRoot` and
+`files`: one `{ path, type, about?, problem, reason }` each, where `problem` is one of `missing`,
+`not_a_file`, `empty`, `too_big`, `wrong_type`, `outside_project` and `unreadable`.
+
+The target is the file input itself, or the control that opens the file chooser. A file input that
+the target matches, or one inside it, gets the files directly, even when it is hidden (styled
+dropzones usually hide theirs); otherwise the target is clicked and the files are set on the file
+chooser it opens. With neither within the step's wait, the case is blocked
+(`No file input or file chooser for label "Upload" within 5 s.`), and so it is when a single-file
+input or chooser is given more than one file. A screenshot after the upload shows the target, the
+ledger records each file's name and size (never its contents) with the step, and the evidence pack
+lists the file names. Files are never copied into the run folder.
 
 A case may also have `success`: one plain sentence of what success looks like, shown in the report
 next to the case and never interpreted.
@@ -213,12 +281,12 @@ and can be affected by it. A failed or blocked case does not stop the session; o
 crashes does, and the cases after it are then `not_verified`. A case whose first step is not `goto`
 starts at the job URL. A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
 error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
-page loads after 15.
+page loads after 15, unless a step gives its own `timeoutMs`.
 
 Every page load of a case is judged, in its own page and in any tab or window it opens (a
 `target="_blank"` link, `window.open`), whenever it happens. Before each step runs, and before the
 case is judged, screw-bugs waits until no page is loading (each for up to 15 seconds from when it
-started), then judges every page load since the previous step against the step during which it
+started, or the `timeoutMs` of its step), then judges every page load since the previous step against the step during which it
 started:
 
 - An HTTP error status (400 or above) fails that step, such as
@@ -368,6 +436,7 @@ error, not a prompt. Exit codes:
 | 4    | `doctor` found something missing     |
 | 5    | Not implemented yet                  |
 | 6    | Findings do not fit the run          |
+| 7    | Upload files missing or unusable     |
 | 70   | Internal error (please report it)    |
 | 130  | Stopped by Ctrl+C or SIGTERM         |
 
