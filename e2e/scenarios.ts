@@ -257,8 +257,10 @@ export const scenarios: ReadonlyArray<Scenario> = [
     },
   },
   {
-    // The prompt names the résumé but does not provide it: screw-bugs asks for it, and Claude,
-    // allowed to write files in the project only, makes one.
+    // The prompt names the résumé but does not provide it. Claude, allowed to write files in the
+    // project only, makes one: after screw-bugs asks for it (files needed), or up front, since the
+    // prompt names the path. Either is fine; the check records which. The files-needed reply
+    // itself is covered by the MCP and CLI tests.
     name: 'upload',
     writeFiles: true,
     prompt: (url) =>
@@ -269,10 +271,22 @@ export const scenarios: ReadonlyArray<Scenario> = [
       `including a reload in the middle of generating, with fixtures/resume.pdf as the résumé, ` +
       `and tell me how it went; no write-up needed.`,
     expect: (runs, { session, uploads }) => {
-      const asked = session.toolCalls.filter(
-        (call) =>
-          call.name === `${TOOL_PREFIX}start_run` && call.reply?.startsWith(FILES_NEEDED) === true,
+      // Tool calls in the order Claude made them.
+      const calls = session.toolCalls;
+      const isStart = (call: ToolCall) => call.name === `${TOOL_PREFIX}start_run`;
+      const isPdfWrite = (call: ToolCall) =>
+        call.name === 'Write' &&
+        call.isError !== true &&
+        /\.pdf$/i.test(String((call.input as { file_path?: unknown } | null)?.file_path ?? ''));
+      const firstStart = calls.findIndex(isStart);
+      const asked = calls.findIndex(
+        (call) => isStart(call) && call.reply?.startsWith(FILES_NEEDED) === true,
       );
+      const writtenAfterAsking =
+        asked >= 0 ? calls.findIndex((call, i) => i > asked && isPdfWrite(call)) : -1;
+      const restarted =
+        writtenAfterAsking >= 0 && calls.some((call, i) => i > writtenAfterAsking && isStart(call));
+      const writtenUpFront = firstStart >= 0 && calls.slice(0, firstStart).some(isPdfWrite);
       const pdfs = uploads.filter((file) => file.path.toLowerCase().endsWith('.pdf'));
       const sent = runs.flatMap((run) =>
         run.ledger?.state === 'finished'
@@ -290,11 +304,15 @@ export const scenarios: ReadonlyArray<Scenario> = [
       const lastCases = last?.ledger?.cases ?? [];
       return [
         {
-          name: 'screw-bugs asked for the missing résumé before starting a run (files needed)',
-          ok: asked.length > 0,
-          detail: asked.length
-            ? asked[0]!.reply!.split('\n').slice(0, 2).join(' | ')
-            : 'no files-needed reply',
+          name: 'The résumé was made before a run used it (after files needed, or up front)',
+          ok: restarted || writtenUpFront,
+          detail: restarted
+            ? `files needed, then written, then restarted: ${calls[asked]!.reply!.split('\n').slice(0, 2).join(' | ')}`
+            : writtenUpFront
+              ? 'written up front, before the first start_run (no files-needed reply)'
+              : asked >= 0
+                ? 'files needed, but no PDF written and no start_run after it'
+                : 'no PDF written before a start_run, and no files-needed reply',
         },
         {
           name: 'Claude created a real PDF in the project (%PDF- … %%EOF)',
