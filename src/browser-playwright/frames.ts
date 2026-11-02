@@ -14,6 +14,14 @@ export interface FrameElementInfo {
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
   readonly visible: boolean;
+  /** Its opacity with that of the elements around it in its document, as `captureState` reads it. */
+  readonly opacity: number;
+  /**
+   * The part of its document's viewport not cut away by the elements around it that clip their
+   * overflow, in CSS pixels of that viewport; missing when none of them does. Empty when one cuts
+   * it away whole.
+   */
+  readonly clip?: { x: number; y: number; width: number; height: number };
   /** Where its document starts inside its box (border and padding), and its size there. */
   readonly left: number;
   readonly top: number;
@@ -26,7 +34,8 @@ export interface FrameElementInfo {
 
 /**
  * What a highlight can name an `<iframe>` by (its tag, role, title or ARIA label, ID, classes and
- * test ID), whether it is visible, and where its document shows inside it.
+ * test ID), whether it is visible, how transparent and how cut away it is, as `captureState` judges
+ * its own elements, and where its document shows inside it.
  */
 export const frameElementInfo = (element: unknown): FrameElementInfo => {
   const g: any = globalThis;
@@ -42,6 +51,23 @@ export const frameElementInfo = (element: unknown): FrameElementInfo => {
   const testId = el.getAttribute('data-testid');
   const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
   const [padLeft, padTop] = [px(style.paddingLeft), px(style.paddingTop)];
+  const doc = el.ownerDocument;
+  let opacity = 1;
+  for (let up = el; up && up !== doc.documentElement; up = up.parentElement) {
+    const own = Number.parseFloat(g.getComputedStyle(up).opacity);
+    opacity *= Number.isFinite(own) ? own : 1;
+  }
+  // As in `captureState`: the page scrolls, so its root and body do not clip.
+  let clip: { x: number; y: number; width: number; height: number } | undefined;
+  for (let up = el.parentElement; up && up !== doc.body; up = up.parentElement) {
+    const around = g.getComputedStyle(up);
+    if ([around.overflowX, around.overflowY].every((o: string) => o === 'visible')) continue;
+    const r = up.getBoundingClientRect();
+    const [left, top] = [Math.max(r.left, clip?.x ?? r.left), Math.max(r.top, clip?.y ?? r.top)];
+    const right = Math.min(r.right, clip === undefined ? r.right : clip.x + clip.width);
+    const bottom = Math.min(r.bottom, clip === undefined ? r.bottom : clip.y + clip.height);
+    clip = { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  }
   return {
     tag: String(el.tagName).toLowerCase(),
     ...(role !== undefined ? { role } : {}),
@@ -53,6 +79,8 @@ export const frameElementInfo = (element: unknown): FrameElementInfo => {
       typeof el.checkVisibility === 'function'
         ? el.checkVisibility({ visibilityProperty: true })
         : style.visibility !== 'hidden',
+    opacity,
+    ...(clip !== undefined ? { clip } : {}),
     left: (Number(el.clientLeft) || 0) + padLeft,
     top: (Number(el.clientTop) || 0) + padTop,
     width: Math.max(0, (Number(el.clientWidth) || 0) - padLeft - px(style.paddingRight)),

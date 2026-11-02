@@ -816,6 +816,64 @@ describe('placing highlights in frames', () => {
     });
   });
 
+  it('leaves out a copy outside where its frame shows when another one shows, per frame', () => {
+    // A second "Hi, I'm Nadia" below the preview's first screen, and one that is not visible.
+    const copy = (y: number, extra: Partial<Candidate> = {}): Candidate => ({
+      tag: 'h1',
+      role: 'heading',
+      name: "Hi, I'm Nadia",
+      text: "Hi, I'm Nadia",
+      box: box(120, y),
+      frame: 0,
+      ...extra,
+    });
+    const twice: ShotPage = { ...framed, candidates: [...framed.candidates, copy(620)] };
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, twice)).toEqual({
+      _tag: 'found',
+      box: box(120, 210),
+      ignored:
+        '1 more match outside the part of its frame css "iframe.preview" that shows on this screenshot was ignored',
+    });
+    // On the image, but cut away inside the frame: not visible, said so too.
+    const hidden: ShotPage = {
+      ...framed,
+      candidates: [...framed.candidates, copy(300, { visible: false })],
+    };
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, hidden)).toMatchObject({
+      _tag: 'found',
+      ignored: '1 more match that was not visible was ignored',
+    });
+    // Two where the frame shows are still two.
+    const both: ShotPage = { ...framed, candidates: [...framed.candidates, copy(300)] };
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, both)).toEqual({
+      _tag: 'ambiguous',
+      reason: '2 elements match on this screenshot; name it more precisely',
+    });
+    // A match the frame did not save still keeps the one that shows from being proven unique,
+    // whatever was left out; the page's own unsaved elements do not count in the frame.
+    const unsaved = {
+      found: 400,
+      complete: true,
+      unsaved: { [candidateKey.text("hi, i'm nadia")]: 1 },
+      nested: [],
+    };
+    expect(
+      resolveHighlight(
+        { frame: preview, text: "Hi, I'm Nadia" },
+        {
+          ...twice,
+          frames: twice.frames!.map((f, i) => (i === 0 ? { ...f, truncated: unsaved } : f)),
+        },
+      ),
+    ).toMatchObject({
+      _tag: 'ambiguous',
+      reason: expect.stringContaining('1 more element that was not saved matches too'),
+    });
+    expect(
+      resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, { ...twice, truncated: unsaved }),
+    ).toMatchObject({ _tag: 'found' });
+  });
+
   it('reports frames it cannot tell apart or find in words', () => {
     expect(resolveHighlight({ frame: { css: 'iframe' }, text: 'Other' }, framed)).toEqual({
       _tag: 'ambiguous',

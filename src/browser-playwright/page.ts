@@ -406,12 +406,15 @@ const within = <A>(ms: number, effect: Effect.Effect<A, PageActionFailed>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
-/** The part of `box` inside `clip`, or undefined when none of it is. */
-const intersect = (box: Box, clip: Box): Box | undefined => {
-  const x = Math.max(box.x, clip.x);
-  const y = Math.max(box.y, clip.y);
-  const right = Math.min(box.x + box.width, clip.x + clip.width);
-  const bottom = Math.min(box.y + box.height, clip.y + clip.height);
+/** The part of `box` inside every clip, or undefined when none of it is. */
+const intersect = (box: Box, ...clips: ReadonlyArray<Box>): Box | undefined => {
+  let [x, y] = [box.x, box.y];
+  let [right, bottom] = [box.x + box.width, box.y + box.height];
+  for (const clip of clips) {
+    [x, y] = [Math.max(x, clip.x), Math.max(y, clip.y)];
+    right = Math.min(right, clip.x + clip.width);
+    bottom = Math.min(bottom, clip.y + clip.height);
+  }
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
 };
 
@@ -421,11 +424,16 @@ const EVERYWHERE: Box = { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
 /** How long reading the frames of a screenshot may take, all together. */
 export const FRAMES_TIMEOUT_MS = 4_000;
 
+/** Below this opacity, with that of what is around it, an element is not seen (as in `captureState`). */
+const SEEN_OPACITY = 0.1;
+
 /**
  * A frame visible in the page: its `<iframe>` element described, the frame it is in (an index
  * into the list), and where its document shows, in CSS pixels of the main viewport: `content`
- * whole, `shown` the part inside the frames around it. `sx` and `sy` are how much a CSS
- * transform scales it.
+ * whole, `shown` the part inside the view, the frames around it and what clips it. `sx` and `sy`
+ * are how much a CSS transform scales it. `cut` is the part not cut away by elements around it or
+ * around the frames it is in that clip their overflow (undefined when none does), and `opacity`
+ * how transparent it is with them: its elements are seen only through both.
  */
 interface VisibleFrame {
   readonly frame: Frame;
@@ -433,6 +441,8 @@ interface VisibleFrame {
   readonly element: Omit<ShotFrame, 'box' | 'url' | 'parent' | 'truncated' | 'unread'>;
   readonly content: Box;
   readonly shown: Box;
+  readonly cut: Box | undefined;
+  readonly opacity: number;
   readonly sx: number;
   readonly sy: number;
 }
@@ -471,7 +481,27 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             width: info.width * sx,
             height: info.height * sy,
           };
-          const shown = intersect(content, clip);
+          // What clips the `<iframe>` is in its own document's viewport: the one of the frame it
+          // is in, which shows at that frame's `content`, scaled as it is.
+          const outer = parent === undefined ? undefined : listed[parent];
+          const own =
+            info.clip === undefined
+              ? undefined
+              : outer === undefined
+                ? info.clip
+                : {
+                    x: outer.content.x + info.clip.x * outer.sx,
+                    y: outer.content.y + info.clip.y * outer.sy,
+                    width: info.clip.width * outer.sx,
+                    height: info.clip.height * outer.sy,
+                  };
+          const cut =
+            own === undefined
+              ? outer?.cut
+              : outer?.cut === undefined
+                ? own
+                : (intersect(own, outer.cut) ?? { ...own, width: 0, height: 0 });
+          const shown = intersect(content, clip, ...(cut === undefined ? [] : [cut]));
           if (shown === undefined) continue;
           found++;
           if (listed.length >= max) continue;
@@ -483,7 +513,8 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             ...(info.classes !== undefined ? { classes: info.classes } : {}),
             ...(info.testId !== undefined ? { testId: info.testId } : {}),
           };
-          listed.push({ frame: child, parent, element, content, shown, sx, sy });
+          const opacity = (outer?.opacity ?? 1) * info.opacity;
+          listed.push({ frame: child, parent, element, content, shown, cut, opacity, sx, sy });
           yield* visit(child, listed.length - 1, shown);
         }
       });
@@ -835,6 +866,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                             fullPage: false,
                             max,
                             textMax: 200,
+                            opacity: frame.opacity,
                           }),
                         firstLine,
                       ),
@@ -880,11 +912,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           ...(c.content !== undefined ? { content: scaled(c.content, scale) } : {}),
         }));
         // Elements of a frame: from its viewport into the image, after the page's own, with
-        // `parent` counted among all candidates.
+        // `parent` counted among all candidates. One wholly in a part of the frame that an
+        // element around it cuts away is not visible, as one cut away in the page is not; one
+        // only outside where the frame shows is outside the screenshot (see `resolveHighlight`).
         const frames: Array<ShotFrame> = [];
         const inFrames: Array<Candidate> = [];
         for (const [index, { frame, inner, unread }] of (framed?.read ?? []).entries()) {
-          const { content, shown, sx, sy } = frame;
+          const { content, shown, cut, sx, sy } = frame;
           const onPage = (b: Box): Box =>
             scaled(
               {
@@ -904,14 +938,20 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             ...(inner?.truncated !== undefined ? { truncated: inner.truncated } : {}),
             ...(unread !== undefined ? { unread } : {}),
           });
-          for (const c of inner?.candidates ?? [])
+          const cutOnImage =
+            cut === undefined ? undefined : scaled({ ...cut, x: cut.x + dx, y: cut.y + dy }, scale);
+          for (const c of inner?.candidates ?? []) {
+            const on = onPage(c.box);
+            const cutAway = cutOnImage !== undefined && intersect(on, cutOnImage) === undefined;
             inFrames.push({
               ...c,
-              box: onPage(c.box),
+              box: on,
               ...(c.content !== undefined ? { content: onPage(c.content) } : {}),
               ...(c.parent !== undefined ? { parent: c.parent + offset } : {}),
+              ...(cutAway ? { visible: false } : {}),
               frame: index,
             });
+          }
         }
         return {
           width,
@@ -971,7 +1011,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           visibleFrames(page, EVERYWHERE, FACT_FRAMES_MAX),
         );
         const frames: Array<NonNullable<PageFacts['frames']>[number]> = [];
-        for (const { frame } of visible?.listed ?? []) {
+        for (const { frame, opacity } of visible?.listed ?? []) {
+          // A frame there but too transparent to see has no text to show.
+          if (opacity < SEEN_OPACITY) continue;
           const excerpt = yield* within(
             MEASURE_TIMEOUT_MS + 250,
             attempt(

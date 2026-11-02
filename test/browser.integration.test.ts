@@ -218,6 +218,23 @@ const pages: Record<string, string> = {
   '/remote': `<!doctype html><title>Remote</title><style>body { margin: 0 }</style>
     <p style="margin: 0">Remote frame</p>
     <button onclick="document.body.append('Remote clicked')">Remote button</button>`,
+  // Frames that are there but not all seen: one almost transparent, one in a box that cuts it
+  // off after 60 px, one with a button below its first screen too, and one far below the fold
+  // whose text fades in once scrolled to. A marker halfway down tells where the page is scrolled.
+  '/frames-seen': `<!doctype html><title>Frames seen</title>
+    <style>body { margin: 0 } iframe { border: 0; display: block }</style>
+    <h1 style="margin: 8px">Frames seen</h1>
+    <iframe class="faint" style="opacity: 0.05; width: 400px; height: 100px"
+      srcdoc="<p>Faint text</p>"></iframe>
+    <div style="overflow: hidden; height: 60px"><iframe class="cut" style="width: 400px; height: 300px"
+      srcdoc="<style>body { margin: 0 } p { margin: 0; height: 20px }</style><p>Shown part</p><div style='height: 150px'></div><p>Cut part</p>"></iframe></div>
+    <iframe class="twice" style="width: 400px; height: 100px"
+      srcdoc="<style>body { margin: 0 }</style><button>Publish</button><div style='height: 600px'></div><button>Publish</button>"></iframe>
+    <p style="position: absolute; top: 1500px; margin: 0">Middle marker</p>
+    <div style="height: 2400px"></div>
+    <iframe class="fade" style="width: 400px; height: 120px"
+      srcdoc="<style>.f { opacity: 0; transition: opacity 0.2s } .f.in { opacity: 1 }</style><p class='f'>Faded in</p><script>new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) e.target.classList.add('in'); })).observe(document.querySelector('.f'));</script>"></iframe>
+    <p>Page end</p>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -2258,5 +2275,123 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     90_000,
+  );
+  it.live(
+    'judges what frames show like the page: transparent, cut away, below where it shows, faded in',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const twice = { css: 'iframe.twice' };
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}frames-seen`,
+            cases: [
+              {
+                id: 'seen',
+                title: 'The whole page with its frames',
+                steps: [{ action: 'screenshot', name: 'whole' }],
+              },
+              {
+                id: 'kept',
+                title: 'Scrolled before a full-page screenshot, and still there after it',
+                steps: [
+                  { action: 'scroll', frame: twice, to: 'bottom' },
+                  { action: 'scroll', by: 1_000 },
+                  { action: 'screenshot', name: 'whole' },
+                  { action: 'scroll', by: 1 },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+            ['seen', 'passed'],
+            ['kept', 'passed'],
+          ]);
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          const shotOf = (index: number, name: string) =>
+            fs
+              .readFileString(
+                path.join(dir, ledger.cases[index]!.shots!.find((s) => s.name === name)!.page!),
+              )
+              .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))));
+          const find = (page: ShotPage, target: Target) => resolveHighlight(target, page);
+
+          const whole = yield* shotOf(0, 'whole');
+          const scale = whole.scale;
+          const inFrame = (start: string) =>
+            whole.candidates.find((c) => c.frame !== undefined && c.text?.startsWith(start));
+          expect(whole.frames?.map((f) => f.classes?.[0])).toEqual([
+            'faint',
+            'cut',
+            'twice',
+            'fade',
+          ]);
+          // Seen through an almost transparent <iframe>, its text is not seen.
+          expect(inFrame('Faint text')?.visible).toBe(false);
+          expect(find(whole, { frame: { css: 'iframe.faint' }, text: 'Faint text' })).toEqual({
+            _tag: 'missing',
+            reason: 'the element was not visible when the screenshot was taken',
+          });
+          // The box around the frame cuts it off after 60 px: only that much of it shows, and what
+          // is below is cut away, as in the page.
+          expect(whole.frames?.[1]?.box.height).toBeCloseTo(60 * scale, 0);
+          expect(inFrame('Shown part')).not.toHaveProperty('visible');
+          expect(inFrame('Cut part')?.visible).toBe(false);
+          // The frame's box is only the part that shows, so a highlight there says it is outside.
+          expect(find(whole, { frame: { css: 'iframe.cut' }, text: 'Cut part' })).toEqual({
+            _tag: 'missing',
+            reason:
+              'the element is outside the part of its frame css "iframe.cut" that shows on this screenshot',
+          });
+          // A copy below where the frame shows is left out, and said so.
+          const top = find(whole, { frame: twice, role: 'button', name: 'Publish' });
+          expect(top).toMatchObject({
+            _tag: 'found',
+            ignored:
+              '1 more match outside the part of its frame css "iframe.twice" that shows on this screenshot was ignored',
+          });
+          // Scrolled through before the screenshot, the far frame's text faded in.
+          expect(inFrame('Faded in')).toBeDefined();
+          expect(inFrame('Faded in')).not.toHaveProperty('visible');
+          expect(find(whole, { frame: { css: 'iframe.fade' }, text: 'Faded in' })._tag).toBe(
+            'found',
+          );
+          // The transparent frame has no text to tell in the page facts.
+          const texts = ledger.cases[0]!.facts?.frames?.map((f) => f.text) ?? [];
+          expect(texts.some((t) => t?.includes('Shown part'))).toBe(true);
+          expect(texts.some((t) => t?.includes('Faint'))).toBe(false);
+
+          // The scroll-through leaves the frame where the step scrolled it: its second button
+          // is the one that shows, below where the first one did.
+          const kept = yield* shotOf(1, 'whole');
+          const bottom = find(kept, { frame: twice, role: 'button', name: 'Publish' });
+          expect(bottom).toMatchObject({ _tag: 'found', ignored: expect.any(String) });
+          expect(bottom._tag === 'found' && top._tag === 'found' && bottom.box.y > top.box.y).toBe(
+            true,
+          );
+          // And the page where the step scrolled it: one pixel further after it, not at its top.
+          const marker = (page: ShotPage) =>
+            page.candidates.find((c) => c.text === 'Middle marker')!.box.y / scale;
+          expect(marker(yield* shotOf(1, 'step2-scroll'))).toBeCloseTo(500, 0);
+          expect(marker(yield* shotOf(1, 'step4-scroll'))).toBeCloseTo(499, 0);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
   );
 });

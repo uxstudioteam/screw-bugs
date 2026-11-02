@@ -184,11 +184,14 @@ export const contentWithin = (content: Box | undefined, box: Box): Box | undefin
 /** Why a mark is refused on an element that was in the page but not seen on the screenshot. */
 export const NOT_VISIBLE = 'the element was not visible when the screenshot was taken';
 
-/** Matches left out as not on the screenshot, in words: `1 more match outside ... was ignored`. */
-const ignoredText = (outside: number, unseen: number): string | undefined => {
+/**
+ * Matches left out as not on the screenshot, in words: `1 more match outside this screenshot was
+ * ignored`. `where` is what they were outside of.
+ */
+const ignoredText = (outside: number, unseen: number, where: string): string | undefined => {
   const parts = [
     ...(outside > 0
-      ? [`${outside} more ${outside === 1 ? 'match' : 'matches'} outside this screenshot`]
+      ? [`${outside} more ${outside === 1 ? 'match' : 'matches'} outside ${where}`]
       : []),
     ...(unseen > 0
       ? [
@@ -204,14 +207,29 @@ const ignoredText = (outside: number, unseen: number): string | undefined => {
 };
 
 /**
+ * The part of a screenshot one document shows in: the box on the image where it shows (for a
+ * frame, the part of it that shows), and how to say "outside" it.
+ */
+export interface ShownPart {
+  readonly box: Box;
+  /** Such as `the part of its frame css "iframe.preview" that shows on this screenshot`. */
+  readonly where: string;
+}
+
+/**
  * Finds `target` among the elements saved with a screenshot. When several match, an element
  * inside another match wins over that one (text is in every ancestor too), then an exact name or
- * text over a partial one. Then, when some of those left are on the screenshot (on its image, and
- * visible when it was taken), the others are left out and said so: a copy far below a viewport
- * screenshot, or one that is transparent, is not what the agent saw. More than one left, unless
- * they share one box, is ambiguous; an element the page had but did not show gets no mark.
+ * text over a partial one. Then, when some of those left are on the screenshot (on its image, in
+ * `part` when given, and visible when it was taken), the others are left out and said so: a copy
+ * far below a viewport screenshot or below where its frame shows, or one that is transparent, is
+ * not what the agent saw. More than one left, unless they share one box, is ambiguous; an element
+ * the page had but did not show gets no mark. The box is cut to `part`.
  */
-export const resolveTarget = (target: ElementTarget, page: ShotPage): Resolution => {
+export const resolveTarget = (
+  target: ElementTarget,
+  page: ShotPage,
+  part?: ShownPart,
+): Resolution => {
   const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
   if (target.css !== undefined && css === undefined)
     return {
@@ -241,12 +259,16 @@ export const resolveTarget = (target: ElementTarget, page: ShotPage): Resolution
   let left = matched.filter((m) => !holders.has(m.index));
   if (left.length > 1 && left.some((m) => m.how === 'exact'))
     left = left.filter((m) => m.how === 'exact');
-  const onImage = (c: Candidate) => clampBox(c.box, page.width, page.height) !== undefined;
+  const where = part?.where ?? 'this screenshot';
+  /** The part of an element's box on the image, and where its document shows. */
+  const placed = (c: Candidate) =>
+    clampBox(part === undefined ? c.box : clipBox(c.box, part.box), page.width, page.height);
+  const onImage = (c: Candidate) => placed(c) !== undefined;
   const shown = left.filter((m) => m.c.visible !== false && onImage(m.c));
   let ignored: string | undefined;
   if (shown.length > 0 && shown.length < left.length) {
     const outside = left.filter((m) => !onImage(m.c)).length;
-    ignored = ignoredText(outside, left.length - shown.length - outside);
+    ignored = ignoredText(outside, left.length - shown.length - outside, where);
     left = shown;
   }
   const [first] = left;
@@ -260,9 +282,8 @@ export const resolveTarget = (target: ElementTarget, page: ShotPage): Resolution
       ? undefined
       : doubt(target, css, first, page.truncated, page.candidates.length);
   if (unsure !== undefined) return { _tag: 'ambiguous', reason: unsure };
-  const box = clampBox(first.c.box, page.width, page.height);
-  if (box === undefined)
-    return { _tag: 'missing', reason: 'the element is outside this screenshot' };
+  const box = placed(first.c);
+  if (box === undefined) return { _tag: 'missing', reason: `the element is outside ${where}` };
   if (first.c.visible === false) return { _tag: 'missing', reason: NOT_VISIBLE };
   const content = contentWithin(first.c.content, box);
   return {
@@ -346,7 +367,9 @@ const resolveFrame = (
 /**
  * Finds a highlight's element on a screenshot: in the frames its `frame` names, outermost first,
  * then among that document's elements (`resolveTarget`). An element in a frame gets only the part
- * of its box where the frame shows. One without `frame` is looked for in the page itself only,
+ * of its box where the frame shows, and a match outside that part counts as outside the
+ * screenshot, as a copy below a viewport screenshot does. The frame's own `truncated` decides
+ * whether a match is unique there. One without `frame` is looked for in the page itself only,
  * as a step would; when it is missing there but in a frame, the reason says so.
  */
 export const resolveHighlight = (target: Target, page: ShotPage): Resolution => {
@@ -357,7 +380,17 @@ export const resolveHighlight = (target: Target, page: ShotPage): Resolution => 
     frame = found.index;
   }
   const element = elementOf(target);
-  const resolution = resolveTarget(element, documentOf(page, frame));
+  const shown = frame === undefined ? undefined : page.frames?.[frame]?.box;
+  const resolution = resolveTarget(
+    element,
+    documentOf(page, frame),
+    shown === undefined
+      ? undefined
+      : {
+          box: shown,
+          where: `the part of its frame${describeFrames(framesOf(target.frame)).replace(/^ in iframe/, '')} that shows on this screenshot`,
+        },
+  );
   if (frame === undefined) {
     if (resolution._tag !== 'missing' || page.frames === undefined) return resolution;
     const css = element.css !== undefined ? parseSimpleSelector(element.css) : undefined;
@@ -371,16 +404,7 @@ export const resolveHighlight = (target: Target, page: ShotPage): Resolution => 
         }
       : resolution;
   }
-  if (resolution._tag !== 'found') return resolution;
-  const shown = page.frames?.[frame]?.box;
-  const box = shown === undefined ? undefined : contentWithin(resolution.box, shown);
-  if (box === undefined)
-    return {
-      _tag: 'missing',
-      reason: `the element is outside the part of its frame${describeFrames(framesOf(target.frame)).replace(/^ in iframe/, '')} that shows on this screenshot`,
-    };
-  const content = contentWithin(resolution.content, box);
-  return { _tag: 'found', box, ...(content !== undefined ? { content } : {}) };
+  return resolution;
 };
 
 /**

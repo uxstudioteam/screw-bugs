@@ -36,12 +36,15 @@ export interface CapturedTruncation {
  * When it found more than it kept, or the page was too big to look at whole, `truncated` says so,
  * with how many elements not kept share each key (as `candidateKeys` makes them) of a kept one.
  * Each element's `content` is where its visible text and images are, as in `contentOf`. An
- * element that is there but not seen (see `seen`) is kept with `visible: false`.
+ * element that is there but not seen (see `seen`) is kept with `visible: false`. In a frame,
+ * `opacity` is that of its `<iframe>` with what is around it (see `frameElementInfo`), so an
+ * element is seen through it.
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
   readonly max: number;
   readonly textMax: number;
+  readonly opacity?: number;
 }) => {
   const g: any = globalThis;
   const doc = g.document;
@@ -236,11 +239,12 @@ export const captureState = (options: {
    * Whether an element can be seen, beyond having a size and `visibility: visible` (elements
    * without those are not kept at all): not almost transparent with its ancestors' opacity (as a
    * section that fades in on scroll is until it does), and not cut away whole by an ancestor that
-   * clips its overflow. The page itself scrolls, so its root and body do not clip here.
+   * clips its overflow. The page itself scrolls, so its root and body do not clip here. A frame's
+   * document is seen through its `<iframe>`: through its opacity, too.
    */
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
-    if (!el || el === doc.documentElement) return 1;
+    if (!el || el === doc.documentElement) return options.opacity ?? 1;
     const known = opacities.get(el);
     if (known !== undefined) return known;
     const own = Number.parseFloat(g.getComputedStyle(el).opacity);

@@ -249,6 +249,12 @@ work. Reasons and reports name the frame: `click text "Contact" in iframe css "i
 Text inside a frame is never found without `frame`, as in the browser, where the page's own
 document does not hold it.
 
+Screenshots save the elements of the frames that show on them, judged as the page's own are: an
+element is not visible when it is almost transparent with its `<iframe>` and what is around that,
+or in a part of the frame that a box around the `<iframe>` cuts away. The scroll-through before a
+full-page screenshot scrolls only the page, so frames it brings into view get to show what they
+show once scrolled to, and a frame stays where a `scroll` step left it.
+
 ### Uploads
 
 ```json
