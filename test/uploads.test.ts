@@ -8,7 +8,13 @@ import {
   formatFilesNeeded,
   uploadTypeOf,
 } from '../src/core/index.js';
-import { type JobSpec, type UploadFile, UPLOAD_MAX_BYTES } from '../src/schema/index.js';
+import {
+  ABOUT_MAX,
+  type JobSpec,
+  type UploadFile,
+  UPLOAD_MAX_BYTES,
+  uploadFilesOf,
+} from '../src/schema/index.js';
 import { tempRoot } from './fakes.js';
 
 const bytes = (...parts: ReadonlyArray<string | ReadonlyArray<number>>) => {
@@ -123,19 +129,39 @@ describe('files needed', () => {
     );
   });
 
-  it('lists at most ten files, each about cut to one short line', () => {
+  it('lists at most ten files, each about whole on one line', () => {
+    // As long as an about may be: it is shown whole, never cut short.
+    const about = `Line one\nline two ${'x'.repeat(ABOUT_MAX - 18)}`;
+    expect(about).toHaveLength(ABOUT_MAX);
     const many = Array.from({ length: 13 }, (_, i): FileNeeded => ({
       path: `f/${i}.pdf`,
       type: 'PDF',
-      about: `Line one\nline two ${'x'.repeat(200)}`,
+      about,
       problem: 'missing',
       reason: 'missing',
     }));
     const lines = formatFilesNeeded(many).split('\n');
     expect(lines.filter((line) => line.startsWith('- f/'))).toHaveLength(10);
     expect(lines).toContain('- and 3 more.');
-    for (const line of lines) expect(line.length).toBeLessThanOrEqual(200);
-    expect(lines[1]).toContain('About: Line one line two x');
+    expect(lines[1]).toBe(`- f/0.pdf (PDF): missing. About: ${about.replace('\n', ' ')}`);
+    expect(lines[1]).not.toContain('…');
+  });
+
+  it('says when a file skips its type check on purpose', () => {
+    expect(
+      formatFilesNeeded([
+        {
+          path: 'fixtures/fake.pdf',
+          type: 'PDF',
+          about: 'A text file named .pdf',
+          allowMismatch: true,
+          problem: 'missing',
+          reason: 'missing',
+        },
+      ]).split('\n')[1],
+    ).toBe(
+      '- fixtures/fake.pdf (PDF, type check skipped on purpose): missing. About: A text file named .pdf',
+    );
   });
 });
 
@@ -248,6 +274,70 @@ layer(NodeServices.layer)('upload files on disk', (it) => {
           reason: 'outside the project (it links to a file elsewhere)',
         },
       ]);
+    }),
+  );
+
+  it.effect('takes a file whose content does not match on purpose, and checks the rest', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const at = (name: string) => path.join(root, name);
+      yield* fs.writeFileString(at('fake.pdf'), 'This is not a PDF, just text.');
+      yield* fs.writeFile(at('empty.pdf'), new Uint8Array());
+      yield* fs.writeFile(at('big.pdf'), new Uint8Array());
+      yield* fs.truncate(at('big.pdf'), UPLOAD_MAX_BYTES + 1);
+      const { sources, needed } = yield* checkUploads(
+        root,
+        jobWith([
+          { path: 'fake.pdf', about: 'A text file named .pdf', allowMismatch: true },
+          { path: 'missing.pdf', allowMismatch: true },
+          { path: 'empty.pdf', allowMismatch: true },
+          { path: 'big.pdf', allowMismatch: true },
+        ]),
+      );
+      expect(sources).toEqual([
+        { path: 'fake.pdf', absolute: yield* fs.realPath(at('fake.pdf')), size: 29 },
+      ]);
+      expect(needed.map((f) => [f.path, f.problem, f.allowMismatch])).toEqual([
+        ['missing.pdf', 'missing', true],
+        ['empty.pdf', 'empty', true],
+        ['big.pdf', 'too_big', true],
+      ]);
+    }),
+  );
+
+  it.effect('checks a file that one step allows a mismatch for and another does not', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* fs.writeFileString(path.join(root, 'fake.pdf'), 'Not a PDF.');
+      const spec: JobSpec = {
+        version: 1,
+        url: 'https://a.dev',
+        cases: [
+          {
+            id: 'a',
+            title: 'A',
+            steps: [
+              {
+                action: 'upload',
+                target: { text: 'Upload' },
+                files: [{ path: 'fake.pdf', allowMismatch: true }],
+              },
+            ],
+          },
+          {
+            id: 'b',
+            title: 'B',
+            steps: [{ action: 'upload', target: { text: 'Upload' }, files: ['fake.pdf'] }],
+          },
+        ],
+      };
+      expect(uploadFilesOf(spec.cases ?? [])).toEqual([{ path: 'fake.pdf' }]);
+      const { needed } = yield* checkUploads(root, spec);
+      expect(needed.map((f) => f.problem)).toEqual(['wrong_type']);
     }),
   );
 

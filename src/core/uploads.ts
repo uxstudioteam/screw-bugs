@@ -4,7 +4,8 @@ import { UPLOAD_MAX_BYTES } from '../schema/index.js';
  * Upload files are made by the caller, never by screw-bugs. Before a run starts, every file its
  * upload steps give is checked against the disk; what is wrong with one is listed as a file
  * needed (`FileNeeded`), so the caller's agent can create it and start the run again. The content
- * check is by magic bytes, so a text file renamed to `.pdf` is caught.
+ * check is by magic bytes, so a text file renamed to `.pdf` is caught, unless the job skips it on
+ * purpose for that file (`allowMismatch`), to test how a site handles an invalid file.
  */
 
 /** How many bytes from the start of a file `contentMatches` looks at (text files are checked in it). */
@@ -127,6 +128,8 @@ export interface FileNeeded {
   /** What it should be, from its extension (`uploadTypeOf`). */
   readonly type: string;
   readonly about?: string;
+  /** The job skips its content check on purpose (see `UploadFile`). */
+  readonly allowMismatch?: boolean;
   readonly problem: FileProblem;
   /** `problem` in words, such as `not really a PDF`. */
   readonly reason: string;
@@ -159,27 +162,27 @@ export const fileProblemText = (
   }
 };
 
-/** A files-needed reply lists at most this many files; each `about` is cut to `ABOUT_LISTED`. */
+/** A files-needed reply lists at most this many files. */
 export const FILES_LISTED = 10;
-export const ABOUT_LISTED = 120;
 
-const oneLine = (text: string, max: number): string => {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
-};
+/** What the files-needed reply and the report say of a file whose content check is skipped. */
+export const MISMATCH_ALLOWED = 'type check skipped on purpose';
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /**
  * The reply when upload files are missing or unusable, so nothing started: a sentence with the
- * count, one line per file (path, type, why, and what it should hold), then one sentence telling
- * the caller to create them with synthetic content and start again.
+ * count, one line per file (path, type, why, and what it should hold, whole: `about` is at most
+ * `ABOUT_MAX` characters already), then one sentence telling the caller to create them with
+ * synthetic content and start again.
  */
 export const formatFilesNeeded = (files: ReadonlyArray<FileNeeded>): string => {
   const lines = files
     .slice(0, FILES_LISTED)
     .map(
       (file) =>
-        `- ${file.path} (${file.type}): ${file.reason}` +
-        (file.about?.trim() ? `. About: ${oneLine(file.about, ABOUT_LISTED)}` : ''),
+        `- ${file.path} (${file.type}${file.allowMismatch === true ? `, ${MISMATCH_ALLOWED}` : ''}): ${file.reason}` +
+        (file.about?.trim() ? `. About: ${oneLine(file.about)}` : ''),
     );
   const more = files.length - FILES_LISTED;
   const one = files.length === 1;

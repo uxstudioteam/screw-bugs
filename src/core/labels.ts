@@ -108,10 +108,13 @@ export const elementBoxes = (page: ShotPage): ReadonlyArray<Box> => {
   const seen = new Set<string>();
   return page.candidates.flatMap((c, i) => {
     if (holders.has(i) || c.visible === false) return [];
-    const x = Math.max(0, Math.floor(c.box.x));
-    const y = Math.max(0, Math.floor(c.box.y));
-    const right = Math.min(page.width, Math.ceil(c.box.x + c.box.width));
-    const bottom = Math.min(page.height, Math.ceil(c.box.y + c.box.height));
+    // An element in a frame shows only where its frame does.
+    const shown = c.frame === undefined ? undefined : page.frames?.[c.frame]?.box;
+    const box = shown === undefined ? c.box : clipBox(c.box, shown);
+    const x = Math.max(0, Math.floor(box.x));
+    const y = Math.max(0, Math.floor(box.y));
+    const right = Math.min(page.width, Math.ceil(box.x + box.width));
+    const bottom = Math.min(page.height, Math.ceil(box.y + box.height));
     const key = `${x},${y},${right},${bottom}`;
     if (right <= x || bottom <= y || seen.has(key)) return [];
     seen.add(key);

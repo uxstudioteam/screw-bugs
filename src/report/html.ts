@@ -191,6 +191,8 @@ const uploadFiles = (step: CaseView['steps'][number]) => {
                 file.size !== undefined
                   ? html` <span class="note">${formatBytes(file.size)}</span>`
                   : ''
+              }${
+                file.note !== undefined ? html` <span class="note">(${file.note})</span>` : ''
               }${file.about !== undefined ? html`: ${file.about}` : ''}</span
             >`,
         )}</span

@@ -4,6 +4,7 @@ import {
   devices,
   errors,
   type Frame,
+  type FrameLocator,
   type Browser as PlaywrightBrowser,
   type Page,
   type Request,
@@ -13,7 +14,9 @@ import {
   type BrowserPage,
   type BrowserSessionPage,
   clampBox,
+  describeFrames,
   describeTarget,
+  type Frames,
   type LoadProblem,
   PageActionFailed,
   type Refusal,
@@ -27,13 +30,23 @@ import {
   DEFAULT_LOAD_MS,
   DEFAULT_WAIT_MS,
   type Device,
+  type ElementTarget,
+  elementOf,
+  FACT_FRAMES_MAX,
   FACT_TEXT_MAX,
+  FRAME_CANDIDATES_MAX,
+  FRAME_CANDIDATES_TOTAL,
+  FRAMES_MAX,
+  framesOf,
   type HttpErrorFact,
   HTTP_ERRORS_MAX,
   isWebUrl,
+  type PageFacts,
+  type ShotFrame,
   type Target,
 } from '../schema/index.js';
 import { captureState, contentOf, nearText, revealPage } from './capture.js';
+import { frameElementInfo, scrollDocument } from './frames.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
 export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
@@ -95,18 +108,35 @@ export const REVEAL = {
   budgetMs: 3_000,
 } as const;
 
-/** Every element `target` matches, visible or not, in page order. */
-const matches = (page: Page, target: Target) =>
+/** The page, or the document of a frame in it. */
+type Scope = Page | FrameLocator;
+
+/** Every element `target` matches in `scope`, visible or not, in page order. */
+const matchesIn = (scope: Scope, target: ElementTarget) =>
   target.role !== undefined
-    ? page.getByRole(
+    ? scope.getByRole(
         target.role as Parameters<Page['getByRole']>[0],
         target.name !== undefined ? { name: target.name } : {},
       )
     : target.text !== undefined
-      ? page.getByText(target.text)
+      ? scope.getByText(target.text)
       : target.label !== undefined
-        ? page.getByLabel(target.label)
-        : page.locator(target.css ?? '');
+        ? scope.getByLabel(target.label)
+        : scope.locator(target.css ?? '');
+
+/**
+ * The document `frames` lead to, outermost first: each the first visible match of its target in
+ * the one before. Playwright reaches same- and cross-origin frames alike, and waits for each.
+ */
+const scopeOf = (page: Page, frames: Frames): Scope =>
+  frames.reduce<Scope>(
+    (scope, frame) => matchesIn(scope, frame).visible().first().contentFrame(),
+    page,
+  );
+
+/** Every element `target` matches, in its frame when it has one. */
+const matches = (page: Page, target: Target) =>
+  matchesIn(scopeOf(page, framesOf(target.frame)), elementOf(target));
 
 const locate = (page: Page, target: Target) => matches(page, target).visible().first();
 
@@ -376,6 +406,91 @@ const within = <A>(ms: number, effect: Effect.Effect<A, PageActionFailed>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+/** The part of `box` inside `clip`, or undefined when none of it is. */
+const intersect = (box: Box, clip: Box): Box | undefined => {
+  const x = Math.max(box.x, clip.x);
+  const y = Math.max(box.y, clip.y);
+  const right = Math.min(box.x + box.width, clip.x + clip.width);
+  const bottom = Math.min(box.y + box.height, clip.y + clip.height);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
+};
+
+/** A box around any page, for frames wherever they are (finite, so its edges add up). */
+const EVERYWHERE: Box = { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
+
+/** How long reading the frames of a screenshot may take, all together. */
+export const FRAMES_TIMEOUT_MS = 4_000;
+
+/**
+ * A frame visible in the page: its `<iframe>` element described, the frame it is in (an index
+ * into the list), and where its document shows, in CSS pixels of the main viewport: `content`
+ * whole, `shown` the part inside the frames around it. `sx` and `sy` are how much a CSS
+ * transform scales it.
+ */
+interface VisibleFrame {
+  readonly frame: Frame;
+  readonly parent: number | undefined;
+  readonly element: Omit<ShotFrame, 'box' | 'url' | 'parent' | 'truncated' | 'unread'>;
+  readonly content: Box;
+  readonly shown: Box;
+  readonly sx: number;
+  readonly sy: number;
+}
+
+/**
+ * The frames visible in the page, outer ones before those inside them, at most `max`, each
+ * shown at least partly inside `view` (CSS pixels of the main viewport) and the frames around
+ * it; with how many there were in all. A frame whose element cannot be read is left out.
+ */
+const visibleFrames = (page: Page, view: Box, max: number) =>
+  Effect.gen(function* () {
+    const listed: Array<VisibleFrame> = [];
+    let found = 0;
+    const visit = (frame: Frame, parent: number | undefined, clip: Box): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        for (const child of frame.childFrames()) {
+          const read = yield* within(
+            MEASURE_TIMEOUT_MS,
+            attempt(async () => {
+              const handle = await child.frameElement();
+              try {
+                const info = await handle.evaluate(frameElementInfo);
+                return { info, box: info.visible ? await handle.boundingBox() : null };
+              } finally {
+                await handle.dispose();
+              }
+            }, firstLine),
+          );
+          if (read === undefined || read.box === null) continue;
+          const { info, box } = read;
+          const sx = info.offsetWidth > 0 ? box.width / info.offsetWidth : 1;
+          const sy = info.offsetHeight > 0 ? box.height / info.offsetHeight : 1;
+          const content = {
+            x: box.x + info.left * sx,
+            y: box.y + info.top * sy,
+            width: info.width * sx,
+            height: info.height * sy,
+          };
+          const shown = intersect(content, clip);
+          if (shown === undefined) continue;
+          found++;
+          if (listed.length >= max) continue;
+          const element = {
+            tag: info.tag,
+            ...(info.role !== undefined ? { role: info.role } : {}),
+            ...(info.name !== undefined ? { name: info.name } : {}),
+            ...(info.id !== undefined ? { id: info.id } : {}),
+            ...(info.classes !== undefined ? { classes: info.classes } : {}),
+            ...(info.testId !== undefined ? { testId: info.testId } : {}),
+          };
+          listed.push({ frame: child, parent, element, content, shown, sx, sy });
+          yield* visit(child, listed.length - 1, shown);
+        }
+      });
+    yield* visit(page.mainFrame(), undefined, view);
+    return { listed, found };
+  });
+
 /** The little of a file input `upload` reads; this project is built without DOM types. */
 interface FileInputElement {
   readonly multiple: boolean;
@@ -475,8 +590,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const tooMany = (where: string) =>
           `${where} takes one file, but ${files.length} were given.`;
         const startedAt = yield* Clock.currentTimeMillis;
-        const all = matches(page, target);
-        const input = all.and(page.locator(FILE_INPUT)).or(all.locator(FILE_INPUT)).first();
+        const scope = scopeOf(page, framesOf(target.frame));
+        const all = matchesIn(scope, elementOf(target));
+        const input = all.and(scope.locator(FILE_INPUT)).or(all.locator(FILE_INPUT)).first();
         const visible = all.visible().first();
         const found = yield* attempt(
           () => input.or(visible).first().waitFor({ state: 'attached', timeout }),
@@ -549,16 +665,71 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
       );
     },
 
-    hasText: (text, wait) =>
+    hasText: (text, wait, frames = []) =>
       attempt(
         () =>
-          page
+          scopeOf(page, frames)
             .getByText(text)
             .visible()
             .first()
             .waitFor({ state: 'visible', timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS }),
         firstLine,
       ).pipe(untilTimeout),
+
+    waitFor: (target, state, wait) => {
+      const all = matches(page, target);
+      // Each state is whether a match (a visible one for visible and hidden) is there or not.
+      const seen = state === 'visible' || state === 'hidden' ? all.visible().first() : all.first();
+      return attempt(
+        () =>
+          seen.waitFor({
+            state: state === 'visible' || state === 'attached' ? 'attached' : 'detached',
+            timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS,
+          }),
+        firstLine,
+      ).pipe(untilTimeout);
+    },
+
+    scroll: (to, wait) => {
+      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+      if (to._tag === 'target')
+        return element(to.target, timeout).pipe(
+          Effect.flatMap((locator) =>
+            attempt(
+              () => locator.scrollIntoViewIfNeeded({ timeout }),
+              (error) =>
+                isTimeout(error)
+                  ? `The element was found but could not be scrolled into view within ${seconds(timeout)}.`
+                  : firstLine(error),
+            ),
+          ),
+          thenPause,
+        );
+      return Effect.gen(function* () {
+        const [frame] = to.frames.slice(-1);
+        if (frame !== undefined)
+          yield* attempt(
+            () =>
+              matchesIn(scopeOf(page, to.frames.slice(0, -1)), frame)
+                .visible()
+                .first()
+                .waitFor({ state: 'visible', timeout }),
+            (error) =>
+              isTimeout(error)
+                ? `No visible frame matched ${describeFrames(to.frames).replace(/^ in iframe /, '')} within ${seconds(timeout)}.`
+                : firstLine(error),
+          );
+        yield* attempt(
+          () =>
+            scopeOf(page, to.frames)
+              .locator(':root')
+              .evaluate(scrollDocument, to._tag === 'end' ? { to: to.to } : { by: to.by }, {
+                timeout,
+              }),
+          (error) => `Could not scroll: ${firstLine(error)}`,
+        );
+      }).pipe(thenPause);
+    },
 
     urlIncludes: (includes, wait) =>
       attempt(
@@ -637,12 +808,57 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
+        // The frames on the image, and their elements, read right before it too.
+        const viewport = page.viewportSize();
+        const view = {
+          x: fullPage ? -(state?.scrollX ?? 0) : 0,
+          y: fullPage ? -(state?.scrollY ?? 0) : 0,
+          width: fullPage ? Infinity : (viewport?.width ?? Infinity),
+          height: fullPage ? Infinity : (viewport?.height ?? Infinity),
+        };
+        const framed = yield* within(
+          FRAMES_TIMEOUT_MS,
+          Effect.gen(function* () {
+            const { listed, found } = yield* visibleFrames(page, view, FRAMES_MAX);
+            let budget = FRAME_CANDIDATES_TOTAL;
+            const read = [];
+            for (const frame of listed) {
+              const max = Math.min(FRAME_CANDIDATES_MAX, budget);
+              const inner =
+                max <= 0
+                  ? undefined
+                  : yield* within(
+                      MEASURE_TIMEOUT_MS,
+                      attempt(
+                        () =>
+                          frame.frame.evaluate(captureState, {
+                            fullPage: false,
+                            max,
+                            textMax: 200,
+                          }),
+                        firstLine,
+                      ),
+                    );
+              budget -= inner?.candidates.length ?? 0;
+              read.push({
+                frame,
+                inner,
+                unread:
+                  max <= 0
+                    ? 'the frames on this screenshot had too many elements to save them all'
+                    : inner === undefined
+                      ? 'its document did not answer in time'
+                      : undefined,
+              });
+            }
+            return { read, found };
+          }),
+        );
         const bytes = yield* attempt(
           () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
           (error) => `Could not take a screenshot: ${firstLine(error)}`,
         );
         const { width, height } = pngSize(bytes);
-        const viewport = page.viewportSize();
         const scale = state?.scale ?? (viewport ? width / viewport.width : 1);
         const [dx, dy] = fullPage && state ? [state.scrollX, state.scrollY] : [0, 0];
         const box =
@@ -658,6 +874,45 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               );
         // A box off the image would point at nothing; say so instead of drawing it.
         const onImage = box !== undefined && clampBox(box, width, height) !== undefined;
+        const own = (state?.candidates ?? []).map((c): Candidate => ({
+          ...c,
+          box: scaled(c.box, scale),
+          ...(c.content !== undefined ? { content: scaled(c.content, scale) } : {}),
+        }));
+        // Elements of a frame: from its viewport into the image, after the page's own, with
+        // `parent` counted among all candidates.
+        const frames: Array<ShotFrame> = [];
+        const inFrames: Array<Candidate> = [];
+        for (const [index, { frame, inner, unread }] of (framed?.read ?? []).entries()) {
+          const { content, shown, sx, sy } = frame;
+          const onPage = (b: Box): Box =>
+            scaled(
+              {
+                x: content.x + b.x * sx + dx,
+                y: content.y + b.y * sy + dy,
+                width: b.width * sx,
+                height: b.height * sy,
+              },
+              scale,
+            );
+          const offset = own.length + inFrames.length;
+          frames.push({
+            ...frame.element,
+            ...(frame.parent !== undefined ? { parent: frame.parent } : {}),
+            box: scaled({ ...shown, x: shown.x + dx, y: shown.y + dy }, scale),
+            url: frame.frame.url().slice(0, 300),
+            ...(inner?.truncated !== undefined ? { truncated: inner.truncated } : {}),
+            ...(unread !== undefined ? { unread } : {}),
+          });
+          for (const c of inner?.candidates ?? [])
+            inFrames.push({
+              ...c,
+              box: onPage(c.box),
+              ...(c.content !== undefined ? { content: onPage(c.content) } : {}),
+              ...(c.parent !== undefined ? { parent: c.parent + offset } : {}),
+              frame: index,
+            });
+        }
         return {
           width,
           height,
@@ -668,12 +923,12 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           ...(box !== undefined && !onImage
             ? { targetProblem: 'the element was outside this screenshot' }
             : {}),
-          candidates: (state?.candidates ?? []).map((c): Candidate => ({
-            ...c,
-            box: scaled(c.box, scale),
-            ...(c.content !== undefined ? { content: scaled(c.content, scale) } : {}),
-          })),
+          candidates: [...own, ...inFrames],
           ...(state?.truncated !== undefined ? { truncated: state.truncated } : {}),
+          ...(frames.length > 0 ? { frames } : {}),
+          ...(framed !== undefined && framed.found > frames.length
+            ? { framesFound: framed.found }
+            : {}),
         } satisfies ShotCapture;
       }),
 
@@ -709,12 +964,33 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
+        // The start of each visible frame's text, such as a preview the page shows in one.
+        const visible = yield* within(
+          FRAMES_TIMEOUT_MS,
+          // Wherever they are in the page, scrolled into view or not.
+          visibleFrames(page, EVERYWHERE, FACT_FRAMES_MAX),
+        );
+        const frames: Array<NonNullable<PageFacts['frames']>[number]> = [];
+        for (const { frame } of visible?.listed ?? []) {
+          const excerpt = yield* within(
+            MEASURE_TIMEOUT_MS + 250,
+            attempt(
+              () =>
+                frame
+                  .locator('body')
+                  .evaluate(nearText, FACT_TEXT_MAX, { timeout: MEASURE_TIMEOUT_MS }),
+              firstLine,
+            ),
+          );
+          frames.push({ url: frame.url().slice(0, 300), ...(excerpt ? { text: excerpt } : {}) });
+        }
         return {
           url: page.url().slice(0, 300),
           ...(title?.trim() ? { title: title.trim().slice(0, 120) } : {}),
           ...(shown ? { text: shown } : {}),
           httpErrors: [...watch.httpErrors()],
-        };
+          ...(frames.length > 0 ? { frames } : {}),
+        } satisfies PageFacts;
       }),
   };
 };

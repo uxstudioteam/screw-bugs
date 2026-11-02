@@ -38,11 +38,8 @@ const Slug = Schema.String.check(
 
 const targetKeys = ['role', 'text', 'label', 'css'] as const;
 
-/**
- * The element a step acts on. Exactly one way of finding it; when several elements match, the
- * first visible one in page order is used.
- */
-export const Target = Schema.Struct({
+/** Ways of finding an element, shared by a step's target and the frames it is in. */
+const targetFields = {
   role: Schema.optionalKey(
     Schema.NonEmptyString.annotate({
       description: 'ARIA role, such as button, link, textbox, checkbox or heading.',
@@ -60,20 +57,85 @@ export const Target = Schema.Struct({
     Schema.NonEmptyString.annotate({ description: 'Text of the form label for an input.' }),
   ),
   css: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'A CSS selector.' })),
+};
+
+const oneWay = (target: { readonly [K in (typeof targetKeys)[number] | 'name']?: string }) => {
+  const set = targetKeys.filter((key) => target[key] !== undefined);
+  if (set.length !== 1) return 'Set exactly one of role, text, label or css';
+  if (target.name !== undefined && target.role === undefined) return 'name needs role';
+  return undefined;
+};
+
+/** The most frames a target may be nested in. */
+export const FRAME_DEPTH_MAX = 4;
+
+/**
+ * An `<iframe>` element, found like a target. It has no `frame` of its own: frames inside frames
+ * are given as a list, outermost first.
+ */
+export const FrameTarget = Schema.Struct({
+  ...targetFields,
+  frame: Schema.optionalKey(
+    Schema.Unknown.annotate({
+      description: 'Not allowed here: give frames inside frames as a list, outermost first.',
+    }),
+  ),
 })
   .check(
-    Schema.makeFilter((target) => {
-      const set = targetKeys.filter((key) => target[key] !== undefined);
-      if (set.length !== 1) return 'Set exactly one of role, text, label or css';
-      if (target.name !== undefined && target.role === undefined) return 'name needs role';
-      return undefined;
-    }),
+    Schema.makeFilter((target) =>
+      target.frame !== undefined
+        ? 'A frame cannot have its own frame; give frames inside frames as a list, outermost first'
+        : oneWay(target),
+    ),
   )
   .annotate({
     description:
-      'Exactly one of role (optionally with name), text, label or css. The first visible match is used.',
+      'The <iframe> element: exactly one of role (optionally with name), text, label or css, such as {"css":"iframe.preview"}.',
+  });
+export type FrameTarget = typeof FrameTarget.Type;
+
+/** The frame a target or text is in: one `<iframe>`, or a list for frames inside frames. */
+export const FramePath = Schema.Union([
+  FrameTarget,
+  Schema.Array(FrameTarget).check(
+    Schema.makeFilter((frames) =>
+      frames.length >= 1 && frames.length <= FRAME_DEPTH_MAX
+        ? undefined
+        : `Give 1-${FRAME_DEPTH_MAX} frames, outermost first`,
+    ),
+  ),
+]).annotate({
+  description:
+    'Optional: the <iframe> it is in, found like a target, such as {"css":"iframe.preview"}; for ' +
+    'frames inside frames, a list, outermost first. Same- and cross-origin frames both work.',
+});
+export type FramePath = typeof FramePath.Type;
+
+/**
+ * The element a step acts on. Exactly one way of finding it; when several elements match, the
+ * first visible one in page order is used. With `frame`, it is looked for inside that `<iframe>`.
+ */
+export const Target = Schema.Struct({ ...targetFields, frame: Schema.optionalKey(FramePath) })
+  .check(Schema.makeFilter(oneWay))
+  .annotate({
+    description:
+      'Exactly one of role (optionally with name), text, label or css. The first visible match ' +
+      'is used. Add frame to look inside an <iframe>: {"frame":{"css":"iframe.preview"},"text":"Hi"}.',
   });
 export type Target = typeof Target.Type;
+
+/** An element target without its frame: the part that is matched inside one document. */
+export type ElementTarget = Omit<Target, 'frame'>;
+
+/** The frames of a `frame` field, outermost first; empty without one. */
+export const framesOf = (frame: FramePath | undefined): ReadonlyArray<ElementTarget> =>
+  frame === undefined ? [] : Array.isArray(frame) ? frame : [frame as FrameTarget];
+
+/** A target without its `frame`. */
+export const elementOf = (target: Target | FrameTarget): ElementTarget => {
+  const { frame: _, ...element } = target;
+  return element;
+};
 
 /** How long an element or expectation step waits by default (see `timeoutMs`). */
 export const DEFAULT_WAIT_MS = 5_000;
@@ -139,18 +201,39 @@ export const UploadFile = Schema.Union([
           'One plain sentence of what the file holds, such as "A 2-page PDF résumé of a fictional designer". Shown in the report; never interpreted.',
       }),
     ),
+    allowMismatch: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          'Optional: true to skip the check that its content matches its extension, to test how ' +
+          'the site handles an invalid file on purpose (such as a text file named .pdf). It must ' +
+          'still exist in the project, not be empty, and be at most 50 MB.',
+      }),
+    ),
   }),
 ]);
 export type UploadFile = typeof UploadFile.Type;
 
-/** An upload file as path and `about`, whichever form it was given in. */
-export const uploadFileOf = (
-  file: UploadFile,
-): { readonly path: string; readonly about?: string } =>
+/** An upload file as `UploadFile` gives it, in its object form. */
+export interface UploadFileInfo {
+  readonly path: string;
+  readonly about?: string;
+  /** Its content is not checked against its extension, on purpose. */
+  readonly allowMismatch?: boolean;
+}
+
+/** An upload file as path, `about` and `allowMismatch`, whichever form it was given in. */
+export const uploadFileOf = (file: UploadFile): UploadFileInfo =>
   typeof file === 'string' ? { path: file } : file;
 
 /** The last part of a path, such as `resume.pdf` for `fixtures/resume.pdf`. */
 export const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
+
+/** The states `waitFor` waits for; see the step. */
+export const WaitState = Schema.Literals(['visible', 'hidden', 'attached', 'detached']);
+export type WaitState = typeof WaitState.Type;
+
+/** The most pixels one `scroll` step may scroll by. */
+export const SCROLL_BY_MAX = 20_000;
 
 /**
  * One deterministic browser action or check. The vocabulary is deliberately small: the caller
@@ -226,12 +309,71 @@ export const Step = Schema.Union([
   Schema.Struct({
     action: Schema.Literal('expectText'),
     text: Schema.NonEmptyString.annotate({ description: 'Case-insensitive substring.' }),
+    frame: Schema.optionalKey(FramePath),
     timeoutMs: timeoutMs('for the text (default 5000)'),
   }).annotate({
     description:
-      'Expect this text to become visible on the page. Use text that proves the behavior, such ' +
-      'as the exact success or error message, not a label that is always there.',
+      'Expect this text to become visible on the page, or with frame inside that <iframe>. Use ' +
+      'text that proves the behavior, such as the exact success or error message, not a label ' +
+      'that is always there.',
   }),
+  Schema.Struct({
+    action: Schema.Literal('waitFor'),
+    target: Target,
+    state: Schema.optionalKey(
+      WaitState.annotate({
+        description:
+          'Default visible. visible: a match is visible; hidden: none is; attached: a match is ' +
+          'in the page, seen or not; detached: none is.',
+      }),
+    ),
+    timeoutMs: timeoutMs('for the state (default 5000)'),
+  }).annotate({
+    description:
+      'Wait until the target reaches a state, such as a "restyling" class going away: ' +
+      '{"action":"waitFor","target":{"css":".restyling"},"state":"detached"}. Not reaching it ' +
+      'in time fails the case.',
+  }),
+  Schema.Struct({
+    action: Schema.Literal('scroll'),
+    target: Schema.optionalKey(
+      Target.annotate({ description: 'Scroll this element into view (in its frame, too).' }),
+    ),
+    to: Schema.optionalKey(
+      Schema.Literals(['top', 'bottom']).annotate({
+        description: 'Scroll the page, or with frame that frame, to its top or bottom.',
+      }),
+    ),
+    by: Schema.optionalKey(
+      // A plain number checked here, so a fraction gets the same plain error as one out of range.
+      Schema.Number.check(
+        Schema.makeFilter((px) =>
+          Number.isInteger(px) && px !== 0 && Math.abs(px) <= SCROLL_BY_MAX
+            ? undefined
+            : `by must be a whole number of pixels from -${SCROLL_BY_MAX} to ${SCROLL_BY_MAX}, not 0`,
+        ),
+      ).annotate({
+        description: `Scroll the page, or with frame that frame, down this many CSS pixels (negative: up); at most ${SCROLL_BY_MAX}.`,
+      }),
+    ),
+    frame: Schema.optionalKey(FramePath),
+    timeoutMs: timeoutMs('for the target or frame (default 5000)'),
+  })
+    .check(
+      Schema.makeFilter((step) => {
+        const set = (['target', 'to', 'by'] as const).filter((key) => step[key] !== undefined);
+        if (set.length !== 1) return 'Set exactly one of target, to or by';
+        if (step.target !== undefined && step.frame !== undefined)
+          return 'With target, give the frame in the target itself';
+        return undefined;
+      }),
+    )
+    .annotate({
+      description:
+        'Scroll, then take a screenshot of what is in view: exactly one of target (into view), ' +
+        'to ("top" or "bottom") or by (pixels down, negative up). With to or by, frame scrolls ' +
+        'that <iframe> instead of the page.',
+    }),
   Schema.Struct({
     action: Schema.Literal('expectUrl'),
     includes: Schema.NonEmptyString.annotate({ description: 'Substring of the full URL.' }),
@@ -266,18 +408,25 @@ export const customTimeoutOf = (step: Step): number | undefined => {
   return step.timeoutMs === fallback ? undefined : step.timeoutMs;
 };
 
-/** Every upload file the steps of `cases` give, in order, each path once. */
-export const uploadFilesOf = (
-  cases: ReadonlyArray<CaseSpec>,
-): ReadonlyArray<{ readonly path: string; readonly about?: string }> => {
-  const files = new Map<string, { readonly path: string; readonly about?: string }>();
+/**
+ * Every upload file the steps of `cases` give, in order, each path once: with the first `about`
+ * given for it, and `allowMismatch` only when every step that sends it allows it.
+ */
+export const uploadFilesOf = (cases: ReadonlyArray<CaseSpec>): ReadonlyArray<UploadFileInfo> => {
+  const files = new Map<string, UploadFileInfo>();
   for (const c of cases)
     for (const step of c.steps)
       if (step.action === 'upload')
         for (const file of step.files.map(uploadFileOf)) {
           const before = files.get(file.path);
-          if (before === undefined || (before.about === undefined && file.about !== undefined))
-            files.set(file.path, file);
+          const about = before?.about ?? file.about;
+          const allowMismatch =
+            file.allowMismatch === true && (before === undefined || before.allowMismatch === true);
+          files.set(file.path, {
+            path: file.path,
+            ...(about !== undefined ? { about } : {}),
+            ...(allowMismatch ? { allowMismatch } : {}),
+          });
         }
   return [...files.values()];
 };

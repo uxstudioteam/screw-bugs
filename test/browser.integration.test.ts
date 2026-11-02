@@ -7,8 +7,22 @@ import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import { captureState, revealPage } from '../src/browser-playwright/capture.js';
 import { REVEAL } from '../src/browser-playwright/page.js';
-import { Browser, Engine, resolveTarget, webmDurationMs } from '../src/core/index.js';
-import { annotatedFile, candidateKey, findingsRevision, ShotPage } from '../src/schema/index.js';
+import { checkUploads } from '../src/cli/uploads.js';
+import {
+  Browser,
+  Engine,
+  resolveHighlight,
+  resolveTarget,
+  webmDurationMs,
+} from '../src/core/index.js';
+import {
+  annotatedFile,
+  candidateKey,
+  type CaseEntry,
+  findingsRevision,
+  ShotPage,
+  type Target,
+} from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
@@ -173,6 +187,37 @@ const pages: Record<string, string> = {
     <script>const n = Number(sessionStorage.getItem('loads') || 0) + 1;
       sessionStorage.setItem('loads', String(n));
       document.getElementById('n').textContent = 'Loads: ' + n;</script>`,
+  // An editor with a preview iframe at a known place (its document starts at 110, 160: 100 + 4 px
+  // border + 6 px padding), a cross-site frame (another port on localhost: Chromium runs it in
+  // its own process), and a template switch that restyles the preview after 1.5 s, with the
+  // preview marked as restyling meanwhile. Content below the first screen of the preview and
+  // of the page.
+  '/editor': `<!doctype html><title>Editor</title>
+    <style>body { margin: 0 } iframe { position: absolute }
+      .preview { left: 100px; top: 150px; width: 600px; height: 300px; border: 4px solid #333; padding: 6px }
+      .remote { left: 800px; top: 150px; width: 400px; height: 200px; border: 0 }</style>
+    <h1 style="margin: 8px">Editor</h1>
+    <button style="position: absolute; left: 8px; top: 60px" onclick="restyle()">Template B</button>
+    <iframe class="preview" title="Preview" src="/preview"></iframe>
+    <iframe class="remote" src="REMOTE_ORIGIN/remote"></iframe>
+    <div style="height: 2000px"></div><p>Page bottom</p>
+    <script>function restyle() {
+      const frame = document.querySelector('iframe.preview');
+      frame.classList.add('preview--restyling');
+      setTimeout(() => {
+        frame.contentDocument.body.style.background = '#fde';
+        frame.contentDocument.querySelector('h1').textContent = "Hi, I'm Nadia (template B)";
+        frame.classList.remove('preview--restyling');
+      }, 1500);
+    }</script>`,
+  '/preview': `<!doctype html><title>Preview</title>
+    <style>body { margin: 0; font: 16px sans-serif } h1 { margin: 0; height: 40px; font-size: 24px }</style>
+    <h1>Hi, I'm Nadia</h1>
+    <button onclick="document.body.append('Message sent')">Contact</button>
+    <div style="height: 1200px"></div><p id="deep">Deep in the preview</p>`,
+  '/remote': `<!doctype html><title>Remote</title><style>body { margin: 0 }</style>
+    <p style="margin: 0">Remote frame</p>
+    <button onclick="document.body.append('Remote clicked')">Remote button</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -193,6 +238,9 @@ const PIXEL = Buffer.from(
 
 /** How often `/flaky` was asked for: it answers 500 from the second time on. */
 let flakyHits = 0;
+
+/** Where the cross-site frame of `/editor` comes from: a second server, as `localhost`. */
+let remoteOrigin = '';
 
 /** A port nothing listens on: one the system handed out and that was closed again. */
 let closedPort = 0;
@@ -233,7 +281,9 @@ const serve = () =>
         response.writeHead(flakyHits > 1 ? 500 : 200, { 'content-type': 'text/html' });
         return response.end('<p>Flaky</p>');
       }
-      const html = pages[path]?.replace('CLOSED_PORT', String(closedPort));
+      const html = pages[path]
+        ?.replace('CLOSED_PORT', String(closedPort))
+        .replace('REMOTE_ORIGIN', remoteOrigin);
       const send = () => {
         response.writeHead(html ? 200 : 404, { 'content-type': 'text/html' });
         response.end(html ?? '<p>Not found</p>');
@@ -279,13 +329,19 @@ if (!found) {
 
 describe.skipIf(!found)('a real run in a real browser', () => {
   let server: Server;
+  let remote: Server;
   let url: string;
   beforeAll(async () => {
     closedPort = await freePort();
     server = await serve();
+    remote = await serve();
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    remoteOrigin = `http://localhost:${(remote.address() as AddressInfo).port}`;
   });
-  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => remote.close(() => resolve()));
+  });
 
   it.live(
     'never opens or captures a page that is not http or https',
@@ -1963,5 +2019,244 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
+  );
+  it.live(
+    'acts and looks inside same- and cross-origin frames, waits for states, and scrolls',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        // A text file named .pdf, sent on purpose: only its type check is skipped.
+        yield* fs.makeDirectory(path.join(root, 'fixtures'));
+        yield* fs.writeFileString(path.join(root, 'fixtures', 'fake.pdf'), 'Not a PDF at all.');
+        const preview = { css: 'iframe.preview' };
+        const remoteFrame = { css: 'iframe.remote' };
+        const spec = {
+          version: 1,
+          url,
+          cases: [
+            {
+              id: 'frames',
+              title: 'Clicks and text inside frames',
+              steps: [
+                { action: 'goto', url: '/editor' },
+                { action: 'click', target: { frame: preview, role: 'button', name: 'Contact' } },
+                { action: 'expectText', text: 'Message sent', frame: preview },
+                { action: 'click', target: { frame: remoteFrame, text: 'Remote button' } },
+                { action: 'expectText', text: 'Remote clicked', frame: remoteFrame },
+                { action: 'screenshot', name: 'framed' },
+              ],
+            },
+            {
+              id: 'not-in-page',
+              title: 'Text in a frame is not on the page itself',
+              steps: [
+                { action: 'goto', url: '/editor' },
+                { action: 'expectText', text: "Hi, I'm Nadia", timeoutMs: 1_000 },
+              ],
+            },
+            {
+              id: 'restyle',
+              title: 'A template switch restyles the preview',
+              steps: [
+                { action: 'goto', url: '/editor' },
+                { action: 'click', target: { role: 'button', name: 'Template B' } },
+                { action: 'waitFor', target: { css: '.preview--restyling' }, state: 'attached' },
+                {
+                  action: 'waitFor',
+                  target: { css: 'iframe.preview--restyling' },
+                  state: 'detached',
+                },
+                { action: 'expectText', text: '(template B)', frame: preview },
+              ],
+            },
+            {
+              id: 'restyle-slow',
+              title: 'A wait too short for the restyle',
+              steps: [
+                { action: 'goto', url: '/editor' },
+                { action: 'click', target: { role: 'button', name: 'Template B' } },
+                {
+                  action: 'waitFor',
+                  target: { css: 'iframe.preview--restyling' },
+                  state: 'detached',
+                  timeoutMs: 300,
+                },
+              ],
+            },
+            {
+              id: 'scroll',
+              title: 'Content below the first screen, in the preview and the page',
+              steps: [
+                { action: 'goto', url: '/editor' },
+                { action: 'expectText', text: "Hi, I'm Nadia", frame: preview },
+                { action: 'scroll', frame: preview, to: 'bottom' },
+                { action: 'scroll', target: { frame: preview, text: "Hi, I'm Nadia" } },
+                { action: 'scroll', frame: preview, by: 1_000 },
+                { action: 'scroll', to: 'bottom' },
+                { action: 'scroll', by: -5_000 },
+                { action: 'scroll', target: { frame: preview, text: 'Nowhere' }, timeoutMs: 500 },
+              ],
+            },
+            {
+              id: 'mismatch',
+              title: 'A text file named .pdf is sent on purpose',
+              steps: [
+                { action: 'goto', url: '/upload-label' },
+                {
+                  action: 'upload',
+                  target: { label: 'Upload résumé' },
+                  files: [{ path: 'fixtures/fake.pdf', allowMismatch: true }],
+                },
+                { action: 'expectText', text: 'Got fake.pdf (17 bytes)' },
+              ],
+            },
+          ],
+        } as const;
+        const { sources, needed } = yield* checkUploads(root, spec);
+        expect(needed).toEqual([]);
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun(spec, { uploads: sources });
+          const ledger = yield* engine.awaitRun(jobId);
+          const byId = Object.fromEntries(ledger.cases.map((c) => [c.id, c]));
+          expect(ledger.cases.map((c) => [c.id, c.status, c.reason])).toEqual([
+            ['frames', 'passed', undefined],
+            [
+              'not-in-page',
+              'failed',
+              'Step 2 (expectText "Hi, I\'m Nadia"): The text "Hi, I\'m Nadia" did not appear within 1 s.',
+            ],
+            ['restyle', 'passed', undefined],
+            [
+              'restyle-slow',
+              'failed',
+              'Step 3 (waitFor css "iframe.preview--restyling" to be detached): An element matching css "iframe.preview--restyling" was still in the page after 0.3 s.',
+            ],
+            [
+              'scroll',
+              'blocked',
+              'Step 8 (scroll to text "Nowhere" in iframe css "iframe.preview"): No visible element matched text "Nowhere" in iframe css "iframe.preview" within 0.5 s.',
+            ],
+            ['mismatch', 'passed', undefined],
+          ]);
+
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          const shotsOf = (entry: CaseEntry | undefined) =>
+            Effect.forEach(entry?.shots ?? [], (shot) =>
+              fs.readFileString(path.join(dir, shot.page!)).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))),
+                Effect.map((page) => ({ shot, page })),
+              ),
+            );
+          const find = (page: ShotPage, target: Target) => resolveHighlight(target, page);
+
+          // The full-page screenshot: both frames, with elements in each at their place on it.
+          const framed = (yield* shotsOf(byId['frames'])).find((s) => s.shot.name === 'framed')!;
+          const scale = framed.page.scale;
+          const at = (x: number, y: number, width: number, height: number) => ({
+            x: x * scale,
+            y: y * scale,
+            width: width * scale,
+            height: height * scale,
+          });
+          expect(framed.page.frames?.map((f) => [f.tag, f.classes, f.parent, f.box])).toEqual([
+            ['iframe', ['preview'], undefined, at(110, 160, 600, 300)],
+            ['iframe', ['remote'], undefined, at(800, 150, 400, 200)],
+          ]);
+          expect(framed.page.frames?.[0]?.name).toBe('Preview');
+          expect(framed.page.frames?.[1]?.url).toBe(`${remoteOrigin}/remote`);
+          const heading = find(framed.page, { frame: preview, role: 'heading', name: 'Nadia' });
+          expect(heading).toMatchObject({ _tag: 'found', box: { x: 110 * scale, y: 160 * scale } });
+          expect(heading._tag === 'found' && heading.box.height).toBeCloseTo(40 * scale, 0);
+          const remoteButton = find(framed.page, {
+            frame: remoteFrame,
+            role: 'button',
+            name: 'Remote button',
+          });
+          expect(remoteButton._tag).toBe('found');
+          if (remoteButton._tag === 'found') {
+            expect(remoteButton.box.x).toBeGreaterThanOrEqual(800 * scale);
+            expect(remoteButton.box.y).toBeGreaterThan(150 * scale);
+            expect(remoteButton.box.y + remoteButton.box.height).toBeLessThanOrEqual(350 * scale);
+          }
+          // The preview's own heading is not the page's.
+          expect(find(framed.page, { role: 'heading', name: 'Nadia' })).toMatchObject({
+            _tag: 'missing',
+            reason: expect.stringContaining('it is inside a frame'),
+          });
+          // Below the preview's first screen: in its document, but not where it shows.
+          expect(find(framed.page, { frame: preview, text: 'Deep in the preview' })).toMatchObject({
+            _tag: 'missing',
+            reason: expect.stringContaining('outside the part of its frame'),
+          });
+          // The step screenshots show the element in the frame the step acted on.
+          const steps = yield* shotsOf(byId['frames']);
+          const click = steps.find((s) => s.shot.name === 'step2-click')!;
+          expect(click.shot.target).toMatchObject({ x: expect.any(Number) });
+          expect(click.shot.target!.x).toBeGreaterThanOrEqual(110 * scale);
+          expect(click.shot.target!.y).toBeGreaterThanOrEqual(160 * scale);
+          // Page facts give the start of each visible frame's text.
+          expect(byId['frames']?.facts?.frames?.map((f) => f.text?.slice(0, 13))).toEqual([
+            "Hi, I'm Nadia",
+            'Remote frame ',
+          ]);
+
+          // After the restyle: the preview's new heading, after waiting for the class to go.
+          const restyled = yield* shotsOf(byId['restyle']);
+          expect(restyled.map((s) => s.shot.name)).toEqual([
+            'step2-click',
+            'step3-waitFor',
+            'step4-waitFor',
+            'step5-expectText',
+          ]);
+          expect(
+            find(restyled.at(-1)!.page, { frame: preview, text: "Hi, I'm Nadia (template B)" }),
+          ).toMatchObject({ _tag: 'found' });
+
+          // Scrolling the preview to its bottom brings its deep content where it shows; scrolling
+          // the page to its bottom, the page's.
+          const scrolled = yield* shotsOf(byId['scroll']);
+          const named = (name: string) => scrolled.find((s) => s.shot.name === name)!.page;
+          const deep = { frame: preview, text: 'Deep in the preview' };
+          expect(find(named('step2-expectText'), deep)._tag).toBe('missing');
+          expect(find(named('step3-scroll'), deep)).toMatchObject({ _tag: 'found' });
+          expect(find(named('step4-scroll'), deep)._tag).toBe('missing');
+          expect(find(named('step5-scroll'), deep)).toMatchObject({ _tag: 'found' });
+          expect(find(named('step5-scroll'), { text: 'Page bottom' })._tag).toBe('missing');
+          expect(find(named('step6-scroll'), { text: 'Page bottom' })).toMatchObject({
+            _tag: 'found',
+          });
+          // Scrolled past it: the preview is off the top of this view, so it has no frame here.
+          expect(named('step6-scroll').frames).toBeUndefined();
+          expect(find(named('step7-scroll'), deep)).toMatchObject({ _tag: 'found' });
+          expect(
+            scrolled.filter((s) => s.shot.kind === 'step').every((s) => !s.shot.fullPage),
+          ).toBe(true);
+
+          // The file was sent although its content is not a PDF; the report says why it could be.
+          expect(byId['mismatch']?.steps?.find((s) => s.index === 2)?.files).toEqual([
+            { name: 'fake.pdf', size: 17 },
+          ]);
+          const report = yield* fs.readFileString(path.join(dir, 'report.html'));
+          expect(report).toContain('type check skipped on purpose');
+          expect(report).toContain(
+            'Wait for the element matching <code>iframe.preview--restyling</code> to be gone from the page',
+          );
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    90_000,
   );
 });

@@ -198,6 +198,66 @@ describe('HTML report', () => {
     expect(html).not.toContain('up to 5 s');
   });
 
+  it('writes frames, waits, scrolls and files that skip their type check as sentences', () => {
+    const preview = { css: 'iframe.preview' };
+    const framesJob: JobRecord = {
+      ...job,
+      spec: {
+        version: 1,
+        url: 'https://a.dev/',
+        cases: [
+          {
+            id: 'preview',
+            title: 'The preview shows the portfolio',
+            steps: [
+              { action: 'click', target: { frame: preview, text: 'Contact' } },
+              {
+                action: 'click',
+                target: { frame: [preview, { label: 'Card' }], role: 'link', name: 'Mail' },
+              },
+              { action: 'waitFor', target: { css: '.restyling' }, state: 'detached' },
+              { action: 'waitFor', target: { frame: preview, text: 'Ready' } },
+              { action: 'scroll', to: 'bottom' },
+              { action: 'scroll', by: 800, frame: preview },
+              { action: 'scroll', by: -200 },
+              { action: 'scroll', target: { frame: preview, text: 'Footer' } },
+              { action: 'expectText', text: "Hi, I'm Nadia", frame: preview },
+              {
+                action: 'upload',
+                target: { label: 'Résumé' },
+                files: [
+                  { path: 'fixtures/fake.pdf', about: 'Text named .pdf', allowMismatch: true },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const html = renderHtmlReport(
+      reportBundleOf(framesJob, {
+        jobId: job.jobId,
+        state: 'finished',
+        cases: [{ id: 'preview', title: 'Preview', status: 'passed', evidence: [] }],
+      }),
+    );
+    for (const sentence of [
+      'Click text <q class="value">Contact</q> in the frame <code>iframe.preview</code>',
+      'Click link <q class="value">Mail</q> in the frame labelled <q class="value">Card</q> in the frame <code>iframe.preview</code>',
+      'Wait for the element matching <code>.restyling</code> to be gone from the page',
+      'Wait for text <q class="value">Ready</q> in the frame <code>iframe.preview</code> to be visible',
+      'Scroll to the bottom of the page',
+      'Scroll down 800 px in the frame <code>iframe.preview</code>',
+      'Scroll up 200 px',
+      'Scroll to text <q class="value">Footer</q> in the frame <code>iframe.preview</code>',
+      'Expect the text <q class="value">Hi, I&#39;m Nadia</q> to appear in the frame <code>iframe.preview</code>',
+    ])
+      expect(html).toContain(sentence);
+    expect(html).toMatch(
+      /<code>fake\.pdf<\/code>\s*<span class="note">\(type check skipped on purpose\)<\/span>: Text named \.pdf/,
+    );
+  });
+
   it('references screenshots by paths relative to the run folder', () => {
     expect(page).toContain('src="evidence/01/01-dashboard.png"');
     expect(page).toContain('src="evidence/02/01-step3-failed.png"');

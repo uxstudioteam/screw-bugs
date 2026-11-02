@@ -4,14 +4,17 @@ import type {
   Candidate,
   CaseLedger,
   Device,
+  ElementTarget,
   JobId,
   JobRecord,
   JobSpec,
   JobState,
   PageFacts,
   ReportBundle,
+  ShotFrame,
   Target,
   Truncated,
+  WaitState,
 } from '../schema/index.js';
 import type {
   BrowserNotFound,
@@ -70,7 +73,20 @@ export interface ShotCapture {
   readonly candidates: ReadonlyArray<Candidate>;
   /** Set when the page held more elements than `candidates` (see `Truncated`). */
   readonly truncated?: Truncated | undefined;
+  /** Frames visible on the image (see `ShotPage.frames`); their elements are in `candidates`. */
+  readonly frames?: ReadonlyArray<ShotFrame> | undefined;
+  /** How many frames were visible, when more than `frames` holds. */
+  readonly framesFound?: number | undefined;
 }
+
+/** The frames something is in, outermost first (see `framesOf`); empty for the page itself. */
+export type Frames = ReadonlyArray<ElementTarget>;
+
+/** What a scroll step scrolls: an element into view, or the page or a frame to an end or by pixels. */
+export type ScrollTo =
+  | { readonly _tag: 'target'; readonly target: Target }
+  | { readonly _tag: 'end'; readonly to: 'top' | 'bottom'; readonly frames: Frames }
+  | { readonly _tag: 'by'; readonly by: number; readonly frames: Frames };
 
 /** How long an operation may wait; without one, the adapter's default for it. */
 export interface Wait {
@@ -124,8 +140,26 @@ export interface BrowserPage {
     target: Target,
     wait?: Wait,
   ) => Effect.Effect<string | undefined, PageActionFailed>;
-  /** Waits for the text to be visible. False means it never was. */
-  readonly hasText: (text: string, wait?: Wait) => Effect.Effect<boolean, PageActionFailed>;
+  /** Waits for the text to be visible, in the page or in `frames`. False means it never was. */
+  readonly hasText: (
+    text: string,
+    wait?: Wait,
+    frames?: Frames,
+  ) => Effect.Effect<boolean, PageActionFailed>;
+  /**
+   * Waits until `target` reaches `state` (see `WaitState`). False means it did not in time; a
+   * failure means it could not be looked for.
+   */
+  readonly waitFor: (
+    target: Target,
+    state: WaitState,
+    wait?: Wait,
+  ) => Effect.Effect<boolean, PageActionFailed>;
+  /**
+   * Scrolls an element into view (waiting for it like `click`), or the page or a frame (waiting
+   * for the frame) to its top or bottom or by some pixels down.
+   */
+  readonly scroll: (to: ScrollTo, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
   /** Waits for the URL to contain `includes`. */
   readonly urlIncludes: (includes: string, wait?: Wait) => Effect.Effect<boolean, PageActionFailed>;
   readonly url: Effect.Effect<string>;

@@ -20,7 +20,7 @@ All code must:
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer). Functions that run inside the page under test
-  (`src/browser-playwright/capture.ts`) are plain browser code.
+  (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`) are plain browser code.
 
 ## Module boundaries
 
@@ -40,12 +40,13 @@ All code must:
   for passed cases), then one indented line of short `;`-separated fields: the deciding step and
   its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
   at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
-  (cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
+  (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
   video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
-  then at most 10 lines `- <path> (<type>): <why>`, plus `. About: <about>` (cut to 120 characters)
+  then at most 10 lines `- <path> (<type>): <why>` (`(<type>, type check skipped on purpose)` for a
+  file with `allowMismatch`), plus `. About: <about>` (whole, on one line; at most 200 characters)
   when the job gave one; then `- and N more.`; then one sentence asking the caller to create them
   with synthetic test content and start again; then the project folder. Never DOM or logs.
   `screw-bugs run` exits with `FilesNeeded` (7), and `--json` lists the files. screw-bugs never

@@ -7,6 +7,7 @@ import {
   BrowserNotFound,
   type BrowserPage,
   type BrowserSessionPage,
+  describeFrames,
   describeTarget,
   type LoadProblem,
   Notifier,
@@ -35,7 +36,12 @@ export interface FakeSite {
   /** URLs that fail to load at all: goto fails, and a new tab with one cannot be loaded. */
   readonly unreachable?: ReadonlyArray<string>;
   readonly elements?: ReadonlyArray<string>;
+  /**
+   * Texts on the page; one inside a frame is followed by where, as `describeFrames` puts it, such
+   * as `Hi in iframe css "iframe.preview"`.
+   */
   readonly texts?: ReadonlyArray<string>;
+
   /** Where clicking an element takes the page; a URL with a hash stays on the same document. */
   readonly links?: Record<string, string>;
   /** Elements in `links` that go there by script (a button), not as a link with an href. */
@@ -171,13 +177,35 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           return to === undefined || site.scripted?.includes(name) ? undefined : to;
         }),
       ),
-    hasText: (text, wait) =>
+    hasText: (text, wait, frames = []) =>
       Effect.sync(() => {
-        if (wait?.timeoutMs !== undefined) log.push(`hasText ${text}${waited(wait)}`);
+        const where = describeFrames(frames);
+        if (wait?.timeoutMs !== undefined || where !== '')
+          log.push(`hasText ${text}${where}${waited(wait)}`);
         const to = site.loadsWhileWaiting?.[text];
         if (to !== undefined) load(to, false);
-        return site.texts?.includes(text) ?? false;
+        return site.texts?.includes(`${text}${where}`) ?? false;
       }),
+    waitFor: (target, state, wait) =>
+      Effect.sync(() => {
+        const name = describeTarget(target);
+        log.push(`waitFor ${name} ${state}${waited(wait)}`);
+        // An element in `elements` is there for good; any other never shows up.
+        const there = site.elements?.includes(name) ?? false;
+        return there === (state === 'visible' || state === 'attached');
+      }),
+    scroll: (to, wait) =>
+      to._tag === 'target'
+        ? find(to.target).pipe(
+            Effect.map((name) => {
+              log.push(`scroll to ${name}${waited(wait)}`);
+            }),
+          )
+        : Effect.sync(() => {
+            log.push(
+              `scroll ${to._tag === 'end' ? `to ${to.to}` : `by ${to.by}`}${describeFrames(to.frames)}${waited(wait)}`,
+            );
+          }),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),
     settle: (next, loadTimeoutMs) =>

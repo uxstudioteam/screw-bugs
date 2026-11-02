@@ -1,5 +1,5 @@
 import { DateTime, Duration, Option } from 'effect';
-import { clipBox, withStartPage } from '../core/index.js';
+import { clipBox, MISMATCH_ALLOWED, withStartPage } from '../core/index.js';
 import {
   type Box,
   type CaseEntry,
@@ -12,9 +12,13 @@ import {
   type Session,
   type Severity,
   type Shot,
+  type ElementTarget,
+  type FramePath,
+  framesOf,
   type Step,
   type StepTiming,
   type Target,
+  type WaitState,
   baseName,
   customTimeoutOf,
   uploadFileOf,
@@ -47,7 +51,7 @@ const t = (text: string): TextPart => ({ kind: 'text', text });
 const v = (text: string): TextPart => ({ kind: 'value', text });
 const c = (text: string): TextPart => ({ kind: 'code', text });
 
-const targetParts = (target: Target): ReadonlyArray<TextPart> => {
+const elementParts = (target: ElementTarget): ReadonlyArray<TextPart> => {
   if (target.role !== undefined)
     return target.name === undefined
       ? [t(`the ${target.role}`)]
@@ -55,6 +59,32 @@ const targetParts = (target: Target): ReadonlyArray<TextPart> => {
   if (target.text !== undefined) return [t('text '), v(target.text)];
   if (target.label !== undefined) return [t('the field labelled '), v(target.label)];
   return [t('the element matching '), c(target.css ?? '')];
+};
+
+/** Where it is, innermost frame first, such as ` in the frame iframe.preview`. */
+const frameParts = (frame: FramePath | undefined): ReadonlyArray<TextPart> =>
+  framesOf(frame)
+    .toReversed()
+    .flatMap((f) =>
+      f.role !== undefined
+        ? [t(` in the frame ${f.role}`), ...(f.name !== undefined ? [t(' '), v(f.name)] : [])]
+        : f.text !== undefined
+          ? [t(' in the frame with text '), v(f.text)]
+          : f.label !== undefined
+            ? [t(' in the frame labelled '), v(f.label)]
+            : [t(' in the frame '), c(f.css ?? '')],
+    );
+
+const targetParts = (target: Target): ReadonlyArray<TextPart> => [
+  ...elementParts(target),
+  ...frameParts(target.frame),
+];
+
+const waitStateParts: Record<WaitState, string> = {
+  visible: ' to be visible',
+  hidden: ' to be hidden',
+  attached: ' to be in the page',
+  detached: ' to be gone from the page',
 };
 
 /** A step as a sentence, such as Click button “Sign up”. */
@@ -80,7 +110,23 @@ export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
     case 'press':
       return [t('Press '), c(step.key)];
     case 'expectText':
-      return [t('Expect the text '), v(step.text), t(' to appear')];
+      return [t('Expect the text '), v(step.text), t(' to appear'), ...frameParts(step.frame)];
+    case 'waitFor':
+      return [
+        t('Wait for '),
+        ...targetParts(step.target),
+        t(waitStateParts[step.state ?? 'visible']),
+      ];
+    case 'scroll':
+      if (step.target !== undefined) return [t('Scroll to '), ...targetParts(step.target)];
+      if (step.to !== undefined)
+        return step.frame === undefined
+          ? [t(`Scroll to the ${step.to} of the page`)]
+          : [t(`Scroll to the ${step.to}`), ...frameParts(step.frame)];
+      return [
+        t(`Scroll ${(step.by ?? 0) < 0 ? 'up' : 'down'} ${Math.abs(step.by ?? 0)} px`),
+        ...frameParts(step.frame),
+      ];
     case 'expectUrl':
       return [t('Expect the URL to contain '), c(step.includes)];
     case 'screenshot':
@@ -106,17 +152,24 @@ export const waitNote = (step: Step, ran: boolean): string | undefined => {
 export const uploadNotes = (
   step: Step,
   sizes: ReadonlyArray<{ readonly name: string; readonly size: number }> = [],
-): ReadonlyArray<{ readonly name: string; readonly size?: number; readonly about?: string }> =>
+): ReadonlyArray<{
+  readonly name: string;
+  readonly size?: number;
+  readonly about?: string;
+  /** Said when the job skipped its content check on purpose. */
+  readonly note?: string;
+}> =>
   step.action !== 'upload'
     ? []
     : step.files.map((file) => {
-        const { path, about } = uploadFileOf(file);
+        const { path, about, allowMismatch } = uploadFileOf(file);
         const name = baseName(path);
         const size = sizes.find((s) => s.name === name)?.size;
         return {
           name,
           ...(size !== undefined ? { size } : {}),
           ...(about?.trim() ? { about } : {}),
+          ...(allowMismatch === true ? { note: MISMATCH_ALLOWED } : {}),
         };
       });
 

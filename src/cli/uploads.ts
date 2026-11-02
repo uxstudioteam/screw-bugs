@@ -32,7 +32,7 @@ const sample = (file: FileSystem.File, size: number) =>
 /**
  * Checks every file the job's upload steps give against the project folder: it must be a file
  * inside the project (links resolved), neither empty nor over `UPLOAD_MAX_BYTES`, with content
- * that fits its extension (`contentMatches`). Nothing is copied or kept but names, sizes and
+ * that fits its extension (`contentMatches`) unless the job allows a mismatch for it. Nothing is copied or kept but names, sizes and
  * where the files really are.
  */
 export const checkUploads = (projectRoot: string, spec: JobSpec) =>
@@ -42,7 +42,7 @@ export const checkUploads = (projectRoot: string, spec: JobSpec) =>
     const root = yield* fs.realPath(projectRoot).pipe(Effect.orElseSucceed(() => projectRoot));
     const sources: Array<UploadSource> = [];
     const needed: Array<FileNeeded> = [];
-    for (const { path: relative, about } of uploadFilesOf(casesOf(spec))) {
+    for (const { path: relative, about, allowMismatch } of uploadFilesOf(casesOf(spec))) {
       const type = uploadTypeOf(relative);
       const problem = (
         kind: FileProblem,
@@ -52,6 +52,7 @@ export const checkUploads = (projectRoot: string, spec: JobSpec) =>
           path: relative,
           type,
           ...(about?.trim() ? { about } : {}),
+          ...(allowMismatch === true ? { allowMismatch } : {}),
           problem: kind,
           reason: fileProblemText(kind, { type, ...details }),
         });
@@ -72,6 +73,7 @@ export const checkUploads = (projectRoot: string, spec: JobSpec) =>
           const size = Number(info.size);
           if (size === 0) return { problem: 'empty' } as const;
           if (size > UPLOAD_MAX_BYTES) return { problem: 'too_big', size } as const;
+          if (allowMismatch === true) return { size };
           const file = yield* fs.open(real.value, { flag: 'r' });
           const matches = contentMatches(relative, yield* sample(file, size));
           return matches ? { size } : ({ problem: 'wrong_type' } as const);

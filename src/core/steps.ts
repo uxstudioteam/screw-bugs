@@ -4,6 +4,8 @@ import {
   type CaseEntry,
   type CaseSpec,
   DEFAULT_WAIT_MS,
+  type ElementTarget,
+  framesOf,
   isWebUrl,
   loadTimeoutOf,
   schemeOf,
@@ -14,9 +16,17 @@ import {
   type StepTiming,
   type Target,
   uploadFileOf,
+  type WaitState,
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
-import type { BrowserPage, LoadProblem, Refusal, UploadSource } from './services.js';
+import type {
+  BrowserPage,
+  Frames,
+  LoadProblem,
+  Refusal,
+  ScrollTo,
+  UploadSource,
+} from './services.js';
 
 /** Where a screenshot goes: `path` is absolute, `relative` is what the ledger records. */
 export interface EvidenceFile {
@@ -59,13 +69,24 @@ type StepOutcome =
 
 const ok: StepOutcome = { _tag: 'ok' };
 
-export const describeTarget = (target: Target): string => {
+const describeElement = (target: ElementTarget): string => {
   if (target.role !== undefined)
     return target.name === undefined ? target.role : `${target.role} "${target.name}"`;
   if (target.text !== undefined) return `text "${target.text}"`;
   if (target.label !== undefined) return `label "${target.label}"`;
   return `css "${target.css ?? ''}"`;
 };
+
+/** Where something is, innermost frame first, such as ` in iframe css "iframe.preview"`. */
+export const describeFrames = (frames: Frames): string =>
+  frames
+    .toReversed()
+    .map((frame) => ` in iframe ${describeElement(frame)}`)
+    .join('');
+
+/** Such as `text "Save" in iframe css "iframe.preview"`. */
+export const describeTarget = (target: Target): string =>
+  describeElement(target) + describeFrames(framesOf(target.frame));
 
 export const describeStep = (step: Step): string => {
   switch (step.action) {
@@ -82,7 +103,15 @@ export const describeStep = (step: Step): string => {
     case 'press':
       return `press ${step.key}`;
     case 'expectText':
-      return `expectText "${step.text}"`;
+      return `expectText "${step.text}"${describeFrames(framesOf(step.frame))}`;
+    case 'waitFor':
+      return `waitFor ${describeTarget(step.target)} to be ${step.state ?? 'visible'}`;
+    case 'scroll':
+      return step.target !== undefined
+        ? `scroll to ${describeTarget(step.target)}`
+        : step.to !== undefined
+          ? `scroll to ${step.to}${describeFrames(framesOf(step.frame))}`
+          : `scroll by ${step.by ?? 0} px${describeFrames(framesOf(step.frame))}`;
     case 'expectUrl':
       return `expectUrl "${step.includes}"`;
     case 'screenshot':
@@ -122,6 +151,16 @@ const blocked = (error: PageActionFailed): StepOutcome => ({
   message: error.message,
 });
 
+/** Steps that act on the page, so a page load during one is taken to be theirs. */
+const ACTIONS: ReadonlyArray<Step['action']> = [
+  'goto',
+  'reload',
+  'click',
+  'fill',
+  'upload',
+  'press',
+];
+
 /**
  * What a page load that went wrong means for the step during which it started: an HTTP error
  * fails it; a load that failed or did not finish blocks it. Every page load is counted against
@@ -134,7 +173,7 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
   const subject =
     (step.action === 'goto' || step.action === 'reload') && !problem.inNewTab
       ? 'The page'
-      : ['goto', 'reload', 'click', 'fill', 'upload', 'press'].includes(step.action)
+      : ACTIONS.includes(step.action)
         ? `The page it opened${tab}`
         : `A page load${tab} that started during this step`;
   switch (problem._tag) {
@@ -156,7 +195,32 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
  * fill (with its value) or an upload (with the files chosen) and after expectText finds its text. Never fails: evidence never changes
  * a status.
  */
-type StepShot = (target: Target) => Effect.Effect<void>;
+type StepShot = (target: Target | undefined) => Effect.Effect<void>;
+
+const seconds = (ms: number | undefined) => `${(ms ?? DEFAULT_WAIT_MS) / 1000} s`;
+
+/** Why `waitFor` failed: the target did not reach `state` within `ms`. */
+const notReached = (target: Target, state: WaitState, ms: number | undefined): string => {
+  const what = describeTarget(target);
+  switch (state) {
+    case 'visible':
+      return `No element matching ${what} became visible within ${seconds(ms)}.`;
+    case 'hidden':
+      return `An element matching ${what} was still visible after ${seconds(ms)}.`;
+    case 'attached':
+      return `No element matching ${what} appeared in the page within ${seconds(ms)}.`;
+    case 'detached':
+      return `An element matching ${what} was still in the page after ${seconds(ms)}.`;
+  }
+};
+
+/** What a scroll step scrolls, as `BrowserPage.scroll` takes it. */
+const scrollOf = (step: Extract<Step, { readonly action: 'scroll' }>): ScrollTo =>
+  step.target !== undefined
+    ? { _tag: 'target', target: step.target }
+    : step.to !== undefined
+      ? { _tag: 'end', to: step.to, frames: framesOf(step.frame) }
+      : { _tag: 'by', by: step.by ?? 0, frames: framesOf(step.frame) };
 
 const runStep = (
   page: BrowserPage,
@@ -227,20 +291,49 @@ const runStep = (
     }
     case 'press':
       return action(page.press(step.key));
-    case 'expectText':
-      return page.hasText(step.text, { timeoutMs: step.timeoutMs }).pipe(
+    case 'expectText': {
+      const frames = framesOf(step.frame);
+      return page.hasText(step.text, { timeoutMs: step.timeoutMs }, frames).pipe(
         Effect.map((found): StepOutcome =>
           found
             ? ok
             : {
                 _tag: 'failed',
-                message: `The text "${step.text}" did not appear within ${(step.timeoutMs ?? DEFAULT_WAIT_MS) / 1000} s.`,
+                message: `The text "${step.text}" did not appear${describeFrames(frames)} within ${seconds(step.timeoutMs)}.`,
               },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
         Effect.tap((outcome) =>
-          outcome._tag === 'ok' ? stepShot({ text: step.text }) : Effect.void,
+          outcome._tag === 'ok'
+            ? stepShot({
+                text: step.text,
+                ...(step.frame !== undefined ? { frame: step.frame } : {}),
+              })
+            : Effect.void,
         ),
+      );
+    }
+    case 'waitFor': {
+      const state = step.state ?? 'visible';
+      return page.waitFor(step.target, state, { timeoutMs: step.timeoutMs }).pipe(
+        Effect.map((reached): StepOutcome =>
+          reached
+            ? ok
+            : { _tag: 'failed', message: notReached(step.target, state, step.timeoutMs) },
+        ),
+        Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
+        // What the page shows once it got there; with the element when it is meant to be seen.
+        Effect.tap((outcome) =>
+          outcome._tag === 'ok'
+            ? stepShot(state === 'visible' || state === 'attached' ? step.target : undefined)
+            : Effect.void,
+        ),
+      );
+    }
+    case 'scroll':
+      return action(page.scroll(scrollOf(step), { timeoutMs: step.timeoutMs })).pipe(
+        // What is in view after scrolling, below the first screen or inside a frame.
+        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
       );
     case 'expectUrl':
       return page.urlIncludes(step.includes, { timeoutMs: step.timeoutMs }).pipe(
@@ -266,7 +359,11 @@ const runStep = (
 
 /** The element a step acts on, if it has one. */
 const targetOf = (step: Step): Target | undefined =>
-  step.action === 'click' || step.action === 'fill' || step.action === 'upload'
+  step.action === 'click' ||
+  step.action === 'fill' ||
+  step.action === 'upload' ||
+  step.action === 'waitFor' ||
+  step.action === 'scroll'
     ? step.target
     : undefined;
 
@@ -340,6 +437,10 @@ export const runCase = (
             scale: captured.scale,
             candidates: captured.candidates,
             ...(captured.truncated !== undefined ? { truncated: captured.truncated } : {}),
+            ...(captured.frames !== undefined && captured.frames.length > 0
+              ? { frames: captured.frames }
+              : {}),
+            ...(captured.framesFound !== undefined ? { framesFound: captured.framesFound } : {}),
           })
           .pipe(
             Effect.as(true),

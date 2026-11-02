@@ -47,8 +47,9 @@ queued or running, it waits up to that long for the run to end before replying. 
 ledger, so it also works for runs started by another process. Once the run has ended, its reply is
 the counts, then a compact evidence pack: two lines per case (cases that did not pass first), the
 status and reason, then the deciding step and when it ran, the screenshot IDs, the timecodes (ms
-into the session video) a write-up may use, where the page was, HTTP errors and the visible text
-near where the case stopped. Then the paths:
+into the session video) a write-up may use, where the page was, HTTP errors, the visible text
+near where the case stopped and the start of the first visible frame's text (`frame "…"`, such as
+an `<iframe>` preview). Then the paths:
 
 ```text
 Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.
@@ -115,16 +116,22 @@ for what is as expected. One it cannot place unambiguously is reported in words,
 so is one on a page with more elements than were saved with the screenshot, unless none of those
 could match it too.
 CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
-spaces. A highlight is drawn only on what the screenshot shows: an element that was in the page
-but not visible when it was taken (transparent, such as a section that had not faded in yet, or
-cut away by its box) gets no box and says why; and when another match is on the screenshot, matches
-outside it (a copy far below a viewport screenshot) or not visible are left out, and the legend says
-how many. `notTested` lists what the run did not cover and why; the report shows it next to the
-counts, and a run whose cases all passed then reads "7 of 7 cases passed · 3 areas not tested"
-rather than "All 7 cases passed". `observed` lines are shown as "observed, not checked by a step".
-The findings go to `findings.json`; screenshots with highlights get a copy with the boxes drawn in,
-under `annotated/` (named for that write-up, so a copy drawn for an earlier one is never shown),
-and the report is written again, so it shows the write-up, labelled as the agent's.
+spaces. An element inside an `<iframe>` is named with `frame`, as in a step
+(`{ "frame": { "css": "iframe.preview" }, "text": "Hi, I'm Nadia" }`): the frame is found among
+the frames visible on that screenshot, the element among that frame's elements, and its box is cut
+to the part of the frame that shows. A highlight without `frame` names an element of the page
+itself; when it is only inside a frame, the reply says to name the frame. A highlight is drawn
+only on what the screenshot shows: an element that was in the page or frame but not visible when
+it was taken (transparent, such as a section that had not faded in yet, or cut away by its box or
+by its frame) gets no box and says why; and when another match is on the screenshot, matches
+outside it (a copy far below a viewport screenshot, or outside the part of its frame that shows)
+or not visible are left out, and the legend says how many. `notTested` lists what the run did not
+cover and why; the report shows it next to the counts, and a run whose cases all passed then reads
+"7 of 7 cases passed · 3 areas not tested" rather than "All 7 cases passed". `observed` lines are
+shown as "observed, not checked by a step". The findings go to `findings.json`; screenshots with
+highlights get a copy with the boxes drawn in, under `annotated/` (named for that write-up, so a
+copy drawn for an earlier one is never shown), and the report is written again, so it shows the
+write-up, labelled as the agent's.
 
 Limits (each text is one line, not blank; findings past them are rejected with what to change):
 
@@ -182,26 +189,65 @@ launches Chrome, Edge or Playwright's Chromium, never WebKit, so mobile pages ar
 Chromium: this catches responsive layout and touch problems, not Safari-only bugs. With `run`,
 `--device desktop|mobile` overrides the value in a `--spec` file.
 
-| Step         | Fields            | What it does                                                    |
-| ------------ | ----------------- | --------------------------------------------------------------- |
-| `goto`       | `url`             | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
-| `reload`     |                   | Reload the page; judged like `goto`                             |
-| `click`      | `target`          | Click an element; a page it opens with HTTP 400+ fails          |
-| `fill`       | `target`, `value` | Replace the value of an input                                   |
-| `upload`     | `target`, `files` | Choose files for a file input (see [Uploads](#uploads))         |
-| `press`      | `key`             | Press a key, such as `Enter`; a page it opens with 400+ fails   |
-| `expectText` | `text`            | Expect the text to become visible (case-insensitive substring)  |
-| `expectUrl`  | `includes`        | Expect the page URL to contain this                             |
-| `screenshot` | `name`            | Save a full-page screenshot as evidence                         |
+| Step         | Fields                                | What it does                                                    |
+| ------------ | ------------------------------------- | --------------------------------------------------------------- |
+| `goto`       | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
+| `reload`     |                                       | Reload the page; judged like `goto`                             |
+| `click`      | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
+| `fill`       | `target`, `value`                     | Replace the value of an input                                   |
+| `upload`     | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))         |
+| `press`      | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
+| `expectText` | `text`, `frame`?                      | Expect the text to become visible (case-insensitive substring)  |
+| `expectUrl`  | `includes`                            | Expect the page URL to contain this                             |
+| `waitFor`    | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
+| `scroll`     | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
+| `screenshot` | `name`                                | Save a full-page screenshot as evidence                         |
 
 Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from 100 to 180000
-(three minutes): how long to wait for its element, text or URL (default 5000), or for the page it
-loads (`goto`, `reload`, `press`; default 15000). A page that a `click`, `fill`, `upload` or an
+(three minutes): how long to wait for its element, text, URL, state or frame (default 5000), or
+for the page it loads (`goto`, `reload`, `press`; default 15000). A page that a `click`, `fill`, `upload` or an
 expectation starts loading gets at least the default 15 seconds, or the step's `timeoutMs` when
 that is longer. Use it for slow work, such as generation that takes a minute:
 `{ "action": "expectText", "text": "Your portfolio is ready", "timeoutMs": 120000 }`. A failed
 expectation says how long it waited (`did not appear within 5 s`), and the report shows a timeout
 that is not the default next to its step (`waited up to 120 s`).
+
+### Waiting and scrolling
+
+`waitFor` waits until its target reaches `state`: `visible` (the default; a match is visible),
+`hidden` (none is), `attached` (a match is in the page, seen or not) or `detached` (none is). Use
+it for work that ends without a message, such as a preview that restyles after a template switch:
+
+```json
+{ "action": "waitFor", "target": { "css": "iframe.preview--restyling" }, "state": "detached" }
+```
+
+It is an expectation: not reaching the state in time fails the case, such as
+`An element matching css "iframe.preview--restyling" was still in the page after 5 s.` A
+screenshot follows, with the target's box for `visible` and `attached`.
+
+`scroll` takes exactly one of `target` (scroll that element into view, in its frame too), `to`
+(`"top"` or `"bottom"`) or `by` (CSS pixels down, negative for up; at most 20000 either way); with
+`to` or `by`, `frame` scrolls that frame's document instead of the page:
+`{ "action": "scroll", "frame": { "css": "iframe.preview" }, "to": "bottom" }`. A screenshot of
+what is in view follows, so content below the first screen, in the page or in a frame, shows up
+in the evidence. A target that is not found blocks the case. Pages that scroll an inner box of
+their own rather than the document need a `target` in that box.
+
+### Frames
+
+Pages often show content in an `<iframe>`, such as a generated portfolio's preview. A `target`
+reaches into one with `frame`, itself found like a target (the first visible match is used):
+
+```json
+{ "action": "click", "target": { "frame": { "css": "iframe.preview" }, "text": "Contact" } }
+```
+
+For frames inside frames, `frame` is a list, outermost first (at most 4). `expectText` takes
+`frame` too, to look for its text in that frame's document. Same- and cross-origin frames both
+work. Reasons and reports name the frame: `click text "Contact" in iframe css "iframe.preview"`.
+Text inside a frame is never found without `frame`, as in the browser, where the page's own
+document does not hold it.
 
 ### Uploads
 
@@ -220,7 +266,7 @@ that is not the default next to its step (`waited up to 120 s`).
 }
 ```
 
-`files` holds 1 to 10 files, each a path or `{ "path", "about" }`. Paths are relative to the project
+`files` holds 1 to 10 files, each a path or `{ "path", "about", "allowMismatch" }`. Paths are relative to the project
 (the folder with `screw-bugs.json`, where `run` or the MCP server runs); absolute paths and `..`
 are rejected. `about` is one plain sentence (at most 200 characters) of what the file holds, shown
 next to the step in the report and in the reply that asks for a missing file; never interpreted.
@@ -232,8 +278,16 @@ site under test.** Before anything starts, every file is checked: it must exist 
 content that matches its extension, by its first and last bytes: `%PDF-` and `%%EOF` for `.pdf`,
 the PNG signature and end chunk for `.png`, JPEG, GIF and WebP signatures, a ZIP archive for
 `.docx`, `.pptx` and `.xlsx`, and valid UTF-8 text without NUL bytes for `.txt`, `.csv`, `.json`
-and `.md`. Files of other types are checked for existence and size only. When any file does not
-do, nothing starts, and the reply lists the files needed (`run` exits with code 7):
+and `.md`. Files of other types are checked for existence and size only.
+
+To test how a site handles an invalid file on purpose, such as a text file named `.pdf`, give it as
+an object with `"allowMismatch": true`: `{ "path": "fixtures/not-a-resume.pdf", "allowMismatch":
+true }`. Only the content check is skipped: the file must still exist inside the project, not be
+empty and be at most 50 MB. The report says `type check skipped on purpose` next to it. When one
+step sends a file without the check and another with it, the check applies.
+
+When any file does not do, nothing starts, and the reply lists the files needed (`run` exits with
+code 7):
 
 ```text
 Nothing was started: 1 upload file is missing or unusable.
@@ -242,10 +296,12 @@ Create it at that path in the project with synthetic test content (no real perso
 /path/to/project
 ```
 
-Other reasons are `a folder, not a file`, `empty`, `too big (63.0 MB; at most 50 MB)`,
+Each `about` is shown whole, on one line. A file with `allowMismatch` is listed as
+`- fixtures/not-a-resume.pdf (PDF, type check skipped on purpose): missing`. Other reasons are
+`a folder, not a file`, `empty`, `too big (63.0 MB; at most 50 MB)`,
 `not really a PDF; its content does not match its extension`, `outside the project (it links to a
 file elsewhere)` and `could not be read`. With `--json`, the error also has `projectRoot` and
-`files`: one `{ path, type, about?, problem, reason }` each, where `problem` is one of `missing`,
+`files`: one `{ path, type, about?, allowMismatch?, problem, reason }` each, where `problem` is one of `missing`,
 `not_a_file`, `empty`, `too_big`, `wrong_type`, `outside_project` and `unreadable`.
 
 The target is the file input itself, or the control that opens the file chooser. A file input that
@@ -271,8 +327,8 @@ Ada! Your account is ready."}` after signing up proves something; `{"action": "e
 "text": "Email"}` does not, since a field label is on the page before and after.
 
 A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` optional),
-`{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`. When several elements match, the
-first visible one is used.
+`{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`, plus an optional `frame` (see
+[Frames](#frames)). When several elements match, the first visible one is used.
 
 Cases run one after another, in job order, in one browser session (one test user in one browser),
 recorded as one continuous video (`video/session-1.webm`, at most 1280×720). Cookies and storage
@@ -356,7 +412,9 @@ ignores itself in git.
 
 Besides screenshot steps and the page when a case stopped, a case gets a screenshot at each step
 that acts on or finds an element: before a click, after a fill, and when expected text appears,
-with the box of that element. Video problems (no recording possible, an empty or cut-short file)
+with the box of that element; and after each `waitFor` and `scroll`, of what is in view. Each
+screenshot's `.json` holds the elements of the page and of the frames visible on it (at most 8
+frames and 150 elements each, 400 in all frames together), with their boxes on the image. Video problems (no recording possible, an empty or cut-short file)
 are reported in words and never change a status.
 Screenshots are numbered by case and shot, such as `evidence/01/02-after-login.png` for the second
 screenshot of the first case, so names never collide on Windows or macOS, where `A` and `a` are the
@@ -470,7 +528,7 @@ Prerequisites: Node 24 (the script runs as TypeScript through Node's type stripp
 CLI logged in, and a browser `doctor` accepts.
 
 ```sh
-pnpm e2e                      # all scenarios: signup, navigation, contact
+pnpm e2e                      # all scenarios: signup, navigation, contact, upload
 pnpm e2e --scenario signup    # one scenario
 pnpm e2e --model opus         # another model (default: sonnet)
 pnpm e2e --keep               # also keep the tarball and npm caches in the temp folder

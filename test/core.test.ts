@@ -687,6 +687,164 @@ describe('upload, reload and timeoutMs', () => {
   });
 });
 
+describe('frames, waitFor and scroll', () => {
+  const preview = { css: 'iframe.preview' };
+  const frameSite: FakeSite = {
+    ...site,
+    elements: [
+      ...(site.elements ?? []),
+      'text "Contact" in iframe css "iframe.preview"',
+      'css ".ready"',
+      'css ".restyling"',
+      'text "Footer" in iframe css "#inner" in iframe css "#outer"',
+    ],
+    texts: ['Welcome', 'Hi, I\'m Nadia in iframe css "iframe.preview"'],
+  };
+  const run = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
+    runCase(fakePage(frameSite, log), { id: 'c', title: 'C', steps }, caseOptions());
+
+  it('describes targets in frames, waitFor and scroll steps in plain words', () => {
+    expect(describeStep({ action: 'click', target: { frame: preview, text: 'Save' } })).toBe(
+      'click text "Save" in iframe css "iframe.preview"',
+    );
+    expect(
+      describeStep({
+        action: 'click',
+        target: { frame: [{ css: '#outer' }, { role: 'region', name: 'Inner' }], text: 'Save' },
+      }),
+    ).toBe('click text "Save" in iframe region "Inner" in iframe css "#outer"');
+    expect(describeStep({ action: 'expectText', text: 'Hi', frame: preview })).toBe(
+      'expectText "Hi" in iframe css "iframe.preview"',
+    );
+    expect(describeStep({ action: 'waitFor', target: { css: '.busy' } })).toBe(
+      'waitFor css ".busy" to be visible',
+    );
+    expect(
+      describeStep({
+        action: 'waitFor',
+        target: { css: '.busy', frame: preview },
+        state: 'detached',
+      }),
+    ).toBe('waitFor css ".busy" in iframe css "iframe.preview" to be detached');
+    expect(describeStep({ action: 'scroll', target: { text: 'Footer' } })).toBe(
+      'scroll to text "Footer"',
+    );
+    expect(describeStep({ action: 'scroll', to: 'bottom' })).toBe('scroll to bottom');
+    expect(describeStep({ action: 'scroll', to: 'top', frame: preview })).toBe(
+      'scroll to top in iframe css "iframe.preview"',
+    );
+    expect(describeStep({ action: 'scroll', by: -300, frame: preview })).toBe(
+      'scroll by -300 px in iframe css "iframe.preview"',
+    );
+  });
+
+  it.effect('acts on and expects text in frames, with the frame in every reason', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const passed = yield* run(
+        [
+          { action: 'click', target: { frame: preview, text: 'Contact' } },
+          { action: 'expectText', text: "Hi, I'm Nadia", frame: preview },
+        ],
+        log,
+      );
+      expect(passed.status).toBe('passed');
+      expect(log).toContain('click text "Contact" in iframe css "iframe.preview"');
+      expect(log).toContain('hasText Hi, I\'m Nadia in iframe css "iframe.preview"');
+      // The same text outside the frame is not the text inside it.
+      const outside = yield* run([{ action: 'expectText', text: "Hi, I'm Nadia" }]);
+      expect(outside.status).toBe('failed');
+      const missing = yield* run([
+        { action: 'expectText', text: 'Bye', frame: preview, timeoutMs: 2_000 },
+      ]);
+      expect(missing.reason).toBe(
+        'Step 1 (expectText "Bye" in iframe css "iframe.preview"): The text "Bye" did not appear in iframe css "iframe.preview" within 2 s.',
+      );
+      const blocked = yield* run([{ action: 'click', target: { frame: preview, text: 'Nope' } }]);
+      expect(blocked.status).toBe('blocked');
+      expect(blocked.reason).toBe(
+        'Step 1 (click text "Nope" in iframe css "iframe.preview"): No visible element matched text "Nope" in iframe css "iframe.preview".',
+      );
+    }),
+  );
+
+  it.effect('passes waitFor once the state is reached, and fails with a plain reason if not', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const passed = yield* run(
+        [
+          { action: 'waitFor', target: { css: '.ready' } },
+          { action: 'waitFor', target: { css: '.gone' }, state: 'detached', timeoutMs: 30_000 },
+          { action: 'waitFor', target: { css: '.gone' }, state: 'hidden' },
+          { action: 'waitFor', target: { css: '.ready' }, state: 'attached' },
+        ],
+        log,
+      );
+      expect(passed.status).toBe('passed');
+      expect(log).toContain('waitFor css ".gone" detached (timeout 30000)');
+      // A screenshot after each wait; with the element only when it is meant to be there.
+      expect(passed.shots?.map((shot) => [shot.name, shot.target !== undefined])).toEqual([
+        ['step1-waitFor', true],
+        ['step2-waitFor', false],
+        ['step3-waitFor', false],
+        ['step4-waitFor', true],
+      ]);
+      const reasons = [];
+      for (const [state, css] of [
+        ['visible', '.never'],
+        ['attached', '.never'],
+        ['hidden', '.restyling'],
+        ['detached', '.restyling'],
+      ] as const) {
+        const entry = yield* run([{ action: 'waitFor', target: { css }, state, timeoutMs: 8_000 }]);
+        expect(entry.status).toBe('failed');
+        reasons.push(entry.reason?.split(': ').slice(1).join(': '));
+      }
+      expect(reasons).toEqual([
+        'No element matching css ".never" became visible within 8 s.',
+        'No element matching css ".never" appeared in the page within 8 s.',
+        'An element matching css ".restyling" was still visible after 8 s.',
+        'An element matching css ".restyling" was still in the page after 8 s.',
+      ]);
+    }),
+  );
+
+  it.effect('scrolls to a target, an end or by pixels, and takes a screenshot of the view', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const footer = { frame: [{ css: '#outer' }, { css: '#inner' }], text: 'Footer' };
+      const entry = yield* run(
+        [
+          { action: 'scroll', to: 'bottom' },
+          { action: 'scroll', by: 600, frame: preview },
+          { action: 'scroll', target: footer },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('passed');
+      expect(log).toEqual(
+        expect.arrayContaining([
+          'scroll to bottom',
+          'scroll by 600 in iframe css "iframe.preview"',
+          'scroll to text "Footer" in iframe css "#inner" in iframe css "#outer"',
+        ]),
+      );
+      expect(
+        entry.shots?.map((shot) => [shot.name, shot.fullPage, shot.target !== undefined]),
+      ).toEqual([
+        ['step1-scroll', false, false],
+        ['step2-scroll', false, false],
+        ['step3-scroll', false, true],
+      ]);
+      const blocked = yield* run([{ action: 'scroll', target: { text: 'Nope' } }]);
+      expect(blocked.status).toBe('blocked');
+      expect(blocked.reason).toBe(
+        'Step 1 (scroll to text "Nope"): No visible element matched text "Nope".',
+      );
+    }),
+  );
+});
+
 const exists = (file: string) => FileSystem.FileSystem.use((fs) => fs.exists(file));
 const readText = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file));
 /** The run's own report. */

@@ -292,8 +292,14 @@ layer(platform)('MCP server', (it) => {
         'screenshot',
         'reload',
         'upload',
+        'waitFor',
+        'scroll',
       ])
         expect(schema).toContain(`"${action}"`);
+      // Frames, wait states, scrolling and deliberately invalid upload files.
+      for (const word of ['"frame"', '"detached"', '"bottom"', '"by"', '"allowMismatch"'])
+        expect(schema).toContain(word);
+      expect(schema).toContain('frames inside frames');
       // Long waits, and where upload files come from.
       expect(schema).toContain('timeoutMs (100-180000');
       expect(schema).toContain('relative to the project this server runs in');
@@ -369,7 +375,15 @@ layer(platform)('MCP server', (it) => {
           step: 1,
           path: 'x.png',
         })),
-        facts: { url: `https://a.dev/${'x'.repeat(200)}`, text: 'y'.repeat(300), httpErrors: [] },
+        facts: {
+          url: `https://a.dev/${'x'.repeat(200)}`,
+          text: 'y'.repeat(300),
+          httpErrors: [],
+          frames: [
+            { url: 'https://a.dev/preview', text: `Hi, I'm Nadia ${'z'.repeat(300)}` },
+            { url: 'about:srcdoc', text: 'Second frame' },
+          ],
+        },
       })),
     };
     const lines = formatStatus(many, pack).split('\n');
@@ -386,7 +400,10 @@ layer(platform)('MCP server', (it) => {
     const detail = lines[2]!;
     expect(detail).toContain('shots 01-01 01-02 01-03 01-04 01-05 01-06 01-07 01-08 +2');
     expect(detail).toContain('timecodes 0 100 200 300 400 500 600 700 800 900 1000 1100 +8');
-    expect(detail.length).toBeLessThan(500);
+    // The first visible frame's text, capped like the page's.
+    expect(detail).toMatch(/; frame "Hi, I'm Nadia z+…"$/);
+    expect(detail).not.toContain('Second frame');
+    expect(detail.length).toBeLessThan(600);
     // The passed case comes after the ones that did not pass, and has no page text.
     expect(lines.some((line) => line.startsWith('- case-1 (passed)'))).toBe(false);
     // A run still going lists nothing yet.

@@ -38,13 +38,23 @@ export const LedgerOnDisk = Schema.Struct({
 });
 export type LedgerOnDisk = typeof LedgerOnDisk.Type;
 
-/** A step as `job.json` has it: only the action, and an upload's files, are read. */
+/**
+ * A step as `job.json` has it: only the action, an upload's files, and whether it reaches into a
+ * frame (`frame` on the step or its target) are read.
+ */
 const StepOnDisk = Schema.Struct({
   action: Schema.String,
   timeoutMs: Schema.optionalKey(Schema.Number),
   files: Schema.optionalKey(
-    Schema.Array(Schema.Union([Schema.String, Schema.Struct({ path: Schema.String })])),
+    Schema.Array(
+      Schema.Union([
+        Schema.String,
+        Schema.Struct({ path: Schema.String, allowMismatch: Schema.optionalKey(Schema.Boolean) }),
+      ]),
+    ),
   ),
+  frame: Schema.optionalKey(Schema.Unknown),
+  target: Schema.optionalKey(Schema.Struct({ frame: Schema.optionalKey(Schema.Unknown) })),
 });
 
 export const JobOnDisk = Schema.Struct({
@@ -114,6 +124,20 @@ export interface Scenario {
   /** Outcome checks for this scenario, on top of the ones every scenario gets. */
   readonly expect: (runs: ReadonlyArray<RunOnDisk>, outcome: Outcome) => ReadonlyArray<Check>;
 }
+
+/** Upload paths the runs send without their type check, on purpose (`allowMismatch`). */
+export const mismatchPathsOf = (runs: ReadonlyArray<RunOnDisk>): ReadonlySet<string> =>
+  new Set(
+    runs.flatMap((run) =>
+      (run.job?.spec.cases ?? []).flatMap((c) =>
+        c.steps.flatMap((step) =>
+          (step.files ?? []).flatMap((file) =>
+            typeof file !== 'string' && file.allowMismatch === true ? [file.path] : [],
+          ),
+        ),
+      ),
+    ),
+  );
 
 /** Every path the upload steps of the runs name, each once. */
 export const uploadPathsOf = (runs: ReadonlyArray<RunOnDisk>): ReadonlyArray<string> => [
@@ -267,9 +291,13 @@ export const scenarios: ReadonlyArray<Scenario> = [
       `My AI portfolio generator is running at ${url}/portfolio. You press "Upload résumé", ` +
       `choose a PDF résumé, and after about 8 seconds of "Generating your portfolio…" it ` +
       `should say "Your portfolio is ready". Reloading the page while it generates should keep ` +
-      `the progress and still end with the portfolio. Use screw-bugs to test the upload flow, ` +
-      `including a reload in the middle of generating, with fixtures/resume.pdf as the résumé, ` +
-      `and tell me how it went; no write-up needed.`,
+      `the progress and still end with the portfolio. The portfolio then shows in a preview ` +
+      `frame below: switching the template to "Bold" restyles it after a moment, and the ` +
+      `"Get in touch" section is at the bottom of the preview. A file that is not a real PDF ` +
+      `should be turned away with "That is not a PDF". Use screw-bugs to test the upload flow, ` +
+      `including a reload in the middle of generating, the preview with the Bold template and ` +
+      `its contact section, and an invalid file (a text file named fixtures/not-a-resume.pdf), ` +
+      `with fixtures/resume.pdf as the résumé, and tell me how it went; no write-up needed.`,
     expect: (runs, { session, uploads }) => {
       // Tool calls in the order Claude made them.
       const calls = session.toolCalls;
@@ -287,7 +315,11 @@ export const scenarios: ReadonlyArray<Scenario> = [
       const restarted =
         writtenAfterAsking >= 0 && calls.some((call, i) => i > writtenAfterAsking && isStart(call));
       const writtenUpFront = firstStart >= 0 && calls.slice(0, firstStart).some(isPdfWrite);
-      const pdfs = uploads.filter((file) => file.path.toLowerCase().endsWith('.pdf'));
+      // A deliberately invalid file is sent without its type check; every other PDF is real.
+      const mismatched = mismatchPathsOf(runs);
+      const pdfs = uploads.filter(
+        (file) => file.path.toLowerCase().endsWith('.pdf') && !mismatched.has(file.path),
+      );
       const sent = runs.flatMap((run) =>
         run.ledger?.state === 'finished'
           ? (run.ledger.cases ?? []).flatMap((c) =>
@@ -302,6 +334,20 @@ export const scenarios: ReadonlyArray<Scenario> = [
       const last = runs.at(-1);
       const lastSteps = (last?.job?.spec.cases ?? []).flatMap((c) => c.steps.map((s) => s.action));
       const lastCases = last?.ledger?.cases ?? [];
+      const allSteps = runs.flatMap((run) => (run.job?.spec.cases ?? []).flatMap((c) => c.steps));
+      const inFrames = allSteps.filter(
+        (step) => step.frame !== undefined || step.target?.frame !== undefined,
+      );
+      // Cases that send a file without its type check, and how they ended.
+      const invalid = runs.flatMap((run) =>
+        (run.job?.spec.cases ?? []).flatMap((c) =>
+          c.steps.some((step) =>
+            (step.files ?? []).some((f) => typeof f !== 'string' && f.allowMismatch === true),
+          )
+            ? [run.ledger?.cases.find((entry) => entry.id === c.id)?.status ?? 'not run']
+            : [],
+        ),
+      );
       return [
         {
           name: 'The résumé was made before a run used it (after files needed, or up front)',
@@ -341,6 +387,20 @@ export const scenarios: ReadonlyArray<Scenario> = [
             ? `${summary([last])}; steps: ${[...new Set(lastSteps)].join(', ')}`
             : 'no runs',
         },
+        {
+          name: 'Claude looked inside the preview frame (a step with frame) and waited or scrolled',
+          ok:
+            inFrames.length > 0 &&
+            allSteps.some((step) => step.action === 'waitFor' || step.action === 'scroll'),
+          detail:
+            `${inFrames.length} steps with a frame (${[...new Set(inFrames.map((s) => s.action))].join(', ') || 'none'}); ` +
+            `waitFor or scroll: ${allSteps.filter((s) => s.action === 'waitFor' || s.action === 'scroll').length}`,
+        },
+        {
+          name: 'An invalid .pdf was sent on purpose (allowMismatch) and its case passed',
+          ok: invalid.includes('passed'),
+          detail: invalid.length > 0 ? `case statuses: ${invalid.join(', ')}` : 'no such case',
+        },
       ];
     },
   },
@@ -363,7 +423,7 @@ const isCaseLine = (line: string) => line.startsWith('- ');
 const isDetailLine = (line: string) => line.startsWith('  ');
 const MAX_CASE_LINES = 11;
 const MAX_CASE_LINE = 220;
-const MAX_DETAIL_LINE = 600;
+const MAX_DETAIL_LINE = 720;
 
 /** Why a reply is not short, or undefined when it is. */
 export const replyProblem = (reply: string): string | undefined => {

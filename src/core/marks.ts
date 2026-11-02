@@ -2,7 +2,10 @@ import {
   type Box,
   type Candidate,
   candidateKey,
+  type ElementTarget,
+  elementOf,
   type Findings,
+  framesOf,
   matchText,
   type PlacedMark,
   type Shot,
@@ -11,7 +14,7 @@ import {
   type Truncated,
 } from '../schema/index.js';
 import { clipBox } from './labels.js';
-import { describeTarget } from './steps.js';
+import { describeFrames, describeTarget } from './steps.js';
 
 /*
  * Placing the agent's highlights. A highlight names an element the way a step does; it is looked
@@ -88,7 +91,7 @@ const cssMatches = (selector: SimpleSelector, c: Candidate) =>
 
 /** Whether `c` matches, and whether exactly (the whole name or text, not just part of it). */
 const matchOf = (
-  target: Target,
+  target: ElementTarget,
   c: Candidate,
   css: SimpleSelector | undefined,
 ): 'exact' | 'partial' | undefined => {
@@ -109,7 +112,7 @@ const matchOf = (
  * The key (see `candidateKey`) that any element matching `target` exactly has, when there is one
  * that `Truncated.unsaved` counts: not for a CSS selector of only a tag or classes.
  */
-const exactKey = (target: Target, css: SimpleSelector | undefined): string | undefined => {
+const exactKey = (target: ElementTarget, css: SimpleSelector | undefined): string | undefined => {
   if (target.role !== undefined)
     return target.name === undefined
       ? candidateKey.role(target.role)
@@ -130,7 +133,7 @@ const exactKey = (target: Target, css: SimpleSelector | undefined): string | und
  * be, so a saved element with an unsaved one of its role inside (`nested`) is not proven.
  */
 const doubt = (
-  target: Target,
+  target: ElementTarget,
   css: SimpleSelector | undefined,
   match: { readonly index: number; readonly how: 'exact' | 'partial' },
   truncated: Truncated,
@@ -208,7 +211,7 @@ const ignoredText = (outside: number, unseen: number): string | undefined => {
  * screenshot, or one that is transparent, is not what the agent saw. More than one left, unless
  * they share one box, is ambiguous; an element the page had but did not show gets no mark.
  */
-export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
+export const resolveTarget = (target: ElementTarget, page: ShotPage): Resolution => {
   const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
   if (target.css !== undefined && css === undefined)
     return {
@@ -271,6 +274,116 @@ export const resolveTarget = (target: Target, page: ShotPage): Resolution => {
 };
 
 /**
+ * The page state of one document of a screenshot: the page's own elements (`frame` undefined), or
+ * those of one of its frames, with `parent` counted among them and that document's `truncated`.
+ * The page's own elements come first in a sidecar, so their indices stay as they are.
+ */
+const documentOf = (page: ShotPage, frame: number | undefined): ShotPage => {
+  const local = new Map<number, number>();
+  const kept: Array<Candidate> = [];
+  page.candidates.forEach((c, i) => {
+    if (c.frame !== frame) return;
+    local.set(i, kept.length);
+    kept.push(c);
+  });
+  const candidates = kept.map((candidate): Candidate => {
+    const { parent, frame: _frame, ...c } = candidate;
+    const at = parent === undefined ? undefined : local.get(parent);
+    return at === undefined ? c : { ...c, parent: at };
+  });
+  const truncated = frame === undefined ? page.truncated : page.frames?.[frame]?.truncated;
+  const { truncated: _t, frames: _f, framesFound: _n, ...rest } = page;
+  return { ...rest, candidates, ...(truncated !== undefined ? { truncated } : {}) };
+};
+
+/**
+ * Finds the `<iframe>` `target` names among the frames saved with a screenshot that are in frame
+ * `parent` (the page itself when undefined), the way `resolveTarget` finds an element.
+ */
+const resolveFrame = (
+  target: ElementTarget,
+  page: ShotPage,
+  parent: number | undefined,
+): { readonly _tag: 'frame'; readonly index: number } | Exclude<Resolution, { _tag: 'found' }> => {
+  const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
+  if (target.css !== undefined && css === undefined)
+    return {
+      _tag: 'missing',
+      reason: `the frame's CSS selector is not one highlights support (${SUPPORTED_CSS})`,
+    };
+  const frames = page.frames ?? [];
+  const some = page.framesFound !== undefined && page.framesFound > frames.length;
+  const matched = frames.flatMap((f, index) => {
+    const how = f.parent === parent ? matchOf(target, f, css) : undefined;
+    return how === undefined ? [] : [{ f, index, how }];
+  });
+  if (matched.length === 0)
+    return {
+      _tag: 'missing',
+      reason: some
+        ? `frame not found among the ${frames.length} frames saved with this screenshot; the page had more`
+        : 'frame not found on this screenshot',
+    };
+  const left = matched.some((m) => m.how === 'exact')
+    ? matched.filter((m) => m.how === 'exact')
+    : matched;
+  const [first] = left;
+  if (first === undefined || left.length > 1)
+    return {
+      _tag: 'ambiguous',
+      reason: `${left.length} frames match on this screenshot; name the frame more precisely`,
+    };
+  if (some)
+    return {
+      _tag: 'ambiguous',
+      reason: `only ${frames.length} of this screenshot's ${page.framesFound} frames were saved, so the frame cannot be told apart for sure`,
+    };
+  if (first.f.unread !== undefined)
+    return { _tag: 'missing', reason: `nothing in that frame was saved: ${first.f.unread}` };
+  return { _tag: 'frame', index: first.index };
+};
+
+/**
+ * Finds a highlight's element on a screenshot: in the frames its `frame` names, outermost first,
+ * then among that document's elements (`resolveTarget`). An element in a frame gets only the part
+ * of its box where the frame shows. One without `frame` is looked for in the page itself only,
+ * as a step would; when it is missing there but in a frame, the reason says so.
+ */
+export const resolveHighlight = (target: Target, page: ShotPage): Resolution => {
+  let frame: number | undefined;
+  for (const named of framesOf(target.frame)) {
+    const found = resolveFrame(named, page, frame);
+    if (found._tag !== 'frame') return found;
+    frame = found.index;
+  }
+  const element = elementOf(target);
+  const resolution = resolveTarget(element, documentOf(page, frame));
+  if (frame === undefined) {
+    if (resolution._tag !== 'missing' || page.frames === undefined) return resolution;
+    const css = element.css !== undefined ? parseSimpleSelector(element.css) : undefined;
+    const inFrame = page.candidates.some(
+      (c) => c.frame !== undefined && matchOf(element, c, css) !== undefined,
+    );
+    return inFrame
+      ? {
+          ...resolution,
+          reason: `${resolution.reason}; it is inside a frame, so name the frame too, such as "frame": {"css": "iframe"}`,
+        }
+      : resolution;
+  }
+  if (resolution._tag !== 'found') return resolution;
+  const shown = page.frames?.[frame]?.box;
+  const box = shown === undefined ? undefined : contentWithin(resolution.box, shown);
+  if (box === undefined)
+    return {
+      _tag: 'missing',
+      reason: `the element is outside the part of its frame${describeFrames(framesOf(target.frame)).replace(/^ in iframe/, '')} that shows on this screenshot`,
+    };
+  const content = contentWithin(resolution.content, box);
+  return { _tag: 'found', box, ...(content !== undefined ? { content } : {}) };
+};
+
+/**
  * Places every highlight of `findings` on its screenshot. `shots` has every screenshot of the run
  * by ID, with its saved page state when it has one. Highlights on unknown screenshots are left
  * out: `checkFindings` rejects them before findings are saved.
@@ -292,7 +405,7 @@ export const placeMarks = (
       const resolution: Resolution =
         found.page === undefined
           ? { _tag: 'missing', reason: 'this screenshot has no saved page state to look in' }
-          : resolveTarget(highlight.target, found.page);
+          : resolveHighlight(highlight.target, found.page);
       (placed[highlight.shot] ??= []).push(
         resolution._tag === 'found'
           ? {

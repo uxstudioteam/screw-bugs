@@ -7,7 +7,10 @@ import {
   JobRecord,
   JobSpec,
   NewJobSpec,
+  FrameTarget,
+  framesOf,
   ReportBundle,
+  Target,
   customTimeoutOf,
   loadTimeoutOf,
   Step,
@@ -340,6 +343,8 @@ describe('schema', () => {
           { action: 'press', key: 'Enter' },
           { action: 'expectText', text: 'Ready' },
           { action: 'expectUrl', includes: '/done' },
+          { action: 'waitFor', target: { css: '.busy' }, state: 'detached' },
+          { action: 'scroll', target: { text: 'Footer' } },
         ];
         for (const step of waiting) {
           for (const timeoutMs of [100, 10_000, 180_000])
@@ -385,5 +390,173 @@ describe('schema', () => {
         ]),
       ).toEqual([{ path: 'f/a.pdf', about: 'A résumé' }, { path: 'f/b.png' }]);
     });
+  });
+  describe('frames, waitFor, scroll and allowMismatch', () => {
+    const failsWith = (exit: Exit.Exit<unknown, unknown>, message: string) => {
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain(message);
+    };
+    const decodeTarget = (input: unknown) => Effect.exit(Schema.decodeUnknownEffect(Target)(input));
+
+    it.effect('takes a frame on a target: one iframe, or a list outermost first', () =>
+      Effect.gen(function* () {
+        const one = { frame: { css: 'iframe.preview' }, text: "Hi, I'm Nadia" };
+        expect(yield* Schema.decodeUnknownEffect(Target)(one)).toEqual(one);
+        const nested = {
+          frame: [{ css: '#outer' }, { role: 'region', name: 'Preview' }],
+          role: 'button',
+          name: 'Save',
+        };
+        expect(yield* Schema.decodeUnknownEffect(Target)(nested)).toEqual(nested);
+        expect(framesOf(one.frame)).toEqual([{ css: 'iframe.preview' }]);
+        expect(framesOf(nested.frame)).toEqual(nested.frame);
+        expect(framesOf(undefined)).toEqual([]);
+        expect(
+          Exit.isSuccess(
+            yield* decodeTarget({ frame: [1, 2, 3, 4].map((n) => ({ css: `#f${n}` })), text: 'a' }),
+          ),
+        ).toBe(true);
+      }),
+    );
+
+    it.effect('rejects frames that are not one way of finding an element, or too deep', () =>
+      Effect.gen(function* () {
+        failsWith(
+          yield* decodeTarget({ frame: { css: 'iframe', text: 'x' }, text: 'a' }),
+          'Set exactly one of role, text, label or css',
+        );
+        failsWith(
+          yield* decodeTarget({ frame: { name: 'Preview' }, text: 'a' }),
+          'Set exactly one of role, text, label or css',
+        );
+        failsWith(
+          yield* decodeTarget({ frame: { css: '#inner', frame: { css: '#outer' } }, text: 'a' }),
+          'A frame cannot have its own frame; give frames inside frames as a list, outermost first',
+        );
+        failsWith(yield* decodeTarget({ frame: [], text: 'a' }), 'Give 1-4 frames');
+        failsWith(
+          yield* decodeTarget({
+            frame: [1, 2, 3, 4, 5].map((n) => ({ css: `#f${n}` })),
+            text: 'a',
+          }),
+          'Give 1-4 frames',
+        );
+        // A frame alone does not say which element.
+        failsWith(
+          yield* decodeTarget({ frame: { css: 'iframe' } }),
+          'Set exactly one of role, text, label or css',
+        );
+        expect(
+          Exit.isFailure(yield* Effect.exit(Schema.decodeUnknownEffect(FrameTarget)({}))),
+        ).toBe(true);
+      }),
+    );
+
+    it.effect('takes a frame on expectText, and on the targets of every step', () =>
+      Effect.gen(function* () {
+        const frame = { css: 'iframe.preview' };
+        for (const step of [
+          { action: 'expectText', text: 'Hi', frame },
+          { action: 'expectText', text: 'Hi', frame: [frame, { css: '#inner' }] },
+          { action: 'click', target: { frame, text: 'Contact' } },
+          { action: 'fill', target: { frame, label: 'Name' }, value: 'Ada' },
+          { action: 'upload', target: { frame, label: 'CV' }, files: ['a.pdf'] },
+          { action: 'waitFor', target: { frame, css: '.ready' } },
+          { action: 'scroll', target: { frame, text: 'Footer' } },
+        ])
+          expect(yield* Schema.decodeUnknownEffect(Step)(step)).toEqual(step);
+        failsWith(
+          yield* decodeStep({ action: 'expectText', text: 'Hi', frame: { text: 'x', css: 'y' } }),
+          'Set exactly one of role, text, label or css',
+        );
+      }),
+    );
+
+    it.effect('takes waitFor with a state, visible by default', () =>
+      Effect.gen(function* () {
+        for (const state of ['visible', 'hidden', 'attached', 'detached'])
+          expect(
+            Exit.isSuccess(yield* decodeStep({ action: 'waitFor', target: { css: '.x' }, state })),
+          ).toBe(true);
+        expect(
+          yield* Schema.decodeUnknownEffect(Step)({ action: 'waitFor', target: { text: 'Done' } }),
+        ).toEqual({ action: 'waitFor', target: { text: 'Done' } });
+        expect(
+          Exit.isFailure(
+            yield* decodeStep({ action: 'waitFor', target: { css: '.x' }, state: 'gone' }),
+          ),
+        ).toBe(true);
+        expect(Exit.isFailure(yield* decodeStep({ action: 'waitFor', state: 'visible' }))).toBe(
+          true,
+        );
+        expect(customTimeoutOf({ action: 'waitFor', target: { css: '.x' } })).toBeUndefined();
+        expect(
+          customTimeoutOf({ action: 'waitFor', target: { css: '.x' }, timeoutMs: 30_000 }),
+        ).toBe(30_000);
+      }),
+    );
+
+    it.effect('takes scroll with exactly one of target, to and by, by bounded', () =>
+      Effect.gen(function* () {
+        for (const step of [
+          { action: 'scroll', target: { text: 'Footer' } },
+          { action: 'scroll', to: 'bottom' },
+          { action: 'scroll', to: 'top', frame: { css: 'iframe' } },
+          { action: 'scroll', by: 800 },
+          { action: 'scroll', by: -20_000, frame: [{ css: '#a' }, { css: '#b' }] },
+          { action: 'scroll', by: 20_000, timeoutMs: 10_000 },
+        ])
+          expect(yield* Schema.decodeUnknownEffect(Step)(step)).toEqual(step);
+        for (const step of [
+          { action: 'scroll' },
+          { action: 'scroll', frame: { css: 'iframe' } },
+          { action: 'scroll', to: 'top', by: 10 },
+          { action: 'scroll', target: { text: 'a' }, to: 'bottom' },
+        ])
+          failsWith(yield* decodeStep(step), 'Set exactly one of target, to or by');
+        failsWith(
+          yield* decodeStep({ action: 'scroll', target: { text: 'a' }, frame: { css: 'iframe' } }),
+          'With target, give the frame in the target itself',
+        );
+        for (const by of [0, 20_001, -20_001, 1.5])
+          failsWith(
+            yield* decodeStep({ action: 'scroll', by }),
+            'by must be a whole number of pixels from -20000 to 20000, not 0',
+          );
+        expect(Exit.isFailure(yield* decodeStep({ action: 'scroll', to: 'middle' }))).toBe(true);
+      }),
+    );
+
+    it.effect('takes allowMismatch only on a file object', () =>
+      Effect.gen(function* () {
+        const step = {
+          action: 'upload',
+          target: { text: 'Upload' },
+          files: [{ path: 'fixtures/fake.pdf', about: 'Text named .pdf', allowMismatch: true }],
+        };
+        expect(yield* Schema.decodeUnknownEffect(Step)(step)).toEqual(step);
+        expect(
+          Exit.isFailure(
+            yield* decodeStep({ ...step, files: [{ path: 'a.pdf', allowMismatch: 'yes' }] }),
+          ),
+        ).toBe(true);
+        expect(
+          uploadFilesOf([
+            { id: 'a', title: 'A', steps: [step as Step] },
+            {
+              id: 'b',
+              title: 'B',
+              steps: [
+                {
+                  action: 'upload',
+                  target: { text: 'Up' },
+                  files: [{ path: 'fixtures/fake.pdf', allowMismatch: true }],
+                },
+              ],
+            },
+          ]),
+        ).toEqual([{ path: 'fixtures/fake.pdf', about: 'Text named .pdf', allowMismatch: true }]);
+      }),
+    );
   });
 });

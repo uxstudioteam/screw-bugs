@@ -83,11 +83,19 @@ export const PageFacts = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   /** At most `HTTP_ERRORS_MAX`, in the order they came. */
   httpErrors: Schema.Array(HttpErrorFact),
+  /**
+   * The start of the visible text of each frame visible in the page (an `<iframe>` preview), at
+   * most `FACT_FRAMES_MAX`, in page order, each cut to `FACT_TEXT_MAX` characters.
+   */
+  frames: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ url: Schema.String, text: Schema.optionalKey(Schema.String) })),
+  ),
 });
 export type PageFacts = typeof PageFacts.Type;
 
 export const FACT_TEXT_MAX = 200;
 export const HTTP_ERRORS_MAX = 5;
+export const FACT_FRAMES_MAX = 3;
 
 /**
  * One test user in one browser, start to end, recorded as one continuous video. A run without a
@@ -139,6 +147,11 @@ export const Candidate = Schema.Struct({
    * overflow. Missing when it was visible, and in older sidecars.
    */
   visible: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The frame it is in, as an index into `ShotPage.frames`; missing for the page itself. Its box
+   * is on the image like any other, and may reach past the part of the frame that shows.
+   */
+  frame: Schema.optionalKey(Schema.Int),
 });
 export type Candidate = typeof Candidate.Type;
 
@@ -163,6 +176,44 @@ export const Truncated = Schema.Struct({
 export type Truncated = typeof Truncated.Type;
 
 /**
+ * A frame visible on a screenshot (an `<iframe>` showing a preview): its `<iframe>` element, as a
+ * highlight's `frame` names it, and where its document shows on the image. Elements inside it
+ * are candidates with this frame's index.
+ */
+export const ShotFrame = Schema.Struct({
+  /** The `<iframe>` element, matched like a candidate. */
+  tag: Schema.String,
+  role: Schema.optionalKey(Schema.String),
+  /** Its `title` or ARIA label. */
+  name: Schema.optionalKey(Schema.String),
+  id: Schema.optionalKey(Schema.String),
+  classes: Schema.optionalKey(Schema.Array(Schema.String)),
+  testId: Schema.optionalKey(Schema.String),
+  /** The frame it is in, as an index into `ShotPage.frames`; missing for the page itself. */
+  parent: Schema.optionalKey(Schema.Int),
+  /**
+   * The part of its document that shows on the image, in image pixels: inside the `<iframe>`'s
+   * border and padding, and inside the frame it is in and the image.
+   */
+  box: Box,
+  url: Schema.String,
+  /**
+   * Set when not every element of its document was saved (see `Truncated`); `nested` counts
+   * among this frame's own candidates, in the order they are saved.
+   */
+  truncated: Schema.optionalKey(Truncated),
+  /** Why none of its elements were saved, such as a frame that did not answer in time. */
+  unread: Schema.optionalKey(Schema.String),
+});
+export type ShotFrame = typeof ShotFrame.Type;
+
+/** At most this many frames are saved per screenshot, and this many elements of each one. */
+export const FRAMES_MAX = 8;
+export const FRAME_CANDIDATES_MAX = 150;
+/** At most this many elements of all frames together, on top of the page's own. */
+export const FRAME_CANDIDATES_TOTAL = 400;
+
+/**
  * The page state saved next to a screenshot (`<shot>.json`): the elements a highlight may name,
  * so it can be placed after the browser is gone.
  */
@@ -173,9 +224,14 @@ export const ShotPage = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   scale: Schema.Number,
+  /** The page's own elements first, then those of each frame. */
   candidates: Schema.Array(Candidate),
   /** Set when not every element was saved; sidecars from before it was recorded lack it. */
   truncated: Schema.optionalKey(Truncated),
+  /** Frames visible on the image, at most `FRAMES_MAX`, outer ones before those inside them. */
+  frames: Schema.optionalKey(Schema.Array(ShotFrame)),
+  /** How many frames were visible, when more than `frames` holds. */
+  framesFound: Schema.optionalKey(Schema.Int),
 });
 export type ShotPage = typeof ShotPage.Type;
 

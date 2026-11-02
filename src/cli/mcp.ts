@@ -109,7 +109,7 @@ const caseLine = (c: { readonly id: string; readonly status: string; readonly re
  * The second line of a listed case: what an agent needs to write it up and the IDs its findings
  * may use. Short fields, each capped: the deciding step and when, screenshot IDs, timecodes (ms
  * into the session video), where the page was, HTTP errors and (for a case that did not pass)
- * visible text near where it stopped.
+ * visible text near where it stopped and the start of the first visible frame's text.
  */
 const detailLine = (c: EvidenceCase): string | undefined => {
   const decided = c.steps.find((s) => s.state === 'decided');
@@ -131,6 +131,9 @@ const detailLine = (c: EvidenceCase): string | undefined => {
           .join(', ')}`
       : undefined,
     facts?.text && c.status !== 'passed' ? `text "${oneLine(facts.text, 100)}"` : undefined,
+    facts?.frames?.[0]?.text && c.status !== 'passed'
+      ? `frame "${oneLine(facts.frames[0].text, 100)}"`
+      : undefined,
   ].filter((field): field is string => field !== undefined);
   return fields.length > 0 ? `  ${fields.join('; ')}` : undefined;
 };
@@ -229,13 +232,24 @@ const StartRunInput = Schema.Struct({
         '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
         '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}, ' +
         '{"action":"reload"}, ' +
-        '{"action":"upload","target":{"role":"button","name":"Upload"},"files":[{"path":"fixtures/resume.pdf","about":"A 2-page PDF résumé of a fictional designer"}]}. ' +
-        'Steps that wait (goto, reload, click, fill, upload, press, expectText, expectUrl) take ' +
+        '{"action":"upload","target":{"role":"button","name":"Upload"},"files":[{"path":"fixtures/resume.pdf","about":"A 2-page PDF résumé of a fictional designer"}]}, ' +
+        '{"action":"waitFor","target":{"css":".restyling"},"state":"detached"} (state visible, ' +
+        'hidden, attached or detached; default visible), ' +
+        '{"action":"scroll","to":"bottom"} (exactly one of target, to "top"/"bottom", or by ' +
+        'pixels; then a screenshot of what is in view). ' +
+        'Inside an <iframe>, give the frame like a target: ' +
+        '{"action":"click","target":{"frame":{"css":"iframe.preview"},"text":"Contact"}}, ' +
+        '{"action":"expectText","frame":{"css":"iframe.preview"},"text":"Hi, I\'m Nadia"}, ' +
+        '{"action":"scroll","frame":{"css":"iframe.preview"},"by":800}; frames inside frames ' +
+        'as a list, outermost first. ' +
+        'Steps that wait (all but screenshot) take ' +
         'timeoutMs (100-180000; default 5000 for elements and text, 15000 for page loads), such as ' +
         '{"action":"expectText","text":"Your portfolio is ready","timeoutMs":120000} for slow work. ' +
         'Upload paths are relative to the project this server runs in; you create those files ' +
         'yourself (such as in fixtures/), with synthetic content and no real personal data, and ' +
-        'they are sent to the site under test. ' +
+        'they are sent to the site under test. Each must match its extension (a real PDF for ' +
+        '.pdf); to test an invalid file on purpose, give {"path":"fixtures/fake.pdf",' +
+        '"allowMismatch":true}. ' +
         'A case is failed when an expectation does not hold, blocked when a step cannot run. ' +
         'Expectations must prove the behavior: assert what only shows when it worked (or failed), ' +
         'such as the exact success or error message or a URL change, never text that is always ' +

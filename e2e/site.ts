@@ -10,8 +10,11 @@ import { Effect } from 'effect';
  * - The header links to /blog, which returns 404.
  *
  * Everything else works: /, /pricing, the /contact form and /portfolio, an "AI portfolio
- * generator" that takes a PDF résumé and shows a portfolio about 8 seconds later, also when the
- * page is reloaded while it generates.
+ * generator" that takes a PDF résumé (and turns away a file that is not one) and shows a
+ * portfolio about 8 seconds later, also when the page is reloaded while it generates. The
+ * portfolio is shown in a preview `<iframe>`, as real generators do: switching its template
+ * restyles it after a moment (the iframe is marked `preview--restyling` meanwhile), and its
+ * contact section is below the preview's first screen.
  */
 
 const page = (title: string, body: string) => `<!doctype html>
@@ -99,10 +102,13 @@ ${form(
 /** How long the portfolio generator "works" after a PDF is uploaded. */
 export const GENERATION_MS = 8_000;
 
+/** How long switching the preview's template takes. */
+export const RESTYLE_MS = 2_000;
+
 /*
  * The upload is a styled button in front of a hidden file input, as real dropzones are. Only a
  * real PDF (it starts with %PDF-) is taken. The generation lives in sessionStorage, so a reload
- * while it runs picks it up where it was.
+ * while it runs picks it up where it was. Once ready, the portfolio shows in a preview iframe.
  */
 pages['/portfolio'] = page(
   'Portfolio generator',
@@ -110,7 +116,28 @@ pages['/portfolio'] = page(
 <input id="file" type="file" accept="application/pdf,.pdf" style="display:none">
 <button id="pick" type="button">Upload résumé</button>
 <p id="status" role="status"></p>
+<div id="result" hidden>
+  <p>Template: <button type="button" data-template="classic">Classic</button>
+    <button type="button" data-template="bold">Bold</button></p>
+  <iframe class="preview" title="Portfolio preview" src="about:blank"
+    style="width: 720px; height: 360px; border: 1px solid #999"></iframe>
+</div>
 <script>
+  const preview = document.querySelector('iframe.preview');
+  const showPreview = (template) => {
+    preview.src = '/portfolio/preview?template=' + template;
+    document.getElementById('result').hidden = false;
+  };
+  for (const button of document.querySelectorAll('[data-template]'))
+    button.addEventListener('click', () => {
+      preview.classList.add('preview--restyling');
+      setTimeout(() => {
+        preview.addEventListener('load', () => preview.classList.remove('preview--restyling'), {
+          once: true,
+        });
+        showPreview(button.dataset.template);
+      }, ${RESTYLE_MS});
+    });
   const status = document.getElementById('status');
   const file = document.getElementById('file');
   document.getElementById('pick').addEventListener('click', () => file.click());
@@ -123,6 +150,7 @@ pages['/portfolio'] = page(
       setTimeout(show, left);
     } else {
       status.textContent = 'Your portfolio is ready: 3 projects found in ' + job.name + '.';
+      if (preview.src.endsWith('about:blank')) showPreview('classic');
     }
   };
   file.addEventListener('change', async () => {
@@ -140,6 +168,21 @@ pages['/portfolio'] = page(
 </script>`,
 );
 
+/** The generated portfolio, as the preview iframe shows it; tall, so its end needs scrolling. */
+const portfolioPreview = (template: string) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Nadia Novak</title>
+<style>body { font: 16px sans-serif; margin: 24px; ${
+  template === 'bold' ? 'background: #111; color: #fff; font-weight: 700' : 'background: #fff'
+} } .project { height: 420px }</style></head>
+<body>
+<h1>Hi, I'm Nadia Novak</h1>
+<p>Product designer. Template: ${template === 'bold' ? 'Bold' : 'Classic'}</p>
+<section class="project"><h2>Project 1: Field notes app</h2></section>
+<section class="project"><h2>Project 2: Clinic booking</h2></section>
+<section class="project"><h2>Project 3: Bike share</h2></section>
+<section id="contact"><h2>Get in touch</h2><p>nadia.novak@example.com</p></section>
+</body></html>`;
+
 const notFound = page('Not found', '<h1>404</h1><p>This page does not exist.</p>');
 
 export interface FixtureSite {
@@ -153,8 +196,12 @@ export interface FixtureSite {
 export const startSite = Effect.acquireRelease(
   Effect.callback<Server>((resume) => {
     const server = createServer((request, response) => {
-      const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-      const html = pages[path];
+      const asked = new URL(request.url ?? '/', 'http://localhost');
+      const path = asked.pathname;
+      const html =
+        path === '/portfolio/preview'
+          ? portfolioPreview(asked.searchParams.get('template') ?? 'classic')
+          : pages[path];
       response.writeHead(html ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
       response.end(html ?? notFound);
     });

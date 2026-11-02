@@ -3,9 +3,11 @@ import { Effect, Exit, Schema } from 'effect';
 import {
   checkFindings,
   contentWithin,
+  elementBoxes,
   evidencePackOf,
   parseSimpleSelector,
   placeMarks,
+  resolveHighlight,
   resolveTarget,
   videoProblemOf,
   webmDurationMs,
@@ -729,6 +731,211 @@ const webm = (durationMs: number | undefined, unknownSegmentSize = false) =>
     ),
     ...element([0x1f, 0x43, 0xb6, 0x75], [0, 0]),
   ]);
+
+describe('placing highlights in frames', () => {
+  // A page with a heading and a preview iframe at (100, 200), 600×300 on the image, scrolled so
+  // its document shows from its top; inside it a nested iframe, and a page of its own.
+  const framed: ShotPage = {
+    ...page([
+      { tag: 'h1', role: 'heading', name: 'Editor', text: 'Editor', box: box(10) },
+      { tag: 'button', role: 'button', name: 'Save', text: 'Save', box: box(10, 40) },
+      // Inside the preview: two of them, so the page's own "Save" stays unique.
+      {
+        tag: 'h1',
+        role: 'heading',
+        name: "Hi, I'm Nadia",
+        text: "Hi, I'm Nadia",
+        box: box(120, 210),
+        frame: 0,
+      },
+      { tag: 'section', text: 'About me', box: box(100, 240, 600, 400), frame: 0 },
+      { tag: 'p', text: 'Below the fold', box: box(120, 560), parent: 3, frame: 0 },
+      { tag: 'button', role: 'button', name: 'Save', text: 'Save', box: box(650, 480), frame: 0 },
+      // Inside the frame inside the preview.
+      {
+        tag: 'a',
+        role: 'link',
+        name: 'Contact',
+        text: 'Contact',
+        box: box(420, 300, 60),
+        frame: 1,
+      },
+      // Inside a second, plain preview.
+      { tag: 'p', text: 'Other', box: box(900, 210), frame: 2 },
+    ]),
+    frames: [
+      {
+        tag: 'iframe',
+        id: 'preview',
+        classes: ['preview'],
+        box: box(100, 200, 600, 300),
+        url: 'https://a.dev/p',
+      },
+      { tag: 'iframe', name: 'Card', parent: 0, box: box(400, 280, 200, 100), url: 'about:srcdoc' },
+      { tag: 'iframe', classes: ['other'], box: box(880, 200, 300, 300), url: 'https://b.dev/' },
+    ],
+  };
+  const preview = { css: 'iframe.preview' };
+
+  it('finds an element inside the frame a highlight names, and only there', () => {
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, framed)).toEqual({
+      _tag: 'found',
+      box: box(120, 210),
+    });
+    expect(
+      resolveHighlight({ frame: { css: '#preview' }, role: 'button', name: 'Save' }, framed),
+    ).toEqual({ _tag: 'found', box: box(650, 480, 50, 20) });
+    // The page's own button, not the one in the preview.
+    expect(resolveHighlight({ role: 'button', name: 'Save' }, framed)).toEqual({
+      _tag: 'found',
+      box: box(10, 40),
+    });
+    // Frames inside frames, outermost first; a frame is found among those in the one before.
+    expect(
+      resolveHighlight(
+        { frame: [preview, { css: 'iframe' }], role: 'link', name: 'Contact' },
+        framed,
+      ),
+    ).toEqual({ _tag: 'found', box: box(420, 300, 60) });
+    expect(resolveHighlight({ frame: { css: 'iframe.other' }, text: 'Other' }, framed)).toEqual({
+      _tag: 'found',
+      box: box(900, 210),
+    });
+  });
+
+  it('cuts a box to where its frame shows, and says when none of it does', () => {
+    // The section runs past the bottom of the preview.
+    expect(resolveHighlight({ frame: preview, text: 'About me' }, framed)).toEqual({
+      _tag: 'found',
+      box: box(100, 240, 600, 260),
+    });
+    expect(resolveHighlight({ frame: preview, text: 'Below the fold' }, framed)).toEqual({
+      _tag: 'missing',
+      reason:
+        'the element is outside the part of its frame css "iframe.preview" that shows on this screenshot',
+    });
+  });
+
+  it('reports frames it cannot tell apart or find in words', () => {
+    expect(resolveHighlight({ frame: { css: 'iframe' }, text: 'Other' }, framed)).toEqual({
+      _tag: 'ambiguous',
+      reason: '2 frames match on this screenshot; name the frame more precisely',
+    });
+    expect(resolveHighlight({ frame: { css: 'iframe.gone' }, text: 'Other' }, framed)).toEqual({
+      _tag: 'missing',
+      reason: 'frame not found on this screenshot',
+    });
+    expect(resolveHighlight({ frame: { css: 'body iframe' }, text: 'x' }, framed)).toMatchObject({
+      _tag: 'missing',
+      reason: expect.stringContaining("the frame's CSS selector is not one highlights support"),
+    });
+    // Text that is only inside a frame: the reason says to name the frame.
+    expect(resolveHighlight({ text: "Hi, I'm Nadia" }, framed)).toEqual({
+      _tag: 'missing',
+      reason:
+        'element not found on this screenshot; it is inside a frame, so name the frame too, such as "frame": {"css": "iframe"}',
+    });
+    // A frame saved without its elements, and a screenshot with more frames than were saved.
+    const unread: ShotPage = {
+      ...framed,
+      frames: framed.frames!.map((f, i) =>
+        i === 2 ? { ...f, unread: 'its document did not answer in time' } : f,
+      ),
+    };
+    expect(resolveHighlight({ frame: { css: 'iframe.other' }, text: 'Other' }, unread)).toEqual({
+      _tag: 'missing',
+      reason: 'nothing in that frame was saved: its document did not answer in time',
+    });
+    expect(
+      resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, { ...framed, framesFound: 9 }),
+    ).toEqual({
+      _tag: 'ambiguous',
+      reason:
+        "only 3 of this screenshot's 9 frames were saved, so the frame cannot be told apart for sure",
+    });
+  });
+
+  it("judges a frame's elements against that frame's own truncation", () => {
+    const truncated: ShotPage = {
+      ...framed,
+      frames: framed.frames!.map((f, i) =>
+        i === 0
+          ? {
+              ...f,
+              truncated: {
+                found: 400,
+                complete: true,
+                unsaved: { [candidateKey.text("hi, i'm nadia")]: 1 },
+                nested: [],
+              },
+            }
+          : f,
+      ),
+    };
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, truncated)).toMatchObject({
+      _tag: 'ambiguous',
+      reason: expect.stringContaining('1 more element that was not saved matches'),
+    });
+    // The page's own elements are not affected by it.
+    expect(resolveHighlight({ role: 'button', name: 'Save' }, truncated)).toMatchObject({
+      _tag: 'found',
+    });
+  });
+
+  it('places highlights with frames from findings, naming the frame', () => {
+    const placed = placeMarks(
+      {
+        headline: 'The preview shows the portfolio.',
+        fixes: [],
+        cases: [
+          {
+            id: 'login',
+            highlights: [
+              { shot: '01-01', target: { frame: preview, text: "Hi, I'm Nadia" }, mark: 'green' },
+            ],
+          },
+        ],
+      },
+      new Map([
+        [
+          '01-01',
+          {
+            shot: {
+              id: '01-01',
+              path: 'evidence/01/01-a.png',
+              name: 'a',
+              kind: 'named',
+              step: 1,
+              fullPage: false,
+              width: 1280,
+              height: 800,
+            },
+            page: framed,
+          },
+        ],
+      ]),
+    );
+    expect(placed['01-01']).toEqual([
+      {
+        mark: 'green',
+        target: 'text "Hi, I\'m Nadia" in iframe css "iframe.preview"',
+        box: box(120, 210),
+      },
+    ]);
+  });
+
+  it('keeps labels off elements of frames only where those frames show', () => {
+    const boxes = elementBoxes(framed);
+    // The preview's button runs past its right edge; the paragraph is below it.
+    expect(boxes).toContainEqual(box(650, 480, 50, 20));
+    expect(boxes).not.toContainEqual(expect.objectContaining({ y: 560 }));
+  });
+
+  it('reads sidecars with frames, and older ones without', () => {
+    expect(Schema.decodeUnknownSync(ShotPage)(framed)).toEqual(framed);
+    expect(Schema.decodeUnknownSync(ShotPage)(page([]))).toEqual(page([]));
+  });
+});
 
 describe('session video', () => {
   it('reads how long a WebM video is from its header', () => {
