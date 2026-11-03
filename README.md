@@ -297,11 +297,17 @@ Shadow roots (custom elements, web components) are read as they render, slotted 
 for text, alt text, labels and the frames inside them; opacity and clipping follow what renders
 where (a slot, a host), not only the markup. Open roots are read like the rest of the page.
 Closed ones, which no page script can reach, are found and read through the browser's DevTools
-protocol (CDP), with the same rules: as the 1-second watch starts and as it ends, and when a
-document where it looks shows nothing else (so a frame whose only content is in a closed root is
-ready). Listing them reads the whole page: about 60 ms for 10,000 nodes and 500 ms for 100,000,
-plus under 1 ms per closed root. screw-bugs only drives Chromium-based browsers, which all have
-CDP; without it, closed roots would not be read. A closed root that cannot be read blocks the
+protocol (CDP), with the same rules, in every process the documents where it looks run in (a frame
+of another site may have its own); when one of those cannot be reached, the case is blocked. They
+are looked for as the 1-second watch starts and as it ends, and when a document where it looks
+shows nothing else (so a frame whose only content is in a closed root is ready). Once a check has
+found any where it looks, it reads them on every look, so text that shows in one for a moment
+still counts; a page with none pays nothing more. One read lists the whole page: about 15 ms for
+2,000 nodes, 80 ms for 10,000 and 300–500 ms for 50,000, plus about 1 ms per closed root. When
+reading them on every look takes more than 1 second, they cannot be watched closely, and the case
+is blocked. CDP's answers are checked like any other outside input; one that does not fit blocks
+the case. screw-bugs only drives Chromium-based browsers, which all have CDP; without it, closed
+roots would not be read. A closed root that cannot be read blocks the
 case. An absence is never
 told from a look that did not see everything: when, by the end of the wait, any other frame where
 it looks showed nothing (such as one still loading its page) or could not be read, where it looks

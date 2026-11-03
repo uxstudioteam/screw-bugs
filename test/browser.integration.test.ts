@@ -11,7 +11,13 @@ import {
   hasContent,
   revealPage,
 } from '../src/browser-playwright/capture.js';
-import { ELSEWHERE_TIMEOUT_MS, REVEAL } from '../src/browser-playwright/page.js';
+import {
+  CdpCalled,
+  CdpDocument,
+  ELSEWHERE_TIMEOUT_MS,
+  newSession,
+  REVEAL,
+} from '../src/browser-playwright/page.js';
 import { checkUploads } from '../src/cli/uploads.js';
 import {
   Browser,
@@ -349,6 +355,37 @@ const pages: Record<string, string> = {
       closed('x-chat', '<p>Forbidden</p>');
       closed('x-ghost', '<p>Ghost secret</p>');
       customElements.define('x-icon', class extends HTMLElement {});
+    </script>`,
+  // Closed-root text that shows only from 200 to 800 ms after load, and an iframe slotted into a
+  // section of a shadow root.
+  '/closed-flash': `<!doctype html><title>Closed flash</title><p>Portfolio</p><x-flash></x-flash>
+    <script>
+      customElements.define('x-flash', class extends HTMLElement {
+        connectedCallback() {
+          const root = this.attachShadow({ mode: 'closed' });
+          root.innerHTML = '<p>Quiet</p>';
+          setTimeout(() => { root.innerHTML = '<p>Flash secret</p>'; }, 200);
+          setTimeout(() => { root.innerHTML = '<p>Quiet</p>'; }, 800);
+        }
+      });
+    </script>`,
+  '/slotted-frame': `<!doctype html><title>Slotted frame</title><p>Portfolio</p>
+    <x-pane><iframe style="width: 300px; height: 60px" srcdoc="<p>Slotted frame text</p>"></iframe></x-pane>
+    <script>
+      customElements.define('x-pane', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML = '<section class="inner"><slot></slot></section>';
+        }
+      });
+    </script>`,
+  // A page in another site with a closed root, for a frame in a process of its own.
+  '/oop': `<!doctype html><title>OOP</title><p>Portfolio</p>
+    <iframe class="remote" style="width: 300px; height: 80px" src="REMOTE_ORIGIN/closed-remote"></iframe>`,
+  '/closed-remote': `<!doctype html><p>Remote page</p><x-remote></x-remote>
+    <script>
+      customElements.define('x-remote', class extends HTMLElement {
+        connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<p>Forbidden remote</p>'; }
+      });
     </script>`,
   // Labels by reference, in the page and in a shadow root, named by text nobody sees.
   '/labelled': `<!doctype html><title>Labelled</title>
@@ -3006,6 +3043,11 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               absent('closed-scoped', '/closed', { text: 'Forbidden', target: { css: 'p.intro' } }),
               absent('closed-faded', '/closed', { text: 'Ghost secret' }),
               absent('css-icon', '/closed', { text: 'Anything' }),
+              absent('closed-flash', '/closed-flash', { text: 'Flash secret' }),
+              absent('slotted-frame', '/slotted-frame', {
+                text: 'Slotted frame text',
+                target: { css: 'section.inner' },
+              }),
               absent('labelled', '/labelled', { text: 'Unrelated' }),
               absent('labelled-hidden', '/labelled', { text: 'Hidden name' }),
               absent('labelled-shadow', '/labelled', { text: 'Shadow name' }),
@@ -3119,6 +3161,18 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['closed-faded', 'passed', undefined],
             // A custom element drawn only by CSS, without a shadow root, blocks nothing.
             ['css-icon', 'passed', undefined],
+            // Text that shows in a closed root only for a moment during the watch is seen.
+            [
+              'closed-flash',
+              'failed',
+              'Step 2 (expectNoText "Flash secret"): "Flash secret" is on the page (text "Flash secret").',
+            ],
+            // A frame slotted into the section looked in is inside it.
+            [
+              'slotted-frame',
+              'failed',
+              'Step 2 (expectNoText "Slotted frame text" in css "section.inner"): "Slotted frame text" is in that element (text "Slotted frame text").',
+            ],
             // aria-labelledby is read, in the page and in shadow roots, and breaks nothing.
             ['labelled', 'passed', undefined],
             [
@@ -3285,6 +3339,79 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           _tag: 'missing',
           reason: expect.stringContaining('was not saved whole with the screenshot'),
         });
+      }).pipe(Effect.scoped),
+    60_000,
+  );
+  it.live(
+    'reads closed roots of a frame in a process of its own, and decodes what CDP answers',
+    () =>
+      Effect.gen(function* () {
+        // Boundary: Playwright's API is promises. Site isolation forced, so the frame of another
+        // site runs in a process of its own, as on the web.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium
+              .launch({ channel: 'chrome', args: ['--site-per-process'] })
+              .catch(() => chromium.launch({ args: ['--site-per-process'] })),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const session = yield* newSession(browser, 'desktop', undefined);
+        yield* session.page.goto(`${url}oop`);
+        // The frame really is in a process of its own: it has a CDP session of its own.
+        const own = yield* Effect.tryPromise(async () => {
+          const [pw] = browser.contexts()[0]!.pages();
+          const frame = pw!.frames()[1]!;
+          const cdp = await pw!.context().newCDPSession(frame);
+          await cdp.detach();
+          return true;
+        });
+        expect(own).toBe(true);
+        const remote = { css: 'iframe.remote' };
+        const seen = yield* session.page.watchText(
+          'Forbidden remote',
+          { frames: [remote] },
+          1_000,
+          { timeoutMs: 5_000 },
+        );
+        expect(seen).toEqual({
+          _tag: 'shown',
+          seen: { as: 'text', value: 'Forbidden remote', frames: [] },
+        });
+        const absent = yield* session.page.watchText(
+          'Nothing like it',
+          { frames: [remote] },
+          1_000,
+          {
+            timeoutMs: 2_000,
+          },
+        );
+        expect(absent).toEqual({ _tag: 'absent' });
+        // No mark is left behind in either process.
+        const pages = yield* Effect.tryPromise(async () => {
+          const [pw] = browser.contexts()[0]!.pages();
+          return Promise.all(
+            pw!
+              .frames()
+              .map((frame) =>
+                frame.evaluate(() => (globalThis as any)[Symbol.for('screw-bugs/absence')] ?? null),
+              ),
+          );
+        });
+        expect(pages).toEqual([null, null]);
+        // CDP's answers are decoded: one that does not fit is refused, not trusted.
+        const ok = { result: { value: { _tag: 'found', as: 'text', value: 'Hi', index: 0 } } };
+        expect(Schema.decodeUnknownExit(CdpCalled)(ok)._tag).toBe('Success');
+        for (const bad of [
+          { result: { value: { _tag: 'found', as: 'text', value: 3, index: 0 } } },
+          { result: { value: { _tag: 'maybe' } } },
+          { result: {} },
+        ])
+          expect(Schema.decodeUnknownExit(CdpCalled)(bad)._tag).toBe('Failure');
+        expect(
+          Schema.decodeUnknownExit(CdpDocument)({ root: { backendNodeId: 1, children: [{}] } })
+            ._tag,
+        ).toBe('Failure');
       }).pipe(Effect.scoped),
     60_000,
   );

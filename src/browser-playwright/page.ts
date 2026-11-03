@@ -1,4 +1,4 @@
-import { Clock, Effect } from 'effect';
+import { Clock, Effect, Schema } from 'effect';
 import {
   type BrowserContext,
   devices,
@@ -49,6 +49,8 @@ import {
   FRAMES_MAX,
   framesOf,
   type HttpErrorFact,
+  ImageFact,
+  LinkFact,
   HTTP_ERRORS_MAX,
   isWebUrl,
   NODES_MAX,
@@ -61,7 +63,6 @@ import {
 import {
   captureState,
   contentOf,
-  type FoundText,
   findText,
   hasContent,
   type MediaFacts,
@@ -685,6 +686,29 @@ export const FRAMES_LISTED_MAX = 200;
 export const READABLE_FRAME_PX = 16;
 /** How long reading the closed shadow roots of one look may take, all together. */
 export const CLOSED_ROOTS_TIMEOUT_MS = 3_000;
+/**
+ * The longest one look's read of closed shadow roots may take once `watchText` reads them on every
+ * look: past it, they cannot be watched as closely as the rest, so the check is blocked.
+ */
+export const CLOSED_POLL_BUDGET_MS = 1_000;
+
+/** Decodes what a page function or CDP gave with `schema`; what does not decode fails. */
+const decodedAs =
+  <A, I>(schema: Schema.Codec<A, I, never, never>) =>
+  <E>(effect: Effect.Effect<unknown, E>) =>
+    effect.pipe(
+      Effect.flatMap((value) =>
+        Schema.decodeUnknownEffect(schema)(value).pipe(
+          Effect.mapError(
+            (error) =>
+              new PageActionFailed({
+                message: `The page gave an answer that does not fit: ${error.message}`,
+              }),
+          ),
+        ),
+      ),
+    );
+
 /** How long `watchText` remembers whether an empty document's closed shadow roots show anything. */
 export const CLOSED_SHOWS_MS = 1_000;
 
@@ -706,6 +730,95 @@ interface CdpNode {
   readonly shadowRoots?: ReadonlyArray<CdpNode>;
   readonly contentDocument?: CdpNode;
 }
+const CdpNode: Schema.Codec<CdpNode> = Schema.Struct({
+  backendNodeId: Schema.Number,
+  shadowRootType: Schema.optionalKey(Schema.String),
+  children: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<CdpNode> => CdpNode))),
+  shadowRoots: Schema.optionalKey(
+    Schema.Array(Schema.suspend((): Schema.Codec<CdpNode> => CdpNode)),
+  ),
+  contentDocument: Schema.optionalKey(Schema.suspend((): Schema.Codec<CdpNode> => CdpNode)),
+});
+
+/** CDP's answers, decoded: they are outside input like any other. */
+export const CdpDocument = Schema.Struct({ root: CdpNode });
+const CdpResolved = Schema.Struct({ object: Schema.Struct({ objectId: Schema.String }) });
+
+/** What `findText` gives, decoded as it comes back from the page. */
+const FoundFields = {
+  as: Schema.Literals(['text', 'alt', 'label']),
+  value: Schema.String,
+  near: Schema.optionalKey(Schema.String),
+};
+const TextSearchResult = Schema.Union([
+  Schema.Struct({ _tag: Schema.Literal('found'), ...FoundFields }),
+  Schema.Struct({ _tag: Schema.Literal('absent') }),
+  Schema.Struct({ _tag: Schema.Literal('incomplete'), reason: Schema.String }),
+]);
+
+/** What `closedSearchSource` gives for one closed root, with the document it is in. */
+const ClosedResult = Schema.Union([
+  Schema.Struct({ _tag: Schema.Literal('outside') }),
+  Schema.Struct({ _tag: Schema.Literal('content'), shows: Schema.Boolean }),
+  Schema.Struct({ _tag: Schema.Literal('found'), ...FoundFields, index: Schema.Int }),
+  Schema.Struct({ _tag: Schema.Literal('absent'), index: Schema.Int }),
+  Schema.Struct({ _tag: Schema.Literal('incomplete'), reason: Schema.String, index: Schema.Int }),
+]);
+type ClosedResult = typeof ClosedResult.Type;
+export const CdpCalled = Schema.Struct({
+  result: Schema.Struct({ value: ClosedResult }),
+  exceptionDetails: Schema.optionalKey(Schema.Unknown),
+});
+
+/** What `mediaFacts` gives, decoded as it comes back from the page. */
+const MediaFactsResult = Schema.Struct({
+  images: Schema.Array(ImageFact),
+  links: Schema.Array(LinkFact),
+});
+
+/** The CDP object group closed roots are resolved in, let go of after each read. */
+const CDP_GROUP = 'screw-bugs';
+
+/**
+ * The CDP sessions of one absence check, one per process a document it reads is in: a frame in a
+ * process of its own has one; any other is part of its parent's (Playwright says so), up to the
+ * page's. Detached when the check ends.
+ */
+interface ClosedSessions {
+  readonly of: (frame: Frame, main: CDPSession) => Effect.Effect<CDPSession, PageActionFailed>;
+  readonly detach: Effect.Effect<void>;
+}
+
+const closedSessionsOf = (page: Page): ClosedSessions => {
+  const known = new Map<Frame, CDPSession | 'parent'>();
+  const of = (frame: Frame, main: CDPSession): Effect.Effect<CDPSession, PageActionFailed> =>
+    Effect.gen(function* () {
+      const parent = frame.parentFrame();
+      if (frame === page.mainFrame() || parent === null) return main;
+      let session = known.get(frame);
+      if (session === undefined) {
+        session = yield* attempt(() => page.context().newCDPSession(frame), firstLine).pipe(
+          Effect.map((made): CDPSession | 'parent' => made),
+          Effect.catchIf(
+            (error) => /part of the parent frame's session/.test(error.message),
+            () => Effect.succeed('parent' as const),
+          ),
+        );
+        known.set(frame, session);
+      }
+      return session === 'parent' ? yield* of(parent, main) : session;
+    });
+  return {
+    of,
+    detach: Effect.suspend(() =>
+      Effect.forEach([...known.values()], (session) =>
+        session === 'parent'
+          ? Effect.void
+          : attempt(() => session.detach(), firstLine).pipe(Effect.ignore),
+      ),
+    ).pipe(Effect.asVoid),
+  };
+};
 
 /** How many closed-root reads this process made: part of the token that marks their documents. */
 let closedChecks = 0;
@@ -798,156 +911,198 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
     return pageSession;
   });
 
+  /** A CDP call whose answer is decoded with `schema`; one that does not decode fails. */
+  const cdp = <A, I>(
+    session: CDPSession,
+    method: string,
+    params: Record<string, unknown>,
+    schema: Schema.Codec<A, I, never, never>,
+  ) =>
+    attempt(() => session.send(method as never, params as never), firstLine).pipe(
+      Effect.flatMap((answer) => Schema.decodeUnknownEffect(schema)(answer)),
+      Effect.mapError(
+        (error) =>
+          new PageActionFailed({
+            message: error instanceof PageActionFailed ? error.message : `CDP ${method}: ${error}`,
+          }),
+      ),
+    );
+
   /**
    * Reads what the closed shadow roots in `docs` show, which no page script can reach: CDP lists
    * every shadow root, closed ones too, and hands each one to the same walker as open ones
-   * (`findText`), so visibility, opacity, slots and budgets are judged alike. Each document is
-   * marked with a token first, so only roots inside where it looks are read. The page's session
-   * holds its frames in the same process; a frame in a process of its own gets a session of its
-   * own. Undefined when nothing was found and all could be read; without CDP there is nothing to
-   * read closed roots with, so it says nothing. Bounded by `CLOSED_ROOTS_TIMEOUT_MS`.
+   * (`findText`, or `hasContent` without a search), so visibility, opacity, slots and budgets are
+   * judged alike. Each document is marked with a token first, so only roots inside where it looks
+   * are read. Each document is read through the CDP session of its frame's process (`sessions`):
+   * one that cannot be had fails the read. Marks and CDP objects are let go of whatever happens.
+   * `no-cdp` without CDP; bounded by `CLOSED_ROOTS_TIMEOUT_MS`.
    */
   const readClosed = (
     docs: ReadonlyArray<ClosedScope>,
     search: Omit<Parameters<typeof findText>[1], 'opacity'> | undefined,
-  ): Effect.Effect<ReadonlyArray<Record<string, unknown>> | 'no-cdp' | undefined> =>
+    sessions: ClosedSessions,
+  ): Effect.Effect<ReadonlyArray<ClosedResult> | 'no-cdp', PageActionFailed> =>
     Effect.gen(function* () {
       const main = yield* sessionOfPage;
-      if (main === null) return 'no-cdp';
+      if (main === null) return 'no-cdp' as const;
       const token = `${yield* Clock.currentTimeMillis}-${++closedChecks}`;
-      const marked = yield* Effect.forEach(docs, ({ onRoot, opacity }, index) =>
-        attempt(
-          () =>
-            onRoot(
-              (el, mark) => {
-                (globalThis as any)[Symbol.for('screw-bugs/absence')] = {
-                  ...(mark as object),
-                  root: el,
-                };
-              },
-              { token, index, opacity },
-            ),
-          firstLine,
-        ),
-      ).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (!marked) return undefined;
-      const results = yield* within(
-        CLOSED_ROOTS_TIMEOUT_MS,
-        attempt(async () => {
-          // Frames where it looks that run in a process of their own; any other has no session
-          // of its own, and the page's holds it.
-          const own = await Promise.all(
-            docs.flatMap(({ frame }) =>
-              frame === undefined
-                ? []
-                : [
-                    page
-                      .context()
-                      .newCDPSession(frame)
-                      .catch(() => null),
-                  ],
-            ),
+      const marked: Array<ClosedScope> = [];
+      const read = Effect.gen(function* () {
+        for (const [index, doc] of docs.entries()) {
+          yield* attempt(
+            () =>
+              doc.onRoot(
+                (el, mark) => {
+                  (globalThis as any)[Symbol.for('screw-bugs/absence')] = {
+                    ...(mark as object),
+                    root: el,
+                  };
+                },
+                { token, index, opacity: doc.opacity },
+              ),
+            firstLine,
           );
-          const sessions = [main, ...own.filter((s): s is CDPSession => s !== null)];
-          const found: Array<Record<string, unknown>> = [];
-          try {
-            for (const session of sessions) {
-              const { root } = (await session.send('DOM.getDocument', {
-                depth: -1,
-                pierce: true,
-              })) as { root: CdpNode };
-              const closed: Array<number> = [];
-              const walk = (node: CdpNode) => {
-                for (const shadow of node.shadowRoots ?? []) {
-                  if (shadow.shadowRootType === 'closed') closed.push(shadow.backendNodeId);
-                  walk(shadow);
-                }
-                for (const child of node.children ?? []) walk(child);
-                if (node.contentDocument !== undefined) walk(node.contentDocument);
-              };
-              walk(root);
-              for (const backendNodeId of closed) {
-                const { object } = (await session.send('DOM.resolveNode', {
-                  backendNodeId,
-                  objectGroup: 'screw-bugs',
-                })) as { object: { objectId?: string } };
-                if (object.objectId === undefined) throw new Error('unresolved');
-                const called = (await session.send('Runtime.callFunctionOn', {
+          marked.push(doc);
+        }
+        // Every process a document where it looks is in, each once.
+        const involved = new Set<CDPSession>();
+        for (const doc of docs)
+          involved.add(yield* sessions.of(doc.frame ?? page.mainFrame(), main));
+        const found: Array<ClosedResult> = [];
+        for (const session of involved) {
+          const each = Effect.gen(function* () {
+            const { root } = yield* cdp(
+              session,
+              'DOM.getDocument',
+              { depth: -1, pierce: true },
+              CdpDocument,
+            );
+            const closed: Array<number> = [];
+            const walk = (node: CdpNode) => {
+              for (const shadow of node.shadowRoots ?? []) {
+                if (shadow.shadowRootType === 'closed') closed.push(shadow.backendNodeId);
+                walk(shadow);
+              }
+              for (const child of node.children ?? []) walk(child);
+              if (node.contentDocument !== undefined) walk(node.contentDocument);
+            };
+            walk(root);
+            for (const backendNodeId of closed) {
+              const { object } = yield* cdp(
+                session,
+                'DOM.resolveNode',
+                { backendNodeId, objectGroup: CDP_GROUP },
+                CdpResolved,
+              );
+              const called = yield* cdp(
+                session,
+                'Runtime.callFunctionOn',
+                {
                   objectId: object.objectId,
                   functionDeclaration: closedSearchSource,
                   arguments: [{ value: { token, ...(search !== undefined ? { search } : {}) } }],
                   returnByValue: true,
-                })) as { result: { value?: Record<string, unknown> }; exceptionDetails?: unknown };
-                if (called.exceptionDetails !== undefined || called.result.value === undefined)
-                  throw new Error('unread');
-                found.push(called.result.value);
-              }
-              await session.send('Runtime.releaseObjectGroup', { objectGroup: 'screw-bugs' });
+                },
+                CdpCalled,
+              );
+              if (called.exceptionDetails !== undefined)
+                return yield* Effect.fail(
+                  new PageActionFailed({ message: 'reading a closed shadow root threw' }),
+                );
+              found.push(called.result.value);
             }
-          } finally {
-            await Promise.all(own.map((s) => s?.detach().catch(() => undefined)));
-          }
-          return found;
-        }, firstLine),
+          }).pipe(
+            // Let go of the roots resolved, whatever happened.
+            Effect.ensuring(
+              attempt(
+                () => session.send('Runtime.releaseObjectGroup', { objectGroup: CDP_GROUP }),
+                firstLine,
+              ).pipe(Effect.ignore),
+            ),
+          );
+          yield* each;
+        }
+        return found;
+      });
+      return yield* read.pipe(
+        Effect.timeoutOrElse({
+          duration: CLOSED_ROOTS_TIMEOUT_MS,
+          orElse: () =>
+            Effect.fail(
+              new PageActionFailed({ message: 'reading closed shadow roots took too long' }),
+            ),
+        }),
+        // The marks set are taken off again, whatever happened.
+        Effect.ensuring(
+          Effect.forEach(marked, ({ onRoot }) =>
+            attempt(
+              () =>
+                onRoot(() => {
+                  delete (globalThis as any)[Symbol.for('screw-bugs/absence')];
+                }, undefined),
+              firstLine,
+            ).pipe(Effect.ignore),
+          ),
+        ),
       );
-      // The marks are taken off again, whatever came of it.
-      yield* Effect.forEach(docs, ({ onRoot }) =>
-        attempt(
-          () =>
-            onRoot(() => {
-              delete (globalThis as any)[Symbol.for('screw-bugs/absence')];
-            }, undefined),
-          firstLine,
-        ).pipe(Effect.ignore),
-      );
-      return results;
     });
 
+  /**
+   * What the closed shadow roots in `docs` show (see `readClosed`), as a look of `watchText`:
+   * `survey` is undefined when nothing was found and all could be read, and `inScope` says how
+   * many closed roots were where it looks, so later looks know whether to read them again.
+   */
   const closedRoots = (
     docs: ReadonlyArray<ClosedScope>,
     search: Omit<Parameters<typeof findText>[1], 'opacity'>,
-  ): Effect.Effect<Survey | undefined> =>
-    Effect.gen(function* () {
-      const results = yield* readClosed(docs, search);
-      if (results === 'no-cdp') return undefined;
-      if (results === undefined)
-        return {
+    sessions: ClosedSessions,
+  ): Effect.Effect<{ readonly survey: Survey | undefined; readonly inScope: number }> =>
+    readClosed(docs, search, sessions).pipe(
+      Effect.map((results) => {
+        if (results === 'no-cdp') return { survey: undefined, inScope: 0 };
+        const inScope = results.filter((r) => r._tag !== 'outside').length;
+        for (const result of results) {
+          if (result._tag === 'found') {
+            const { _tag, index, ...seen } = result;
+            const survey: Survey = {
+              _tag: 'shown',
+              seen: { ...seen, frames: docs[index]?.path ?? [] },
+            };
+            return { survey, inScope };
+          }
+          if (result._tag === 'incomplete')
+            return {
+              survey: {
+                _tag: 'incomplete',
+                reason: `a closed shadow root where it looks: ${result.reason}`,
+              } satisfies Survey,
+              inScope,
+            };
+        }
+        return { survey: undefined, inScope };
+      }),
+      Effect.orElseSucceed(() => ({
+        survey: {
           _tag: 'incomplete',
           reason: 'a closed shadow root where it looks could not be read',
-        };
-      for (const result of results) {
-        if (result['_tag'] === 'found') {
-          const { _tag, index, ...seen } = result as unknown as FoundText & {
-            _tag: 'found';
-            index: number;
-          };
-          return { _tag: 'shown', seen: { ...seen, frames: docs[index]?.path ?? [] } };
-        }
-        if (result['_tag'] === 'incomplete')
-          return {
-            _tag: 'incomplete',
-            reason: `a closed shadow root where it looks: ${String(result['reason'])}`,
-          };
-      }
-      return undefined;
-    });
+        } satisfies Survey,
+        inScope: 1,
+      })),
+    );
 
   /**
    * Whether a closed shadow root in `doc` shows anything, for a document that otherwise shows
    * nothing; undefined when that could not be read. False without CDP.
    */
-  const closedShows = (doc: ClosedScope): Effect.Effect<boolean | undefined> =>
-    readClosed([doc], undefined).pipe(
+  const closedShows = (
+    doc: ClosedScope,
+    sessions: ClosedSessions,
+  ): Effect.Effect<boolean | undefined> =>
+    readClosed([doc], undefined, sessions).pipe(
       Effect.map((results) =>
-        results === 'no-cdp'
-          ? false
-          : results === undefined
-            ? undefined
-            : results.some((r) => r['_tag'] === 'content' && r['shows'] === true),
+        results === 'no-cdp' ? false : results.some((r) => r._tag === 'content' && r.shows),
       ),
+      Effect.orElseSucceed(() => undefined),
     );
 
   return {
@@ -1107,8 +1262,10 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         firstLine,
       ).pipe(untilTimeout),
 
-    watchText: (text, { frames, target }, watchMs, wait) =>
-      Effect.gen(function* () {
+    watchText: (text, { frames, target }, watchMs, wait) => {
+      // The CDP sessions of frames in processes of their own, made as needed, detached at the end.
+      const sessions = closedSessionsOf(page);
+      return Effect.gen(function* () {
         const timeout = wait?.timeoutMs ?? EXPECT_TIMEOUT_MS;
         const deadline = (yield* Clock.currentTimeMillis) + timeout;
         // Where it looks: the target (waited for like a click's), or the root of the frame or page.
@@ -1140,7 +1297,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
          */
         const holds = (outer: ElementHandle, inner: ElementHandle) =>
           outer.evaluate((o, i) => {
-            for (let n: any = i; n; n = n.parentNode ?? n.host) if (n === o) return true;
+            // Up the composed tree, as everywhere: its slot, else its parent, else the host.
+            for (
+              let n: any = i;
+              n;
+              n = n.assignedSlot ?? n.parentElement ?? n.parentNode?.host ?? n.host ?? null
+            )
+              if (n === o) return true;
             return false;
           }, inner);
         /**
@@ -1158,11 +1321,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             const now = yield* Clock.currentTimeMillis;
             const known = remembered.get(key);
             if (known !== undefined && now - known.at < CLOSED_SHOWS_MS) return known.shows;
-            const shows = yield* closedShows(doc);
+            const shows = yield* closedShows(doc, sessions);
             remembered.set(key, { at: now, shows });
             return shows;
           });
         /** One complete look, or why it was not complete, or what is not ready to be looked at. */
+        /** Whether closed shadow roots were found where it looks: then every look reads them. */
+        let closedSeen = false;
         const survey = (deep: boolean): Effect.Effect<Survey> =>
           Effect.gen(function* () {
             const handle = yield* within(
@@ -1174,7 +1339,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             try {
               const own = yield* within(
                 MEASURE_TIMEOUT_MS,
-                attempt(() => handle.evaluate(findText, { ...search, opacity: 1 }), firstLine),
+                attempt(() => handle.evaluate(findText, { ...search, opacity: 1 }), firstLine).pipe(
+                  decodedAs(TextSearchResult),
+                ),
               );
               if (own === undefined)
                 return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
@@ -1186,7 +1353,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 return { _tag: 'incomplete', reason: `where it looks, ${own.reason}` };
               const filled = yield* within(
                 MEASURE_TIMEOUT_MS,
-                attempt(() => handle.evaluate(hasContent, { opacity: 1 }), firstLine),
+                attempt(() => handle.evaluate(hasContent, { opacity: 1 }), firstLine).pipe(
+                  decodedAs(Schema.Boolean),
+                ),
               );
               if (filled === undefined)
                 return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
@@ -1237,7 +1406,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 };
               /** The documents read where it looks, for the closed shadow roots in them. */
               const docs: Array<ClosedScope> = [
-                { onRoot: (fn, arg) => handle.evaluate(fn, arg), path: [], opacity: 1 },
+                {
+                  onRoot: (fn, arg) => handle.evaluate(fn, arg),
+                  path: [],
+                  opacity: 1,
+                  // Its own frame's process too, when where it looks is in a frame.
+                  frame: rootFrame,
+                },
               ];
               let framesFilled = false;
               /** The first frame where it looks that shows nothing yet, though it may. */
@@ -1272,7 +1447,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                           { timeout: MEASURE_TIMEOUT_MS },
                         ),
                     firstLine,
-                  ),
+                  ).pipe(decodedAs(TextSearchResult)),
                 );
                 if (inner === undefined) {
                   const blocks = unreadable(` ${outOfTime}`);
@@ -1300,7 +1475,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                           { timeout: MEASURE_TIMEOUT_MS },
                         ),
                     firstLine,
-                  ),
+                  ).pipe(decodedAs(Schema.Boolean)),
                 );
                 if (shows === undefined) {
                   const blocks = unreadable(` ${outOfTime}`);
@@ -1330,10 +1505,19 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               if (unready !== undefined) return { _tag: 'waiting', reason: unready };
               if (!filled && !framesFilled && (yield* showsClosed(docs[0]!)) !== true)
                 return { _tag: 'waiting' };
-              // What closed shadow roots show, only when it counts: as the watch starts and ends.
+              // What closed shadow roots show: as the watch starts and ends, and on every look once
+              // there are any where it looks, unless that takes too long to repeat.
               if (deep) {
-                const closed = yield* closedRoots(docs, search);
-                if (closed !== undefined) return closed;
+                const started = yield* Clock.currentTimeMillis;
+                const closed = yield* closedRoots(docs, search, sessions);
+                if (closed.inScope > 0) closedSeen = true;
+                if (closed.survey !== undefined) return closed.survey;
+                const took = (yield* Clock.currentTimeMillis) - started;
+                if (closedSeen && took > CLOSED_POLL_BUDGET_MS)
+                  return {
+                    _tag: 'incomplete',
+                    reason: `reading its closed shadow roots took ${seconds(Math.round(took / 100) * 100)}, too long to watch them`,
+                  };
               }
               return { _tag: 'absent', quiet };
             } finally {
@@ -1344,7 +1528,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         // page and its frames show something, every text is absent, so that proves nothing.
         let watchedFrom: number | undefined;
         for (;;) {
-          let looked = yield* survey(false);
+          let looked = yield* survey(closedSeen);
           if (looked._tag === 'shown') return looked satisfies TextWatch;
           let now = yield* Clock.currentTimeMillis;
           if (looked._tag === 'absent') {
@@ -1354,8 +1538,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               watchedFrom !== undefined &&
               now - watchedFrom >= watchMs &&
               (!looked.quiet || now >= deadline);
-            // Closed shadow roots are read through CDP: once as the watch starts, once as it ends.
-            if (starting || ending) {
+            // Closed shadow roots are read through CDP as the watch starts and ends; once there
+            // are any where it looks, on every look.
+            if ((starting || ending) && !closedSeen) {
               looked = yield* survey(true);
               if (looked._tag === 'shown') return looked satisfies TextWatch;
               now = yield* Clock.currentTimeMillis;
@@ -1381,7 +1566,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           }
           yield* Effect.sleep(WATCH_POLL_MS);
         }
-      }),
+      }).pipe(Effect.ensuring(sessions.detach));
+    },
 
     waitFor: (target, state, wait) => {
       const all = matches(page, target);
@@ -1760,7 +1946,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               () =>
                 frame.evaluate(mediaFacts, { max: FACT_IMAGES_MAX, textMax: 100, urlMax: URL_MAX }),
               firstLine,
-            ),
+            ).pipe(decodedAs(MediaFactsResult)),
           ).pipe(Effect.map(mediaFields));
         const own = yield* media(page.mainFrame());
         // The start of each visible frame's text, such as a preview the page shows in one.
