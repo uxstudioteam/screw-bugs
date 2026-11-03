@@ -112,6 +112,36 @@ export interface Elsewhere {
   readonly count: number;
 }
 
+/** Where text that should not show did (see `BrowserPage.watchText`). */
+export interface TextSeen {
+  /** How it showed: as visible text, as the alt text of an image, or as an ARIA label. */
+  readonly as: 'text' | 'alt' | 'label';
+  /** The text, alt text or label that holds it, around it and cut short. */
+  readonly value: string;
+  /** Where in its document, as a short selector such as `.clients`; undefined when nothing says. */
+  readonly near?: string | undefined;
+  /**
+   * The frames it is in, outermost first, found the way a person would name them (see
+   * `frameSelector`); empty for where the step looked itself.
+   */
+  readonly frames: Frames;
+}
+
+/** What `BrowserPage.watchText` saw. */
+export type TextWatch =
+  | { readonly _tag: 'absent' }
+  | { readonly _tag: 'shown'; readonly seen: TextSeen }
+  /** Nothing showed where it looked within the wait, so its absence would prove nothing. */
+  | { readonly _tag: 'empty' };
+
+/** Where `BrowserPage.watchText` looks: in `target`, or in `frames`, or the page and its frames. */
+export interface TextScope {
+  readonly frames: Frames;
+  readonly target?: Target | undefined;
+  /** With neither `target` nor `frames`: whether the frames visible in the page count too. */
+  readonly everyFrame: boolean;
+}
+
 /** How long an operation may wait; without one, the adapter's default for it. */
 export interface Wait {
   readonly timeoutMs?: number | undefined;
@@ -170,6 +200,17 @@ export interface BrowserPage {
     wait?: Wait,
     frames?: Frames,
   ) => Effect.Effect<boolean, PageActionFailed>;
+  /**
+   * Waits until where `scope` says shows anything at all (any visible text or image, waiting for
+   * `target` or the frame like `click` does), then watches it for `watchMs` for `text`, as
+   * visible text, image alt text or an ARIA label. `empty` when nothing showed within the wait.
+   */
+  readonly watchText: (
+    text: string,
+    scope: TextScope,
+    watchMs: number,
+    wait?: Wait,
+  ) => Effect.Effect<TextWatch, PageActionFailed>;
   /**
    * Waits until `target` reaches `state` (see `WaitState`). False means it did not in time; a
    * failure means it could not be looked for.

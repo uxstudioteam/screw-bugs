@@ -114,6 +114,15 @@ export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
       return [t('Press '), c(step.key)];
     case 'expectText':
       return [t('Expect the text '), v(step.text), t(' to appear'), ...frameParts(step.frame)];
+    case 'expectNoText':
+      return [
+        t('Expect the text '),
+        v(step.text),
+        t(' not to show'),
+        ...(step.target !== undefined
+          ? [t(' in '), ...targetParts(step.target)]
+          : frameParts(step.frame)),
+      ];
     case 'waitFor':
       return [
         t('Wait for '),

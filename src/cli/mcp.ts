@@ -235,6 +235,8 @@ const StartRunInput = Schema.Struct({
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
         '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
         '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
+        '{"action":"expectNoText","text":"Acme"} (passes when it does not show as text, image ' +
+        'alt text or ARIA label, in the page and its frames, or with frame or target only there), ' +
         '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}, ' +
         '{"action":"reload"}, ' +
         '{"action":"upload","target":{"role":"button","name":"Upload"},"files":[{"path":"fixtures/resume.pdf","about":"A 2-page PDF résumé of a fictional designer"}]}, ' +

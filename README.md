@@ -201,20 +201,21 @@ launches Chrome, Edge or Playwright's Chromium, never WebKit, so mobile pages ar
 Chromium: this catches responsive layout and touch problems, not Safari-only bugs. With `run`,
 `--device desktop|mobile` overrides the value in a `--spec` file.
 
-| Step         | Fields                                | What it does                                                    |
-| ------------ | ------------------------------------- | --------------------------------------------------------------- |
-| `goto`       | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
-| `reload`     |                                       | Reload the page; judged like `goto`                             |
-| `click`      | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
-| `fill`       | `target`, `value`                     | Replace the value of an input                                   |
-| `upload`     | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))         |
-| `press`      | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
-| `expectText` | `text`, `frame`?                      | Expect the text to become visible (case-insensitive substring)  |
-| `expectUrl`  | `includes`                            | Expect the page URL to contain this                             |
-| `expectLink` | `target`, `href`, `match`?            | Expect a link to go to an address, without following it         |
-| `waitFor`    | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
-| `scroll`     | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
-| `screenshot` | `name`                                | Save a full-page screenshot as evidence                         |
+| Step           | Fields                                | What it does                                                    |
+| -------------- | ------------------------------------- | --------------------------------------------------------------- |
+| `goto`         | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
+| `reload`       |                                       | Reload the page; judged like `goto`                             |
+| `click`        | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
+| `fill`         | `target`, `value`                     | Replace the value of an input                                   |
+| `upload`       | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))         |
+| `press`        | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
+| `expectText`   | `text`, `frame`?                      | Expect the text to become visible (case-insensitive substring)  |
+| `expectNoText` | `text`, `frame`? or `target`?         | Expect the text not to show, as text, alt text or label         |
+| `expectUrl`    | `includes`                            | Expect the page URL to contain this                             |
+| `expectLink`   | `target`, `href`, `match`?            | Expect a link to go to an address, without following it         |
+| `waitFor`      | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
+| `scroll`       | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
+| `screenshot`   | `name`                                | Save a full-page screenshot as evidence                         |
 
 Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from 100 to 180000
 (three minutes): how long to wait for its element, text, URL, state or frame (default 5000), or
@@ -246,6 +247,34 @@ screenshot follows, with the target's box for `visible` and `attached`.
 what is in view follows, so content below the first screen, in the page or in a frame, shows up
 in the evidence. A target that is not found blocks the case. Pages that scroll an inner box of
 their own rather than the document need a `target` in that box.
+
+### Checking that something is not there
+
+`expectNoText` passes when its text does not show: not as visible text, not as the alt text of an
+image (an `<img>`'s `alt`, an `<svg>` logo's label) and not as an ARIA label. So sample content
+that is only images, such as client logos, fails it as it should:
+
+```json
+{ "action": "expectNoText", "text": "Acme" }
+```
+
+Without `frame` or `target`, it looks at the page and at every frame visible in it, as a person
+sees the page; with `frame`, only in that frame's document; with `target`, only inside that
+element (give a frame in the target itself). It does not pass just because the page has not
+rendered yet: it first waits until there is something to look at (any visible text or image),
+up to its `timeoutMs` (default 5000), and then watches for 1 second, so text that shows a moment
+late still counts. The reason says where it was found:
+
+```text
+Step 3 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).
+Step 4 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").
+```
+
+A page (or frame, or target) that shows nothing at all within the wait blocks the case
+(`Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.`), and so does
+a target that is not there. A screenshot of what is in view follows a pass. Check after the page
+has done its work, such as after an `expectText` for its success message, and in a case that
+continues from the one that made it (see [Continuing a case](#continuing-a-case)).
 
 ### Images and links
 

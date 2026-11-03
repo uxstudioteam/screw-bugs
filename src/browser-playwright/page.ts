@@ -5,6 +5,7 @@ import {
   errors,
   type Frame,
   type FrameLocator,
+  type Locator,
   type Browser as PlaywrightBrowser,
   type Page,
   type Request,
@@ -23,6 +24,7 @@ import {
   type Refusal,
   refusedScheme,
   type ShotCapture,
+  type TextWatch,
 } from '../core/index.js';
 import {
   ATTR_VALUE_MAX,
@@ -57,6 +59,8 @@ import {
 import {
   captureState,
   contentOf,
+  findText,
+  hasContent,
   type MediaFacts,
   mediaFacts,
   nearText,
@@ -573,6 +577,28 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
     return { listed, found };
   });
 
+/** The frames that lead to a listed one, outermost first, each as a person names it. */
+const framePath = (listed: ReadonlyArray<VisibleFrame>, index: number) =>
+  Effect.gen(function* () {
+    const path: Array<{ css: string }> = [];
+    for (let at: number | undefined = index; at !== undefined; at = listed[at]!.parent) {
+      const frame = listed[at]!.frame;
+      const css = yield* attempt(async () => {
+        const handle = await frame.frameElement();
+        try {
+          return await handle.evaluate(frameSelector);
+        } finally {
+          await handle.dispose();
+        }
+      }, firstLine);
+      path.unshift({ css });
+    }
+    return path;
+  });
+
+/** How often `watchText` looks again, while it waits and while it watches. */
+export const WATCH_POLL_MS = 200;
+
 /**
  * How long looking for what a step did not find elsewhere may take, all together (see
  * `findElsewhere`), and how long finding the frame the step named may take within it.
@@ -777,6 +803,86 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             .waitFor({ state: 'visible', timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS }),
         firstLine,
       ).pipe(untilTimeout),
+
+    watchText: (text, { frames, target, everyFrame }, watchMs, wait) =>
+      Effect.gen(function* () {
+        const timeout = wait?.timeoutMs ?? EXPECT_TIMEOUT_MS;
+        const startedAt = yield* Clock.currentTimeMillis;
+        // Where it looks: the target (waited for like a click's), or the root of the frame or page.
+        let root: Locator;
+        if (target !== undefined) root = yield* element(target, timeout);
+        else {
+          const [frame] = frames.slice(-1);
+          if (frame !== undefined)
+            yield* attempt(
+              () =>
+                matchesIn(scopeOf(page, frames.slice(0, -1)), frame)
+                  .visible()
+                  .first()
+                  .waitFor({ state: 'visible', timeout }),
+              (error) =>
+                isTimeout(error)
+                  ? `No visible frame matched ${describeFrames(frames).replace(/^ in iframe /, '')} within ${seconds(timeout)}.`
+                  : firstLine(error),
+            );
+          root = scopeOf(page, frames).locator(':root');
+        }
+        const look = <A>(run: (locator: Locator) => Promise<A>) =>
+          within(
+            MEASURE_TIMEOUT_MS,
+            attempt(() => run(root), firstLine),
+          );
+        const sleep = Effect.sleep(WATCH_POLL_MS);
+        // Not before the page shows something: before it renders, every text is absent.
+        for (;;) {
+          if (
+            (yield* look((l) =>
+              l.evaluate(hasContent, undefined, { timeout: MEASURE_TIMEOUT_MS }),
+            )) === true
+          )
+            break;
+          if ((yield* Clock.currentTimeMillis) - startedAt >= timeout)
+            return { _tag: 'empty' } satisfies TextWatch;
+          yield* sleep;
+        }
+        const options = { text, max: 60 };
+        const watchedFrom = yield* Clock.currentTimeMillis;
+        for (;;) {
+          const own = yield* look((l) =>
+            l.evaluate(findText, options, { timeout: MEASURE_TIMEOUT_MS }),
+          );
+          if (own !== undefined)
+            return { _tag: 'shown', seen: { ...own, frames: [] } } satisfies TextWatch;
+          if (everyFrame) {
+            // As a person sees the page: with what its visible frames show.
+            const visible = yield* within(
+              FRAMES_TIMEOUT_MS,
+              visibleFrames(page, EVERYWHERE, FRAMES_MAX),
+            );
+            for (const [index, frame] of (visible?.listed ?? []).entries()) {
+              if (frame.opacity < SEEN_OPACITY) continue;
+              const found = yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(
+                  () =>
+                    frame.frame
+                      .locator(':root')
+                      .evaluate(findText, options, { timeout: MEASURE_TIMEOUT_MS }),
+                  firstLine,
+                ),
+              );
+              if (found === undefined) continue;
+              const path = yield* framePath(visible!.listed, index).pipe(
+                Effect.orElseSucceed(() => [{ css: 'iframe' }]),
+              );
+              return { _tag: 'shown', seen: { ...found, frames: path } } satisfies TextWatch;
+            }
+          }
+          if ((yield* Clock.currentTimeMillis) - watchedFrom >= watchMs)
+            return { _tag: 'absent' } satisfies TextWatch;
+          yield* sleep;
+        }
+      }),
 
     waitFor: (target, state, wait) => {
       const all = matches(page, target);
@@ -1107,27 +1213,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             )
               holding.push(index);
           if (!inPage && holding.length === 0) return undefined;
-          /** The frames that lead to a listed one, outermost first, each as a person names it. */
-          const pathOf = (index: number) =>
-            Effect.gen(function* () {
-              const path: Array<{ css: string }> = [];
-              for (let at: number | undefined = index; at !== undefined; at = listed[at]!.parent) {
-                const frame = listed[at]!.frame;
-                const css = yield* attempt(async () => {
-                  const handle = await frame.frameElement();
-                  try {
-                    return await handle.evaluate(frameSelector);
-                  } finally {
-                    await handle.dispose();
-                  }
-                }, firstLine);
-                path.unshift({ css });
-              }
-              return path;
-            });
           return {
             inPage,
-            frames: yield* Effect.forEach(holding.slice(0, 2), pathOf),
+            frames: yield* Effect.forEach(holding.slice(0, 2), (index) => framePath(listed, index)),
             count: holding.length,
           } satisfies Elsewhere;
         }),

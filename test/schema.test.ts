@@ -108,6 +108,21 @@ describe('schema', () => {
     }),
   );
 
+  it.effect('takes expectNoText with a frame or a target, not both', () =>
+    Effect.gen(function* () {
+      const step = { action: 'expectNoText', text: 'Acme' };
+      const frame = { css: 'iframe.preview' };
+      expect(Exit.isSuccess(yield* decodeStep(step))).toBe(true);
+      expect(Exit.isSuccess(yield* decodeStep({ ...step, frame, timeoutMs: 20_000 }))).toBe(true);
+      expect(
+        Exit.isSuccess(yield* decodeStep({ ...step, target: { frame, css: '.clients' } })),
+      ).toBe(true);
+      const both = yield* decodeStep({ ...step, frame, target: { css: '.clients' } });
+      expect(String(both)).toContain('With target, give the frame in the target itself');
+      expect(Exit.isFailure(yield* decodeStep({ ...step, text: '' }))).toBe(true);
+    }),
+  );
+
   it.effect('takes expectLink with a target and an address, contains by default', () =>
     Effect.gen(function* () {
       const link = { action: 'expectLink', target: { role: 'link', name: 'LinkedIn' } };

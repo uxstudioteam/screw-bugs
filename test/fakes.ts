@@ -15,6 +15,8 @@ import {
   PageActionFailed,
   type Refusal,
   refusedScheme,
+  type TextSeen,
+  type TextWatch,
   RunNotFound,
   Storage,
   withLiveness,
@@ -68,6 +70,10 @@ export interface FakeSite {
   readonly uploads?: Record<string, { readonly multiple: boolean }>;
   /** The HTTP status a reload gets; the page's own status when not set. */
   readonly reloadStatus?: number;
+  /** Where texts that `expectNoText` looks for show other than as `texts`, such as an image's alt. */
+  readonly seen?: Record<string, TextSeen>;
+  /** A page that shows nothing at all. */
+  readonly blank?: boolean;
 }
 
 /** Where a fake screenshot says a step's element is. */
@@ -195,6 +201,23 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         if (to !== undefined) load(to, false);
         return site.texts?.includes(`${text}${where}`) ?? false;
       }),
+    watchText: (text, scope, watchMs, wait) =>
+      (scope.target === undefined ? Effect.succeed('') : find(scope.target)).pipe(
+        Effect.map((): TextWatch => {
+          const where =
+            scope.target !== undefined
+              ? ` in ${describeTarget(scope.target)}`
+              : describeFrames(scope.frames);
+          log.push(`watchText ${text}${where} for ${watchMs}${waited(wait)}`);
+          if (site.blank === true) return { _tag: 'empty' } as const;
+          if (site.texts?.includes(`${text}${where}`))
+            return { _tag: 'shown', seen: { as: 'text', value: text, frames: [] } } as const;
+          const seen = site.seen?.[text];
+          return seen === undefined
+            ? ({ _tag: 'absent' } as const)
+            : ({ _tag: 'shown', seen } as const);
+        }),
+      ),
     waitFor: (target, state, wait) =>
       Effect.sync(() => {
         const name = describeTarget(target);

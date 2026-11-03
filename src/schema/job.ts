@@ -243,6 +243,12 @@ export type WaitState = typeof WaitState.Type;
 export const LinkMatch = Schema.Literals(['contains', 'exact']);
 export type LinkMatch = typeof LinkMatch.Type;
 
+/**
+ * How long `expectNoText` watches for its text once there is something to look at: long enough
+ * for what a page renders a moment after it loads to show up.
+ */
+export const ABSENCE_WATCH_MS = 1_000;
+
 /** The most pixels one `scroll` step may scroll by. */
 export const SCROLL_BY_MAX = 20_000;
 
@@ -328,6 +334,29 @@ export const Step = Schema.Union([
       'text that proves the behavior, such as the exact success or error message, not a label ' +
       'that is always there.',
   }),
+  Schema.Struct({
+    action: Schema.Literal('expectNoText'),
+    text: Schema.NonEmptyString.annotate({ description: 'Case-insensitive substring.' }),
+    target: Schema.optionalKey(
+      Target.annotate({ description: 'Look only inside this element (in its frame, too).' }),
+    ),
+    frame: Schema.optionalKey(FramePath),
+    timeoutMs: timeoutMs('for the page, frame or target to show something (default 5000)'),
+  })
+    .check(
+      Schema.makeFilter((step) =>
+        step.target !== undefined && step.frame !== undefined
+          ? 'With target, give the frame in the target itself'
+          : undefined,
+      ),
+    )
+    .annotate({
+      description:
+        'Expect this text not to show: not as visible text, not as the alt text of an image and ' +
+        'not as an ARIA label. Without frame or target, the page and the frames visible in it ' +
+        'are looked at. It waits until there is something to look at, then watches for ' +
+        `${ABSENCE_WATCH_MS / 1000} s; the text showing at any point fails the case.`,
+    }),
   Schema.Struct({
     action: Schema.Literal('waitFor'),
     target: Target,

@@ -778,3 +778,190 @@ export const mediaFacts = (options: {
   }
   return { images, links };
 };
+
+/** Where `findText` found its text: as visible text, an image's alt text or an ARIA label. */
+export interface FoundText {
+  readonly as: 'text' | 'alt' | 'label';
+  /** The text, alt text or label that holds it, around it and cut to `max` characters. */
+  readonly value: string;
+  /** Where it is, as a short selector such as `.clients` or `#about`; missing when nothing says. */
+  readonly near?: string;
+}
+
+/**
+ * Whether `root` (an element, or a document's `<html>`) shows anything yet: visible text, or a
+ * visible image, video, canvas, field or frame. Before it does, an absence of text proves nothing.
+ */
+export const hasContent = (root: unknown): boolean => {
+  const g: any = globalThis;
+  const el: any = root;
+  if (String(el.innerText ?? '').trim() !== '') return true;
+  const media: ArrayLike<any> = el.querySelectorAll(
+    'img, svg, video, canvas, picture, input, select, textarea, iframe, [role=img]',
+  );
+  for (let i = 0; i < Math.min(media.length, 500); i++) {
+    const rect = media[i].getBoundingClientRect();
+    const shown =
+      typeof media[i].checkVisibility === 'function'
+        ? media[i].checkVisibility({ visibilityProperty: true })
+        : g.getComputedStyle(media[i]).visibility !== 'hidden';
+    if (rect.width > 0 && rect.height > 0 && shown) return true;
+  }
+  return false;
+};
+
+/**
+ * Looks for `text` (case-insensitive, whitespace collapsed, as `getByText` matches) in what `root`
+ * shows: its visible text, the alt text of its visible images (and the ARIA label or `<title>` of
+ * those with role img, such as an `<svg>` logo), and the ARIA labels of its visible elements.
+ * Undefined when it is in none of them. Text in frames inside it is not looked at here.
+ */
+export const findText = (
+  root: unknown,
+  options: { readonly text: string; readonly max: number },
+): FoundText | undefined => {
+  const g: any = globalThis;
+  const top: any = root;
+  const norm = (value: unknown) =>
+    String(value ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const want = norm(options.text);
+  if (want === '') return undefined;
+  const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
+  const visible = (el: any) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (typeof el.checkVisibility === 'function'
+        ? el.checkVisibility({ visibilityProperty: true })
+        : g.getComputedStyle(el).visibility !== 'hidden')
+    );
+  };
+  /** The part of `value` around where `want` is in it, at most `max` characters. */
+  const around = (value: string) => {
+    const flat = value.replace(/\s+/g, ' ').trim();
+    if (flat.length <= options.max) return flat;
+    const at = Math.max(0, flat.toLowerCase().indexOf(want));
+    const start = Math.max(0, Math.min(at - 15, flat.length - options.max + 1));
+    const cut = flat.slice(start, start + options.max - 1);
+    return `${start > 0 ? '…' : ''}${cut}${start + options.max - 1 < flat.length ? '…' : ''}`;
+  };
+  /** The nearest element around `el` (itself included) a person would name the place by. */
+  const landmarks = new Set([
+    'header',
+    'footer',
+    'nav',
+    'main',
+    'aside',
+    'section',
+    'form',
+    'dialog',
+  ]);
+  const ident = /^-?[A-Za-z_][\w-]*$/;
+  const nearOf = (el: any): string | undefined => {
+    for (let up = el, depth = 0; up && depth < 8; up = up.parentElement, depth++) {
+      const tag = String(up.tagName).toLowerCase();
+      if (tag === 'body' || tag === 'html') return undefined;
+      if (up.id && ident.test(up.id)) return `#${up.id}`;
+      const testId = up.getAttribute('data-testid');
+      if (testId) return `[data-testid="${String(testId).slice(0, 40)}"]`;
+      const name = Array.from(up.classList as ArrayLike<string>).find(
+        (c) => ident.test(c) && c.length <= 30,
+      );
+      if (name !== undefined) return `.${name}`;
+      if (landmarks.has(tag)) return tag;
+    }
+    return undefined;
+  };
+
+  // Visible text, read the way it reads (as in `captureState`), each character with its node.
+  const chars: Array<string> = [];
+  const owners: Array<any> = [];
+  const push = (value: string, owner: any) => {
+    for (const ch of value) {
+      if (/\s/.test(ch)) {
+        if (chars.length > 0 && chars[chars.length - 1] !== ' ') {
+          chars.push(' ');
+          owners.push(owner);
+        }
+        continue;
+      }
+      for (const lower of ch.toLowerCase()) {
+        chars.push(lower);
+        owners.push(owner);
+      }
+    }
+  };
+  let budget = 200_000;
+  const walk = (node: any, shown: boolean): void => {
+    if (--budget < 0) return;
+    if (node.nodeType === 3) {
+      if (shown) push(String(node.data), node);
+      return;
+    }
+    if (node.nodeType !== 1 || unread.has(node.localName)) return;
+    if (node.localName === 'br') return push(' ', node);
+    const style = g.getComputedStyle(node);
+    const contents = style.display === 'contents';
+    if (!contents && (node.checkVisibility ? !node.checkVisibility() : style.display === 'none'))
+      return;
+    const apart = style.display !== 'inline' && !contents;
+    if (apart) push(' ', node);
+    for (const child of Array.from(node.childNodes as ArrayLike<any>))
+      walk(child, style.visibility === 'visible');
+    if (apart) push(' ', node);
+  };
+  walk(top.localName === 'html' ? (top.ownerDocument.body ?? top) : top, true);
+  const at = chars.join('').indexOf(want);
+  if (at >= 0) {
+    const owner = owners[at];
+    let el = owner.nodeType === 1 ? owner : owner.parentElement;
+    // Up to the element whose own text holds all of it, when it runs across several.
+    for (let up = 0; up < 6 && el && norm(el.innerText).indexOf(want) < 0; up++)
+      el = el.parentElement;
+    const holder = el ?? owner.parentElement;
+    const value = around(String(holder?.innerText ?? want));
+    const near = holder ? nearOf(holder) : undefined;
+    return { as: 'text', value, ...(near !== undefined ? { near } : {}) };
+  }
+
+  // Alt text and labels, which hold no text of their own.
+  const byIds = (ids: unknown) =>
+    typeof ids === 'string'
+      ? ids
+          .split(/\s+/)
+          .map((id) => String(top.ownerDocument.getElementById(id)?.textContent ?? ''))
+          .join(' ')
+      : '';
+  const labelled: ArrayLike<any> = top.querySelectorAll(
+    'img[alt], area[alt], input[type=image][alt], [aria-label], [aria-labelledby], svg',
+  );
+  for (let i = 0; i < Math.min(labelled.length, 5000); i++) {
+    const el = labelled[i];
+    const tag = String(el.localName);
+    const image =
+      tag === 'img' ||
+      tag === 'area' ||
+      tag === 'input' ||
+      tag === 'svg' ||
+      el.getAttribute('role') === 'img';
+    const title = tag === 'svg' ? el.querySelector(':scope > title') : null;
+    const value =
+      tag === 'img' || tag === 'area' || tag === 'input'
+        ? String(el.getAttribute('alt') ?? '')
+        : String(el.getAttribute('aria-label') ?? '') ||
+          byIds(el.getAttribute('aria-labelledby')) ||
+          String(title?.textContent ?? '');
+    if (!norm(value).includes(want) || !visible(el)) continue;
+    const near = nearOf(el.parentElement ?? el);
+    return {
+      as: image ? 'alt' : 'label',
+      value: around(value),
+      ...(near !== undefined ? { near } : {}),
+    };
+  }
+  return undefined;
+};

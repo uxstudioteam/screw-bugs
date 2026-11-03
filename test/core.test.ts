@@ -1910,3 +1910,84 @@ describe('images and links', () => {
     }),
   );
 });
+
+describe('expectNoText', () => {
+  const absenceSite: FakeSite = {
+    ...site,
+    elements: [...(site.elements ?? []), 'css ".clients"'],
+    texts: ['Welcome', 'Lorem'],
+    seen: {
+      Acme: { as: 'alt', value: 'Acme logo', near: '.clients', frames: [] },
+      Globex: {
+        as: 'label',
+        value: 'Globex Corporation',
+        frames: [{ css: 'iframe.preview' }],
+      },
+    },
+  };
+  const run = (steps: ReadonlyArray<Step>, log: Array<string> = [], more: FakeSite = {}) =>
+    runCase(
+      fakePage({ ...absenceSite, ...more }, log),
+      { id: 'c', title: 'C', steps },
+      caseOptions(),
+    );
+
+  it('describes where it looks in plain words', () => {
+    expect(describeStep({ action: 'expectNoText', text: 'Acme' })).toBe('expectNoText "Acme"');
+    expect(
+      describeStep({ action: 'expectNoText', text: 'Acme', frame: { css: 'iframe.preview' } }),
+    ).toBe('expectNoText "Acme" in iframe css "iframe.preview"');
+    expect(
+      describeStep({ action: 'expectNoText', text: 'Acme', target: { css: '.clients' } }),
+    ).toBe('expectNoText "Acme" in css ".clients"');
+  });
+
+  it.effect('passes when the text does not show, after watching, with a screenshot', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* run([{ action: 'expectNoText', text: 'Initech' }], log);
+      expect(entry.status).toBe('passed');
+      expect(log).toContain('watchText Initech for 1000');
+      expect(entry.shots?.map((shot) => shot.name)).toEqual(['step1-expectNoText']);
+    }),
+  );
+
+  it.effect('fails when it shows, as text, alt text or a label, saying where', () =>
+    Effect.gen(function* () {
+      const reasons: Array<string | undefined> = [];
+      for (const step of [
+        { action: 'expectNoText', text: 'Lorem' },
+        { action: 'expectNoText', text: 'Acme' },
+        { action: 'expectNoText', text: 'Globex' },
+        { action: 'expectNoText', text: 'Acme', target: { css: '.clients' } },
+      ] satisfies ReadonlyArray<Step>) {
+        const entry = yield* run([step]);
+        expect(entry.status).toBe('failed');
+        reasons.push(entry.reason);
+      }
+      expect(reasons).toEqual([
+        'Step 1 (expectNoText "Lorem"): "Lorem" is on the page (text "Lorem").',
+        'Step 1 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).',
+        'Step 1 (expectNoText "Globex"): "Globex" is on the page, in iframe css "iframe.preview" (ARIA label "Globex Corporation").',
+        'Step 1 (expectNoText "Acme" in css ".clients"): "Acme" is in that element (image alt "Acme logo" in .clients).',
+      ]);
+    }),
+  );
+
+  it.effect('is blocked when nothing shows, or its target is not there', () =>
+    Effect.gen(function* () {
+      const blank = yield* run([{ action: 'expectNoText', text: 'Acme' }], [], { blank: true });
+      expect([blank.status, blank.reason]).toEqual([
+        'blocked',
+        'Step 1 (expectNoText "Acme"): Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.',
+      ]);
+      const missing = yield* run([
+        { action: 'expectNoText', text: 'Acme', target: { css: '.partners' } },
+      ]);
+      expect([missing.status, missing.reason]).toEqual([
+        'blocked',
+        'Step 1 (expectNoText "Acme" in css ".partners"): No visible element matched css ".partners".',
+      ]);
+    }),
+  );
+});

@@ -266,6 +266,21 @@ const pages: Record<string, string> = {
   '/make': `<!doctype html><title>Make</title>
     <button onclick="history.pushState({}, '', '/generated/' + Math.random().toString(36).slice(2));
       document.body.innerHTML = '<h1>Your generated page</h1>'">Generate</button>`,
+  // Sample content that must not be there: logos that are images only, a client in a tagline,
+  // and one in a preview frame; text that shows up a moment late; a page that renders late, with
+  // only an image; and one that never shows anything.
+  '/absence': `<!doctype html><title>Absence</title>
+    <h1>Portfolio</h1>
+    <section class="clients"><img src="/pic.png" alt="Acme logo" width="40" height="20">
+      <svg role="img" aria-label="Globex" width="40" height="20"><rect width="40" height="20"/></svg></section>
+    <p class="tagline">Trusted by Initech</p>
+    <iframe class="preview" style="width: 300px; height: 80px"
+      srcdoc="<img src='/pic.png' alt='Hooli' width='20' height='20'>"></iframe>`,
+  '/late-text': `<!doctype html><title>Late text</title><p>Ready</p>
+    <script>setTimeout(() => document.body.append('Late sample'), 400)</script>`,
+  '/slow-render': `<!doctype html><title>Slow render</title>
+    <script>setTimeout(() => { document.body.innerHTML = '<img src="/pic.png" alt="Acme logo" width="20" height="20">'; }, 600)</script>`,
+  '/blank': `<!doctype html><title>Blank</title>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -2715,5 +2730,102 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
+  );
+  it.live(
+    'checks that text does not show, in text, alt text and labels, once the page shows something',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const preview = { css: 'iframe.preview' };
+        const absent = (id: string, step: Record<string, unknown>, goto?: string) => ({
+          id,
+          title: id,
+          ...(goto === undefined ? { continue: true } : {}),
+          steps: [
+            ...(goto !== undefined ? [{ action: 'goto', url: goto }] : []),
+            { action: 'expectNoText', ...step },
+          ],
+        });
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              absent('logo', { text: 'Acme' }, '/absence'),
+              absent('svg', { text: 'globex' }),
+              absent('tagline', { text: 'Initech' }),
+              absent('in-frame', { text: 'Hooli' }),
+              absent('frame', { text: 'Hooli', frame: preview }),
+              absent('scoped', { text: 'Acme', target: { css: 'h1' } }),
+              absent('nowhere', { text: 'Wayne Enterprises' }),
+              absent('late', { text: 'Late sample' }, '/late-text'),
+              absent('slow', { text: 'Acme' }, '/slow-render'),
+              absent('blank', { text: 'Acme', timeoutMs: 500 }, '/blank'),
+            ],
+          } as never);
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status, c.reason])).toEqual([
+            [
+              'logo',
+              'failed',
+              'Step 2 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).',
+            ],
+            [
+              'svg',
+              'failed',
+              'Step 1 (expectNoText "globex"): "globex" is on the page (image alt "Globex" in .clients).',
+            ],
+            [
+              'tagline',
+              'failed',
+              'Step 1 (expectNoText "Initech"): "Initech" is on the page (text "Trusted by Initech" in .tagline).',
+            ],
+            [
+              'in-frame',
+              'failed',
+              'Step 1 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").',
+            ],
+            [
+              'frame',
+              'failed',
+              'Step 1 (expectNoText "Hooli" in iframe css "iframe.preview"): "Hooli" is in that frame (image alt "Hooli").',
+            ],
+            ['scoped', 'passed', undefined],
+            ['nowhere', 'passed', undefined],
+            [
+              'late',
+              'failed',
+              'Step 2 (expectNoText "Late sample"): "Late sample" is on the page (text "Ready Late sample").',
+            ],
+            [
+              'slow',
+              'failed',
+              'Step 2 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo").',
+            ],
+            [
+              'blank',
+              'blocked',
+              'Step 2 (expectNoText "Acme"): Nothing showed on the page within 0.5 s, so there was nothing to look for "Acme" in.',
+            ],
+          ]);
+          // A pass watches for a second, and no longer.
+          const nowhere = ledger.cases.find((c) => c.id === 'nowhere')!.steps![0]!;
+          expect(nowhere.endMs - nowhere.startMs).toBeGreaterThanOrEqual(1_000);
+          expect(nowhere.endMs - nowhere.startMs).toBeLessThan(6_000);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    90_000,
   );
 });

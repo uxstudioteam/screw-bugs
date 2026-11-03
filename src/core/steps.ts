@@ -3,6 +3,7 @@ import {
   baseName,
   type CaseEntry,
   type CaseSpec,
+  ABSENCE_WATCH_MS,
   DEFAULT_WAIT_MS,
   type ElementTarget,
   elementOf,
@@ -30,6 +31,7 @@ import type {
   Refusal,
   ScrollTo,
   Sought,
+  TextSeen,
   UploadSource,
 } from './services.js';
 
@@ -126,6 +128,12 @@ export const describeStep = (step: Step): string => {
       return `press ${step.key}`;
     case 'expectText':
       return `expectText "${step.text}"${describeFrames(framesOf(step.frame))}`;
+    case 'expectNoText':
+      return `expectNoText "${step.text}"${
+        step.target !== undefined
+          ? ` in ${describeTarget(step.target)}`
+          : describeFrames(framesOf(step.frame))
+      }`;
     case 'waitFor':
       return `waitFor ${describeTarget(step.target)} to be ${step.state ?? 'visible'}`;
     case 'scroll':
@@ -342,6 +350,11 @@ export const linkMatches = (
     ? href === expected || href === resolveUrl(expected, pageUrl)
     : href.includes(expected);
 
+/** How text that should not show did, such as `image alt "Acme logo" in .clients`. */
+export const seenText = (seen: TextSeen): string =>
+  `${seen.as === 'text' ? 'text' : seen.as === 'alt' ? 'image alt' : 'ARIA label'} "${seen.value}"` +
+  (seen.near !== undefined ? ` in ${seen.near}` : '');
+
 /** What a scroll step scrolls, as `BrowserPage.scroll` takes it. */
 const scrollOf = (step: Extract<Step, { readonly action: 'scroll' }>): ScrollTo =>
   step.target !== undefined
@@ -460,6 +473,47 @@ const runStep = (
         ),
       );
     }
+    case 'expectNoText': {
+      const frames = step.target === undefined ? framesOf(step.frame) : [];
+      return page
+        .watchText(
+          step.text,
+          {
+            frames,
+            target: step.target,
+            everyFrame: step.target === undefined && step.frame === undefined,
+          },
+          ABSENCE_WATCH_MS,
+          { timeoutMs: step.timeoutMs },
+        )
+        .pipe(
+          Effect.map((watched): StepOutcome => {
+            if (watched._tag === 'absent') return ok;
+            if (watched._tag === 'empty')
+              return {
+                _tag: 'blocked',
+                message: `Nothing showed ${step.target !== undefined ? 'in that element' : frames.length > 0 ? 'in that frame' : 'on the page'} within ${seconds(step.timeoutMs)}, so there was nothing to look for "${step.text}" in.`,
+              };
+            const where =
+              step.target !== undefined
+                ? 'in that element'
+                : frames.length > 0
+                  ? 'in that frame'
+                  : `on the page${describeFrames(watched.seen.frames).replace(/^ in/, ', in')}`;
+            return {
+              _tag: 'failed',
+              message: `"${step.text}" is ${where} (${seenText(watched.seen)}).`,
+            };
+          }),
+          Effect.catchTag('PageActionFailed', (e) =>
+            Effect.succeed(
+              blocked(e, step.target === undefined ? undefined : lookedFor(step.target, noMatch)),
+            ),
+          ),
+          // What was looked at, showing that the text is not there.
+          Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+        );
+    }
     case 'waitFor': {
       const state = step.state ?? 'visible';
       return page.waitFor(step.target, state, { timeoutMs: step.timeoutMs }).pipe(
@@ -557,7 +611,8 @@ const targetOf = (step: Step): Target | undefined =>
   step.action === 'upload' ||
   step.action === 'waitFor' ||
   step.action === 'scroll' ||
-  step.action === 'expectLink'
+  step.action === 'expectLink' ||
+  step.action === 'expectNoText'
     ? step.target
     : undefined;
 
