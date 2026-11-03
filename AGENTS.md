@@ -42,7 +42,8 @@ All code must:
   its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
   at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
   (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
-  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report and its URL). Never
+  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report and its
+  URL, then the walkthrough and its URL when the run has one). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
@@ -65,6 +66,8 @@ All code must:
   it is free, keeping any free-port server running so links already given keep working. On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
+- Wherever a reply gives the report's path and URL, the run's `walkthrough.html` and its URL follow
+  (each on its own line), when the run has one.
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.
@@ -76,6 +79,11 @@ All code must:
   the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
+- `walkthrough.html` (the video with every step as a clickable script) is written with
+  `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`, and
+  `screw-bugs walkthrough`), just before it; the report links it only when it was written. Never
+  by read paths, and never with `report-interrupted.html`. Its boxes over the video come only from
+  a step's viewport screenshot that measured the acted-on element, drawn only around that moment.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
@@ -93,6 +101,8 @@ All code must:
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
+- `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites the walkthrough with the report;
+  `--serve` shares `report --serve`'s code and port.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (Playwright's
   ffmpeg, without which runs have no video) never fails doctor or changes its exit code.
 
