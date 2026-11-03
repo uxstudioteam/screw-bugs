@@ -3896,4 +3896,218 @@ describe.skipIf(!found)('a real run in a real browser', () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+
+  it.live(
+    'walkthrough: draws the cursor, clicks and labels at whatever time the player is at',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        // A real video of a 320 × 200 viewport, a little over 3 s long.
+        const recorded = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext({
+            recordVideo: { dir: path.join(dir, 'raw'), size: { width: 320, height: 200 } },
+            viewport: { width: 320, height: 200 },
+          });
+          const page = await context.newPage();
+          await page.goto(url);
+          await page.waitForTimeout(3300);
+          await context.close();
+          return page.video()!.path();
+        });
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(recorded, path.join(dir, 'video', 'session-1.webm'));
+        const viewport = { width: 320, height: 200 };
+        const job: JobRecord = {
+          jobId: '20261103-101500-ab12' as never,
+          createdAt: '2026-11-03T10:15:00.000Z',
+          spec: {
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'c',
+                title: 'Clicks and typing',
+                steps: [
+                  { action: 'click', target: { role: 'button', name: 'One' } },
+                  { action: 'click', target: { role: 'button', name: 'Two' } },
+                  { action: 'fill', target: { label: 'Name' }, value: 'Ada' },
+                ],
+              },
+            ],
+          },
+        };
+        const ledger: CaseLedger = {
+          jobId: job.jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            {
+              id: 'c',
+              title: 'Clicks and typing',
+              status: 'passed',
+              session: 1,
+              startMs: 0,
+              endMs: 3000,
+              steps: [
+                {
+                  index: 1,
+                  startMs: 100,
+                  endMs: 1100,
+                  action: { kind: 'click', atMs: 1000, point: { x: 80, y: 100 }, viewport },
+                },
+                {
+                  index: 2,
+                  startMs: 1100,
+                  endMs: 2100,
+                  action: { kind: 'click', atMs: 2000, point: { x: 240, y: 100 }, viewport },
+                },
+                {
+                  index: 3,
+                  startMs: 2100,
+                  endMs: 2800,
+                  action: {
+                    kind: 'fill',
+                    atMs: 2300,
+                    target: { x: 32, y: 20, width: 160, height: 20 },
+                    viewport,
+                  },
+                },
+              ],
+              evidence: [],
+            },
+          ],
+        };
+        const file = path.join(dir, 'walkthrough.html');
+        yield* fs.writeFileString(file, renderWalkthrough(reportBundleOf(job, ledger)));
+
+        // Where things are, as shares of the video's picture: it is letterboxed in its element.
+        // (Page code as text: the project has no DOM types.)
+        const state = `(() => {
+          const v = document.getElementById('wt-video');
+          const r = v.getBoundingClientRect();
+          const s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+          const fx = r.left + (r.width - v.videoWidth * s) / 2, fy = r.top + (r.height - v.videoHeight * s) / 2;
+          const share = (e, dx, dy) => {
+            if (e.hidden) return null;
+            const b = e.getBoundingClientRect();
+            return [(b.left + dx(b) - fx) / (v.videoWidth * s), (b.top + dy(b) - fy) / (v.videoHeight * s)];
+          };
+          const ring = document.getElementById('wt-ring');
+          const ripple = document.getElementById('wt-ripple');
+          const act = document.getElementById('wt-act');
+          return {
+            time: v.currentTime,
+            seeking: v.seeking,
+            ready: v.readyState,
+            letterboxed: Math.round(r.width - v.videoWidth * s) > 0,
+            cursor: share(document.getElementById('wt-cursor'), () => 3, () => 2),
+            ripple: share(ripple, (b) => b.width / 2, (b) => b.height / 2),
+            ring: share(ring, () => 0, () => 0),
+            label: act.hidden ? null : act.textContent,
+            toggle: !document.getElementById('wt-cursor-toggle').hidden,
+            on: document.getElementById('wt-cursor-on').checked,
+          };
+        })()`;
+        interface State {
+          readonly time: number;
+          readonly seeking: boolean;
+          readonly ready: number;
+          readonly letterboxed: boolean;
+          readonly cursor: [number, number] | null;
+          readonly ripple: [number, number] | null;
+          readonly ring: [number, number] | null;
+          readonly label: string | null;
+          readonly toggle: boolean;
+          readonly on: boolean;
+        }
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await page.goto(`file://${file}`);
+          const until = async (check: (s: State) => boolean) => {
+            // At most 10 s. Polled with `evaluate`: `waitForFunction` runs `eval`, which the CSP blocks.
+            for (let tries = 0; ; tries++) {
+              const now = await page.evaluate<State>(state);
+              if (check(now) || tries >= 200) return now;
+              await page.waitForTimeout(50);
+            }
+          };
+          const at = async (t: number) => {
+            await page.evaluate(`document.getElementById('wt-video').currentTime = ${t}`);
+            await until((s) => !s.seeking && Math.abs(s.time - t) < 0.01);
+            // The player's `seeked` comes just after.
+            await page.waitForTimeout(150);
+            return page.evaluate<State>(state);
+          };
+          await until((s) => s.ready > 0);
+          const seen = {
+            before: await at(0.2),
+            clicked: await at(1.1),
+            gliding: await at(1.7),
+            second: await at(2.05),
+            typing: await at(2.5),
+            after: await at(3.0),
+          };
+          // Turned off, it stays off after a reload; seeking shows nothing.
+          await page.locator('#wt-cursor-on').uncheck();
+          const off = await page.evaluate<State>(state);
+          await page.reload();
+          await until((s) => s.ready > 0);
+          const reloaded = await at(1.1);
+          await page.locator('#wt-cursor-on').check();
+          // With less motion: no glide, no ripple; the cursor is at the next point at once.
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          const still = { clicked: await at(1.1), gliding: await at(1.7) };
+          return { seen, off, reloaded, still };
+        });
+        const { seen } = result;
+        const near = (got: [number, number] | null, want: [number, number]) => {
+          expect(got).not.toBeNull();
+          expect(got![0]).toBeCloseTo(want[0], 2);
+          expect(got![1]).toBeCloseTo(want[1], 2);
+        };
+        expect(seen.before.letterboxed).toBe(true);
+        expect(seen.before.toggle).toBe(true);
+        expect(seen.before.cursor).toBeNull();
+        expect(seen.before.label).toBeNull();
+        // Just after the first click: the cursor at its point, a ripple there and its label.
+        near(seen.clicked.cursor, [0.25, 0.5]);
+        near(seen.clicked.ripple, [0.25, 0.5]);
+        expect(seen.clicked.label).toBe('Click "One"');
+        // Halfway through the glide to the second point (eased, so exactly halfway).
+        near(seen.gliding.cursor, [0.5, 0.5]);
+        expect(seen.gliding.ripple).toBeNull();
+        near(seen.second.cursor, [0.75, 0.5]);
+        near(seen.second.ripple, [0.75, 0.5]);
+        expect(seen.second.label).toBe('Click "Two"');
+        // Typing: a ring around the field, its label; the cursor rests where it last pressed.
+        near(seen.typing.ring, [0.1, 0.1]);
+        expect(seen.typing.label).toBe('Type "Ada"');
+        near(seen.typing.cursor, [0.75, 0.5]);
+        expect(seen.after.ring).toBeNull();
+        near(seen.after.cursor, [0.75, 0.5]);
+        // Off: nothing drawn, remembered across a reload.
+        expect(result.off.on).toBe(false);
+        expect(result.off.cursor).toBeNull();
+        expect(result.off.label).toBeNull();
+        expect(result.reloaded.on).toBe(false);
+        expect(result.reloaded.cursor).toBeNull();
+        expect(result.reloaded.ripple).toBeNull();
+        // Less motion.
+        near(result.still.clicked.cursor, [0.25, 0.5]);
+        expect(result.still.clicked.ripple).toBeNull();
+        near(result.still.gliding.cursor, [0.75, 0.5]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });
