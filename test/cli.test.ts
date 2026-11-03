@@ -347,6 +347,12 @@ layer(NodeServices.layer)('cli', (it) => {
         Effect.provide(NodeHttpClient.layerNodeHttp),
       );
       expect(page).toContain('The home page says hello.');
+      // A port that is taken (by the server above) fails with a usage error, and serves nothing.
+      const taken = new URL(served.url).port;
+      expect(
+        yield* run(exitCodeIn(root, ['report', jobId, '--serve', '--port', taken, '--json'])),
+      ).toBe(ExitCode.Usage);
+      expect(JSON.parse(printed.at(-1)!).error.reason).toBe('serve_failed');
       yield* Fiber.interrupt(serving);
       expect(
         yield* exitCodeIn(root, ['report', jobId, '--serve', '--format', 'markdown', '--json']),

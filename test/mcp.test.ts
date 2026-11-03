@@ -476,6 +476,17 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
+  it.effect('run_status gives the report path alone when the report server gives no URL', () =>
+    Effect.gen(function* () {
+      const request = yield* connect(ops, { urlOf: () => Effect.succeed(undefined) });
+      const status = text(
+        yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+      );
+      expect(status.endsWith('\n/p/.screw-bugs/runs/job-1/report.html')).toBe(true);
+      expect(status).not.toContain('http://');
+    }),
+  );
+
   it.effect('start_run gives no report URL, and starts no server, before there is a report', () =>
     Effect.gen(function* () {
       let asked = 0;
