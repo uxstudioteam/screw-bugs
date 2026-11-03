@@ -1473,7 +1473,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const capture = (max: number, height = 720) =>
           Effect.tryPromise(async () => {
@@ -1596,7 +1596,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         type Rect = { x: number; y: number; width: number; height: number };
         const overlaps = (a: Rect, b: Rect) =>
@@ -1741,7 +1741,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const shown = yield* Effect.tryPromise(async () => {
           const context = await browser.newContext({
@@ -1843,7 +1843,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const look = (file: string) =>
           Effect.tryPromise(async () => {
@@ -2046,7 +2046,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         // (Page code as text: the project has no DOM types.)
         const images = `[...document.querySelectorAll('figure img')]`;
@@ -2171,7 +2171,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const scrolled = yield* Effect.tryPromise(async () => {
           const tab = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -3234,7 +3234,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(() =>
             chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const page = yield* Effect.tryPromise(() => browser.newPage());
         const search = {
@@ -3354,7 +3354,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               .launch({ channel: 'chrome', args: ['--site-per-process'] })
               .catch(() => chromium.launch({ args: ['--site-per-process'] })),
           ),
-          (browser) => Effect.promise(() => browser.close()),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         const session = yield* newSession(browser, 'desktop', undefined);
         yield* session.page.goto(`${url}oop`);

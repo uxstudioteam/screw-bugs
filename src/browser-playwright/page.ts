@@ -946,23 +946,24 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
       const main = yield* sessionOfPage;
       if (main === null) return 'no-cdp' as const;
       const token = `${yield* Clock.currentTimeMillis}-${++closedChecks}`;
-      const marked: Array<ClosedScope> = [];
+      /**
+       * Every document whose marking was started, with the call that marks it: registered before
+       * it starts, so a mark still on its way when the read ends is taken off too.
+       */
+      const marked: Array<{ readonly doc: ClosedScope; readonly marking: Promise<void> }> = [];
       const read = Effect.gen(function* () {
         for (const [index, doc] of docs.entries()) {
-          yield* attempt(
-            () =>
-              doc.onRoot(
-                (el, mark) => {
-                  (globalThis as any)[Symbol.for('screw-bugs/absence')] = {
-                    ...(mark as object),
-                    root: el,
-                  };
-                },
-                { token, index, opacity: doc.opacity },
-              ),
-            firstLine,
+          const marking = doc.onRoot(
+            (el, mark) => {
+              (globalThis as any)[Symbol.for('screw-bugs/absence')] = {
+                ...(mark as object),
+                root: el,
+              };
+            },
+            { token, index, opacity: doc.opacity },
           );
-          marked.push(doc);
+          marked.push({ doc, marking });
+          yield* attempt(() => marking, firstLine);
         }
         // Every process a document where it looks is in, each once.
         const involved = new Set<CDPSession>();
@@ -1032,17 +1033,20 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               new PageActionFailed({ message: 'reading closed shadow roots took too long' }),
             ),
         }),
-        // The marks set are taken off again, whatever happened.
+        // The marks set are taken off again, whatever happened: at once, and again once a
+        // marking call still on its way has landed. Only this check's mark is taken off.
         Effect.ensuring(
-          Effect.forEach(marked, ({ onRoot }) =>
-            attempt(
-              () =>
-                onRoot(() => {
-                  delete (globalThis as any)[Symbol.for('screw-bugs/absence')];
-                }, undefined),
-              firstLine,
-            ).pipe(Effect.ignore),
-          ),
+          Effect.forEach(marked, ({ doc, marking }) => {
+            const unmark = () =>
+              doc.onRoot((_, own) => {
+                const key = Symbol.for('screw-bugs/absence');
+                if ((globalThis as any)[key]?.token === own) delete (globalThis as any)[key];
+              }, token);
+            // Boundary: a Playwright call that outlived its Effect can only be followed by its
+            // promise; whatever it comes to, its mark goes.
+            void marking.then(unmark, unmark).catch(() => undefined);
+            return attempt(unmark, firstLine).pipe(Effect.ignore);
+          }),
         ),
       );
     });
@@ -1521,7 +1525,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               }
               return { _tag: 'absent', quiet };
             } finally {
-              yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);
+              yield* attempt(() => handle.dispose(), firstLine).pipe(Effect.ignore);
             }
           });
         // Absent only once every look for `watchMs` was complete and found nothing; before the
