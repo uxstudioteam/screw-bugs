@@ -4087,6 +4087,8 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         // Halfway through the glide to the second point (eased, so exactly halfway).
         near(seen.gliding.cursor, [0.5, 0.5]);
         expect(seen.gliding.ripple).toBeNull();
+        // The label stays with what last happened, not the click the cursor is on its way to.
+        expect(seen.gliding.label).toBe('Click "One"');
         near(seen.second.cursor, [0.75, 0.5]);
         near(seen.second.ripple, [0.75, 0.5]);
         expect(seen.second.label).toBe('Click "Two"');
