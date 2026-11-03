@@ -5,6 +5,7 @@ import {
   Browser,
   type BrowserInfo,
   BrowserNotFound,
+  type ActionTrace,
   type BrowserPage,
   type BrowserSessionPage,
   describeFrames,
@@ -81,6 +82,16 @@ export interface FakeSite {
 /** Where a fake screenshot says a step's element is. */
 export const FAKE_TARGET_BOX = { x: 10, y: 20, width: 100, height: 30 };
 
+/** Where and when a fake action says it happened: the element's center, 5 ms after the call. */
+export const FAKE_VIEWPORT = { width: 1280, height: 800 };
+export const fakeTrace = (pointer: boolean): ActionTrace => ({
+  afterMs: 5,
+  target: FAKE_TARGET_BOX,
+  ...(pointer ? { point: { x: 60, y: 35 } } : {}),
+  viewport: FAKE_VIEWPORT,
+});
+const loaded: ActionTrace = { afterMs: 0 };
+
 /** A fake page with a way to start a new case on it, as a session does. */
 export type FakePage = BrowserPage & {
   readonly reset: (keepRefused?: boolean) => void;
@@ -125,13 +136,14 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           return Effect.fail(new PageActionFailed({ message: `Could not open ${to}.` }));
         url = to;
         load(to, false);
-        return Effect.void;
+        return Effect.succeed(loaded);
       }),
     reload: (wait) =>
       Effect.sync(() => {
         log.push(`reload${waited(wait)}`);
         const status = site.reloadStatus ?? statusOf(url);
         if (status >= 400) loads.push({ step, inNewTab: false, _tag: 'HttpError', status });
+        return loaded;
       }),
     click: (target, wait) =>
       find(target).pipe(
@@ -156,11 +168,13 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           // A link within the page (only the hash changes) loads no new document.
           if (!to.includes('#')) load(to, false, site.never?.includes(name));
         }),
+        Effect.as(fakeTrace(true)),
       ),
     fill: (target, _value, wait) =>
       find(target).pipe(
         Effect.map((name) => {
           log.push(`fill ${name}${waited(wait)}`);
+          return fakeTrace(false);
         }),
       ),
     upload: (target, files, wait) =>
@@ -181,11 +195,12 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
             }),
           );
         log.push(`upload ${name} ${files.join(' ')}${waited(wait)}`);
-        return Effect.void;
+        return Effect.succeed(fakeTrace(false));
       }),
     press: (key) =>
       Effect.sync(() => {
         log.push(`press ${key}`);
+        return { afterMs: 5 };
       }),
     linkUrl: (target) =>
       find(target).pipe(
@@ -235,12 +250,14 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         ? find(to.target).pipe(
             Effect.map((name) => {
               log.push(`scroll to ${name}${waited(wait)}`);
+              return fakeTrace(false);
             }),
           )
         : Effect.sync(() => {
             log.push(
               `scroll ${to._tag === 'end' ? `to ${to.to}` : `by ${to.by}`}${describeFrames(to.frames)}${waited(wait)}`,
             );
+            return { afterMs: 5 };
           }),
     urlIncludes: (includes) => Effect.sync(() => url.includes(includes)),
     url: Effect.sync(() => url),

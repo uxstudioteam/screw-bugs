@@ -40,6 +40,7 @@ import {
   type FakePage,
   type FakeSite,
   FAKE_TARGET_BOX,
+  FAKE_VIEWPORT,
   fakePage,
   NotifierSilent,
   storageAt,
@@ -241,6 +242,53 @@ describe('step executor', () => {
         caseOptions({ now: Effect.sync(() => ms) }),
       );
       expect(none.shots?.[0]).not.toHaveProperty('targetAtMs');
+    }),
+  );
+
+  it.effect('records what each action did, when and where, on the video clock', () =>
+    Effect.gen(function* () {
+      // Every read of the clock moves it on 100 ms; the fake page acts 5 ms after it is called.
+      let ms = 1000;
+      const entry = yield* runCase(
+        fakePage(site),
+        {
+          id: 'c',
+          title: 'C',
+          steps: [
+            { action: 'click', target: { role: 'link', name: 'Top' } },
+            { action: 'fill', target: { label: 'Email' }, value: 'ada@example.com' },
+            { action: 'press', key: 'Enter' },
+            { action: 'expectText', text: 'Welcome' },
+          ],
+        },
+        caseOptions({ now: Effect.sync(() => (ms += 100)) }),
+      );
+      const [opening, click, fill, press, check] = entry.steps ?? [];
+      expect(opening?.action).toMatchObject({ kind: 'goto' });
+      expect(click?.action).toEqual({
+        kind: 'click',
+        atMs: expect.any(Number),
+        point: { x: 60, y: 35 },
+        target: FAKE_TARGET_BOX,
+        viewport: FAKE_VIEWPORT,
+      });
+      // Only the mouse has a point; a fill has its field, a key press neither.
+      expect(fill?.action).toEqual({
+        kind: 'fill',
+        atMs: expect.any(Number),
+        target: FAKE_TARGET_BOX,
+        viewport: FAKE_VIEWPORT,
+      });
+      expect(press?.action).toEqual({ kind: 'press', atMs: expect.any(Number) });
+      expect(check).not.toHaveProperty('action');
+      // On the video's clock, inside its step, 5 ms after the action was called.
+      for (const step of [click, fill, press]) {
+        expect(step!.action!.atMs).toBeGreaterThanOrEqual(step!.startMs);
+        expect(step!.action!.atMs).toBeLessThanOrEqual(step!.endMs);
+        expect(step!.action!.atMs % 100).toBe(5);
+      }
+      // Never what was typed.
+      expect(JSON.stringify(entry.steps)).not.toContain('ada@example.com');
     }),
   );
 
