@@ -128,6 +128,40 @@ export const MEASURE_TIMEOUT_MS = 1_000;
 export const PLACE_TIMEOUT_MS = 250;
 /** How far an element may move during an action, in CSS pixels, and still be where it acted. */
 export const MOVED_PX = 2;
+/**
+ * While an action runs, the page's main thread is asked for the document's title every
+ * `PROBE_GAP_MS`. An answer that takes `STALL_MS` or longer means scripts held the thread, such
+ * as the page's own click handler; see `actedAt`.
+ */
+export const PROBE_GAP_MS = 25;
+export const STALL_MS = 100;
+/** How close to the action's end a stall must last for it to be the action's own handlers. */
+export const SETTLE_MS = 50;
+
+/** One probe of the page's main thread: when it was sent and, once it was, answered. */
+export interface Probe {
+  readonly sent: number;
+  back: number | undefined;
+}
+
+/**
+ * When an action that returned at `ended` acted, from the probes sent while it ran. Playwright
+ * returns from a click or a fill only once the page's handlers for it have run, so a run of
+ * stalled probes lasting until the end means those handlers held the page from where it began:
+ * that is when the action acted. Otherwise the handlers were quick and `ended` is close enough.
+ */
+export const actedAt = (probes: ReadonlyArray<Probe>, ended: number): number => {
+  const back = (probe: Probe) => Math.min(probe.back ?? ended, ended);
+  const stalled = (probe: Probe) => back(probe) - probe.sent >= STALL_MS;
+  let last = probes.length - 1;
+  // Probes sent after the handlers were done, as the action returned.
+  while (last >= 0 && !stalled(probes[last]!) && probes[last]!.sent >= ended - SETTLE_MS) last--;
+  if (last < 0 || !stalled(probes[last]!) || back(probes[last]!) < ended - SETTLE_MS) return ended;
+  let first = last;
+  while (first > 0 && stalled(probes[first - 1]!)) first--;
+  return probes[first]!.sent;
+};
+
 /** How long saving what a screenshot needs besides the image may take. */
 export const CAPTURE_TIMEOUT_MS = 3_000;
 /**
@@ -1075,6 +1109,25 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         : undefined;
 
   /**
+   * Runs `act` while probing the page's main thread, and says when it acted (see `actedAt`).
+   * The probe only reads the document's title, in Playwright's own isolated world.
+   */
+  const watched = <A>(act: Effect.Effect<A, PageActionFailed>) =>
+    Effect.gen(function* () {
+      const probes: Array<Probe> = [];
+      const probe = Effect.gen(function* () {
+        const sent: Probe = { sent: yield* Clock.currentTimeMillis, back: undefined };
+        probes.push(sent);
+        yield* attempt(() => page.title(), firstLine).pipe(Effect.ignore);
+        sent.back = yield* Clock.currentTimeMillis;
+        yield* Effect.sleep(PROBE_GAP_MS);
+      });
+      // The action's own result or failure, untouched; the probing stops with it.
+      const value = yield* Effect.raceFirst(act, Effect.forever(probe));
+      return { value, at: actedAt(probes, yield* Clock.currentTimeMillis) };
+    });
+
+  /**
    * The trace of an action on an element at `box`: where Playwright presses the mouse when
    * given no position (with `pointer`), which is the middle of the part of the element in the
    * viewport, and the element itself.
@@ -1101,13 +1154,6 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
       ...(viewport !== undefined ? { viewport } : {}),
     };
   };
-
-  /** Runs `act`, saying how long after `began` it was done (for actions with no element). */
-  const timedFrom = <E>(began: number, act: Effect.Effect<unknown, E>) =>
-    act.pipe(
-      Effect.andThen(Clock.currentTimeMillis),
-      Effect.map((acted): ActionTrace => ({ afterMs: acted - began, viewport: viewportNow() })),
-    );
 
   const fail = (message: string) => Effect.fail(new PageActionFailed({ message }));
 
@@ -1349,17 +1395,18 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
         const before = yield* placeBefore(locator, target.frame !== undefined);
-        yield* attempt(
-          // `noWaitAfter`: return once the click is dispatched rather than wait for a
-          // navigation it starts, so a timeout here always means the click did not happen.
-          // Page loads are waited for and judged by `settle`.
-          () => locator.click({ timeout, noWaitAfter: true }),
-          (error) =>
-            isTimeout(error)
-              ? `The element was found but could not be clicked within ${seconds(timeout)}.`
-              : firstLine(error),
+        const { at } = yield* watched(
+          attempt(
+            // `noWaitAfter`: return once the click is dispatched rather than wait for a
+            // navigation it starts, so a timeout here always means the click did not happen.
+            // Page loads are waited for and judged by `settle`.
+            () => locator.click({ timeout, noWaitAfter: true }),
+            (error) =>
+              isTimeout(error)
+                ? `The element was found but could not be clicked within ${seconds(timeout)}.`
+                : firstLine(error),
+          ),
         );
-        const at = yield* Clock.currentTimeMillis;
         // Measured during the pause that follows a click anyway, so it adds no time.
         const [after] = yield* Effect.all([placeOf(locator), Effect.sleep(NAVIGATION_START_MS)], {
           concurrency: 'unbounded',
@@ -1373,14 +1420,15 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
         const before = yield* placeBefore(locator, target.frame !== undefined);
-        yield* attempt(
-          () => locator.fill(value, { timeout }),
-          (error) =>
-            isTimeout(error)
-              ? `The element was found but could not be filled within ${seconds(timeout)}.`
-              : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
+        const { at } = yield* watched(
+          attempt(
+            () => locator.fill(value, { timeout }),
+            (error) =>
+              isTimeout(error)
+                ? `The element was found but could not be filled within ${seconds(timeout)}.`
+                : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
+          ),
         );
-        const at = yield* Clock.currentTimeMillis;
         return traceOf(began, at, actedOn(before, yield* placeOf(locator)), false);
       }),
 
@@ -1433,15 +1481,16 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
 
         const before = yield* placeBefore(visible, target.frame !== undefined);
         // Both promises are subscribed at once: the chooser may open before the click returns.
-        const chooser = yield* attempt(
-          () =>
-            Promise.all([
-              page.waitForEvent('filechooser', { timeout: remaining }),
-              visible.click({ timeout: remaining, noWaitAfter: true }),
-            ]).then(([opened]) => opened),
-          (error) => (isTimeout(error) ? none : firstLine(error)),
+        const { value: chooser, at: clicked } = yield* watched(
+          attempt(
+            () =>
+              Promise.all([
+                page.waitForEvent('filechooser', { timeout: remaining }),
+                visible.click({ timeout: remaining, noWaitAfter: true }),
+              ]).then(([opened]) => opened),
+            (error) => (isTimeout(error) ? none : firstLine(error)),
+          ),
         );
-        const clicked = yield* Clock.currentTimeMillis;
         const box = actedOn(before, yield* placeOf(visible));
         if (!chooser.isMultiple() && files.length > 1)
           return yield* fail(tooMany(`The file chooser that ${what} opens`));
@@ -1452,20 +1501,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         return traceOf(startedAt, clicked, box, true);
       }).pipe(thenPause),
 
-    // The keyboard never waits for navigations; it returns once the key is dispatched.
+    // The keyboard never waits for navigations. The key goes down as soon as it is called, so
+    // that is when it acted, though it returns only once the page's handlers for it have run.
     press: (key) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.flatMap((began) =>
-          timedFrom(
-            began,
-            attempt(
-              () => page.keyboard.press(key),
-              (error) => `Could not press ${key}: ${firstLine(error)}`,
-            ),
-          ),
-        ),
-        thenPause,
-      ),
+      attempt(
+        () => page.keyboard.press(key),
+        (error) => `Could not press ${key}: ${firstLine(error)}`,
+      ).pipe(Effect.as<ActionTrace>({ afterMs: 0, viewport: viewportNow() }), thenPause),
 
     linkUrl: (target, wait) => {
       const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;

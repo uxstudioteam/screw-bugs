@@ -84,7 +84,11 @@ export type Point = typeof Point.Type;
  */
 export const StepAction = Schema.Struct({
   kind: ActionKind,
-  /** When it happened, in ms from the start of the session's video (as `StepTiming`). */
+  /**
+   * When it happened, in ms from the start of the session's video (as `StepTiming`): when the
+   * mouse pressed, the key went down or the field was filled, not when the page's handlers for
+   * it were done.
+   */
   atMs: Schema.Number,
   /**
    * Where the mouse pressed, in the viewport: the visible center of `target`, which is where
