@@ -50,6 +50,11 @@ export const Shot = Schema.Struct({
   page: Schema.optionalKey(Schema.String),
   /** When it was taken, in ms from the start of the session's video. */
   atMs: Schema.optionalKey(Schema.Number),
+  /**
+   * When `target` was measured, in ms from the start of the session's video: what the video
+   * shows the box at, before the image was taken. Missing in older ledgers.
+   */
+  targetAtMs: Schema.optionalKey(Schema.Number),
 });
 export type Shot = typeof Shot.Type;
 

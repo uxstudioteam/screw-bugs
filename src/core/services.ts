@@ -68,6 +68,11 @@ export interface ShotCapture {
   readonly target: Box | undefined;
   /** Where the text and images of `target` are inside it (see `Candidate.content`), when measured. */
   readonly targetContent?: Box | undefined;
+  /**
+   * How long after the screenshot was asked for `target` was measured, in ms, when it has a box:
+   * the moment the box is true of, which can be seconds before the image is taken.
+   */
+  readonly targetAfterMs?: number | undefined;
   /** Why `target` has no box although it was measured, such as it being off the image. */
   readonly targetProblem?: string | undefined;
   /** Elements on the page a highlight may name (see `ShotPage`), at most `CANDIDATES_MAX`. */

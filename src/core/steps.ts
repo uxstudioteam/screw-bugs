@@ -676,6 +676,7 @@ export const runCase = (
         const number = ++count;
         const fileName = evidenceFileName(options.caseNumber, number, name);
         const file = options.evidenceFile(fileName);
+        const askedAt = yield* options.now;
         const captured = yield* page.screenshot(file.path, shot);
         const atMs = Math.round(yield* options.now);
         evidence.push(file.relative);
@@ -721,6 +722,9 @@ export const runCase = (
             : {}),
           ...(saved ? { page: options.evidenceFile(pageFile).relative } : {}),
           atMs,
+          ...(captured.target !== undefined && captured.targetAfterMs !== undefined
+            ? { targetAtMs: Math.round(askedAt + captured.targetAfterMs) }
+            : {}),
         });
       });
 
