@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
-// Boundary: NodeHttpServer serves a Node `http.Server`; this is the only thing taken from node:http.
-import { createServer } from 'node:http';
+// Boundary: NodeHttpServer serves a Node `http.Server`, made here (see `holdingServer`).
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
   Config,
   Context,
@@ -88,20 +88,33 @@ const fromHex = (text: string) =>
   Uint8Array.from(text.match(/[0-9a-f]{2}/g) ?? [], (pair) => Number.parseInt(pair, 16));
 
 /**
+ * Whether proofs are off on this platform: on Windows, where mode 0600 does not make a file
+ * private (a folder's inherited ACL may let other users read it), so a secret there could be read
+ * and proofs forged. There, no secret is made, no server is reused, and a taken stable port means
+ * a free port of our own. Read from the path separator; tests give it instead.
+ */
+export const noProofs = (options: { readonly windows?: boolean | undefined } = {}) =>
+  options.windows === undefined
+    ? Path.Path.useSync((path) => path.sep === '\\')
+    : Effect.succeed(options.windows);
+
+/**
  * The secret for the runs folder at `realRoot`, made on first use: written to a temporary file
  * with mode 0600, then linked into place, which fails if another process got there first (its
- * secret is then the one used). None when it cannot be made or read, or when others could read it.
+ * secret is then the one used). None when it cannot be made or read, or when others could read it,
+ * and always on Windows (see `noProofs`), where it is not made at all.
  */
-export const loadSecret = (realRoot: string) =>
+export const loadSecret = (realRoot: string, options: { readonly windows?: boolean } = {}) =>
   Effect.gen(function* () {
+    if (yield* noProofs(options)) return Option.none<Uint8Array>();
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = path.dirname(realRoot);
     const file = path.join(dir, SECRET_FILE);
     const read = Effect.gen(function* () {
       const info = yield* fs.stat(file);
-      // POSIX only: a secret others can read proves nothing. (On Windows `mode` means little.)
-      if (path.sep === '/' && (info.mode & 0o077) !== 0) return Option.none<Uint8Array>();
+      // A secret others can read proves nothing.
+      if ((info.mode & 0o077) !== 0) return Option.none<Uint8Array>();
       const text = yield* fs.readFileString(file);
       const secret = yield* Schema.decodeUnknownEffect(SecretText)(text);
       return Option.some(fromHex(secret.trim()));
@@ -274,16 +287,54 @@ export const fileUrl = (path: Path.Path, base: string, root: string, file: strin
   return `${base}/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
 };
 
-/** Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL. */
-const listen = (root: string, port: number, secret?: Uint8Array) =>
+/**
+ * Boundary: a Node `http.Server` that holds the requests it gets until `release`. `NodeHttpServer`
+ * starts listening before its handler is attached, and Node drops nothing but answers nothing to a
+ * request with no listener, so one that arrives in between (such as another process's identity
+ * check) would wait for good. This listener is there from the start; `release` takes it away once
+ * the handler is attached, and hands that handler what it held.
+ */
+const holdingServer = () => {
+  const server = createServer();
+  const held: Array<[IncomingMessage, ServerResponse]> = [];
+  const hold = (request: IncomingMessage, response: ServerResponse) => {
+    held.push([request, response]);
+  };
+  server.on('request', hold);
+  return {
+    server,
+    held: () => held.length,
+    release: () => {
+      server.off('request', hold);
+      for (const [request, response] of held.splice(0)) server.emit('request', request, response);
+    },
+  };
+};
+
+/**
+ * Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL.
+ * `beforeServe` runs between listening and attaching the handler, for tests of that moment.
+ */
+export const listen = (
+  root: string,
+  port: number,
+  secret?: Uint8Array,
+  options: {
+    readonly beforeServe?: (state: {
+      readonly port: number;
+      readonly held: () => number;
+    }) => Effect.Effect<void>;
+  } = {},
+) =>
   Effect.gen(function* () {
-    // Made before listening, so it is attached right after: a request (such as another process's
-    // identity check) that arrives in between would get no answer.
     let bound = port;
     const app = yield* makeReportApp(root, () => bound, secret);
-    const server = yield* NodeHttpServer.make(createServer, { port, host: REPORT_HOST });
+    const holding = holdingServer();
+    const server = yield* NodeHttpServer.make(() => holding.server, { port, host: REPORT_HOST });
     if ('port' in server.address) bound = server.address.port;
+    if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(app);
+    yield* Effect.sync(holding.release);
     return `http://${REPORT_HOST}:${bound}`;
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
@@ -333,11 +384,12 @@ export interface Folder {
   readonly secret: Option.Option<Uint8Array>;
 }
 
-/** The hash and secret of the runs folder at `root`. */
-export const folderOf = (root: string) =>
+/** The hash and secret of the runs folder at `root` (no secret on Windows, see `noProofs`). */
+export const folderOf = (root: string, options: { readonly windows?: boolean } = {}) =>
   Effect.gen(function* () {
     const realRoot = yield* FileSystem.FileSystem.use((fs) => fs.realPath(root));
-    return { rootId: rootIdOf(realRoot), secret: yield* loadSecret(realRoot) } satisfies Folder;
+    const secret = yield* loadSecret(realRoot, options);
+    return { rootId: rootIdOf(realRoot), secret } satisfies Folder;
   });
 
 /**
@@ -389,10 +441,15 @@ export const serveOnPreferredPort = (
  */
 export const startReportServer = (
   root: string,
-  options: { readonly port?: number | undefined; readonly preferred?: number | undefined } = {},
+  options: {
+    readonly port?: number | undefined;
+    readonly preferred?: number | undefined;
+    /** For tests: the platform, instead of reading it (see `noProofs`). */
+    readonly windows?: boolean;
+  } = {},
 ) =>
   Effect.gen(function* () {
-    const folder = yield* folderOf(root);
+    const folder = yield* folderOf(root, options);
     if (options.port !== undefined) {
       const secret = Option.getOrUndefined(folder.secret);
       return { base: yield* listen(root, options.port, secret), on: 'preferred' } as Served;
@@ -440,7 +497,8 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
  * serves on a free port. Either way each later call tries the stable port again, and once it is
  * free this process serves there too and gives that URL from then on; a fallback server stays up,
  * so links already given keep working. Without a server, or when none can start, there is no URL
- * and callers give the file path alone. `preferredPort` is for tests.
+ * and callers give the file path alone. On Windows it never uses another process's server (see
+ * `noProofs`). `preferredPort` and `windows` are for tests.
  */
 export class ReportServer extends Context.Service<
   ReportServer,
@@ -451,7 +509,7 @@ export class ReportServer extends Context.Service<
 >()('screw-bugs/ReportServer') {
   static readonly layer = (
     projectRoot: string,
-    options: { readonly preferredPort?: number | undefined } = {},
+    options: { readonly preferredPort?: number | undefined; readonly windows?: boolean } = {},
   ) =>
     Layer.effect(
       ReportServer,
@@ -471,7 +529,7 @@ export class ReportServer extends Context.Service<
         const fallbackServer = Effect.suspend(() =>
           fallback !== undefined
             ? Effect.succeed(fallback)
-            : folderOf(root).pipe(
+            : folderOf(root, options).pipe(
                 Effect.flatMap((folder) => listen(root, 0, Option.getOrUndefined(folder.secret))),
                 Effect.catchTag('PlatformError', (error) => Effect.die(error)),
                 Scope.provide(scope),
@@ -490,7 +548,7 @@ export class ReportServer extends Context.Service<
           const attempt = yield* Scope.fork(scope);
           const served = yield* Effect.gen(function* () {
             yield* fs.makeDirectory(root, { recursive: true });
-            const folder = yield* folderOf(root);
+            const folder = yield* folderOf(root, options);
             return yield* serveOnPreferredPort(
               root,
               options.preferredPort ?? stablePortOf(folder.rootId),

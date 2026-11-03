@@ -28,8 +28,10 @@ import {
   Identity,
   IDENTITY_PATH,
   IDENTITY_TIMEOUT,
+  listen,
   loadSecret,
   makeReportApp,
+  noProofs,
   proofOf,
   ReportServer,
   SECRET_FILE,
@@ -719,6 +721,102 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           }),
         { preferredPort },
       );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    'answers a request that arrives after the bind but before the handler is attached',
+    () =>
+      Effect.gen(function* () {
+        const { runs } = yield* project;
+        const client = yield* HttpClient.HttpClient;
+        let early: Fiber.Fiber<number, unknown> | undefined;
+        const base = yield* listen(runs, 0, undefined, {
+          beforeServe: ({ port, held }) =>
+            Effect.gen(function* () {
+              // The server listens, its handler is not attached yet: a request arrives now.
+              early = yield* Effect.forkDetach(
+                client
+                  .get(`http://127.0.0.1:${port}/job-1/report.html`)
+                  .pipe(Effect.map((response) => response.status)),
+              );
+              // Real I/O: let the event loop run until the server has the request.
+              while (held() === 0) yield* Effect.yieldNow;
+            }),
+        });
+        expect(yield* Fiber.join(early!)).toBe(200);
+        expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect('reads the platform from the path separator: proofs stay on here', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      expect(yield* noProofs()).toBe(path.sep === '\\');
+      expect(yield* noProofs({ windows: true })).toBe(true);
+      expect(yield* noProofs({ windows: false })).toBe(false);
+    }),
+  );
+
+  it.effect('on Windows makes no secret and proves nothing', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { runs, projectRoot } = yield* project;
+      const secretFile = path.join(projectRoot, '.screw-bugs', SECRET_FILE);
+      expect((yield* loadSecret(yield* fs.realPath(runs), { windows: true }))._tag).toBe('None');
+      expect((yield* folderOf(runs, { windows: true })).secret._tag).toBe('None');
+      expect(yield* fs.exists(secretFile)).toBe(false);
+      // A server started there answers no identity challenge.
+      const { base } = yield* startReportServer(runs, { port: 0, windows: true });
+      expect(yield* fs.exists(secretFile)).toBe(false);
+      const client = yield* HttpClient.HttpClient;
+      const challenge = `${base}${IDENTITY_PATH}?nonce=${'ab'.repeat(32)}`;
+      expect((yield* client.get(challenge)).status).toBe(404);
+      expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('on Windows never reuses another server, even this folder’s, and falls back', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      // This folder's server, with a valid secret, on the preferred port.
+      const preferred = portOf((yield* startReportServer(runs, { port: 0 })).base);
+      expect((yield* startReportServer(runs, { preferred, windows: false })).on).toBe('reused');
+      const served = yield* startReportServer(runs, { preferred, windows: true });
+      expect(served.on).toBe('fallback');
+      expect(portOf(served.base)).not.toBe(preferred);
+      const client = yield* HttpClient.HttpClient;
+      expect((yield* client.get(`${served.base}/job-1/report.html`)).status).toBe(200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer on Windows gives its own fallback URL, never another server’s', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run, runs } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const preferredPort = portOf((yield* startReportServer(runs, { port: 0 })).base);
+      const url = yield* ReportServer.use((server) =>
+        server.urlOf(path.join(run, 'report.html')),
+      ).pipe(
+        Effect.flatMap((url) =>
+          // Checked while the server that made it still runs.
+          client.get(url!).pipe(
+            Effect.map((response) => {
+              expect(response.status).toBe(200);
+              return url;
+            }),
+          ),
+        ),
+        Effect.provide(
+          ReportServer.layer(projectRoot, { preferredPort, windows: true }).pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+          ),
+        ),
+      );
+      expect(portOf(url!)).not.toBe(preferredPort);
     }).pipe(Effect.scoped),
   );
 });
