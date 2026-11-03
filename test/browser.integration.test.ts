@@ -332,13 +332,61 @@ const pages: Record<string, string> = {
       open('x-card', '<div class="card"><slot></slot></div>');
       open('x-preview', '<iframe class="shadowed" style="width: 300px; height: 60px" srcdoc="<p>Shadow frame text</p>"></iframe>');
     </script>`,
-  '/closed': `<!doctype html><title>Closed</title><p>Portfolio</p>
-    <x-secret style="display: block; width: 200px; height: 40px"></x-secret>
+  // Closed shadow roots, which only CDP reaches: one that shows a word its light placeholder does
+  // not, one in a frame, one too transparent to see, and a plain CSS icon that has none.
+  '/closed': `<!doctype html><title>Closed</title><p class="intro">Portfolio</p>
+    <x-chat>placeholder</x-chat>
+    <x-ghost style="opacity: 0"></x-ghost>
+    <x-icon style="display: inline-block; width: 24px; height: 24px; background: #333"></x-icon>
+    <iframe class="chat" style="width: 300px; height: 60px" srcdoc="<x-note></x-note><script>
+      customElements.define('x-note', class extends HTMLElement {
+        connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<p>Framed secret</p>'; }
+      });</script>"></iframe>
     <script>
-      customElements.define('x-secret', class extends HTMLElement {
-        connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<p>Secret</p>'; }
+      const closed = (name, html) => customElements.define(name, class extends HTMLElement {
+        connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = html; }
+      });
+      closed('x-chat', '<p>Forbidden</p>');
+      closed('x-ghost', '<p>Ghost secret</p>');
+      customElements.define('x-icon', class extends HTMLElement {});
+    </script>`,
+  // Labels by reference, in the page and in a shadow root, named by text nobody sees.
+  '/labelled': `<!doctype html><title>Labelled</title>
+    <p id="label">Safe</p><button aria-labelledby="label">OK</button>
+    <span id="hidden-name" hidden>Hidden name</span><button aria-labelledby="hidden-name">Go</button>
+    <x-form></x-form>
+    <script>
+      customElements.define('x-form', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<span id="n" hidden>Shadow name</span><button aria-labelledby="n">Send</button>';
+        }
       });
     </script>`,
+  // Opacity through the composed tree: a frame in a transparent host, a transparent slot.
+  '/composed': `<!doctype html><title>Composed</title><p>Portfolio</p>
+    <x-faded style="opacity: 0"></x-faded>
+    <x-slotted><span aria-label="Slot label">Slot text</span></x-slotted>
+    <script>
+      customElements.define('x-faded', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<iframe style="width: 300px; height: 60px" srcdoc="<p>Faded frame text</p>"></iframe>';
+        }
+      });
+      customElements.define('x-slotted', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML = '<slot style="display: block; opacity: 0"></slot>';
+        }
+      });
+    </script>`,
+  // Frames that are not where a scoped check looks, and too many that are.
+  '/frames-elsewhere': `<!doctype html><title>Frames elsewhere</title>
+    <section class="about"><p>About me</p></section>
+    ${Array.from({ length: 201 }, (_, i) => `<iframe style="width: 20px; height: 20px" srcdoc="<p>F${i}</p>"></iframe>`).join('')}`,
+  '/frames-inside': `<!doctype html><title>Frames inside</title>
+    <section class="gallery"><p>Gallery</p>
+    ${Array.from({ length: 21 }, (_, i) => `<iframe style="width: 30px; height: 30px" srcdoc="<p>G${i}</p>"></iframe>`).join('')}</section>`,
   '/broken-frame': `<!doctype html><title>Broken frame</title><p>Preview</p>
     <iframe class="broken" style="width: 300px; height: 80px"
       srcdoc="<p>Sample inside</p><script>window.getComputedStyle = () => { throw new Error('no'); };</script>"></iframe>`,
@@ -2953,7 +3001,25 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               absent('shadow-alt', '/shadow', { text: 'Shadow logo' }),
               absent('slotted', '/shadow', { text: 'Slotted sample' }),
               absent('shadow-frame', '/shadow', { text: 'Shadow frame text' }),
-              absent('closed', '/closed', { text: 'Anything', timeoutMs: 500 }),
+              absent('closed', '/closed', { text: 'Forbidden' }),
+              absent('closed-frame', '/closed', { text: 'Framed secret' }),
+              absent('closed-scoped', '/closed', { text: 'Forbidden', target: { css: 'p.intro' } }),
+              absent('closed-faded', '/closed', { text: 'Ghost secret' }),
+              absent('css-icon', '/closed', { text: 'Anything' }),
+              absent('labelled', '/labelled', { text: 'Unrelated' }),
+              absent('labelled-hidden', '/labelled', { text: 'Hidden name' }),
+              absent('labelled-shadow', '/labelled', { text: 'Shadow name' }),
+              absent('faded-frame', '/composed', { text: 'Faded frame text' }),
+              absent('faded-slot', '/composed', { text: 'Slot' }),
+              absent('elsewhere', '/frames-elsewhere', {
+                text: 'F1',
+                target: { css: 'section.about' },
+              }),
+              absent('inside', '/frames-inside', {
+                text: 'Sample',
+                target: { css: 'section.gallery' },
+                timeoutMs: 500,
+              }),
               {
                 id: 'shadow-seen',
                 title: 'shadow-seen',
@@ -3031,17 +3097,49 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             [
               'slotted',
               'failed',
-              'Step 2 (expectNoText "Slotted sample"): "Slotted sample" is on the page (text "Slotted sample").',
+              'Step 2 (expectNoText "Slotted sample"): "Slotted sample" is on the page (text "Slotted sample" in .card).',
             ],
             [
               'shadow-frame',
               'failed',
               'Step 2 (expectNoText "Shadow frame text"): "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
             ],
+            // A closed shadow root is read through CDP, whatever light content its host has.
             [
               'closed',
+              'failed',
+              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page (text "Forbidden").',
+            ],
+            [
+              'closed-frame',
+              'failed',
+              'Step 2 (expectNoText "Framed secret"): "Framed secret" is on the page, in iframe css "iframe.chat" (text "Framed secret").',
+            ],
+            ['closed-scoped', 'passed', undefined],
+            ['closed-faded', 'passed', undefined],
+            // A custom element drawn only by CSS, without a shadow root, blocks nothing.
+            ['css-icon', 'passed', undefined],
+            // aria-labelledby is read, in the page and in shadow roots, and breaks nothing.
+            ['labelled', 'passed', undefined],
+            [
+              'labelled-hidden',
+              'failed',
+              'Step 2 (expectNoText "Hidden name"): "Hidden name" is on the page (ARIA label "Hidden name").',
+            ],
+            [
+              'labelled-shadow',
+              'failed',
+              'Step 2 (expectNoText "Shadow name"): "Shadow name" is on the page (ARIA label "Shadow name").',
+            ],
+            // Opacity follows the composed tree: a transparent host, a transparent slot.
+            ['faded-frame', 'passed', undefined],
+            ['faded-slot', 'passed', undefined],
+            // Frames elsewhere on the page do not count for a scoped check; those inside do.
+            ['elsewhere', 'passed', undefined],
+            [
+              'inside',
               'blocked',
-              'Step 2 (expectNoText "Anything"): Not everything could be looked at (where it looks, the custom element <x-secret> shows content in a closed shadow root, which cannot be read), so it cannot be told that "Anything" is not there.',
+              'Step 2 (expectNoText "Sample" in css "section.gallery"): Not everything could be looked at (where it looks shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
             ],
             ['shadow-seen', 'passed', undefined],
             [

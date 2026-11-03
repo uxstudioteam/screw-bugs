@@ -293,14 +293,20 @@ what happens when a frame cannot be judged depends on it, and on what the frame 
   (a placeholder a script may fill), is watched for the whole `timeoutMs` rather than 1 second:
   text that appears in it at any point then fails the case; if it stays empty, the case passes.
 
-Open shadow roots (custom elements, web components) are read as they render, slotted content
-included, for text, alt text, labels and the frames inside them. Content in a closed shadow root
-cannot be read: a defined custom element without an open root and without content of its own
-that takes up at least 16×16 pixels is taken to show one, and blocks the case. An absence is never
+Shadow roots (custom elements, web components) are read as they render, slotted content included,
+for text, alt text, labels and the frames inside them; opacity and clipping follow what renders
+where (a slot, a host), not only the markup. Open roots are read like the rest of the page.
+Closed ones, which no page script can reach, are found and read through the browser's DevTools
+protocol (CDP), with the same rules: as the 1-second watch starts and as it ends, and when a
+document where it looks shows nothing else (so a frame whose only content is in a closed root is
+ready). Listing them reads the whole page: about 60 ms for 10,000 nodes and 500 ms for 100,000,
+plus under 1 ms per closed root. screw-bugs only drives Chromium-based browsers, which all have
+CDP; without it, closed roots would not be read. A closed root that cannot be read blocks the
+case. An absence is never
 told from a look that did not see everything: when, by the end of the wait, any other frame where
 it looks showed nothing (such as one still loading its page) or could not be read, where it looks
-shows more than 20 frames (frames elsewhere on the page do not count for a check with `frame` or
-`target`), or a document holds more than it reads (200,000 elements and text nodes, 20,000 images
+shows more than 20 frames (for a check with `frame` or `target`, frames elsewhere on the page are
+neither counted nor read), or a document holds more than it reads (200,000 elements and text nodes, 20,000 images
 and labelled elements), the case is blocked and the reason says what was missed, such as
 `Not everything could be looked at (the frame iframe css "iframe.preview" showed nothing within 5 s), so it cannot be told that "Acme" is not there.` A screenshot of what is in view follows a pass. Check after the page
 has done its work, such as after an `expectText` for its success message, and in a case that

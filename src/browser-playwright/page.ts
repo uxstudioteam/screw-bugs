@@ -3,6 +3,7 @@ import {
   type BrowserContext,
   devices,
   errors,
+  type CDPSession,
   type ElementHandle,
   type Frame,
   type FrameLocator,
@@ -60,6 +61,7 @@ import {
 import {
   captureState,
   contentOf,
+  type FoundText,
   findText,
   hasContent,
   type MediaFacts,
@@ -495,6 +497,18 @@ interface VisibleFrame {
   readonly opacity: number;
   readonly sx: number;
   readonly sy: number;
+  /** Inside the scope it was listed for (see `FrameScope`); always without one. */
+  readonly inScope: boolean;
+}
+
+/**
+ * Where frames are looked for: inside an element of the document of frame `root`, which `holds`
+ * tells of each of its frames (undefined when it cannot tell). Frames above `root` that lead to
+ * it are measured but not counted; frames elsewhere are not looked at at all.
+ */
+interface FrameScope {
+  readonly root: Frame;
+  readonly holds: (child: Frame) => Effect.Effect<boolean | undefined>;
 }
 
 /**
@@ -503,18 +517,40 @@ interface VisibleFrame {
  * it; with how many there were in all. A frame whose element cannot be read is left out, and
  * counted in `unread`.
  */
-const visibleFrames = (page: Page, view: Box, max: number) =>
+const visibleFrames = (page: Page, view: Box, max: number, scope?: FrameScope) =>
   Effect.gen(function* () {
     const listed: Array<VisibleFrame> = [];
     let found = 0;
+    let kept = 0;
+    /** The frames above `scope.root`, which lead to it: measured, but not counted or kept. */
+    const above = new Set<Frame>();
+    for (let up = scope?.root.parentFrame() ?? null; up; up = up.parentFrame()) above.add(up);
     /**
      * Frames whose element could not be read, so whether they show anything is unknown, with the
      * listed frame they are in (undefined for the page itself).
      */
     const unread: Array<{ readonly frame: Frame; readonly parent: number | undefined }> = [];
-    const visit = (frame: Frame, parent: number | undefined, clip: Box): Effect.Effect<void> =>
+    /**
+     * `path`: `frame` is above the scope, so only the frame that leads to it is looked at; `root`:
+     * it holds the scope, so only frames inside the scope's element are; `in`: it is inside.
+     */
+    const visit = (
+      frame: Frame,
+      parent: number | undefined,
+      clip: Box,
+      mode: 'path' | 'root' | 'in',
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
         for (const child of frame.childFrames()) {
+          if (mode === 'path' && child !== scope?.root && !above.has(child)) continue;
+          if (mode === 'root' && scope !== undefined) {
+            const inside = yield* scope.holds(child);
+            if (inside === undefined) unread.push({ frame: child, parent });
+            if (inside !== true) continue;
+          }
+          const counts = mode !== 'path';
+          const next =
+            mode === 'path' ? (child === scope?.root ? 'root' : 'path') : ('in' as const);
           const read = yield* within(
             MEASURE_TIMEOUT_MS,
             attempt(async () => {
@@ -567,8 +603,11 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
                 : (intersect(own, outer.cut) ?? { ...own, width: 0, height: 0 });
           const shown = intersect(content, clip, ...(cut === undefined ? [] : [cut]));
           if (shown === undefined) continue;
-          found++;
-          if (listed.length >= max) continue;
+          if (counts) {
+            found++;
+            if (kept >= max) continue;
+            kept++;
+          }
           const element = {
             tag: info.tag,
             ...(info.role !== undefined ? { role: info.role } : {}),
@@ -586,12 +625,29 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             ...(info.moreAncestors === true ? { moreAncestors: true } : {}),
           };
           const opacity = (outer?.opacity ?? 1) * info.opacity;
-          listed.push({ frame: child, parent, element, content, shown, cut, opacity, sx, sy });
-          yield* visit(child, listed.length - 1, shown);
+          listed.push({
+            frame: child,
+            parent,
+            element,
+            content,
+            shown,
+            cut,
+            opacity,
+            sx,
+            sy,
+            inScope: counts,
+          });
+          yield* visit(child, listed.length - 1, shown, next);
         }
       });
-    yield* visit(page.mainFrame(), undefined, view);
-    return { listed, found, unread };
+    const main = page.mainFrame();
+    yield* visit(
+      main,
+      undefined,
+      view,
+      scope === undefined ? 'in' : scope.root === main ? 'root' : 'path',
+    );
+    return { listed, found: found, kept, unread };
   });
 
 /** The frames that lead to a listed one, outermost first, each as a person names it. */
@@ -627,6 +683,52 @@ export const FRAMES_LISTED_MAX = 200;
  * blocks nothing: it cannot show text a person can read.
  */
 export const READABLE_FRAME_PX = 16;
+/** How long reading the closed shadow roots of one look may take, all together. */
+export const CLOSED_ROOTS_TIMEOUT_MS = 3_000;
+/** How long `watchText` remembers whether an empty document's closed shadow roots show anything. */
+export const CLOSED_SHOWS_MS = 1_000;
+
+/** A document an absence check reads: its root, the frames that lead to it, how transparent. */
+interface ClosedScope {
+  /** Runs a page function on its root element. */
+  readonly onRoot: (fn: (el: unknown, arg: unknown) => void, arg: unknown) => Promise<void>;
+  readonly path: Frames;
+  readonly opacity: number;
+  /** The frame it is the document of; undefined for where the check itself looks. */
+  readonly frame?: Frame;
+}
+
+/** A node as CDP's `DOM.getDocument` gives it, as far as finding shadow roots needs. */
+interface CdpNode {
+  readonly backendNodeId: number;
+  readonly shadowRootType?: string;
+  readonly children?: ReadonlyArray<CdpNode>;
+  readonly shadowRoots?: ReadonlyArray<CdpNode>;
+  readonly contentDocument?: CdpNode;
+}
+
+/** How many closed-root reads this process made: part of the token that marks their documents. */
+let closedChecks = 0;
+
+/**
+ * Runs on a closed shadow root, through CDP (`this` is the root): when it is inside the document
+ * root marked with the same token (across slots and hosts), reads it with `findText`, or without
+ * a search, tells with `hasContent` whether it shows anything. The same
+ * walker as for open roots, sent as its source, as Playwright sends page functions.
+ */
+const closedSearchSource = `function (arg) {
+  const mark = globalThis[Symbol.for('screw-bugs/absence')];
+  if (!mark || mark.token !== arg.token) return { _tag: 'outside' };
+  let inside = false;
+  for (let n = this; n; n = n.assignedSlot ?? n.parentNode ?? n.host)
+    if (n === mark.root) { inside = true; break; }
+  if (!inside) return { _tag: 'outside' };
+  if (arg.search === undefined)
+    return { _tag: 'content', shows: (${hasContent.toString()})(this, { opacity: mark.opacity }) };
+  const result = (${findText.toString()})(this, { ...arg.search, opacity: mark.opacity });
+  return { ...result, index: mark.index };
+}`;
+
 /** How much of one document `findText` reads before it says it could not read it whole. */
 export const ABSENCE_BUDGET = { nodesMax: 200_000, labelsMax: 20_000 } as const;
 
@@ -685,6 +787,168 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
   const thenPause = Effect.andThen(Effect.sleep(NAVIGATION_START_MS));
 
   const fail = (message: string) => Effect.fail(new PageActionFailed({ message }));
+
+  /** The page's own CDP session, made once; null where the browser has no CDP (not Chromium). */
+  let pageSession: CDPSession | null | undefined;
+  const sessionOfPage = Effect.gen(function* () {
+    if (pageSession === undefined)
+      pageSession = yield* attempt(() => page.context().newCDPSession(page), firstLine).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+    return pageSession;
+  });
+
+  /**
+   * Reads what the closed shadow roots in `docs` show, which no page script can reach: CDP lists
+   * every shadow root, closed ones too, and hands each one to the same walker as open ones
+   * (`findText`), so visibility, opacity, slots and budgets are judged alike. Each document is
+   * marked with a token first, so only roots inside where it looks are read. The page's session
+   * holds its frames in the same process; a frame in a process of its own gets a session of its
+   * own. Undefined when nothing was found and all could be read; without CDP there is nothing to
+   * read closed roots with, so it says nothing. Bounded by `CLOSED_ROOTS_TIMEOUT_MS`.
+   */
+  const readClosed = (
+    docs: ReadonlyArray<ClosedScope>,
+    search: Omit<Parameters<typeof findText>[1], 'opacity'> | undefined,
+  ): Effect.Effect<ReadonlyArray<Record<string, unknown>> | 'no-cdp' | undefined> =>
+    Effect.gen(function* () {
+      const main = yield* sessionOfPage;
+      if (main === null) return 'no-cdp';
+      const token = `${yield* Clock.currentTimeMillis}-${++closedChecks}`;
+      const marked = yield* Effect.forEach(docs, ({ onRoot, opacity }, index) =>
+        attempt(
+          () =>
+            onRoot(
+              (el, mark) => {
+                (globalThis as any)[Symbol.for('screw-bugs/absence')] = {
+                  ...(mark as object),
+                  root: el,
+                };
+              },
+              { token, index, opacity },
+            ),
+          firstLine,
+        ),
+      ).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!marked) return undefined;
+      const results = yield* within(
+        CLOSED_ROOTS_TIMEOUT_MS,
+        attempt(async () => {
+          // Frames where it looks that run in a process of their own; any other has no session
+          // of its own, and the page's holds it.
+          const own = await Promise.all(
+            docs.flatMap(({ frame }) =>
+              frame === undefined
+                ? []
+                : [
+                    page
+                      .context()
+                      .newCDPSession(frame)
+                      .catch(() => null),
+                  ],
+            ),
+          );
+          const sessions = [main, ...own.filter((s): s is CDPSession => s !== null)];
+          const found: Array<Record<string, unknown>> = [];
+          try {
+            for (const session of sessions) {
+              const { root } = (await session.send('DOM.getDocument', {
+                depth: -1,
+                pierce: true,
+              })) as { root: CdpNode };
+              const closed: Array<number> = [];
+              const walk = (node: CdpNode) => {
+                for (const shadow of node.shadowRoots ?? []) {
+                  if (shadow.shadowRootType === 'closed') closed.push(shadow.backendNodeId);
+                  walk(shadow);
+                }
+                for (const child of node.children ?? []) walk(child);
+                if (node.contentDocument !== undefined) walk(node.contentDocument);
+              };
+              walk(root);
+              for (const backendNodeId of closed) {
+                const { object } = (await session.send('DOM.resolveNode', {
+                  backendNodeId,
+                  objectGroup: 'screw-bugs',
+                })) as { object: { objectId?: string } };
+                if (object.objectId === undefined) throw new Error('unresolved');
+                const called = (await session.send('Runtime.callFunctionOn', {
+                  objectId: object.objectId,
+                  functionDeclaration: closedSearchSource,
+                  arguments: [{ value: { token, ...(search !== undefined ? { search } : {}) } }],
+                  returnByValue: true,
+                })) as { result: { value?: Record<string, unknown> }; exceptionDetails?: unknown };
+                if (called.exceptionDetails !== undefined || called.result.value === undefined)
+                  throw new Error('unread');
+                found.push(called.result.value);
+              }
+              await session.send('Runtime.releaseObjectGroup', { objectGroup: 'screw-bugs' });
+            }
+          } finally {
+            await Promise.all(own.map((s) => s?.detach().catch(() => undefined)));
+          }
+          return found;
+        }, firstLine),
+      );
+      // The marks are taken off again, whatever came of it.
+      yield* Effect.forEach(docs, ({ onRoot }) =>
+        attempt(
+          () =>
+            onRoot(() => {
+              delete (globalThis as any)[Symbol.for('screw-bugs/absence')];
+            }, undefined),
+          firstLine,
+        ).pipe(Effect.ignore),
+      );
+      return results;
+    });
+
+  const closedRoots = (
+    docs: ReadonlyArray<ClosedScope>,
+    search: Omit<Parameters<typeof findText>[1], 'opacity'>,
+  ): Effect.Effect<Survey | undefined> =>
+    Effect.gen(function* () {
+      const results = yield* readClosed(docs, search);
+      if (results === 'no-cdp') return undefined;
+      if (results === undefined)
+        return {
+          _tag: 'incomplete',
+          reason: 'a closed shadow root where it looks could not be read',
+        };
+      for (const result of results) {
+        if (result['_tag'] === 'found') {
+          const { _tag, index, ...seen } = result as unknown as FoundText & {
+            _tag: 'found';
+            index: number;
+          };
+          return { _tag: 'shown', seen: { ...seen, frames: docs[index]?.path ?? [] } };
+        }
+        if (result['_tag'] === 'incomplete')
+          return {
+            _tag: 'incomplete',
+            reason: `a closed shadow root where it looks: ${String(result['reason'])}`,
+          };
+      }
+      return undefined;
+    });
+
+  /**
+   * Whether a closed shadow root in `doc` shows anything, for a document that otherwise shows
+   * nothing; undefined when that could not be read. False without CDP.
+   */
+  const closedShows = (doc: ClosedScope): Effect.Effect<boolean | undefined> =>
+    readClosed([doc], undefined).pipe(
+      Effect.map((results) =>
+        results === 'no-cdp'
+          ? false
+          : results === undefined
+            ? undefined
+            : results.some((r) => r['_tag'] === 'content' && r['shows'] === true),
+      ),
+    );
 
   return {
     goto: (url, wait) => {
@@ -879,185 +1143,231 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             for (let n: any = i; n; n = n.parentNode ?? n.host) if (n === o) return true;
             return false;
           }, inner);
+        /**
+         * Whether a closed shadow root shows something in a document that otherwise shows nothing,
+         * remembered for `CLOSED_SHOWS_MS` per document: listing them through CDP reads the whole
+         * page, which polls must not pay for every time.
+         */
+        const remembered = new Map<
+          string,
+          { readonly at: number; readonly shows: boolean | undefined }
+        >();
+        const showsClosed = (doc: ClosedScope) =>
+          Effect.gen(function* () {
+            const key = JSON.stringify(doc.path);
+            const now = yield* Clock.currentTimeMillis;
+            const known = remembered.get(key);
+            if (known !== undefined && now - known.at < CLOSED_SHOWS_MS) return known.shows;
+            const shows = yield* closedShows(doc);
+            remembered.set(key, { at: now, shows });
+            return shows;
+          });
         /** One complete look, or why it was not complete, or what is not ready to be looked at. */
-        const survey: Effect.Effect<Survey> = Effect.gen(function* () {
-          const handle = yield* within(
-            MEASURE_TIMEOUT_MS,
-            attempt(() => root.elementHandle({ timeout: MEASURE_TIMEOUT_MS }), firstLine),
-          );
-          if (handle === undefined)
-            return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
-          try {
-            const own = yield* within(
+        const survey = (deep: boolean): Effect.Effect<Survey> =>
+          Effect.gen(function* () {
+            const handle = yield* within(
               MEASURE_TIMEOUT_MS,
-              attempt(() => handle.evaluate(findText, { ...search, opacity: 1 }), firstLine),
+              attempt(() => root.elementHandle({ timeout: MEASURE_TIMEOUT_MS }), firstLine),
             );
-            if (own === undefined)
+            if (handle === undefined)
               return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
-            if (own._tag === 'found') {
-              const { _tag, ...seen } = own;
-              return { _tag: 'shown', seen: { ...seen, frames: [] } };
-            }
-            if (own._tag === 'incomplete')
-              return { _tag: 'incomplete', reason: `where it looks, ${own.reason}` };
-            const filled = yield* within(
-              MEASURE_TIMEOUT_MS,
-              attempt(() => handle.evaluate(hasContent, { opacity: 1 }), firstLine),
-            );
-            if (filled === undefined)
-              return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
-            // The frames inside where it looks, as a person sees them: every one must be read.
-            const rootFrame = yield* attempt(() => handle.ownerFrame(), firstLine).pipe(
-              Effect.orElseSucceed(() => null),
-            );
-            const visible = yield* within(
-              FRAMES_TIMEOUT_MS,
-              visibleFrames(page, EVERYWHERE, FRAMES_LISTED_MAX),
-            );
-            if (visible === undefined || rootFrame === null)
-              return { _tag: 'incomplete', reason: `the frames in the page ${outOfTime}` };
-            if (visible.found > visible.listed.length)
-              return {
-                _tag: 'incomplete',
-                reason: `the page shows more than ${FRAMES_LISTED_MAX} frames, more than are read`,
-              };
-            /** Whether a frame in `parent` (a listed one, or the page) is inside where it looks. */
-            const inside: Array<boolean> = [];
-            const inScope = (frame: Frame, parent: number | undefined) =>
-              parent !== undefined && inside[parent] === true
-                ? Effect.succeed<boolean | undefined>(true)
-                : frame.parentFrame() !== rootFrame
-                  ? Effect.succeed<boolean | undefined>(false)
-                  : within(
+            try {
+              const own = yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(() => handle.evaluate(findText, { ...search, opacity: 1 }), firstLine),
+              );
+              if (own === undefined)
+                return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
+              if (own._tag === 'found') {
+                const { _tag, ...seen } = own;
+                return { _tag: 'shown', seen: { ...seen, frames: [] } };
+              }
+              if (own._tag === 'incomplete')
+                return { _tag: 'incomplete', reason: `where it looks, ${own.reason}` };
+              const filled = yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(() => handle.evaluate(hasContent, { opacity: 1 }), firstLine),
+              );
+              if (filled === undefined)
+                return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
+              // The frames inside where it looks, as a person sees them: every one must be read.
+              const rootFrame = yield* attempt(() => handle.ownerFrame(), firstLine).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              if (rootFrame === null)
+                return { _tag: 'incomplete', reason: `the frames in the page ${outOfTime}` };
+              // Only the frames inside where it looks are measured, counted and read.
+              const visible = yield* within(
+                FRAMES_TIMEOUT_MS,
+                visibleFrames(page, EVERYWHERE, FRAMES_LISTED_MAX, {
+                  root: rootFrame,
+                  holds: (child) =>
+                    within(
                       MEASURE_TIMEOUT_MS,
                       attempt(async () => {
-                        const el = await frame.frameElement();
+                        const el = await child.frameElement();
                         try {
                           return await holds(handle, el);
                         } finally {
                           await el.dispose();
                         }
                       }, firstLine),
-                    );
-            for (const frame of visible.listed) {
-              const isIn = yield* inScope(frame.frame, frame.parent);
-              if (isIn === undefined)
-                return { _tag: 'incomplete', reason: `a frame where it looks ${outOfTime}` };
-              inside.push(isIn);
-            }
-            // A frame whose element could not be read: whether it is there to see is unknown.
-            for (const { frame, parent } of visible.unread) {
-              const isIn = yield* inScope(frame, parent);
-              if (isIn !== false)
-                return { _tag: 'incomplete', reason: `a frame where it looks ${outOfTime}` };
-            }
-            const where = visible.listed.flatMap((frame, index) =>
-              inside[index] === true && frame.opacity >= SEEN_OPACITY ? [index] : [],
-            );
-            if (where.length > ABSENCE_FRAMES_MAX)
-              return {
-                _tag: 'incomplete',
-                reason: `${target === undefined && frames.length === 0 ? 'the page' : 'where it looks'} shows ${where.length} frames, more than the ${ABSENCE_FRAMES_MAX} that are read`,
-              };
-            let framesFilled = false;
-            /** The first frame where it looks that shows nothing yet, though it may. */
-            let unready: string | undefined;
-            /** A frame that may show it later and need not: watch it for the whole wait. */
-            let quiet = false;
-            for (const index of where) {
-              const frame = visible.listed[index]!;
-              // Too small in both directions to read from, such as a tracking pixel: what it
-              // shows is read, but one that cannot be read or shows nothing blocks nothing.
-              const tiny =
-                frame.shown.width < READABLE_FRAME_PX && frame.shown.height < READABLE_FRAME_PX;
-              const path = yield* framePath(visible.listed, index).pipe(
-                Effect.orElseSucceed(() => [{ css: 'iframe' }]),
+                    ),
+                }),
               );
-              const unreadable = (reason: string): Survey | undefined => {
-                if (tiny) {
-                  quiet = true;
-                  return undefined;
+              const whereItLooks =
+                target === undefined && frames.length === 0 ? 'the page' : 'where it looks';
+              if (visible === undefined)
+                return { _tag: 'incomplete', reason: `the frames in ${whereItLooks} ${outOfTime}` };
+              // A frame whose element could not be read: whether it is there to see is unknown.
+              if (visible.unread.length > 0)
+                return { _tag: 'incomplete', reason: `a frame in ${whereItLooks} ${outOfTime}` };
+              if (visible.found > visible.kept)
+                return {
+                  _tag: 'incomplete',
+                  reason: `${whereItLooks} shows more than ${FRAMES_LISTED_MAX} frames, more than are read`,
+                };
+              const where = visible.listed.flatMap((frame, index) =>
+                frame.inScope && frame.opacity >= SEEN_OPACITY ? [index] : [],
+              );
+              if (where.length > ABSENCE_FRAMES_MAX)
+                return {
+                  _tag: 'incomplete',
+                  reason: `${whereItLooks} shows ${where.length} frames, more than the ${ABSENCE_FRAMES_MAX} that are read`,
+                };
+              /** The documents read where it looks, for the closed shadow roots in them. */
+              const docs: Array<ClosedScope> = [
+                { onRoot: (fn, arg) => handle.evaluate(fn, arg), path: [], opacity: 1 },
+              ];
+              let framesFilled = false;
+              /** The first frame where it looks that shows nothing yet, though it may. */
+              let unready: string | undefined;
+              /** A frame that may show it later and need not: watch it for the whole wait. */
+              let quiet = false;
+              for (const index of where) {
+                const frame = visible.listed[index]!;
+                // Too small in both directions to read from, such as a tracking pixel: what it
+                // shows is read, but one that cannot be read or shows nothing blocks nothing.
+                const tiny =
+                  frame.shown.width < READABLE_FRAME_PX && frame.shown.height < READABLE_FRAME_PX;
+                const path = yield* framePath(visible.listed, index).pipe(
+                  Effect.orElseSucceed(() => [{ css: 'iframe' }]),
+                );
+                const unreadable = (reason: string): Survey | undefined => {
+                  if (tiny) {
+                    quiet = true;
+                    return undefined;
+                  }
+                  return { _tag: 'incomplete', reason: `the frame ${named(path)}${reason}` };
+                };
+                const inner = yield* within(
+                  MEASURE_TIMEOUT_MS,
+                  attempt(
+                    () =>
+                      frame.frame
+                        .locator(':root')
+                        .evaluate(
+                          findText,
+                          { ...search, opacity: frame.opacity },
+                          { timeout: MEASURE_TIMEOUT_MS },
+                        ),
+                    firstLine,
+                  ),
+                );
+                if (inner === undefined) {
+                  const blocks = unreadable(` ${outOfTime}`);
+                  if (blocks !== undefined) return blocks;
+                  continue;
                 }
-                return { _tag: 'incomplete', reason: `the frame ${named(path)}${reason}` };
-              };
-              const inner = yield* within(
-                MEASURE_TIMEOUT_MS,
-                attempt(
-                  () =>
-                    frame.frame
-                      .locator(':root')
-                      .evaluate(
-                        findText,
-                        { ...search, opacity: frame.opacity },
-                        { timeout: MEASURE_TIMEOUT_MS },
-                      ),
-                  firstLine,
-                ),
-              );
-              if (inner === undefined) {
-                const blocks = unreadable(` ${outOfTime}`);
-                if (blocks !== undefined) return blocks;
-                continue;
+                if (inner._tag === 'found') {
+                  const { _tag, ...seen } = inner;
+                  return { _tag: 'shown', seen: { ...seen, frames: path } };
+                }
+                if (inner._tag === 'incomplete') {
+                  const blocks = unreadable(`: ${inner.reason}`);
+                  if (blocks !== undefined) return blocks;
+                  continue;
+                }
+                const shows = yield* within(
+                  MEASURE_TIMEOUT_MS,
+                  attempt(
+                    () =>
+                      frame.frame
+                        .locator(':root')
+                        .evaluate(
+                          hasContent,
+                          { opacity: frame.opacity },
+                          { timeout: MEASURE_TIMEOUT_MS },
+                        ),
+                    firstLine,
+                  ),
+                );
+                if (shows === undefined) {
+                  const blocks = unreadable(` ${outOfTime}`);
+                  if (blocks !== undefined) return blocks;
+                  continue;
+                }
+                const doc: ClosedScope = {
+                  onRoot: (fn, arg) => frame.frame.locator(':root').evaluate(fn, arg),
+                  path,
+                  opacity: frame.opacity,
+                  frame: frame.frame,
+                };
+                docs.push(doc);
+                // What it shows may be all in closed shadow roots: asked only when it seems empty.
+                if (shows || (yield* showsClosed(doc)) === true) {
+                  framesFilled = true;
+                  continue;
+                }
+                // A tiny frame, or a blank one nothing was loaded into (about:blank, such as a
+                // widget's placeholder), may be filled later and may stay empty: it is watched for
+                // the whole wait, and blocks nothing if it stays empty. Any other frame that shows
+                // nothing yet may still be rendering.
+                const url = frame.frame.url();
+                if (tiny || url === 'about:blank' || url === '') quiet = true;
+                else unready ??= `the frame ${named(path)} showed nothing`;
               }
-              if (inner._tag === 'found') {
-                const { _tag, ...seen } = inner;
-                return { _tag: 'shown', seen: { ...seen, frames: path } };
+              if (unready !== undefined) return { _tag: 'waiting', reason: unready };
+              if (!filled && !framesFilled && (yield* showsClosed(docs[0]!)) !== true)
+                return { _tag: 'waiting' };
+              // What closed shadow roots show, only when it counts: as the watch starts and ends.
+              if (deep) {
+                const closed = yield* closedRoots(docs, search);
+                if (closed !== undefined) return closed;
               }
-              if (inner._tag === 'incomplete') {
-                const blocks = unreadable(`: ${inner.reason}`);
-                if (blocks !== undefined) return blocks;
-                continue;
-              }
-              const shows = yield* within(
-                MEASURE_TIMEOUT_MS,
-                attempt(
-                  () =>
-                    frame.frame
-                      .locator(':root')
-                      .evaluate(
-                        hasContent,
-                        { opacity: frame.opacity },
-                        { timeout: MEASURE_TIMEOUT_MS },
-                      ),
-                  firstLine,
-                ),
-              );
-              if (shows === undefined) {
-                const blocks = unreadable(` ${outOfTime}`);
-                if (blocks !== undefined) return blocks;
-                continue;
-              }
-              if (shows) {
-                framesFilled = true;
-                continue;
-              }
-              // A tiny frame, or a blank one nothing was loaded into (about:blank, such as a
-              // widget's placeholder), may be filled later and may stay empty: it is watched for
-              // the whole wait, and blocks nothing if it stays empty. Any other frame that shows
-              // nothing yet may still be rendering.
-              const url = frame.frame.url();
-              if (tiny || url === 'about:blank' || url === '') quiet = true;
-              else unready ??= `the frame ${named(path)} showed nothing`;
+              return { _tag: 'absent', quiet };
+            } finally {
+              yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);
             }
-            if (unready !== undefined) return { _tag: 'waiting', reason: unready };
-            return filled || framesFilled ? { _tag: 'absent', quiet } : { _tag: 'waiting' };
-          } finally {
-            yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);
-          }
-        });
+          });
         // Absent only once every look for `watchMs` was complete and found nothing; before the
         // page and its frames show something, every text is absent, so that proves nothing.
         let watchedFrom: number | undefined;
         for (;;) {
-          const looked = yield* survey;
+          let looked = yield* survey(false);
           if (looked._tag === 'shown') return looked satisfies TextWatch;
-          const now = yield* Clock.currentTimeMillis;
+          let now = yield* Clock.currentTimeMillis;
           if (looked._tag === 'absent') {
-            watchedFrom ??= now;
+            const starting = watchedFrom === undefined;
             // A frame that may still be filled is watched until the end of the wait.
-            if (now - watchedFrom >= watchMs && (!looked.quiet || now >= deadline))
-              return { _tag: 'absent' } satisfies TextWatch;
-          } else {
+            const ending =
+              watchedFrom !== undefined &&
+              now - watchedFrom >= watchMs &&
+              (!looked.quiet || now >= deadline);
+            // Closed shadow roots are read through CDP: once as the watch starts, once as it ends.
+            if (starting || ending) {
+              looked = yield* survey(true);
+              if (looked._tag === 'shown') return looked satisfies TextWatch;
+              now = yield* Clock.currentTimeMillis;
+            }
+            if (looked._tag === 'absent') {
+              if (ending) return { _tag: 'absent' } satisfies TextWatch;
+              watchedFrom ??= now;
+              yield* Effect.sleep(WATCH_POLL_MS);
+              continue;
+            }
+          }
+          {
             watchedFrom = undefined;
             if (now >= deadline)
               return looked._tag === 'incomplete'

@@ -132,15 +132,22 @@ export const frameElementInfo = (
   const name = clean(el.getAttribute('aria-label')) ?? clean(el.getAttribute('title'));
   const testId = el.getAttribute('data-testid');
   const [padLeft, padTop] = [px(style.paddingLeft), px(style.paddingTop)];
+  /*
+   * The element a node shows inside, as it renders (the composed tree): the slot it is assigned
+   * to, else its parent, else the host of the shadow root it is at the top of (or is). The same in every
+   * page function here; each must stand alone. Opacity and clipping follow it.
+   */
+  const composedUp = (node: any): any =>
+    node.assignedSlot ?? node.parentElement ?? node.parentNode?.host ?? node.host ?? null;
   const doc = el.ownerDocument;
   let opacity = 1;
-  for (let up = el; up && up !== doc.documentElement; up = up.parentElement) {
+  for (let up = el; up && up !== doc.documentElement; up = composedUp(up)) {
     const own = Number.parseFloat(g.getComputedStyle(up).opacity);
     opacity *= Number.isFinite(own) ? own : 1;
   }
   // As in `captureState`: the page scrolls, so its root and body do not clip.
   let clip: { x: number; y: number; width: number; height: number } | undefined;
-  for (let up = el.parentElement; up && up !== doc.body; up = up.parentElement) {
+  for (let up = composedUp(el); up && up !== doc.body; up = composedUp(up)) {
     const around = g.getComputedStyle(up);
     if ([around.overflowX, around.overflowY].every((o: string) => o === 'visible')) continue;
     const r = up.getBoundingClientRect();

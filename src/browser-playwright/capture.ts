@@ -353,13 +353,20 @@ export const captureState = (options: {
    * clips its overflow. The page itself scrolls, so its root and body do not clip here. A frame's
    * document is seen through its `<iframe>`: through its opacity, too.
    */
+  /*
+   * The element a node shows inside, as it renders (the composed tree): the slot it is assigned
+   * to, else its parent, else the host of the shadow root it is at the top of (or is). The same in every
+   * page function here; each must stand alone. Opacity and clipping follow it.
+   */
+  const composedUp = (node: any): any =>
+    node.assignedSlot ?? node.parentElement ?? node.parentNode?.host ?? node.host ?? null;
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
     if (!el || el === doc.documentElement) return options.opacity ?? 1;
     const known = opacities.get(el);
     if (known !== undefined) return known;
     const own = Number.parseFloat(g.getComputedStyle(el).opacity);
-    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(composedUp(el));
     opacities.set(el, value);
     return value;
   };
@@ -367,7 +374,7 @@ export const captureState = (options: {
     [style.overflowX, style.overflowY].some((o: string) => o !== 'visible');
   const seen = (el: any, rect: any) => {
     if (opacityOf(el) < 0.1) return false;
-    for (let up = el.parentElement; up && up !== doc.body; up = up.parentElement) {
+    for (let up = composedUp(el); up && up !== doc.body; up = composedUp(up)) {
       if (!clips(g.getComputedStyle(up))) continue;
       const r = up.getBoundingClientRect();
       if (
@@ -826,8 +833,13 @@ export const hasContent = (root: unknown, options: { readonly opacity: number })
   const g: any = globalThis;
   const top: any = root;
   const doc = top.ownerDocument;
-  /** The element an element is in, across the edge of a shadow root. */
-  const up = (el: any) => el.parentElement ?? el.parentNode?.host ?? null;
+  /*
+   * The element a node shows inside, as it renders (the composed tree): the slot it is assigned
+   * to, else its parent, else the host of the shadow root it is at the top of (or is). The same in every
+   * page function here; each must stand alone. Opacity and clipping follow it.
+   */
+  const up = (node: any): any =>
+    node.assignedSlot ?? node.parentElement ?? node.parentNode?.host ?? node.host ?? null;
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
     if (!el || el === doc.documentElement) return options.opacity;
@@ -864,7 +876,8 @@ export const hasContent = (root: unknown, options: { readonly opacity: number })
         if (node.shadowRoot) scopes.push(node.shadowRoot);
         if (node.matches(media) && seen(node)) return true;
       } else if (String(node.data).trim() !== '') {
-        const holder = node.parentElement ?? node.parentNode?.host;
+        // Seen through what it shows in, its slot included.
+        const holder = up(node);
         if (holder && seen(holder)) return true;
       }
     }
@@ -883,8 +896,7 @@ export interface FoundText {
 
 /**
  * What `findText` came to: the text was found, it was not, or the document could not be read
- * whole (too big, or content in a closed shadow root), so that it cannot be said that it is not
- * there.
+ * whole (it is too big), so that it cannot be said that it is not there.
  */
 export type TextSearch =
   | ({ readonly _tag: 'found' } & FoundText)
@@ -899,8 +911,8 @@ export type TextSearch =
  * a `<slot>` what is assigned to it. Visible as `captureState` judges it: with a size, not hidden,
  * and not almost transparent with what is around it (`opacity` is that of the `<iframe>` the
  * document is in). Text in frames inside it is not looked at here. When the document is bigger
- * than it reads (`nodesMax` nodes of text, `labelsMax` labelled elements), or a custom element
- * shows content that only a closed shadow root can hold, it says so rather than "absent".
+ * than it reads (`nodesMax` nodes of text, `labelsMax` labelled elements), it says so rather than
+ * "absent". `root` may be a shadow root itself: a closed one, which only CDP can hand over.
  */
 export const findText = (
   root: unknown,
@@ -923,8 +935,13 @@ export const findText = (
   const want = norm(options.text);
   if (want === '') return { _tag: 'absent' };
   const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
-  /** The element an element is in, across the edge of a shadow root. */
-  const up = (el: any) => el.parentElement ?? el.parentNode?.host ?? null;
+  /*
+   * The element a node shows inside, as it renders (the composed tree): the slot it is assigned
+   * to, else its parent, else the host of the shadow root it is at the top of (or is). The same in every
+   * page function here; each must stand alone. Opacity and clipping follow it.
+   */
+  const up = (node: any): any =>
+    node.assignedSlot ?? node.parentElement ?? node.parentNode?.host ?? node.host ?? null;
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
     if (!el || el === doc.documentElement) return options.opacity;
@@ -1012,12 +1029,16 @@ export const findText = (
     }
   };
   let budget = options.nodesMax;
-  /** A custom element that shows content none of which it can read: a closed shadow root. */
-  let closed: string | undefined;
   const walk = (node: any, shown: boolean, opacity: number): void => {
     if (--budget < 0) return;
     if (node.nodeType === 3) {
       if (shown && opacity >= SEEN) push(String(node.data), node);
+      return;
+    }
+    // A shadow root handed in itself (a closed one, see `watchText`): what it holds, as its host.
+    if (node.nodeType === 11) {
+      for (const child of Array.from(node.childNodes as ArrayLike<any>))
+        walk(child, shown, opacity);
       return;
     }
     if (node.nodeType !== 1 || unread.has(node.localName)) return;
@@ -1030,19 +1051,6 @@ export const findText = (
     const through = opacity * (Number.isFinite(own) ? own : 1);
     // Opacity only falls further down: nothing inside is seen either.
     if (through < SEEN) return;
-    // A defined custom element without an open shadow root and with no content of its own, that
-    // still takes up room a person could read in: what it shows can only be in a closed root.
-    if (
-      closed === undefined &&
-      node.localName.includes('-') &&
-      !node.shadowRoot &&
-      g.customElements?.get(node.localName) !== undefined &&
-      node.childNodes.length === 0 &&
-      shown
-    ) {
-      const rect = node.getBoundingClientRect();
-      if (rect.width >= 16 && rect.height >= 16) closed = `<${node.localName}>`;
-    }
     const apart = style.display !== 'inline' && !contents;
     if (apart) push(' ', node);
     for (const child of Array.from(shownChildren(node)))
@@ -1050,11 +1058,17 @@ export const findText = (
     if (apart) push(' ', node);
   };
   const start = top.localName === 'html' ? (doc.body ?? top) : top;
-  walk(start, true, opacityOf(up(start)));
+  // A shadow root shows as its host does: text right inside it is hidden when the host is.
+  const host = start.nodeType === 11 ? start.host : undefined;
+  walk(
+    start,
+    host ? g.getComputedStyle(host).visibility === 'visible' : true,
+    opacityOf(up(start)),
+  );
   const at = chars.join('').indexOf(want);
   if (at >= 0) {
     const owner = owners[at];
-    const first = owner.nodeType === 1 ? owner : (owner.parentElement ?? owner.parentNode?.host);
+    const first = owner.nodeType === 1 ? owner : up(owner);
     // Up to the element whose own text holds all of it, when it runs across several.
     let holder = first;
     for (let el = first, step = 0; el && step < 6; el = up(el), step++)
@@ -1080,7 +1094,13 @@ export const findText = (
     return ids
       .split(/\s+/)
       .map((id) =>
-        String((where.getElementById ?? doc.getElementById.bind(doc))(id)?.textContent ?? ''),
+        String(
+          // Called on what holds it, so it keeps its receiver: a shadow root, else the document.
+          (
+            (typeof where.getElementById === 'function' ? where.getElementById(id) : null) ??
+            doc.getElementById(id)
+          )?.textContent ?? '',
+        ),
       )
       .join(' ');
   };
@@ -1124,10 +1144,5 @@ export const findText = (
       ...(near !== undefined ? { near } : {}),
     };
   }
-  if (closed !== undefined)
-    return {
-      _tag: 'incomplete',
-      reason: `the custom element ${closed} shows content in a closed shadow root, which cannot be read`,
-    };
   return { _tag: 'absent' };
 };
