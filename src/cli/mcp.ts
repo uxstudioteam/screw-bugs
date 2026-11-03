@@ -28,7 +28,8 @@ import { ReportServer } from './report-server.js';
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
  * one sentence asking the agent to create them, then the project folder.
  * Wherever a report path is given, its http://127.0.0.1 URL follows on the next line (see
- * `ReportServer`), for browsers built into coding tools, which cannot open file:// pages.
+ * `ReportServer`), for browsers built into coding tools, which cannot open file:// pages; then the
+ * run's walkthrough (`walkthrough.html`), when it has one, and its URL, the same way.
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -311,17 +312,23 @@ export const makeMcpServer = Effect.gen(function* () {
   const path = yield* Path.Path;
   const { name, version } = yield* PackageInfo;
   const reportServer = yield* Effect.serviceOption(ReportServer);
-  /** The report's path, then its URL on the local report server (for in-tool browsers). */
-  const reportLinks = (reportPath: string | undefined) =>
-    reportPath === undefined
+  /** A page's path, then its URL on the local report server (for in-tool browsers). */
+  const pageLinks = (file: string | undefined): Effect.Effect<ReadonlyArray<string>> =>
+    file === undefined
       ? Effect.succeed([])
       : Option.match(reportServer, {
-          onNone: () => Effect.succeed([reportPath]),
+          onNone: () => Effect.succeed([file]),
           onSome: (server) =>
-            server
-              .urlOf(reportPath)
-              .pipe(Effect.map((url) => (url ? [reportPath, url] : [reportPath]))),
+            server.urlOf(file).pipe(Effect.map((url) => (url ? [file, url] : [file]))),
         });
+  /** The report's links, then the walkthrough's. */
+  const reportLinks = (paths: {
+    readonly reportPath: string | undefined;
+    readonly walkthroughPath: string | undefined;
+  }) =>
+    Effect.all([pageLinks(paths.reportPath), pageLinks(paths.walkthroughPath)]).pipe(
+      Effect.map(([report, walkthrough]) => [...report, ...walkthrough]),
+    );
   // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
   // server was made with (clock, config, logger), not a fresh default runtime.
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -361,7 +368,7 @@ export const makeMcpServer = Effect.gen(function* () {
           .runStatus(jobId, { waitSeconds })
           .pipe(
             Effect.flatMap((status) =>
-              reportLinks(status.reportPath).pipe(Effect.map((report) => ({ ...status, report }))),
+              reportLinks(status).pipe(Effect.map((report) => ({ ...status, report }))),
             ),
           ),
         ({ ledger, runDir, report, evidence, evidencePath }) =>
@@ -390,7 +397,7 @@ export const makeMcpServer = Effect.gen(function* () {
           .submitFindings(jobId, findings)
           .pipe(
             Effect.flatMap((result) =>
-              reportLinks(result.reportPath).pipe(Effect.map((report) => ({ result, report }))),
+              reportLinks(result).pipe(Effect.map((report) => ({ result, report }))),
             ),
           ),
         ({ result, report }) =>

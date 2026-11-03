@@ -71,6 +71,7 @@ const ops: Operations['Service'] = {
           },
           runDir: '/p/.screw-bugs/runs/job-1',
           reportPath: '/p/.screw-bugs/runs/job-1/report.html',
+          walkthroughPath: '/p/.screw-bugs/runs/job-1/walkthrough.html',
           evidence: {
             version: 1,
             jobId: 'job-1',
@@ -121,11 +122,13 @@ const ops: Operations['Service'] = {
           new Failure({ code: ExitCode.Usage, reason: 'run_not_found', message: 'No run.' }),
         ),
   report: () => Effect.die('MCP has no report tool'),
+  walkthrough: () => Effect.die('MCP has no walkthrough tool'),
   submitFindings: (jobId) =>
     Effect.succeed({
       jobId: jobId as never,
       path: `/p/.screw-bugs/runs/${jobId}/findings.json`,
       reportPath: `/p/.screw-bugs/runs/${jobId}/report.html`,
+      walkthroughPath: `/p/.screw-bugs/runs/${jobId}/walkthrough.html`,
       marks: {
         '01-01': [
           { mark: 'green', target: 'button "Go"', box: { x: 1, y: 2, width: 3, height: 4 } },
@@ -326,7 +329,8 @@ layer(platform)('MCP server', (it) => {
           '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json\n' +
           '/p/.screw-bugs/runs/job-1/evidence.json\n' +
           '/p/.screw-bugs/runs/job-1/video/session-1.webm\n' +
-          '/p/.screw-bugs/runs/job-1/report.html',
+          '/p/.screw-bugs/runs/job-1/report.html\n' +
+          '/p/.screw-bugs/runs/job-1/walkthrough.html',
       );
       // Never what was asked: instructions and summary stay in the run folder.
       expect(text(response)).not.toContain('login works');
@@ -429,6 +433,7 @@ layer(platform)('MCP server', (it) => {
           'screenshot); the report says so in words.\n' +
           '/p/.screw-bugs/runs/job-1/findings.json\n' +
           '/p/.screw-bugs/runs/job-1/report.html\n' +
+          '/p/.screw-bugs/runs/job-1/walkthrough.html\n' +
           '/p/.screw-bugs/runs/job-1/annotated/01-01.png',
       );
       // Findings that are not even the right shape never reach the run.
@@ -451,29 +456,34 @@ layer(platform)('MCP server', (it) => {
       ),
   };
 
-  it.effect('run_status and submit_findings give the report URL after its path', () =>
-    Effect.gen(function* () {
-      const request = yield* connect(ops, reportServer);
-      const status = text(
-        yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
-      );
-      expect(status.split('\n').slice(-2)).toEqual([
-        '/p/.screw-bugs/runs/job-1/report.html',
-        'http://127.0.0.1:4321/job-1/report.html',
-      ]);
-      const saved = text(
-        yield* request('tools/call', {
-          name: 'submit_findings',
-          arguments: {
-            jobId: 'job-1',
-            findings: { headline: 'Login is broken.', fixes: [], cases: [] },
-          },
-        }),
-      );
-      expect(saved).toContain(
-        '/p/.screw-bugs/runs/job-1/report.html\nhttp://127.0.0.1:4321/job-1/report.html\n',
-      );
-    }),
+  it.effect(
+    'run_status and submit_findings give the report and walkthrough URLs after their paths',
+    () =>
+      Effect.gen(function* () {
+        const request = yield* connect(ops, reportServer);
+        const status = text(
+          yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+        );
+        expect(status.split('\n').slice(-4)).toEqual([
+          '/p/.screw-bugs/runs/job-1/report.html',
+          'http://127.0.0.1:4321/job-1/report.html',
+          '/p/.screw-bugs/runs/job-1/walkthrough.html',
+          'http://127.0.0.1:4321/job-1/walkthrough.html',
+        ]);
+        const saved = text(
+          yield* request('tools/call', {
+            name: 'submit_findings',
+            arguments: {
+              jobId: 'job-1',
+              findings: { headline: 'Login is broken.', fixes: [], cases: [] },
+            },
+          }),
+        );
+        expect(saved).toContain(
+          '/p/.screw-bugs/runs/job-1/report.html\nhttp://127.0.0.1:4321/job-1/report.html\n' +
+            '/p/.screw-bugs/runs/job-1/walkthrough.html\nhttp://127.0.0.1:4321/job-1/walkthrough.html\n',
+        );
+      }),
   );
 
   it.effect('run_status gives the report path alone when the report server gives no URL', () =>
@@ -482,7 +492,11 @@ layer(platform)('MCP server', (it) => {
       const status = text(
         yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
       );
-      expect(status.endsWith('\n/p/.screw-bugs/runs/job-1/report.html')).toBe(true);
+      expect(
+        status.endsWith(
+          '\n/p/.screw-bugs/runs/job-1/report.html\n/p/.screw-bugs/runs/job-1/walkthrough.html',
+        ),
+      ).toBe(true);
       expect(status).not.toContain('http://');
     }),
   );
@@ -756,6 +770,7 @@ layer(platform)('MCP server', (it) => {
           path.join(done.runDir, 'ledger.json'),
           path.join(done.runDir, 'evidence.json'),
           path.join(done.runDir, 'report.html'),
+          path.join(done.runDir, 'walkthrough.html'),
         ]);
 
         const going = yield* real.startRun(start, { requireConfig: false });
@@ -763,6 +778,7 @@ layer(platform)('MCP server', (it) => {
           Effect.repeat({ until: (text) => text.includes('is running') }),
         );
         expect(reply).not.toContain('report.html');
+        expect(reply).not.toContain('walkthrough.html');
       }).pipe(Effect.provide(app));
     }),
   );

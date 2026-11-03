@@ -85,6 +85,8 @@ export interface FindingsResult {
   readonly path: string;
   /** The report rewritten with the findings; undefined when the run may not get one yet. */
   readonly reportPath: string | undefined;
+  /** The walkthrough rewritten with the report, when it was. */
+  readonly walkthroughPath: string | undefined;
   /** Every highlight as placed, by screenshot ID. */
   readonly marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>;
   /** Absolute paths of the screenshots with the highlights drawn in. */
@@ -99,6 +101,11 @@ export interface RunResult {
    * `Storage.findReport`), if either was written.
    */
   readonly reportPath: string | undefined;
+  /**
+   * Once the run has ended: its `walkthrough.html`, if one was written with its `report.html`
+   * (never for an interrupted run's report).
+   */
+  readonly walkthroughPath: string | undefined;
 }
 
 /**
@@ -141,9 +148,22 @@ export class Operations extends Context.Service<
      * `report-interrupted.html` for one whose process has been gone for `REPORT_STALE_MS`, and
      * returns the report that takes precedence. Fails for a run still going or gone for less.
      */
-    readonly report: (
+    readonly report: (jobId: string) => Effect.Effect<
+      {
+        readonly path: string;
+        readonly bundle: ReportBundle;
+        /** The walkthrough written with it, when it was the run's own report. */
+        readonly walkthroughPath: string | undefined;
+      },
+      Failure
+    >;
+    /**
+     * (Re)writes a run's report as `report` does, and with it its walkthrough; returns the
+     * walkthrough's path. Fails for a run whose report is an interrupted one, which gets none.
+     */
+    readonly walkthrough: (
       jobId: string,
-    ) => Effect.Effect<{ readonly path: string; readonly bundle: ReportBundle }, Failure>;
+    ) => Effect.Effect<{ readonly path: string; readonly reportPath: string }, Failure>;
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
     /**
      * Checks an agent's findings (parsed JSON) against an ended run and saves them, draws their
@@ -227,6 +247,21 @@ export class Operations extends Context.Service<
 
         const ownReport = (jobId: JobId) => path.join(storage.runDir(jobId), runFiles.html);
 
+        /**
+         * The run's `walkthrough.html`, when its report is its own `report.html` and the
+         * walkthrough is there. Only read: whoever writes the report writes it.
+         */
+        const walkthroughOf = (jobId: JobId, reportPath: string | undefined) =>
+          reportPath !== ownReport(jobId)
+            ? Effect.succeed(undefined)
+            : storage
+                .probe(jobId, runFiles.walkthrough, 0)
+                .pipe(
+                  Effect.map((file) =>
+                    file === undefined ? undefined : storage.filePath(jobId, runFiles.walkthrough),
+                  ),
+                );
+
         /** The run's own `report.html`, with its bundle from the ledger as it is now. */
         const ownReportNow = (jobId: JobId) =>
           engine.bundle(jobId).pipe(Effect.map((bundle) => ({ path: ownReport(jobId), bundle })));
@@ -291,7 +326,13 @@ export class Operations extends Context.Service<
             const reportPath = isOver(ledger)
               ? yield* reportOf(jobId, ledger, writeReport)
               : undefined;
-            return { ledger, runDir: storage.runDir(jobId), reportPath } satisfies RunResult;
+            const walkthroughPath = yield* walkthroughOf(jobId, reportPath);
+            return {
+              ledger,
+              runDir: storage.runDir(jobId),
+              reportPath,
+              walkthroughPath,
+            } satisfies RunResult;
           });
 
         /**
@@ -473,10 +514,45 @@ export class Operations extends Context.Service<
                 Effect.map((written) => written.path),
                 Effect.catchTag('Failure', () => Effect.succeed(undefined)),
               );
-              return { jobId, ...saved, reportPath: report };
+              return {
+                jobId,
+                ...saved,
+                reportPath: report,
+                walkthroughPath: yield* walkthroughOf(jobId, report),
+              };
             }),
 
-          report: (raw) => decodeJobId(raw).pipe(Effect.flatMap(rewriteReport)),
+          report: (raw) =>
+            Effect.gen(function* () {
+              const jobId = yield* decodeJobId(raw);
+              const written = yield* rewriteReport(jobId);
+              return {
+                path: written.path,
+                bundle: written.bundle,
+                walkthroughPath: yield* walkthroughOf(jobId, written.path),
+              };
+            }),
+
+          walkthrough: (raw) =>
+            Effect.gen(function* () {
+              const jobId = yield* decodeJobId(raw);
+              const written = yield* rewriteReport(jobId);
+              const walkthrough = yield* walkthroughOf(jobId, written.path);
+              if (walkthrough !== undefined) return { path: walkthrough, reportPath: written.path };
+              return yield* written.path === ownReport(jobId)
+                ? new Failure({
+                    code: ExitCode.Internal,
+                    reason: 'walkthrough_not_written',
+                    message: `The walkthrough of run ${jobId} could not be written; its report is ${written.path}.`,
+                  })
+                : new Failure({
+                    code: ExitCode.Usage,
+                    reason: 'run_interrupted',
+                    message:
+                      `Run ${jobId} was interrupted, so it has no walkthrough; ` +
+                      `its report is ${written.path}.`,
+                  });
+            }),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 

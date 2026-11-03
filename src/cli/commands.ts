@@ -139,7 +139,7 @@ const run = Command.make(
           { requireConfig: yield* isNonInteractive },
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
-        const { ledger, reportPath } = yield* ops.awaitRun(jobId).pipe(
+        const { ledger, reportPath, walkthroughPath } = yield* ops.awaitRun(jobId).pipe(
           // Stops the run here rather than when the engine shuts down, so the message can give
           // the report path once the final report is written.
           Effect.onInterrupt(() =>
@@ -165,13 +165,14 @@ const run = Command.make(
         );
         const passed = allPassed(ledger);
         yield* flags.json
-          ? printJson({ ok: passed, jobId, runDir, reportPath, ledger })
+          ? printJson({ ok: passed, jobId, runDir, reportPath, walkthroughPath, ledger })
           : Console.log(
               [
                 formatLedgerHuman(ledger),
                 runDir,
                 reportPath ??
                   `report.html could not be written; try \`screw-bugs report ${jobId}\`.`,
+                ...(walkthroughPath ? [walkthroughPath] : []),
               ].join('\n'),
             );
         if (!passed) return yield* new ExitWith({ code: ExitCode.TestsFailed });
@@ -192,7 +193,7 @@ const oneLine = (text: string, max = 100): string => {
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, job, runDir, reportPath, evidence, evidencePath } =
+      const { ledger, job, runDir, reportPath, walkthroughPath, evidence, evidencePath } =
         yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions } = job.spec;
       const summary = summaryOf(job.spec);
@@ -206,6 +207,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             runDir,
             evidencePath,
             reportPath,
+            walkthroughPath,
           })
         : Console.log(
             [
@@ -217,11 +219,55 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
               runDir,
               ...(evidencePath ? [evidencePath] : []),
               ...(reportPath ? [reportPath] : []),
+              ...(walkthroughPath ? [walkthroughPath] : []),
             ].join('\n'),
           );
     }),
   ),
 ).pipe(Command.withDescription('Show the state and case results of a run'));
+
+const portFlag = Flag.Int('port').pipe(
+  Flag.withDescription(
+    "Port for --serve, which fails if it is taken (default: the project's port in 41000-41999, else a free one)",
+  ),
+  Flag.optional,
+);
+
+/**
+ * Serves the run folders on 127.0.0.1 (the project's port, see `startReportServer`) and prints
+ * the URL of `path`, a page in a run folder; runs until Ctrl+C, unless another screw-bugs process
+ * already serves them. `report --serve` and `walkthrough --serve` share it.
+ */
+const serve = (path: string, portOption: Option.Option<number>, asJson: boolean) =>
+  Effect.gen(function* () {
+    const port = Option.getOrUndefined(portOption);
+    if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
+      return yield* usage(`--port must be 0-65535, not ${port}.`);
+    }
+    const paths = yield* Path.Path;
+    // The run folder's parent: every run of the project is served, so links between them work.
+    const root = paths.dirname(paths.dirname(path));
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const served = yield* startReportServer(root, { port });
+        const { base } = served;
+        const reused = served.on === 'reused';
+        const url = fileUrl(paths, base, root, path) ?? base;
+        yield* asJson
+          ? printJson({ url, ok: true, path, reused })
+          : Console.log(
+              reused
+                ? `${url}\nAnother screw-bugs process already serves ${root} on ${base}; ` +
+                    'the link works while it runs.'
+                : `${url}\nServing ${root} on ${base} until Ctrl+C.`,
+            );
+        // Nothing to hold when another process serves the folder.
+        if (reused) return;
+        // Interrupted by Ctrl+C or SIGTERM, which closes the server with the scope.
+        return yield* Effect.never;
+      }),
+    );
+  });
 
 const report = Command.make(
   'report',
@@ -243,48 +289,17 @@ const report = Command.make(
       ),
       Flag.withDefault(false),
     ),
-    port: Flag.Int('port').pipe(
-      Flag.withDescription(
-        "Port for --serve, which fails if it is taken (default: the project's port in 41000-41999, else a free one)",
-      ),
-      Flag.optional,
-    ),
+    port: portFlag,
   },
   (flags) =>
     handle(flags.json)(
       Effect.gen(function* () {
-        const { path, bundle } = yield* (yield* Operations).report(flags.jobId);
+        const { path, bundle, walkthroughPath } = yield* (yield* Operations).report(flags.jobId);
         if (flags.serve) {
           if (flags.format === 'markdown') {
             return yield* usage('--serve serves the html report; leave out --format markdown.');
           }
-          const port = Option.getOrUndefined(flags.port);
-          if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
-            return yield* usage(`--port must be 0-65535, not ${port}.`);
-          }
-          const paths = yield* Path.Path;
-          // The run folder's parent: every run of the project is served, so links between them work.
-          const root = paths.dirname(paths.dirname(path));
-          return yield* Effect.scoped(
-            Effect.gen(function* () {
-              const served = yield* startReportServer(root, { port });
-              const { base } = served;
-              const reused = served.on === 'reused';
-              const url = fileUrl(paths, base, root, path) ?? base;
-              yield* flags.json
-                ? printJson({ url, ok: true, path, reused })
-                : Console.log(
-                    reused
-                      ? `${url}\nAnother screw-bugs process already serves ${root} on ${base}; ` +
-                          'the link works while it runs.'
-                      : `${url}\nServing ${root} on ${base} until Ctrl+C.`,
-                  );
-              // Nothing to hold when another process serves the folder.
-              if (reused) return;
-              // Interrupted by Ctrl+C or SIGTERM, which closes the server with the scope.
-              return yield* Effect.never;
-            }),
-          );
+          return yield* serve(path, flags.port, flags.json);
         }
         if (flags.format === 'markdown') {
           const markdown = renderPrSummary(bundle);
@@ -292,12 +307,39 @@ const report = Command.make(
             ? printJson({ ok: true, path, markdown })
             : Console.log(markdown.trimEnd());
         }
-        yield* flags.json ? printJson({ ok: true, path }) : Console.log(path);
+        yield* flags.json ? printJson({ ok: true, path, walkthroughPath }) : Console.log(path);
       }),
     ),
 ).pipe(
   Command.withDescription(
     "Write a run's report and print its path, print a Markdown summary for a pull request, or serve it over http with --serve",
+  ),
+);
+
+const walkthrough = Command.make(
+  'walkthrough',
+  {
+    json,
+    jobId: Argument.String('job-id'),
+    serve: Flag.Boolean('serve').pipe(
+      Flag.withDescription(
+        'Serve the run folders on 127.0.0.1 and print the walkthrough URL, as report --serve does; runs until Ctrl+C',
+      ),
+      Flag.withDefault(false),
+    ),
+    port: portFlag,
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const { path, reportPath } = yield* (yield* Operations).walkthrough(flags.jobId);
+        if (flags.serve) return yield* serve(path, flags.port, flags.json);
+        yield* flags.json ? printJson({ ok: true, path, reportPath }) : Console.log(path);
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    "Write an ended run's walkthrough (its video with every step as a clickable script) with its report and print its path, or serve it over http with --serve",
   ),
 );
 
@@ -315,6 +357,7 @@ const findings = Command.make(
               jobId: result.jobId,
               path: result.path,
               reportPath: result.reportPath,
+              walkthroughPath: result.walkthroughPath,
               annotated: result.annotated,
               marks: result.marks,
             })
@@ -323,6 +366,7 @@ const findings = Command.make(
                 formatFindings(result),
                 result.path,
                 ...(result.reportPath ? [result.reportPath] : []),
+                ...(result.walkthroughPath ? [result.walkthroughPath] : []),
                 ...result.annotated,
               ].join('\n'),
             );
@@ -449,6 +493,7 @@ export const root = Command.make('screw-bugs').pipe(
     init,
     stub('accounts', 'Manage the test accounts runs can log in with'),
     report,
+    walkthrough,
     findings,
     stub('share', 'Share a report through screw-bugs Cloud'),
     runs,
