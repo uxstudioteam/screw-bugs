@@ -267,7 +267,9 @@ const report = Command.make(
           const root = paths.dirname(paths.dirname(path));
           return yield* Effect.scoped(
             Effect.gen(function* () {
-              const { base, reused } = yield* startReportServer(root, port);
+              const served = yield* startReportServer(root, { port });
+              const { base } = served;
+              const reused = served.on === 'reused';
               const url = fileUrl(paths, base, root, path) ?? base;
               yield* flags.json
                 ? printJson({ url, ok: true, path, reused })

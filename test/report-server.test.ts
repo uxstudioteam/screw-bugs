@@ -1,6 +1,19 @@
 import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { expect, layer } from '@effect/vitest';
-import { ConfigProvider, Effect, Exit, FileSystem, Layer, Path, Schema, Scope } from 'effect';
+import {
+  ConfigProvider,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Schema,
+  Scope,
+} from 'effect';
+import { TestClock } from 'effect/testing';
 import {
   Headers,
   HttpClient,
@@ -11,16 +24,22 @@ import {
 import { createServer } from 'node:http';
 import {
   fileUrl,
+  folderOf,
   Identity,
   IDENTITY_PATH,
+  IDENTITY_TIMEOUT,
+  loadSecret,
   makeReportApp,
+  proofOf,
   ReportServer,
-  rootIdOf,
+  SECRET_FILE,
   serveOnPreferredPort,
+  servesSameRoot,
   STABLE_PORTS,
   stablePortOf,
   startReportServer,
 } from '../src/cli/report-server.js';
+import { hex, hmacSha256 } from '../src/report/index.js';
 import { tempRoot } from './fakes.js';
 
 const VIDEO = Uint8Array.from({ length: 1000 }, (_, i) => i % 256);
@@ -59,7 +78,7 @@ const project = Effect.gen(function* () {
 /** A real server on a free port, and a client that sends raw paths and any Host header. */
 const serving = Effect.gen(function* () {
   const files = yield* project;
-  const { base } = yield* startReportServer(files.runs, 0);
+  const { base } = yield* startReportServer(files.runs, { port: 0 });
   const client = yield* HttpClient.HttpClient;
   const get = (url: string, headers: Record<string, string> = {}) =>
     client.execute(HttpClientRequest.get(`${base}${url}`, { headers }));
@@ -257,7 +276,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const client = yield* HttpClient.HttpClient;
       const base = yield* Effect.scoped(
         Effect.gen(function* () {
-          const { base } = yield* startReportServer(runs, 0);
+          const { base } = yield* startReportServer(runs, { port: 0 });
           expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
           return base;
         }),
@@ -271,7 +290,10 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     Effect.gen(function* () {
       const { runs, base } = yield* serving;
       const taken = Number(new URL(base).port);
-      const failure = yield* startReportServer(runs, taken).pipe(Effect.scoped, Effect.flip);
+      const failure = yield* startReportServer(runs, { port: taken }).pipe(
+        Effect.scoped,
+        Effect.flip,
+      );
       expect(failure.reason).toBe('serve_failed');
       expect(failure.code).toBe(2);
       expect(failure.message).toContain(`127.0.0.1:${taken}`);
@@ -289,34 +311,74 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     }),
   );
 
+  const portOf = (base: string) => Number(new URL(base).port);
+
+  /**
+   * A port nothing listens on: one the system just gave out and that was closed again. Lifecycle
+   * tests use these instead of a folder's hashed port, which something else may hold.
+   */
+  const freePort = Effect.scoped(
+    NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' }).pipe(
+      Effect.map((server) => ('port' in server.address ? server.address.port : 0)),
+    ),
+  );
+
+  /** A server that is not ours on a free port, answering every request with `answer`. */
+  const foreignServer = <E, R>(
+    answer: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
+      yield* server.serve(answer);
+      return 'port' in server.address ? server.address.port : 0;
+    });
+
   /** Runs `body` with a ReportServer for `projectRoot` that lives as long as `body` does. */
   const withReportServer = <A, E, R>(
     projectRoot: string,
     body: (server: ReportServer['Service']) => Effect.Effect<A, E, R>,
-    env: Record<string, string> = {},
+    options: { readonly env?: Record<string, string>; readonly preferredPort?: number } = {},
   ) =>
-    ReportServer.use(body).pipe(
-      Effect.provide(
-        ReportServer.layer(projectRoot).pipe(
-          Layer.provide(NodeServices.layer),
-          Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    Effect.gen(function* () {
+      const preferredPort = options.preferredPort ?? (yield* freePort);
+      return yield* ReportServer.use(body).pipe(
+        Effect.provide(
+          ReportServer.layer(projectRoot, { preferredPort }).pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
+          ),
         ),
-      ),
-    );
+      );
+    });
 
-  it.effect('ReportServer starts on first need and serves the URL it gives', () =>
+  /** A second project, with its own run. */
+  const otherProject = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projectRoot = yield* tempRoot;
+    const runs = path.join(projectRoot, '.screw-bugs', 'runs');
+    yield* fs.makeDirectory(path.join(runs, 'job-2'), { recursive: true });
+    yield* fs.writeFileString(path.join(runs, 'job-2', 'report.html'), '<title>other</title>');
+    return { projectRoot, runs };
+  });
+
+  it.effect('ReportServer starts on first need, on the preferred port, and serves its URL', () =>
     Effect.gen(function* () {
       const { projectRoot, run } = yield* project;
       const path = yield* Path.Path;
       const client = yield* HttpClient.HttpClient;
-      yield* withReportServer(projectRoot, (server) =>
-        Effect.gen(function* () {
-          const url = yield* server.urlOf(path.join(run, 'report.html'));
-          expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/job-1\/report\.html$/);
-          expect(yield* server.urlOf(path.join(run, 'report.html'))).toBe(url);
-          expect((yield* client.get(url!)).status).toBe(200);
-          expect(yield* server.urlOf(path.join(projectRoot, 'elsewhere.html'))).toBeUndefined();
-        }),
+      const preferredPort = yield* freePort;
+      yield* withReportServer(
+        projectRoot,
+        (server) =>
+          Effect.gen(function* () {
+            const url = yield* server.urlOf(path.join(run, 'report.html'));
+            expect(url).toBe(`http://127.0.0.1:${preferredPort}/job-1/report.html`);
+            expect(yield* server.urlOf(path.join(run, 'report.html'))).toBe(url);
+            expect((yield* client.get(url!)).status).toBe(200);
+            expect(yield* server.urlOf(path.join(projectRoot, 'elsewhere.html'))).toBeUndefined();
+          }),
+        { preferredPort },
       );
     }).pipe(Effect.scoped),
   );
@@ -329,12 +391,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const urls = yield* withReportServer(projectRoot, (server) =>
         Effect.all(
           Array.from({ length: 8 }, () => server.urlOf(report)),
-          {
-            concurrency: 'unbounded',
-          },
+          { concurrency: 'unbounded' },
         ),
       );
-      // Two servers would be on two free ports.
       expect(new Set(urls).size).toBe(1);
       expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/job-1\/report\.html$/);
     }).pipe(Effect.scoped),
@@ -370,64 +429,145 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const url = yield* withReportServer(
         projectRoot,
         (server) => server.urlOf(path.join(run, 'report.html')),
-        { SCREW_BUGS_SERVE: '0' },
+        { env: { SCREW_BUGS_SERVE: '0' } },
       );
       expect(url).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
-  /** The stable port and identity hash of a folder. */
-  const stableOf = (folder: string) =>
-    FileSystem.FileSystem.use((fs) => fs.realPath(folder)).pipe(
-      Effect.map((real) => ({ rootId: rootIdOf(real), port: stablePortOf(rootIdOf(real)) })),
-    );
+  it.effect('maps a folder hash to a port in the documented range, the same every time', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      expect(stablePortOf('0'.repeat(64))).toBe(STABLE_PORTS.first);
+      expect(stablePortOf('000003e7' + '0'.repeat(56))).toBe(41999);
+      expect(stablePortOf('000003e8' + '0'.repeat(56))).toBe(41000);
+      expect(stablePortOf('ffffffff' + '0'.repeat(56))).toBe(41000 + (0xffffffff % 1000));
+      // From the folder's real path: the same folder, also through a symlink, gets the same hash.
+      const { runs, projectRoot } = yield* project;
+      const first = yield* folderOf(runs);
+      expect((yield* folderOf(runs)).rootId).toBe(first.rootId);
+      const alias = path.join(projectRoot, 'runs-alias');
+      yield* fs.symlink(runs, alias);
+      expect((yield* folderOf(alias)).rootId).toBe(first.rootId);
+      expect(first.rootId).toMatch(/^[0-9a-f]{64}$/);
+      const port = stablePortOf(first.rootId);
+      expect(port).toBeGreaterThanOrEqual(STABLE_PORTS.first);
+      expect(port).toBeLessThan(STABLE_PORTS.first + STABLE_PORTS.count);
+      expect((yield* folderOf((yield* otherProject).runs)).rootId).not.toBe(first.rootId);
+    }).pipe(Effect.scoped),
+  );
 
-  const portOf = (base: string) => Number(new URL(base).port);
+  it.effect('computes HMAC-SHA256 as RFC 4231 does', () =>
+    Effect.sync(() => {
+      const text = (s: string) => new TextEncoder().encode(s);
+      expect(hex(hmacSha256(text('Jefe'), text('what do ya want for nothing?')))).toBe(
+        '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843',
+      );
+      // A key longer than a block is hashed first (RFC 4231, test case 6).
+      expect(
+        hex(
+          hmacSha256(
+            new Uint8Array(131).fill(0xaa),
+            text('Test Using Larger Than Block-Size Key - Hash Key First'),
+          ),
+        ),
+      ).toBe('60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54');
+    }),
+  );
 
-  /** A second project, with its own run. */
-  const otherProject = Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const projectRoot = yield* tempRoot;
-    const runs = path.join(projectRoot, '.screw-bugs', 'runs');
-    yield* fs.makeDirectory(path.join(runs, 'job-2'), { recursive: true });
-    yield* fs.writeFileString(path.join(runs, 'job-2', 'report.html'), '<title>other</title>');
-    return { projectRoot, runs };
-  });
-
-  it.effect('gives a folder the same port in the documented range, also through a symlink', () =>
+  it.effect('makes one private secret per folder, also for loads at once', () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { runs, projectRoot } = yield* project;
-      const first = yield* stableOf(runs);
-      expect(yield* stableOf(runs)).toEqual(first);
-      const alias = path.join(projectRoot, 'runs-alias');
-      yield* fs.symlink(runs, alias);
-      expect(yield* stableOf(alias)).toEqual(first);
-      expect(first.port).toBeGreaterThanOrEqual(STABLE_PORTS.first);
-      expect(first.port).toBeLessThan(STABLE_PORTS.first + STABLE_PORTS.count);
-      expect(first.rootId).toMatch(/^[0-9a-f]{64}$/);
-      expect(stablePortOf('0'.repeat(64))).toBe(41000);
-      expect(stablePortOf('000003e7' + '0'.repeat(56))).toBe(41999);
-      expect(stablePortOf('000003e8' + '0'.repeat(56))).toBe(41000);
+      const real = yield* fs.realPath(runs);
+      const loads = yield* Effect.all(
+        Array.from({ length: 8 }, () => loadSecret(real)),
+        { concurrency: 'unbounded' },
+      );
+      const secrets = loads.map((s) => (s._tag === 'Some' ? hex(s.value) : 'none'));
+      expect(new Set(secrets).size).toBe(1);
+      expect(secrets[0]).toMatch(/^[0-9a-f]{64}$/);
+      const file = path.join(projectRoot, '.screw-bugs', SECRET_FILE);
+      expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+      // No temporary files are left behind.
+      expect(
+        (yield* fs.readDirectory(path.join(projectRoot, '.screw-bugs'))).filter((f) =>
+          f.endsWith('.tmp'),
+        ),
+      ).toEqual([]);
+      // A secret others can read, or one that is not 64 hex digits, is no secret.
+      yield* fs.chmod(file, 0o644);
+      expect((yield* loadSecret(real))._tag).toBe('None');
+      yield* fs.chmod(file, 0o600);
+      yield* fs.writeFileString(file, 'not hex\n');
+      expect((yield* loadSecret(real))._tag).toBe('None');
     }).pipe(Effect.scoped),
   );
 
-  it.effect('serves on the stable port, and a second server for the folder reuses the first', () =>
+  it.effect('answers an identity challenge with a proof, only through the Host check', () =>
+    Effect.gen(function* () {
+      const { get, base, runs, projectRoot } = yield* serving;
+      const folder = yield* folderOf(runs);
+      const secret = Option.getOrThrow(folder.secret);
+      const nonce = 'ab'.repeat(32);
+      const response = yield* get(`${IDENTITY_PATH}?nonce=${nonce}`);
+      expect(response.status).toBe(200);
+      const body = yield* response.text;
+      const identity = Schema.decodeUnknownSync(Schema.fromJsonString(Identity))(body);
+      expect(identity.root).toBe(folder.rootId);
+      expect(identity.proof).toBe(proofOf(secret, nonce, folder.rootId, portOf(base)));
+      expect(Object.keys(JSON.parse(body)).sort()).toEqual(['app', 'proof', 'root']);
+      for (const leak of [projectRoot, runs, '.screw-bugs', 'runs', '/', hex(secret)]) {
+        expect(body).not.toContain(leak);
+      }
+      const challenge = `${IDENTITY_PATH}?nonce=${nonce}`;
+      expect((yield* get(challenge, { host: 'evil.example' })).status).toBe(403);
+      const client = yield* HttpClient.HttpClient;
+      expect((yield* client.execute(HttpClientRequest.post(`${base}${challenge}`))).status).toBe(
+        405,
+      );
+      for (const url of [
+        IDENTITY_PATH,
+        `${IDENTITY_PATH}?nonce=abc`,
+        `${IDENTITY_PATH}?nonce=${'AB'.repeat(32)}`,
+        `${challenge}&x=1`,
+        '/.screw-bugs/identity.json',
+      ]) {
+        expect([url, (yield* get(url)).status]).toEqual([url, 404]);
+      }
+      // A server without a secret proves nothing.
+      expect((yield* callApp(runs, challenge)).status).toBe(404);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('reuses the server for the same folder on the preferred port', () =>
     Effect.gen(function* () {
       const { runs } = yield* project;
-      const { port, rootId } = yield* stableOf(runs);
-      const first = yield* startReportServer(runs);
-      expect(first).toEqual({ base: `http://127.0.0.1:${port}`, reused: false });
-      expect(yield* startReportServer(runs)).toEqual({ base: first.base, reused: true });
-
-      // The same on any port, without depending on the stable one being free.
-      const free = yield* startReportServer(runs, 0);
-      expect(yield* serveOnPreferredPort(runs, portOf(free.base), rootId)).toEqual({
-        base: free.base,
-        reused: true,
+      const preferred = yield* freePort;
+      const first = yield* startReportServer(runs, { preferred });
+      expect(first).toEqual({ base: `http://127.0.0.1:${preferred}`, on: 'preferred' });
+      expect(yield* startReportServer(runs, { preferred })).toEqual({
+        base: first.base,
+        on: 'reused',
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('two starters for the same folder at once: one serves, the other reuses it', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const preferred = yield* freePort;
+      const both = yield* Effect.all(
+        [startReportServer(runs, { preferred }), startReportServer(runs, { preferred })],
+        { concurrency: 'unbounded' },
+      );
+      expect(both.map((s) => s.on).sort()).toEqual(['preferred', 'reused']);
+      expect(both.map((s) => s.base)).toEqual([
+        `http://127.0.0.1:${preferred}`,
+        `http://127.0.0.1:${preferred}`,
+      ]);
     }).pipe(Effect.scoped),
   );
 
@@ -435,55 +575,91 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     Effect.gen(function* () {
       const { runs } = yield* project;
       const other = yield* otherProject;
-      const taken = portOf((yield* startReportServer(runs, 0)).base);
-      const { rootId } = yield* stableOf(other.runs);
-      const served = yield* serveOnPreferredPort(other.runs, taken, rootId);
-      expect(served.reused).toBe(false);
+      const taken = portOf((yield* startReportServer(runs, { port: 0 })).base);
+      const served = yield* serveOnPreferredPort(other.runs, taken, yield* folderOf(other.runs));
+      expect(served.on).toBe('fallback');
       expect(portOf(served.base)).not.toBe(taken);
       const client = yield* HttpClient.HttpClient;
       expect((yield* client.get(`${served.base}/job-2/report.html`)).status).toBe(200);
     }).pipe(Effect.scoped),
   );
 
-  it.effect('falls back to a free port when another program holds the port', () =>
+  it.effect('falls back when another program holds the port, even one that knows the hash', () =>
     Effect.gen(function* () {
       const { runs } = yield* project;
-      const { rootId } = yield* stableOf(runs);
-      for (const answer of [
-        HttpServerResponse.text('<html>someone else</html>'),
-        HttpServerResponse.jsonUnsafe({ app: 'something-else', root: rootId }),
-        HttpServerResponse.jsonUnsafe({ app: 'screw-bugs-report-server' }),
-        HttpServerResponse.text('Not found', { status: 404 }),
-      ]) {
-        const foreign = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
-        yield* foreign.serve(Effect.succeed(answer));
-        const taken = 'port' in foreign.address ? foreign.address.port : 0;
-        const served = yield* serveOnPreferredPort(runs, taken, rootId);
-        expect(served.reused).toBe(false);
+      const folder = yield* folderOf(runs);
+      // Our own server for this folder on another port, whose proofs a relay could pass on.
+      const ours = portOf((yield* startReportServer(runs, { port: 0 })).base);
+      const relay = Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const body = yield* HttpClient.get(`http://127.0.0.1:${ours}${request.url}`).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.provide(NodeHttpClient.layerNodeHttp),
+        );
+        return HttpServerResponse.text(body, { contentType: 'application/json' });
+      }).pipe(Effect.orDie);
+      const answers = [
+        Effect.succeed(HttpServerResponse.text('<html>someone else</html>')),
+        Effect.succeed(HttpServerResponse.text('Not found', { status: 404 })),
+        // The right marker and hash, which anyone can compute, but no valid proof.
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe({
+            app: 'screw-bugs-report-server',
+            root: folder.rootId,
+            proof: '0'.repeat(64),
+          }),
+        ),
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe({ app: 'screw-bugs-report-server', root: folder.rootId }),
+        ),
+        // A real proof, relayed from our server on another port: it is for that port.
+        relay,
+      ];
+      for (const answer of answers) {
+        const taken = yield* foreignServer(answer);
+        const served = yield* serveOnPreferredPort(runs, taken, folder);
+        expect(served.on).toBe('fallback');
         expect(portOf(served.base)).not.toBe(taken);
       }
     }).pipe(Effect.scoped),
   );
 
-  it.effect('answers the identity endpoint only through the Host check, without the path', () =>
+  it.effect('gives up on an identity answer after IDENTITY_TIMEOUT', () =>
     Effect.gen(function* () {
-      const { get, base, runs, projectRoot } = yield* serving;
-      const response = yield* get(IDENTITY_PATH);
-      expect(response.status).toBe(200);
-      const body = yield* response.text;
-      const identity = Schema.decodeUnknownSync(Schema.fromJsonString(Identity))(body);
-      expect(identity.root).toBe((yield* stableOf(runs)).rootId);
-      expect(Object.keys(JSON.parse(body)).sort()).toEqual(['app', 'root']);
-      for (const leak of [projectRoot, runs, '.screw-bugs', 'runs', '/']) {
-        expect(body).not.toContain(leak);
+      const { runs } = yield* project;
+      const folder = yield* folderOf(runs);
+      // Answers nothing until the test ends; released before the server shuts down, which waits
+      // for open requests.
+      const release = yield* Deferred.make<void>();
+      const silent = yield* foreignServer(
+        Deferred.await(release).pipe(Effect.as(HttpServerResponse.text('late'))),
+      );
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      const check = yield* Effect.forkChild(
+        servesSameRoot(silent, folder.rootId, Option.getOrThrow(folder.secret)),
+      );
+      // Moves the clock until the check gives up; it may not have started waiting yet.
+      while (check.pollUnsafe() === undefined) {
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(IDENTITY_TIMEOUT);
       }
-      expect((yield* get(IDENTITY_PATH, { host: 'evil.example' })).status).toBe(403);
-      const client = yield* HttpClient.HttpClient;
-      const post = yield* client.execute(HttpClientRequest.post(`${base}${IDENTITY_PATH}`));
-      expect(post.status).toBe(405);
-      // Only that exact path; nothing else under the dot folder.
-      expect((yield* get('/.screw-bugs/identity.json')).status).toBe(404);
-      expect((yield* get(`${IDENTITY_PATH}?x=1`)).status).toBe(404);
+      expect(yield* Fiber.join(check)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('tries the port again when its holder fails the check while shutting down', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const folder = yield* folderOf(runs);
+      // The incumbent holds the port, and has closed by the time its check fails.
+      const incumbent = yield* Scope.make();
+      const preferred = yield* foreignServer(Effect.succeed(HttpServerResponse.text('bye'))).pipe(
+        Scope.provide(incumbent),
+      );
+      const served = yield* serveOnPreferredPort(runs, preferred, folder, {
+        probe: Scope.close(incumbent, Exit.void).pipe(Effect.as(false)),
+      });
+      expect(served).toEqual({ base: `http://127.0.0.1:${preferred}`, on: 'preferred' });
     }).pipe(Effect.scoped),
   );
 
@@ -493,20 +669,55 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const path = yield* Path.Path;
       const client = yield* HttpClient.HttpClient;
       const report = path.join(run, 'report.html');
-      // Another process's server for the same folder, on the stable port.
+      // Another process's server for the same folder, on the preferred port.
       const elsewhere = yield* Scope.make();
-      const other = yield* startReportServer(runs).pipe(Scope.provide(elsewhere));
-      expect(other.reused).toBe(false);
-      yield* withReportServer(projectRoot, (server) =>
-        Effect.gen(function* () {
-          const url = yield* server.urlOf(report);
-          expect(url).toBe(`${other.base}/job-1/report.html`);
-          yield* Scope.close(elsewhere, Exit.void);
-          expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
-          // The next call finds the port free and serves on it itself.
-          expect(yield* server.urlOf(report)).toBe(url);
-          expect((yield* client.get(url!)).status).toBe(200);
-        }),
+      const other = yield* startReportServer(runs, { port: 0 }).pipe(Scope.provide(elsewhere));
+      const preferredPort = portOf(other.base);
+      yield* withReportServer(
+        projectRoot,
+        (server) =>
+          Effect.gen(function* () {
+            const url = yield* server.urlOf(report);
+            expect(url).toBe(`${other.base}/job-1/report.html`);
+            yield* Scope.close(elsewhere, Exit.void);
+            expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
+            // The next call finds the port free and serves on it itself.
+            expect(yield* server.urlOf(report)).toBe(url);
+            expect((yield* client.get(url!)).status).toBe(200);
+          }),
+        { preferredPort },
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer serves on a fallback, and on the preferred port once it is free', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      const squatter = yield* Scope.make();
+      const preferredPort = yield* foreignServer(
+        Effect.succeed(HttpServerResponse.text('not yours')),
+      ).pipe(Scope.provide(squatter));
+      yield* withReportServer(
+        projectRoot,
+        (server) =>
+          Effect.gen(function* () {
+            const fallback = yield* server.urlOf(report);
+            expect(portOf(fallback!)).not.toBe(preferredPort);
+            expect((yield* client.get(fallback!)).status).toBe(200);
+            // Still taken: the same fallback, not another one.
+            expect(yield* server.urlOf(report)).toBe(fallback);
+            yield* Scope.close(squatter, Exit.void);
+            const preferred = yield* server.urlOf(report);
+            expect(preferred).toBe(`http://127.0.0.1:${preferredPort}/job-1/report.html`);
+            expect((yield* client.get(preferred!)).status).toBe(200);
+            // Links given before keep working.
+            expect((yield* client.get(fallback!)).status).toBe(200);
+            expect(yield* server.urlOf(report)).toBe(preferred);
+          }),
+        { preferredPort },
       );
     }).pipe(Effect.scoped),
   );

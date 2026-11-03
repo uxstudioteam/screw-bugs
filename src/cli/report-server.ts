@@ -22,9 +22,11 @@ import {
   HttpServerRequest,
   HttpServerRespondable,
   HttpServerResponse,
+  type HttpServerError,
   HttpStaticServer,
 } from 'effect/http';
-import { sha256 } from '../report/index.js';
+import { SecureRandom } from 'effect/crypto';
+import { hex, hmacSha256, sha256 } from '../report/index.js';
 import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
@@ -47,22 +49,88 @@ export const REPORT_HOST = '127.0.0.1';
 export const STABLE_PORTS = { first: 41000, count: 1000 } as const;
 
 /**
- * Says which runs folder a report server serves, so another process for the same folder can use
- * it instead of starting its own. Answered after the same Host and method checks as files.
+ * Proves that a report server serves a given runs folder, so another process for the same folder
+ * can use it instead of starting its own. A challenge: the caller sends a fresh random `nonce`
+ * (64 hex digits), and the server answers with an HMAC of it, the folder's hash and the port it
+ * listens on, under the folder's secret (see `SECRET_FILE`). Only a process that can read the
+ * secret (the same user) can answer, and an answer relayed from that user's server on another port
+ * does not fit. Answered after the same Host and method checks as files; 404 without a secret.
  */
 export const IDENTITY_PATH = '/.screw-bugs/identity';
 
-/** What `IDENTITY_PATH` answers: a fixed marker, and a hash of the served folder, never its path. */
+/** What `IDENTITY_PATH` answers: a fixed marker, the folder's hash (never its path) and the proof. */
 export const Identity = Schema.Struct({
   app: Schema.Literal('screw-bugs-report-server'),
   root: Schema.String,
+  proof: Schema.String,
 });
+
+/**
+ * The secret behind identity proofs, beside the runs folder (in `.screw-bugs/`): 32 random bytes
+ * as hex, made once per folder, readable by its owner only (mode 0600). On Windows, where modes do
+ * not apply, it gets whatever access `FileSystem` gives new files there.
+ */
+export const SECRET_FILE = 'report-server.secret';
+
+const SecretText = Schema.String.check(
+  Schema.makeFilter((text) =>
+    /^[0-9a-f]{64}\n?$/.test(text) ? undefined : 'Must be 64 hex digits',
+  ),
+);
+
+const randomHex = (size: number) =>
+  SecureRandom.SecureRandom.use((random) => random.randomBytes(size)).pipe(
+    Effect.map(hex),
+    Effect.provide(SecureRandom.layerWebCrypto),
+  );
+
+const fromHex = (text: string) =>
+  Uint8Array.from(text.match(/[0-9a-f]{2}/g) ?? [], (pair) => Number.parseInt(pair, 16));
+
+/**
+ * The secret for the runs folder at `realRoot`, made on first use: written to a temporary file
+ * with mode 0600, then linked into place, which fails if another process got there first (its
+ * secret is then the one used). None when it cannot be made or read, or when others could read it.
+ */
+export const loadSecret = (realRoot: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = path.dirname(realRoot);
+    const file = path.join(dir, SECRET_FILE);
+    const read = Effect.gen(function* () {
+      const info = yield* fs.stat(file);
+      // POSIX only: a secret others can read proves nothing. (On Windows `mode` means little.)
+      if (path.sep === '/' && (info.mode & 0o077) !== 0) return Option.none<Uint8Array>();
+      const text = yield* fs.readFileString(file);
+      const secret = yield* Schema.decodeUnknownEffect(SecretText)(text);
+      return Option.some(fromHex(secret.trim()));
+    });
+    const create = Effect.gen(function* () {
+      const temporary = path.join(dir, `${SECRET_FILE}.${yield* randomHex(8)}.tmp`);
+      yield* fs.writeFileString(temporary, `${yield* randomHex(32)}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      yield* fs.link(temporary, file).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === 'AlreadyExists',
+          () => Effect.void,
+        ),
+        Effect.ensuring(fs.remove(temporary).pipe(Effect.ignore)),
+      );
+    });
+    if (!(yield* fs.exists(file))) yield* create;
+    return yield* read;
+  }).pipe(Effect.catch(() => Effect.succeed(Option.none<Uint8Array>())));
+
+/** The proof a server for `rootId` on `port` gives for `nonce`. */
+export const proofOf = (secret: Uint8Array, nonce: string, rootId: string, port: number) =>
+  hex(hmacSha256(secret, new TextEncoder().encode(`${nonce}\n${rootId}\n${port}`)));
 
 /** The hash that identifies a served folder (its real absolute path), as hex. */
 export const rootIdOf = (realRoot: string): string =>
-  Array.from(sha256(new TextEncoder().encode(`screw-bugs report root\0${realRoot}`)), (b) =>
-    b.toString(16).padStart(2, '0'),
-  ).join('');
+  hex(sha256(new TextEncoder().encode(`screw-bugs report root\0${realRoot}`)));
 
 /** The stable port for a served folder, from its `rootIdOf` hash. */
 export const stablePortOf = (rootId: string): number =>
@@ -124,17 +192,29 @@ const requestSegments = (url: string): ReadonlyArray<string> | undefined => {
 
 /**
  * The request handler for `root`, answering only requests addressed to `port` on this machine by
- * name (a Host check, so a web page cannot reach it through DNS rebinding).
+ * name (a Host check, so a web page cannot reach it through DNS rebinding). `port` may be a
+ * function, read per request, so the handler can be made before the server knows its port.
  */
-export const makeReportApp = Effect.fnUntraced(function* (root: string, port: number) {
+export const makeReportApp = Effect.fnUntraced(function* (
+  root: string,
+  port: number | (() => number),
+  secret?: Uint8Array,
+) {
+  const portNow = typeof port === 'number' ? () => port : port;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const realRoot = yield* fs.realPath(root);
-  const identity = HttpServerResponse.jsonUnsafe({
-    app: 'screw-bugs-report-server',
-    root: rootIdOf(realRoot),
-  } satisfies typeof Identity.Type);
-  const hosts = new Set([`${REPORT_HOST}:${port}`, `localhost:${port}`]);
+  const rootId = rootIdOf(realRoot);
+  /** The answer to an identity challenge, or undefined for any other request. */
+  const identity = (url: string) => {
+    const nonce = /^\/\.screw-bugs\/identity\?nonce=([0-9a-f]{64})$/.exec(url)?.[1];
+    if (nonce === undefined || secret === undefined) return undefined;
+    return HttpServerResponse.jsonUnsafe({
+      app: 'screw-bugs-report-server',
+      root: rootId,
+      proof: proofOf(secret, nonce, rootId, portNow()),
+    } satisfies typeof Identity.Type);
+  };
   const serveStatic = yield* HttpStaticServer.make({
     root: realRoot,
     index: undefined,
@@ -161,7 +241,8 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
 
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    if (!hosts.has(request.headers['host'] ?? '')) {
+    const host = request.headers['host'];
+    if (host !== `${REPORT_HOST}:${portNow()}` && host !== `localhost:${portNow()}`) {
       return HttpServerResponse.text('Forbidden', { status: 403 });
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -170,7 +251,8 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
         headers: { allow: 'GET, HEAD' },
       });
     }
-    if (request.url === IDENTITY_PATH) return identity;
+    const proof = identity(request.url);
+    if (proof) return proof;
     const file = yield* canonical(request.url);
     if (!file) return notFound;
     // The static server gets the canonical path alone, encoded so it decodes back to exactly it.
@@ -193,67 +275,133 @@ export const fileUrl = (path: Path.Path, base: string, root: string, file: strin
 };
 
 /** Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL. */
-const listen = (root: string, port: number) =>
+const listen = (root: string, port: number, secret?: Uint8Array) =>
   Effect.gen(function* () {
+    // Made before listening, so it is attached right after: a request (such as another process's
+    // identity check) that arrives in between would get no answer.
+    let bound = port;
+    const app = yield* makeReportApp(root, () => bound, secret);
     const server = yield* NodeHttpServer.make(createServer, { port, host: REPORT_HOST });
-    const bound = 'port' in server.address ? server.address.port : port;
-    yield* server.serve(yield* makeReportApp(root, bound));
+    if ('port' in server.address) bound = server.address.port;
+    yield* server.serve(app);
     return `http://${REPORT_HOST}:${bound}`;
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
-/** How long to wait for whatever holds a port to say what it is. */
-const IDENTITY_TIMEOUT = Duration.seconds(2);
+/** How long to wait for whatever holds a port to answer the identity challenge. */
+export const IDENTITY_TIMEOUT = Duration.seconds(2);
 
 /**
- * Whether a screw-bugs report server for the folder with `rootId` answers on `port`. Anything else
- * there (another program, a server for another folder, no answer in time) is false.
+ * Whether the report server of this folder (the one that can read `secret`) answers on `port`.
+ * Anything else there (another program, a server for another folder or user, a wrong or late
+ * answer) is false. Nothing stops a process from taking the port after this check; links would
+ * then reach it until this process takes the port back (see `ReportServer`).
  */
-export const servesSameRoot = (port: number, rootId: string) =>
-  HttpClient.get(`http://${REPORT_HOST}:${port}${IDENTITY_PATH}`).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
-    Effect.map((identity) => identity.root === rootId),
+export const servesSameRoot = (port: number, rootId: string, secret: Uint8Array) =>
+  Effect.gen(function* () {
+    const nonce = yield* randomHex(32);
+    const answer = yield* HttpClient.get(
+      `http://${REPORT_HOST}:${port}${IDENTITY_PATH}?nonce=${nonce}`,
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
+      Effect.scoped,
+    );
+    return answer.root === rootId && answer.proof === proofOf(secret, nonce, rootId, port);
+  }).pipe(
     Effect.timeout(IDENTITY_TIMEOUT),
-    Effect.scoped,
     Effect.provide(NodeHttpClient.layerNodeHttp),
     Effect.catch(() => Effect.succeed(false)),
   );
 
+/** How often to try the preferred port again after its holder failed the challenge. */
+export const BIND_RETRIES = 2;
+
 export interface Served {
   /** Such as `http://127.0.0.1:41234`. */
   readonly base: string;
-  /** Another process serves this folder there; this one holds nothing. */
-  readonly reused: boolean;
+  /**
+   * `preferred`: this process serves on the preferred port. `reused`: this folder's server in
+   * another process does, and this one holds nothing. `fallback`: this process serves on another
+   * port, because something else holds the preferred one.
+   */
+  readonly on: 'preferred' | 'reused' | 'fallback';
 }
 
-/**
- * Serves `root` on `preferred` if it is free; uses the server already there if it serves the same
- * folder; otherwise serves on a free port. Exported for tests, which pick `preferred`.
- */
-export const serveOnPreferredPort = (root: string, preferred: number, rootId: string) =>
+/** What `serveOnPreferredPort` needs to know about the folder. */
+export interface Folder {
+  readonly rootId: string;
+  readonly secret: Option.Option<Uint8Array>;
+}
+
+/** The hash and secret of the runs folder at `root`. */
+export const folderOf = (root: string) =>
   Effect.gen(function* () {
-    const own = yield* listen(root, preferred).pipe(
+    const realRoot = yield* FileSystem.FileSystem.use((fs) => fs.realPath(root));
+    return { rootId: rootIdOf(realRoot), secret: yield* loadSecret(realRoot) } satisfies Folder;
+  });
+
+/**
+ * Serves `root` on `preferred` if it is free; else uses this folder's server already there, if it
+ * proves it is one; else tries the port again (`BIND_RETRIES`; its holder may have been shutting
+ * down); else serves with `fallback` (by default on a free port). `probe` is for tests.
+ */
+export const serveOnPreferredPort = (
+  root: string,
+  preferred: number,
+  folder: Folder,
+  options: {
+    readonly fallback?: Effect.Effect<
+      string,
+      HttpServerError.ServeError,
+      Scope.Scope | FileSystem.FileSystem | Path.Path
+    >;
+    readonly probe?: Effect.Effect<boolean>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const secret = Option.getOrUndefined(folder.secret);
+    const bind = listen(root, preferred, secret).pipe(
       Effect.map(Option.some),
       Effect.catchTag('ServeError', () => Effect.succeed(Option.none<string>())),
     );
-    if (Option.isSome(own)) return { base: own.value, reused: false } satisfies Served;
-    if (yield* servesSameRoot(preferred, rootId)) {
-      return { base: `http://${REPORT_HOST}:${preferred}`, reused: true } satisfies Served;
+    const first = yield* bind;
+    if (Option.isSome(first)) return { base: first.value, on: 'preferred' } satisfies Served;
+    const probe =
+      options.probe ??
+      (secret === undefined
+        ? Effect.succeed(false)
+        : servesSameRoot(preferred, folder.rootId, secret));
+    if (yield* probe) {
+      return { base: `http://${REPORT_HOST}:${preferred}`, on: 'reused' } satisfies Served;
     }
-    return { base: yield* listen(root, 0), reused: false } satisfies Served;
+    for (let retry = 0; retry < BIND_RETRIES; retry++) {
+      const again = yield* bind;
+      if (Option.isSome(again)) return { base: again.value, on: 'preferred' } satisfies Served;
+    }
+    const base = yield* options.fallback ?? listen(root, 0, secret);
+    return { base, on: 'fallback' } satisfies Served;
   });
 
 /**
  * Serves `root` while the scope is open. With `port`, exactly there (0 picks a free one), failing
- * if it is taken. Without, on the folder's stable port (see `STABLE_PORTS`), or the server for the
- * same folder already on it, or else a free port.
+ * if it is taken. Without, on `preferred` (by default the folder's stable port, see
+ * `STABLE_PORTS`) as `serveOnPreferredPort` does.
  */
-export const startReportServer = (root: string, port?: number) =>
+export const startReportServer = (
+  root: string,
+  options: { readonly port?: number | undefined; readonly preferred?: number | undefined } = {},
+) =>
   Effect.gen(function* () {
-    if (port !== undefined) return { base: yield* listen(root, port), reused: false } as Served;
-    const fs = yield* FileSystem.FileSystem;
-    const rootId = rootIdOf(yield* fs.realPath(root));
-    return yield* serveOnPreferredPort(root, stablePortOf(rootId), rootId);
+    const folder = yield* folderOf(root);
+    if (options.port !== undefined) {
+      const secret = Option.getOrUndefined(folder.secret);
+      return { base: yield* listen(root, options.port, secret), on: 'preferred' } as Served;
+    }
+    return yield* serveOnPreferredPort(
+      root,
+      options.preferred ?? stablePortOf(folder.rootId),
+      folder,
+    );
   }).pipe(
     Effect.catchTag('ServeError', (error) =>
       Effect.fail(
@@ -261,8 +409,8 @@ export const startReportServer = (root: string, port?: number) =>
           code: ExitCode.Usage,
           reason: 'serve_failed',
           message:
-            `Could not serve reports on ${REPORT_HOST}:${port ?? 0}` +
-            (port ? ' (is the port in use? Try another --port, or leave it out)' : '') +
+            `Could not serve reports on ${REPORT_HOST}:${options.port ?? 0}` +
+            (options.port ? ' (is the port in use? Try another --port, or leave it out)' : '') +
             `: ${String(error.cause)}`,
         }),
       ),
@@ -287,10 +435,12 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
 
 /**
  * Report URLs for a long-lived process (the MCP server). The server starts on first need, on the
- * project's stable port, and lives as long as the process. While another process serves the same
- * folder there, its URL is given instead, and each later call checks again, so this process takes
- * the port over once that one has gone. Without a server, or when none can start, there is no URL
- * and callers give the file path alone.
+ * project's stable port, and lives as long as the process. While this folder's server in another
+ * process holds that port, its URL is given instead; while anything else holds it, this process
+ * serves on a free port. Either way each later call tries the stable port again, and once it is
+ * free this process serves there too and gives that URL from then on; a fallback server stays up,
+ * so links already given keep working. Without a server, or when none can start, there is no URL
+ * and callers give the file path alone. `preferredPort` is for tests.
  */
 export class ReportServer extends Context.Service<
   ReportServer,
@@ -299,7 +449,10 @@ export class ReportServer extends Context.Service<
     readonly urlOf: (file: string) => Effect.Effect<string | undefined>;
   }
 >()('screw-bugs/ReportServer') {
-  static readonly layer = (projectRoot: string) =>
+  static readonly layer = (
+    projectRoot: string,
+    options: { readonly preferredPort?: number | undefined } = {},
+  ) =>
     Layer.effect(
       ReportServer,
       Effect.gen(function* () {
@@ -310,19 +463,44 @@ export class ReportServer extends Context.Service<
         const fs = yield* FileSystem.FileSystem;
         const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
         const lock = yield* Semaphore.make(1);
-        /** The base URL of the server this process runs, once it runs one. */
-        let owned: string | undefined;
+        /** This process's server on the preferred port, once it has one. */
+        let preferred: string | undefined;
+        /** This process's server on a free port, once it needed one; kept for links given. */
+        let fallback: string | undefined;
+
+        const fallbackServer = Effect.suspend(() =>
+          fallback !== undefined
+            ? Effect.succeed(fallback)
+            : folderOf(root).pipe(
+                Effect.flatMap((folder) => listen(root, 0, Option.getOrUndefined(folder.secret))),
+                Effect.catchTag('PlatformError', (error) => Effect.die(error)),
+                Scope.provide(scope),
+                Effect.tap((base) =>
+                  Effect.sync(() => {
+                    fallback = base;
+                  }),
+                ),
+              ),
+        );
 
         /** Starts or finds a server; one attempt at a time, so calls at once start one. */
         const base = Effect.gen(function* () {
-          if (owned !== undefined) return Option.some(owned);
-          // A scope per attempt, kept only when this process ends up serving.
+          if (preferred !== undefined) return Option.some(preferred);
+          // A scope per attempt, kept only when this process ends up serving on the preferred port.
           const attempt = yield* Scope.fork(scope);
-          const served = yield* fs
-            .makeDirectory(root, { recursive: true })
-            .pipe(Effect.andThen(startReportServer(root)), Scope.provide(attempt), Effect.option);
-          if (Option.isSome(served) && !served.value.reused) owned = served.value.base;
-          else yield* Scope.close(attempt, Exit.void);
+          const served = yield* Effect.gen(function* () {
+            yield* fs.makeDirectory(root, { recursive: true });
+            const folder = yield* folderOf(root);
+            return yield* serveOnPreferredPort(
+              root,
+              options.preferredPort ?? stablePortOf(folder.rootId),
+              folder,
+              { fallback: fallbackServer },
+            );
+          }).pipe(Scope.provide(attempt), Effect.option);
+          if (Option.isSome(served) && served.value.on === 'preferred') {
+            preferred = served.value.base;
+          } else yield* Scope.close(attempt, Exit.void);
           return Option.map(served, (s) => s.base);
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
