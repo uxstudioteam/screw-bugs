@@ -34,12 +34,15 @@ import {
   annotatedFile,
   candidateKey,
   type CaseEntry,
+  type CaseLedger,
   findingsRevision,
+  type JobRecord,
   REASON_MAX,
+  reportBundleOf,
   ShotPage,
   type Target,
 } from '../src/schema/index.js';
-import { ReportRendererHtml } from '../src/report/index.js';
+import { renderWalkthrough, ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const pages: Record<string, string> = {
@@ -3717,6 +3720,130 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(
           Schema.decodeUnknownExit(ContentBox)({ x: -5, y: 0, width: 1, height: 1 })._tag,
         ).toBe('Success');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'walkthrough: a session video that does not load keeps the others playing',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        // A real, short video for sessions 2 and 4; sessions 1 and 3 are not videos at all.
+        const recorded = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext({
+            recordVideo: { dir: path.join(dir, 'raw'), size: { width: 320, height: 200 } },
+            viewport: { width: 320, height: 200 },
+          });
+          const page = await context.newPage();
+          await page.goto(url);
+          await page.waitForTimeout(1200);
+          await context.close();
+          return page.video()!.path();
+        });
+        const video = yield* fs.readFile(recorded);
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        for (const n of [1, 3])
+          yield* fs.writeFileString(path.join(dir, 'video', `session-${n}.webm`), 'not a video');
+        for (const n of [2, 4])
+          yield* fs.writeFile(path.join(dir, 'video', `session-${n}.webm`), video);
+        const sessions = [1, 2, 3, 4];
+        const job: JobRecord = {
+          jobId: '20261103-101500-ab12' as never,
+          createdAt: '2026-11-03T10:15:00.000Z',
+          spec: {
+            version: 1,
+            url,
+            cases: sessions.map((n) => ({
+              id: `s${n}`,
+              title: `Session ${n}`,
+              steps: [{ action: 'expectText' as const, text: 'Fixture' }],
+            })),
+          },
+        };
+        const ledger: CaseLedger = {
+          jobId: job.jobId,
+          state: 'finished',
+          sessions: sessions.map((n) => ({
+            number: n,
+            startedAt: '2026-11-03T10:15:01.000Z',
+            video: `video/session-${n}.webm`,
+          })),
+          cases: sessions.map((n) => ({
+            id: `s${n}`,
+            title: `Session ${n}`,
+            status: 'passed' as const,
+            session: n,
+            startMs: 100,
+            endMs: 900,
+            steps: [
+              { index: 0, startMs: 100, endMs: 400 },
+              { index: 1, startMs: 500, endMs: 900 },
+            ],
+            evidence: [],
+          })),
+        };
+        const file = path.join(dir, 'walkthrough.html');
+        yield* fs.writeFileString(file, renderWalkthrough(reportBundleOf(job, ledger)));
+
+        // (Page code as text: the project has no DOM types.)
+        const state = `(() => {
+          const v = document.getElementById('wt-video');
+          const note = document.getElementById('wt-unloaded');
+          return {
+            session: v.dataset.session,
+            broken: v.closest('.wt-player').classList.contains('broken'),
+            note: note.hidden ? null : note.querySelector('a').getAttribute('href'),
+            time: v.currentTime,
+            href: location.href,
+          };
+        })()`;
+        interface State {
+          readonly session: string;
+          readonly broken: boolean;
+          readonly note: string | null;
+          readonly time: number;
+          readonly href: string;
+        }
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage();
+          await page.goto(`file://${file}`);
+          // Polled with `evaluate`: `waitForFunction` with text runs `eval`, which the CSP blocks.
+          const until = async (check: (s: State) => boolean) => {
+            // At most 10 s.
+            for (let tries = 0; ; tries++) {
+              const now = await page.evaluate<State>(state);
+              if (check(now) || tries >= 200) return now;
+              await page.waitForTimeout(50);
+            }
+          };
+          const pill = (n: number) => page.locator(`a.wt-pill[data-s="${n}"][data-t="0.5"]`);
+          const first = await until((s) => s.broken);
+          await pill(2).click();
+          const second = await until((s) => s.session === '2' && !s.broken && s.time >= 0.5);
+          await pill(1).click();
+          const backToBroken = await until((s) => s.broken);
+          await pill(2).click();
+          const again = await until((s) => s.session === '2' && !s.broken);
+          // Session 2 plays to its end; session 3 does not load, so the player goes on to 4.
+          const ended = await until((s) => s.session === '4' && !s.broken && s.time > 0);
+          return { first, second, backToBroken, again, ended };
+        });
+        const href = `file://${file}`;
+        expect(result.first).toMatchObject({ session: '1', note: 'video/session-1.webm', href });
+        expect(result.second).toMatchObject({ note: null, href });
+        expect(result.backToBroken).toMatchObject({ note: 'video/session-1.webm', href });
+        expect(result.again).toMatchObject({ note: null, href });
+        expect(result.ended).toMatchObject({ note: null, href });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
