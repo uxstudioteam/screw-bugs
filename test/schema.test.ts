@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import {
+  CaseLedger,
   CaseStatus,
   casesOf,
   JobId,
@@ -25,6 +26,46 @@ describe('schema', () => {
   it('has exactly the four case statuses', () => {
     expect(CaseStatus.literals).toEqual(['passed', 'failed', 'blocked', 'not_verified']);
   });
+
+  it.effect('reads step actions in new ledgers, and ledgers from before them', () =>
+    Effect.gen(function* () {
+      const ledger = (steps: unknown) => ({
+        jobId: '20261103-101500-ab12',
+        state: 'finished',
+        cases: [{ id: 'a', title: 'A', status: 'passed', evidence: [], session: 1, steps }],
+      });
+      const decode = Schema.decodeUnknownEffect(CaseLedger);
+      const old = yield* decode(ledger([{ index: 1, startMs: 100, endMs: 900 }]));
+      expect(old.cases[0]?.steps?.[0]).not.toHaveProperty('action');
+      const action = {
+        kind: 'click',
+        atMs: 420,
+        point: { x: 60, y: 35 },
+        target: { x: 10, y: 20, width: 100, height: 30 },
+        viewport: { width: 1280, height: 800 },
+      };
+      const current = yield* decode(
+        ledger([
+          { index: 1, startMs: 100, endMs: 900, action },
+          { index: 2, startMs: 900, endMs: 1200, action: { kind: 'press', atMs: 950 } },
+        ]),
+      );
+      expect(current.cases[0]?.steps?.map((s) => s.action)).toEqual([
+        action,
+        { kind: 'press', atMs: 950 },
+      ]);
+      // An action of a kind it does not know, or without its time, does not fit.
+      for (const bad of [
+        { kind: 'hover', atMs: 1 },
+        { kind: 'click', point: { x: 1, y: 1 } },
+      ])
+        expect(
+          Exit.isFailure(
+            yield* Effect.exit(decode(ledger([{ index: 1, startMs: 0, endMs: 1, action: bad }]))),
+          ),
+        ).toBe(true);
+    }),
+  );
 
   it.effect('decodes a minimal job spec', () =>
     Effect.gen(function* () {

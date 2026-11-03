@@ -58,6 +58,46 @@ export const Shot = Schema.Struct({
 });
 export type Shot = typeof Shot.Type;
 
+/**
+ * What a step did to the page, by its action: `click` (and an `upload` through a file chooser)
+ * moved the mouse and pressed it; `fill` typed into a field; `press` pressed a key; `scroll`,
+ * `goto` and `reload` moved or loaded the page.
+ */
+export const ActionKind = Schema.Literals([
+  'click',
+  'fill',
+  'upload',
+  'press',
+  'scroll',
+  'goto',
+  'reload',
+]);
+export type ActionKind = typeof ActionKind.Type;
+
+/** A point in the viewport, in CSS pixels. */
+export const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number });
+export type Point = typeof Point.Type;
+
+/**
+ * The action a step performed, as it happened, for drawing it over the video: when, and for one
+ * that acted on an element, where. Never what was typed: the job's own step says that.
+ */
+export const StepAction = Schema.Struct({
+  kind: ActionKind,
+  /** When it happened, in ms from the start of the session's video (as `StepTiming`). */
+  atMs: Schema.Number,
+  /**
+   * Where the mouse pressed, in the viewport: the visible center of `target`, which is where
+   * Playwright clicks. Only for actions that pressed the mouse.
+   */
+  point: Schema.optionalKey(Point),
+  /** The element acted on, in the viewport in CSS pixels, measured right before acting. */
+  target: Schema.optionalKey(Box),
+  /** The viewport's size in CSS pixels then, which `point` and `target` are measured against. */
+  viewport: Schema.optionalKey(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
+});
+export type StepAction = typeof StepAction.Type;
+
 /** When one step ran, in ms from the start of the session's video. Numbered as `CaseEntry.step`. */
 export const StepTiming = Schema.Struct({
   index: Schema.Int,
@@ -67,6 +107,8 @@ export const StepTiming = Schema.Struct({
   files: Schema.optionalKey(
     Schema.Array(Schema.Struct({ name: Schema.String, size: Schema.Number })),
   ),
+  /** What it did to the page, when it acted. Missing in older ledgers and for checks. */
+  action: Schema.optionalKey(StepAction),
 });
 export type StepTiming = typeof StepTiming.Type;
 
