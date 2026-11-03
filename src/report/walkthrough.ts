@@ -1,11 +1,19 @@
 import { clampBox } from '../core/index.js';
-import { type CaseEntry, type ReportBundle, runFiles, type Shot } from '../schema/index.js';
+import {
+  type CaseEntry,
+  type ReportBundle,
+  runFiles,
+  type Shot,
+  type Step,
+  type StepAction,
+} from '../schema/index.js';
 import { badge, html, icon, Markup, safeRelative, textParts, themeSwitch } from './markup.js';
 import { cspHash } from './sha256.js';
 import { styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
+  stepText,
   formatTime,
   formatTimecode,
   fragmentSeconds,
@@ -29,6 +37,9 @@ import {
 export const BOX_BEFORE_MS = 700;
 export const BOX_AFTER_MS = 1200;
 
+/** Seconds the cursor takes, at most, to glide to the next point the mouse pressed. */
+export const GLIDE_S = 0.6;
+
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme as
  * the report does. With a player, it marks the step playing now (the last step of the video's
@@ -40,8 +51,17 @@ export const BOX_AFTER_MS = 1200;
  * while timecodes of the other sessions still load and play theirs (and bring the player back);
  * moving on skips broken ones. Without script, timecodes open the video file at their time, and
  * every step reads in full contrast.
+ *
+ * Over the video it also draws, from each step's recorded action (`stepAction`) and only for the
+ * session playing, what the mouse and keyboard did: a cursor that glides to each point the mouse
+ * pressed (eased, over at most `GLIDE_S` before it) and rests there, a ripple where and when it
+ * pressed, a ring around a field while it is typed into, and a short label of the action. All of
+ * it follows the player's time, so seeking or pausing shows the state at that moment. With less
+ * motion preferred, the cursor jumps instead of gliding and there is no ripple. A "Show cursor"
+ * switch turns it off, remembered like the theme. Nothing is added to the page under test or to
+ * the video.
  */
-export const WALKTHROUGH_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const th=d.getElementById('theme');if(th)th.hidden=false;d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}});const v=d.getElementById('wt-video');if(!v)return;const w=d.querySelector('.wt'),fig=v.closest('.wt-player'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),note=d.getElementById('wt-unloaded');const srcs=new Map([...d.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));const order=[...srcs.keys()];const steps=[...d.querySelectorAll('.wt-step[data-t]')];const dead=new Set();let cur=v.dataset.session,on=null,down=null,ask=0,auto=false;w.classList.add('live');const hide=()=>{box.hidden=true};const show=s=>{down=s;v.pause();hide();w.classList.remove('live');fig.classList.add('broken');if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}};const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');w.classList.add('live');if(note)note.hidden=true};const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));const draw=t=>{if(down!==null||!on||!on.dataset.box||t<Number(on.dataset.b0)||t>Number(on.dataset.b1))return hide();const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return hide();const [x,y,bw,bh]=on.dataset.box.split(' ').map(Number);const s=Math.min(cw/vw,ch/vh),ox=v.offsetLeft+(cw-vw*s)/2,oy=v.offsetTop+(ch-vh*s)/2;box.style.left=ox+x*vw*s+'px';box.style.top=oy+y*vh*s+'px';box.style.width=bw*vw*s+'px';box.style.height=bh*vh*s+'px';box.querySelector('span').textContent=on.dataset.label||'';box.hidden=false};const update=()=>{const t=v.currentTime;let a=null;for(const s of steps){if(s.dataset.s===cur&&Number(s.dataset.t)<=t+0.02)a=s}if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');const p=panel.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top||q.bottom>p.bottom)panel.scrollBy({top:q.top-p.top-p.height/3,behavior:still()?'auto':'smooth'})}}draw(t)};let raf=0;const tick=()=>{update();raf=v.paused?0:requestAnimationFrame(tick)};['timeupdate','seeked','loadedmetadata','pause'].forEach(n=>v.addEventListener(n,update));v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(tick)});addEventListener('resize',update);const load=(s,t,play,a=false)=>{const my=++ask;auto=a;if(dead.has(s))return show(s);if(s!==cur||!v.currentSrc||v.error){cur=s;v.dataset.session=s;v.src=srcs.get(s);v.load()}const go=()=>{if(my!==ask)return;auto=false;fine();v.currentTime=t;update();if(play)v.play().catch(()=>{})};if(v.readyState>0)go();else v.addEventListener('loadedmetadata',go,{once:true})};const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};v.addEventListener('error',bad);if(v.error)bad();v.addEventListener('ended',()=>{const n=next(cur);if(n!==undefined)load(n,0,true,true)});d.addEventListener('click',e=>{const a=e.target.closest('a[data-t]');if(!a||!srcs.has(a.dataset.s))return;e.preventDefault();if(fig.getBoundingClientRect().bottom<0)fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});load(a.dataset.s,Number(a.dataset.t),true)})})})();`;
+export const WALKTHROUGH_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const th=d.getElementById('theme');if(th)th.hidden=false;d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}});const v=d.getElementById('wt-video');if(!v)return;const w=d.querySelector('.wt'),fig=v.closest('.wt-player'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),note=d.getElementById('wt-unloaded');const srcs=new Map([...d.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));const order=[...srcs.keys()];const steps=[...d.querySelectorAll('.wt-step[data-t]')];const dead=new Set();let cur=v.dataset.session,on=null,down=null,ask=0,auto=false;w.classList.add('live');const hide=()=>{box.hidden=true};const show=s=>{down=s;v.pause();hide();update();w.classList.remove('live');fig.classList.add('broken');if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}};const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');w.classList.add('live');if(note)note.hidden=true};const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};const put=(e,x,y,w,h)=>{e.style.left=x+'px';e.style.top=y+'px';if(w!==undefined){e.style.width=w+'px';e.style.height=h+'px'}};const draw=(t,g)=>{if(down!==null||!g||!on||!on.dataset.box||t<Number(on.dataset.b0)||t>Number(on.dataset.b1))return hide();const [x,y,bw,bh]=on.dataset.box.split(' ').map(Number);put(box,g.x+x*g.w,g.y+y*g.h,bw*g.w,bh*g.h);box.querySelector('span').textContent=on.dataset.label||'';box.hidden=false};const C=d.getElementById('wt-cursor'),R=d.getElementById('wt-ripple'),G=d.getElementById('wt-ring'),L=d.getElementById('wt-act'),T=d.getElementById('wt-cursor-on'),ck='screw-bugs-cursor';const nums=x=>x?x.split(' ').map(Number):null;const acts=[...d.querySelectorAll('.wt-step[data-act][data-s]')].map(e=>({s:e.dataset.s,at:Number(e.dataset.at),t0:Number(e.dataset.t),t1:Number(e.dataset.a1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>a.at-b.at);let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}const fx=(t,g)=>{C.hidden=R.hidden=G.hidden=L.hidden=true;if(!fon||down!==null||!g)return;const m=still(),mine=acts.filter(a=>a.s===cur),ptr=mine.filter(a=>a.p),xy=p=>[g.x+p[0]*g.w,g.y+p[1]*g.h];let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;if(n){const w=Math.min(${GLIDE_S},a?n.at-a.at:${GLIDE_S}),q=w>0?(t-n.at+w)/w:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=a&&!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}if(c){const [x,y]=xy(c);put(C,x-3,y-2);C.hidden=false}if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,[x,y]=xy(a.p);put(R,x,y);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}let f=null,l=null;for(const a of mine){if(a.k==='fill'&&a.b&&t>=a.t0&&t<=a.t1)f=a;if(a.k==='fill'?t>=a.t0&&t<=a.t1:t>=a.at-.6&&t<=a.at+1.5)l=a}if(f){const [x,y]=xy(f.b);put(G,x,y,f.b[2]*g.w,f.b[3]*g.h);G.hidden=false}if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){[x,y]=xy(l.p);x+=14;y+=20}else if(l.b){[x,y]=xy(l.b);y+=l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}};if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}update()})}const update=()=>{const t=v.currentTime;let a=null;for(const s of steps){if(s.dataset.s===cur&&Number(s.dataset.t)<=t+0.02)a=s}if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');const p=panel.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top||q.bottom>p.bottom)panel.scrollBy({top:q.top-p.top-p.height/3,behavior:still()?'auto':'smooth'})}}const g=geo();draw(t,g);fx(t,g)};let raf=0;const tick=()=>{update();raf=v.paused?0:requestAnimationFrame(tick)};['timeupdate','seeked','loadedmetadata','pause'].forEach(n=>v.addEventListener(n,update));v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(tick)});addEventListener('resize',update);const load=(s,t,play,a=false)=>{const my=++ask;auto=a;if(dead.has(s))return show(s);if(s!==cur||!v.currentSrc||v.error){cur=s;v.dataset.session=s;v.src=srcs.get(s);v.load()}const go=()=>{if(my!==ask)return;auto=false;fine();v.currentTime=t;update();if(play)v.play().catch(()=>{})};if(v.readyState>0)go();else v.addEventListener('loadedmetadata',go,{once:true})};const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};v.addEventListener('error',bad);if(v.error)bad();v.addEventListener('ended',()=>{const n=next(cur);if(n!==undefined)load(n,0,true,true)});d.addEventListener('click',e=>{const a=e.target.closest('a[data-t]');if(!a||!srcs.has(a.dataset.s))return;e.preventDefault();if(fig.getBoundingClientRect().bottom<0)fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});load(a.dataset.s,Number(a.dataset.t),true)})})})();`;
 
 const scriptTag = new Markup(`<script>${WALKTHROUGH_SCRIPT}</script>`);
 
@@ -66,6 +86,17 @@ const walkthroughStyles = `
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
 .wt-box[hidden] { display: none; }
 .wt-box span { position: absolute; left: -2px; top: 100%; margin-top: 9px; font: 600 11px/1.4 var(--sans); color: #fff; background: var(--mark-step); padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
+.wt-cursor, .wt-ripple, .wt-ring, .wt-act { position: absolute; pointer-events: none; }
+.wt-cursor { width: 22px; height: 22px; z-index: 4; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)); }
+.wt-cursor svg { display: block; }
+.wt-ripple { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--mark-step); background: rgba(47, 111, 214, .22); z-index: 3; }
+.wt-ring { border-radius: 4px; box-shadow: 0 0 0 3px var(--mark-step), 0 0 0 7px rgba(47, 111, 214, .28); z-index: 2; }
+.wt-act { z-index: 5; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px/1.45 var(--sans); color: #fff; background: rgba(17, 17, 17, .88); padding: 3px 8px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+.wt-cursor[hidden], .wt-ripple[hidden], .wt-ring[hidden], .wt-act[hidden] { display: none; }
+.wt-controls { display: flex; justify-content: flex-end; margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+.wt-controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.wt-controls label[hidden] { display: none; }
+.wt-player.broken .wt-controls { display: none; }
 .wt-player .unloaded { margin: 0; padding: 28px 20px; border: 1px dashed var(--rule-2); border-radius: 6px; background: var(--paper); text-align: center; overflow-wrap: anywhere; }
 .wt-player.broken .wt-screen { display: none; }
 .wt-novideo { margin: 20px 0 0; padding: 12px 16px; border: 1px dashed var(--rule-2); border-radius: 4px; background: var(--paper); }
@@ -131,6 +162,19 @@ const pill = (
   >`;
 };
 
+/** The mouse pointer drawn over the video; its tip is at (3, 2) of its 22 × 22 box. */
+const cursorSvg = html`<div class="wt-cursor" id="wt-cursor" hidden>
+  <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+    <path
+      d="M3 2 L3 18.5 L7.2 14.6 L10 20.6 L12.9 19.3 L10.2 13.4 L16 13.4 Z"
+      fill="#fff"
+      stroke="#111"
+      stroke-width="1.4"
+      stroke-linejoin="round"
+    />
+  </svg>
+</div>`;
+
 const fraction = (n: number) => String(Math.round(Math.max(0, Math.min(1, n)) * 10_000) / 10_000);
 
 /**
@@ -173,6 +217,80 @@ export const stepBox = (
   };
 };
 
+/** An action's label over the video is cut to this many characters. */
+export const ACTION_LABEL_MAX = 48;
+
+const cut = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+
+/**
+ * What a step did, in a few words for over the video, such as `Click "Save"`, `Type "Ada"` or
+ * `Press Enter`: the step's own wording (`stepParts`), with only the element's name or the value.
+ */
+export const actionLabel = (step: Step): string => {
+  const parts = stepParts(step);
+  const named = parts.filter((p) => p.kind !== 'text');
+  const quoted = (i: number) => {
+    const part = named.at(i);
+    if (part === undefined) return undefined;
+    return part.kind === 'value' ? `"${cut(part.text, ACTION_LABEL_MAX - 8)}"` : part.text;
+  };
+  const words = (() => {
+    switch (step.action) {
+      case 'click':
+        return quoted(0) === undefined ? undefined : `Click ${quoted(0)}`;
+      case 'fill':
+        return step.value === ''
+          ? quoted(0) === undefined
+            ? undefined
+            : `Clear ${quoted(0)}`
+          : `Type ${quoted(-1)}`;
+      case 'upload':
+        return `Upload ${quoted(0)}`;
+      case 'press':
+        return `Press ${step.key}`;
+      case 'reload':
+        return 'Reload';
+      default:
+        return undefined;
+    }
+  })();
+  return cut(words ?? stepText(step), ACTION_LABEL_MAX);
+};
+
+/**
+ * An action drawn over the video, as data on its step for the page's script: when it happened
+ * (`at`), and as shares of the viewport (which is what the video shows) where the mouse pressed
+ * (`pt`, `x y`) and the element (`tb`, `x y width height`). Nothing from older runs, which did not
+ * record actions.
+ */
+export const stepAction = (
+  action: StepAction | undefined,
+): { readonly at: string; readonly pt?: string; readonly tb?: string } | undefined => {
+  if (action === undefined) return undefined;
+  const view = action.viewport;
+  const sized = view !== undefined && view.width > 0 && view.height > 0;
+  const point =
+    sized && action.point !== undefined
+      ? `${fraction(action.point.x / view.width)} ${fraction(action.point.y / view.height)}`
+      : undefined;
+  const on =
+    sized && action.target !== undefined
+      ? clampBox(action.target, view.width, view.height)
+      : undefined;
+  const target =
+    on === undefined || !sized
+      ? undefined
+      : [on.x / view.width, on.y / view.height, on.width / view.width, on.height / view.height]
+          .map(fraction)
+          .join(' ');
+  return {
+    at: fragmentSeconds(action.atMs),
+    ...(point !== undefined ? { pt: point } : {}),
+    ...(target !== undefined ? { tb: target } : {}),
+  };
+};
+
 const stepLabel = (step: StepView) => (step.index === 0 ? 'Opening page' : `Step ${step.index}`);
 
 const notRun = { 'not-run': 'not run', unknown: '', done: '', decided: '' } as const;
@@ -185,6 +303,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   const ms = step.timing?.startMs;
   const timed = ms !== undefined && sessions.has(session);
   const box = timed ? stepBox(entry, step) : undefined;
+  const action = timed ? stepAction(step.timing?.action) : undefined;
   const decided = step.state === 'decided';
   return html`<li
     class="wt-step st-${step.state}${decided ? ` s-${entry.status}` : ''}"
@@ -194,6 +313,13 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
       box
         ? html` data-box="${box.box}" data-b0="${fragmentSeconds(box.from)}"
           data-b1="${fragmentSeconds(box.to)}" data-label="${stepLabel(step)}"`
+        : ''
+    }
+    ${
+      action && step.timing
+        ? html` data-act="${step.timing.action?.kind ?? ''}" data-at="${action.at}"
+          data-a1="${fragmentSeconds(step.timing.endMs)}" data-al="${actionLabel(step.step)}"
+          ${action.pt ? html` data-pt="${action.pt}"` : ''}${action.tb ? html` data-tb="${action.tb}"` : ''}`
         : ''
     }
   >
@@ -307,6 +433,15 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
               src="${first.src}"
             ></video>
             <div class="wt-box" id="wt-box" hidden><span></span></div>
+            <div class="wt-ring" id="wt-ring" hidden></div>
+            <div class="wt-ripple" id="wt-ripple" hidden></div>
+            ${cursorSvg}
+            <span class="wt-act" id="wt-act" hidden></span>
+          </div>
+          <div class="wt-controls">
+            <label id="wt-cursor-toggle" hidden
+              ><input type="checkbox" id="wt-cursor-on" checked /> Show cursor</label
+            >
           </div>
           <p class="unloaded" id="wt-unloaded" hidden>
             <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this
@@ -387,7 +522,9 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
           </ol>
           <p class="foot">
             Statuses decided by code in a real browser. Boxes over the video mark the element a step
-            acted on, measured as it ran; none is drawn where it was not measured.
+            acted on, measured as it ran; none is drawn where it was not measured. The cursor,
+            clicks and labels over it are drawn here from where each action was recorded; they are
+            not in the video itself.
           </p>
         </div>
       </body>

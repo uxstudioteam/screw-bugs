@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
-import { WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
+import { actionLabel, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
 import { sha256, base64 } from '../src/report/sha256.js';
 import {
   type CaseLedger,
@@ -194,6 +194,113 @@ describe('walkthrough', () => {
       }),
     );
     expect(row(older, 'note-2')).not.toContain('data-box');
+  });
+
+  describe('cursor and actions over the video', () => {
+    const viewport = { width: 1280, height: 800 };
+    const [note, saved] = ledger.cases;
+    const acted = renderWalkthrough(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: [
+          {
+            ...note!,
+            steps: [
+              { index: 1, startMs: 100, endMs: 1500, action: { kind: 'goto', atMs: 100 } },
+              {
+                index: 2,
+                startMs: 1500,
+                endMs: 3000,
+                action: {
+                  kind: 'fill',
+                  atMs: 1620,
+                  target: { x: 128, y: 80, width: 640, height: 40 },
+                  viewport,
+                },
+              },
+              {
+                index: 3,
+                startMs: 3000,
+                endMs: 4000,
+                action: {
+                  kind: 'click',
+                  atMs: 3456,
+                  point: { x: 640, y: 400 },
+                  // Partly off the viewport: kept to the part in it.
+                  target: { x: 600, y: 380, width: 80, height: 840 },
+                  viewport,
+                },
+              },
+            ],
+          },
+          saved!,
+        ],
+      }),
+    );
+
+    it('gives each action its time and, as shares of the viewport, its point and element', () => {
+      const click = row(acted, 'note-3');
+      expect(click).toContain('data-act="click"');
+      expect(click).toContain('data-at="3.456"');
+      expect(click).toContain('data-a1="4"');
+      expect(click).toContain('data-pt="0.5 0.5"');
+      expect(click).toContain('data-tb="0.4688 0.475 0.0625 0.525"');
+      expect(click).toContain('data-al="Click &quot;Save&quot;"');
+      // Typing: its field, no mouse point, and the value as the step gives it.
+      const fill = row(acted, 'note-2');
+      expect(fill).toContain('data-act="fill"');
+      expect(fill).toContain('data-tb="0.1 0.1 0.5 0.05"');
+      expect(fill).not.toContain('data-pt');
+      expect(fill).toContain('data-al="Type &quot;this is a new line&quot;"');
+      const goto = row(acted, 'note-1');
+      expect(goto).toContain('data-act="goto"');
+      expect(goto).not.toContain('data-tb');
+    });
+
+    it('draws nothing without its script: the cursor and the switch start hidden', () => {
+      for (const id of ['wt-cursor', 'wt-ripple', 'wt-ring', 'wt-act', 'wt-cursor-toggle'])
+        expect(acted).toMatch(new RegExp(`id="${id}"[^>]*hidden`));
+      expect(acted).toContain('Show cursor');
+      // Remembered like the theme, and storage that throws is survived.
+      expect(WALKTHROUGH_SCRIPT).toContain("try{fon=localStorage.getItem(ck)!=='off'}catch(e){}");
+      expect(WALKTHROUGH_SCRIPT).toContain("ck='screw-bugs-cursor'");
+    });
+
+    it('has no action data from an older run that did not record them', () => {
+      const markup = page.replace(WALKTHROUGH_SCRIPT, '');
+      expect(markup).not.toContain('data-act');
+      expect(markup).not.toContain('data-pt');
+    });
+
+    it('labels an action in a few words, from the step', () => {
+      const click = (target: object) => actionLabel({ action: 'click', target } as never);
+      expect(click({ role: 'button', name: 'Save' })).toBe('Click "Save"');
+      expect(click({ text: 'Read more' })).toBe('Click "Read more"');
+      expect(click({ css: '.menu > a' })).toBe('Click .menu > a');
+      expect(click({ role: 'checkbox' })).toBe('Click the checkbox');
+      expect(actionLabel({ action: 'fill', target: { label: 'Name' }, value: 'Ada' })).toBe(
+        'Type "Ada"',
+      );
+      expect(actionLabel({ action: 'fill', target: { label: 'Name' }, value: '' })).toBe(
+        'Clear "Name"',
+      );
+      expect(actionLabel({ action: 'press', key: 'Enter' })).toBe('Press Enter');
+      expect(actionLabel({ action: 'reload' })).toBe('Reload');
+      expect(actionLabel({ action: 'goto', url: '/notes' })).toBe('Go to /notes');
+      expect(
+        actionLabel({ action: 'upload', target: { label: 'CV' }, files: ['fixtures/cv.pdf'] }),
+      ).toBe('Upload "cv.pdf"');
+      expect(actionLabel({ action: 'scroll', to: 'bottom' })).toBe(
+        'Scroll to the bottom of the page',
+      );
+      const long = actionLabel({
+        action: 'fill',
+        target: { label: 'Bio' },
+        value: 'a very long text that goes on and on well past the label',
+      });
+      expect(long.length).toBeLessThanOrEqual(48);
+      expect(long).toMatch(/^Type "a very long.*…"$/);
+    });
   });
 
   it('lists the case that failed at the top and says why at the step that decided it', () => {
