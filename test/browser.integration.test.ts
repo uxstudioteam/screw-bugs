@@ -15,7 +15,9 @@ import { annotateAll } from '../src/browser-playwright/annotate.js';
 import {
   CdpCalled,
   CdpDocument,
+  ContentBox,
   ELSEWHERE_TIMEOUT_MS,
+  NearText,
   newSession,
   REVEAL,
 } from '../src/browser-playwright/page.js';
@@ -3467,6 +3469,52 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           },
         ]);
         expect(written).toEqual([out]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'drops page state that does not decode, and says so for a frame',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        const session = yield* newSession(browser, 'desktop', undefined);
+        yield* session.page.goto(url);
+        const [pw] = browser.contexts()[0]!.pages();
+        // Boxes as strings of digits: the page function still runs, but what it gives does not fit.
+        const garbled =
+          "<script>Element.prototype.getBoundingClientRect = function () { return { left: '5', top: '5', right: '60', bottom: '30', width: '55', height: '25', x: '5', y: '5' }; };</script>";
+        const frame = `<iframe srcdoc="<button>Inside</button>${garbled.replace(/"/g, '&quot;')}" style="width: 400px; height: 200px"></iframe>`;
+        yield* Effect.tryPromise(() => pw!.setContent(`<button>Main</button>${frame}`));
+        const shot = yield* session.page.screenshot(path.join(root, 'a.png'), {
+          fullPage: false,
+        });
+        // The frame's state is dropped, with why; the page's own is kept.
+        expect(shot.frames?.[0]?.unread).toBe('what its document gave could not be read');
+        expect(shot.candidates.some((c) => c.text === 'Main')).toBe(true);
+        expect(shot.candidates.some((c) => c.frame !== undefined)).toBe(false);
+        // The page's own state garbled: the screenshot is still taken, with nothing to name.
+        yield* Effect.tryPromise(() => pw!.setContent(`<button>Main</button>${garbled}`));
+        const bare = yield* session.page.screenshot(path.join(root, 'b.png'), {
+          fullPage: false,
+        });
+        expect(bare.width).toBeGreaterThan(0);
+        expect(bare.candidates).toEqual([]);
+        // What `contentOf` and `nearText` give is decoded too; one that does not fit is refused.
+        expect(Schema.decodeUnknownExit(ContentBox)(undefined)._tag).toBe('Success');
+        expect(
+          Schema.decodeUnknownExit(ContentBox)({ x: '1', y: 0, width: 1, height: 1 })._tag,
+        ).toBe('Failure');
+        expect(Schema.decodeUnknownExit(NearText)('Hi')._tag).toBe('Success');
+        expect(Schema.decodeUnknownExit(NearText)(42)._tag).toBe('Failure');
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

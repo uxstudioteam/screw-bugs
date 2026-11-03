@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from 'effect';
+import { Clock, Effect, Option, Schema } from 'effect';
 import {
   type BrowserContext,
   devices,
@@ -31,9 +31,9 @@ import {
 import {
   ATTR_VALUE_MAX,
   ATTRS_MAX,
-  type Box,
+  Box,
   CANDIDATES_MAX,
-  type Candidate,
+  Candidate,
   DEFAULT_LOAD_MS,
   DEFAULT_WAIT_MS,
   type Device,
@@ -55,9 +55,10 @@ import {
   isWebUrl,
   NODES_MAX,
   type PageFacts,
-  type PageNode,
+  PageNode,
   type ShotFrame,
   type Target,
+  Truncated,
   URL_MAX,
 } from '../schema/index.js';
 import {
@@ -769,6 +770,23 @@ export const CdpCalled = Schema.Struct({
   result: Schema.Struct({ value: ClosedResult }),
   exceptionDetails: Schema.optionalKey(Schema.Unknown),
 });
+
+/**
+ * What `captureState` gives, decoded as it comes back from the page: its candidates and nodes are
+ * those of a screenshot's page state, in CSS pixels and without a frame.
+ */
+export const CapturedState = Schema.Struct({
+  scale: Schema.Number,
+  scrollX: Schema.Number,
+  scrollY: Schema.Number,
+  candidates: Schema.Array(Candidate),
+  nodes: Schema.Array(PageNode),
+  truncated: Schema.optionalKey(Truncated),
+});
+/** What `contentOf` gives. */
+export const ContentBox = Schema.UndefinedOr(Box);
+/** What `nearText` gives. */
+export const NearText = Schema.UndefinedOr(Schema.String);
 
 /** What `mediaFacts` gives, decoded as it comes back from the page. */
 const MediaFactsResult = Schema.Struct({
@@ -1686,7 +1704,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 ...SELECTOR_STATE,
               }),
             firstLine,
-          ),
+          ).pipe(decodedAs(CapturedState)),
         );
         const measured =
           target === undefined
@@ -1710,7 +1728,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                       timeout: MEASURE_TIMEOUT_MS,
                     }),
                   firstLine,
-                ),
+                ).pipe(decodedAs(ContentBox)),
               );
         // The frames on the image, and their elements, read right before it too.
         const viewport = page.viewportSize();
@@ -1728,7 +1746,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             const read = [];
             for (const frame of listed) {
               const max = Math.min(FRAME_CANDIDATES_MAX, budget);
-              const inner =
+              const answer =
                 max <= 0
                   ? undefined
                   : yield* within(
@@ -1746,6 +1764,11 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                         firstLine,
                       ),
                     );
+              // What does not decode is dropped, as one that did not answer is, with why.
+              const inner =
+                answer === undefined
+                  ? undefined
+                  : Option.getOrUndefined(Schema.decodeUnknownOption(CapturedState)(answer));
               budget -= inner?.candidates.length ?? 0;
               read.push({
                 frame,
@@ -1753,9 +1776,11 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 unread:
                   max <= 0
                     ? 'the frames on this screenshot had too many elements to save them all'
-                    : inner === undefined
+                    : answer === undefined
                       ? 'its document did not answer in time'
-                      : undefined,
+                      : inner === undefined
+                        ? 'what its document gave could not be read'
+                        : undefined,
               });
             }
             return { read, found };
@@ -1927,7 +1952,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                       timeout: MEASURE_TIMEOUT_MS,
                     }),
                   firstLine,
-                ),
+                ).pipe(decodedAs(NearText)),
               );
         const shown =
           near || !text
@@ -1940,7 +1965,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                       .locator('body')
                       .evaluate(nearText, FACT_TEXT_MAX, { timeout: MEASURE_TIMEOUT_MS }),
                   firstLine,
-                ),
+                ).pipe(decodedAs(NearText)),
               );
         /** The images and links a document shows, as facts; none when it does not answer. */
         const media = (frame: Frame) =>
@@ -1971,7 +1996,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   .locator('body')
                   .evaluate(nearText, FACT_TEXT_MAX, { timeout: MEASURE_TIMEOUT_MS }),
               firstLine,
-            ),
+            ).pipe(decodedAs(NearText)),
           );
           frames.push({
             url: frame.url().slice(0, 300),
