@@ -64,13 +64,16 @@ Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not v
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/video/session-1.webm
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/report.html
 http://127.0.0.1:41234/20261029-104857-3f9a01c2/report.html
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/walkthrough.html
+http://127.0.0.1:41234/20261029-104857-3f9a01c2/walkthrough.html
 ```
 
 Each reason is cut to 150 characters and every field is capped; at most 10 cases are listed, then
 `- and N more; see evidence.json.` A video that is missing or incomplete gets a line saying why.
 `evidence.json` has the whole pack. The report path comes once the run has ended and its report
 exists (see [Report](#report)), followed by its URL on the MCP server's local report server (see
-[Viewing reports](#viewing-reports)); `submit_findings` gives both too.
+[Viewing reports](#viewing-reports)); then the [walkthrough](#walkthrough) and its URL, when the run
+has one. `submit_findings` gives them too.
 
 ### Findings
 
@@ -589,6 +592,7 @@ navigation to a `data:` URL; nothing happens then.
 | `accounts`                            | Manage test accounts for logins                |
 | `report <job-id> [--format markdown]` | Write the report, or print a PR summary        |
 | `report <job-id> --serve [--port N]`  | Serve the report at a `http://127.0.0.1` URL   |
+| `walkthrough <job-id> [--serve]`      | Write (or serve) the run's video walkthrough   |
 | `findings <job-id> <file\|->`         | Submit an agent's write-up of an ended run     |
 | `share <job-id>`                      | Share a report through screw-bugs Cloud        |
 | `runs`                                | List recent runs                               |
@@ -601,7 +605,8 @@ Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.jso
 reason of every case, and when each case and step ran in the video), `evidence/` (screenshots, each
 with a `.json` file of the page state at that moment), `video/` (one video per session),
 `evidence.json` (the evidence pack), `findings.json` and `annotated/` (once an agent submitted a
-write-up) and `report.html` (or `report-interrupted.html`; see [Report](#report)). The folder
+write-up), `report.html` (or `report-interrupted.html`; see [Report](#report)) and
+`walkthrough.html` (see [Walkthrough](#walkthrough)). The folder
 ignores itself in git.
 
 Besides screenshot steps and the page when a case stopped, a case gets a screenshot at each step
@@ -671,8 +676,41 @@ The Markdown summary has the headline (the agent's, if it wrote one up, with the
 next to it), the counts, what to fix, a table of the cases that did not pass with their reasons and
 where in the video they failed, the video's path, the paths of the screenshots with highlights
 drawn in, and the report's path. It embeds no images, so it can be pasted into a PR as is. With
-`--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
-`--format markdown`).
+`--json`, `report` prints `{ "ok": true, "path": "...", "walkthroughPath": "..." }` (plus
+`markdown` with `--format markdown`; `walkthroughPath` only when the run has a walkthrough).
+
+### Walkthrough
+
+With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. A
+video player on top, and below it the script: every step of every case in run order, grouped by
+case (its title and status), each with its timecode and the step in words (`0:01.5  Fill the field
+labelled "Note" with "this is a new line"`). As the video plays, the step playing now is shown in
+full contrast and the others are dimmed; the script scrolls to keep it in view (without motion
+when the system asks for less). Every timecode is a link: it seeks the video there and plays, and
+switches to the right session's video when it is in another one; when one session's video ends,
+the next one plays. Cases that did not pass are listed at the top, each with a link to where it
+was decided, and the step that decided one says its status and reason, in the report's words.
+While a step that acted on an element is playing, a box over the video shows that element: taken
+from the step's screenshot of the viewport, measured as the step ran, and drawn only around the
+moment it was measured. Steps with no such measurement get no box.
+
+Like the report it is self-contained, loads nothing from the network, links the video by relative
+path, follows the light and dark theme, and works from disk and over the report server. A run with
+no video, or an older run with no step times, still lists every step and error, and says why the
+times cannot be played.
+
+It is written under the same rules as `report.html`: by the run when it ends, and again by
+`report`, `findings`/`submit_findings` and `walkthrough`; never by status reads, and never for an
+interrupted run (`report-interrupted.html` has no walkthrough). The report links it near the top
+when it exists.
+
+```sh
+screw-bugs walkthrough <job-id>                # (re)write it with the report and print its path
+screw-bugs walkthrough <job-id> --serve        # serve it at a http://127.0.0.1 URL, as report --serve
+```
+
+With `--json`, `walkthrough` prints `{ "ok": true, "path": "...", "reportPath": "..." }`; with
+`--serve`, the same as `report --serve`. For an interrupted run it exits 2.
 
 ### Viewing reports
 
@@ -686,8 +724,8 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   path. The MCP server starts a small local server for this the first time it has a report to give,
   and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
   replies then give the path alone.
-- From a terminal, `screw-bugs report <job-id> --serve` writes the report as `report` does, prints
-  its URL and serves until Ctrl+C (which exits with 130, like any interrupted command). With
+- From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
+  the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
