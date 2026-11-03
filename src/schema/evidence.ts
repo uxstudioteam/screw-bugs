@@ -336,6 +336,8 @@ export const EvidenceCase = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   /** What the job said success looks like. */
   success: Schema.optionalKey(Schema.String),
+  /** The case before it, on whose page it started (`CaseSpec.continue`). */
+  continuedFrom: Schema.optionalKey(Schema.String),
   session: Schema.optionalKey(Schema.Int),
   startMs: Schema.optionalKey(Schema.Number),
   endMs: Schema.optionalKey(Schema.Number),

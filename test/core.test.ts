@@ -1443,6 +1443,130 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('lets a case continue on the page the case before it ended on, failed or not', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const log: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [
+            {
+              id: 'make',
+              title: 'Signing in makes the dashboard',
+              steps: [
+                { action: 'click', target: { role: 'button', name: 'Sign in' } },
+                { action: 'expectText', text: 'Nope' },
+              ],
+            },
+            {
+              id: 'check',
+              title: 'The dashboard it made',
+              continue: true,
+              steps: [{ action: 'expectUrl', includes: '/dashboard' }],
+            },
+            {
+              id: 'fresh',
+              title: 'A fresh start',
+              steps: [{ action: 'expectText', text: 'Welcome' }],
+            },
+          ],
+        });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.cases.map((c) => [c.id, c.status, c.continuedFrom])).toEqual([
+          ['make', 'failed', undefined],
+          ['check', 'passed', 'make'],
+          ['fresh', 'passed', undefined],
+        ]);
+        // No navigation of its own: its steps only, numbered from 1, on the page as it was.
+        expect(ledger.cases[1]?.steps?.map((s) => s.index)).toEqual([1]);
+        expect(log.filter((line) => line.startsWith('goto') || line.startsWith('begin'))).toEqual([
+          'begin case',
+          `goto ${jobUrl}`,
+          'begin case (continues)',
+          'begin case',
+          `goto ${jobUrl}`,
+        ]);
+        const pack = JSON.parse(yield* readText(`${storage.runDir(jobId)}/evidence.json`));
+        expect(pack.cases[1].continuedFrom).toBe('make');
+        expect(pack.cases[1].steps.map((s: { text: string }) => s.text)).toEqual([
+          'expectUrl "/dashboard"',
+        ]);
+        const report = yield* readText(ownReport(storage, jobId));
+        expect(report).toMatch(
+          /Continued<\/span> from case\s*<a href="#case-make"><code>make<\/code><\/a\s*>/,
+        );
+      }).pipe(
+        Effect.provide(Layer.merge(engineWith(root, browserWith(site, log)), storageAt(root))),
+      );
+    }),
+  );
+
+  it.effect('keeps a way off the web for a case that continues, and stops at a crash', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const offWeb = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [
+            {
+              id: 'frame',
+              title: 'Frame',
+              steps: [{ action: 'click', target: { role: 'button', name: 'Frame' } }],
+            },
+            {
+              id: 'after',
+              title: 'After',
+              continue: true,
+              steps: [{ action: 'expectText', text: 'Welcome' }],
+            },
+          ],
+        });
+        const ledger = yield* engine.awaitRun(offWeb);
+        expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+          ['frame', 'blocked'],
+          ['after', 'blocked'],
+        ]);
+        expect(ledger.cases[1]?.reason).toBe(
+          'Step 1 (expectText "Welcome"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+        );
+        const crashed = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [
+            { id: 'crash', title: 'Crash', steps: [{ action: 'click', target: { text: 'Boom' } }] },
+            {
+              id: 'next',
+              title: 'Next',
+              continue: true,
+              steps: [{ action: 'expectText', text: 'Welcome' }],
+            },
+          ],
+        });
+        expect((yield* engine.awaitRun(crashed)).cases.map((c) => c.status)).toEqual([
+          'passed',
+          'not_verified',
+        ]);
+      }).pipe(
+        Effect.provide(
+          engineWith(
+            root,
+            browserWith({
+              ...site,
+              elements: [...site.elements!, 'text "Boom"'],
+              crashes: ['text "Boom"'],
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect('takes findings only for an ended run, and only when they fit it', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

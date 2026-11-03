@@ -261,6 +261,11 @@ const pages: Record<string, string> = {
       <a href="https://twitter.com/ada"><img src="/pic.png" alt="Twitter" width="16" height="16"></a></footer>
     <iframe class="preview" style="width: 400px; height: 120px"
       srcdoc="<img src='/pic.png' alt='Frame logo' width='30' height='30'><a href='https://ada.example/'>Site</a>"></iframe>`,
+  // A generator that makes a page at a URL of its own, which only this page can show: loading
+  // that URL afresh answers 404.
+  '/make': `<!doctype html><title>Make</title>
+    <button onclick="history.pushState({}, '', '/generated/' + Math.random().toString(36).slice(2));
+      document.body.innerHTML = '<h1>Your generated page</h1>'">Generate</button>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -2640,6 +2645,60 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(pack.cases[0].shots.find((s: { name: string }) => s.name === 'whole').page).toBe(
             shot.page,
           );
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'continues a case on the page the case before it made, even after that case failed',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}make`,
+            cases: [
+              {
+                id: 'generate',
+                title: 'Generate a page',
+                steps: [
+                  { action: 'click', target: { role: 'button', name: 'Generate' } },
+                  { action: 'expectText', text: 'Something else', timeoutMs: 500 },
+                ],
+              },
+              {
+                id: 'url',
+                title: 'It has a URL of its own',
+                continue: true,
+                steps: [{ action: 'expectUrl', includes: '/generated/' }],
+              },
+              {
+                id: 'heading',
+                title: 'It shows its heading',
+                continue: true,
+                steps: [{ action: 'expectText', text: 'Your generated page' }],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status, c.continuedFrom])).toEqual([
+            ['generate', 'failed', undefined],
+            ['url', 'passed', 'generate'],
+            ['heading', 'passed', 'url'],
+          ]);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,

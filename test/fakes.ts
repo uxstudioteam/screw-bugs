@@ -75,7 +75,7 @@ export const FAKE_TARGET_BOX = { x: 10, y: 20, width: 100, height: 30 };
 
 /** A fake page with a way to start a new case on it, as a session does. */
 export type FakePage = BrowserPage & {
-  readonly reset: () => void;
+  readonly reset: (keepRefused?: boolean) => void;
   readonly crashed: () => string | undefined;
 };
 
@@ -251,10 +251,10 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         ...(text ? { text: (site.texts ?? []).join(' ') || 'Fake page' } : {}),
         httpErrors: [],
       })),
-    reset: () => {
+    reset: (keepRefused = false) => {
       loads = [];
       step = 0;
-      refused = undefined;
+      if (!keepRefused) refused = undefined;
     },
     crashed: () => crashed,
   };
@@ -273,12 +273,13 @@ export const fakeSession = (
     const videoStartedAt = yield* Clock.currentTimeMillis;
     return {
       page,
-      beginCase: Effect.suspend(() => {
-        if (options.hangs?.()) return Effect.never;
-        log.push('begin case');
-        page.reset();
-        return Effect.void;
-      }),
+      beginCase: (begin) =>
+        Effect.suspend(() => {
+          if (options.hangs?.()) return Effect.never;
+          log.push(begin?.continues === true ? 'begin case (continues)' : 'begin case');
+          page.reset(begin?.continues === true);
+          return Effect.void;
+        }),
       crashed: Effect.sync(() => page.crashed()),
       videoStartedAt,
       close: Effect.sync(() => {

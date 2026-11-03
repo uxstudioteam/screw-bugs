@@ -633,6 +633,14 @@ const caseSection = (view: CaseView, position: number) => {
     ${view.steps.map((step) => stepRow(view, step))}
   </ol>`;
   const success = view.spec?.success?.trim();
+  const continued =
+    entry.continuedFrom === undefined
+      ? ''
+      : html`<p class="continued">
+          <span class="label">Continued</span> from case
+          <a href="#${caseAnchor(entry.continuedFrom)}"><code>${entry.continuedFrom}</code></a
+          >, on the page it ended on
+        </p>`;
   return html`<section
     class="case s-${entry.status}"
     id="${caseAnchor(entry.id)}"
@@ -647,7 +655,7 @@ const caseSection = (view: CaseView, position: number) => {
       <code>${entry.id}</code
       >${view.spec ? '' : html` · <span class="note">no steps recorded for this case</span>`}
     </p>
-    ${success ? html`<p class="success"><span class="label">Success looks like</span> ${success}</p>` : ''}
+    ${continued}${success ? html`<p class="success"><span class="label">Success looks like</span> ${success}</p>` : ''}
     ${entry.reason ? html`<p class="reason">${entry.reason}</p>` : ''} ${videoBlock(view)}
     ${caseWriteUp(view)} ${view.failureShot ? shotFigure(view, view.failureShot, true) : ''}
     ${

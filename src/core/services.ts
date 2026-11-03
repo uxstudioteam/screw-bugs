@@ -232,9 +232,11 @@ export interface BrowserSessionPage {
   readonly page: BrowserPage;
   /**
    * Called before each case: closes tabs and windows the last case opened and starts watching
-   * page loads afresh, so nothing of the last case is judged against this one.
+   * page loads afresh, so nothing of the last case is judged against this one. With `continues`,
+   * the case goes on from the page the last case left (`CaseSpec.continue`): a way off the web
+   * that case took is not forgotten, since its page may still show it.
    */
-  readonly beginCase: Effect.Effect<void>;
+  readonly beginCase: (options?: { readonly continues?: boolean }) => Effect.Effect<void>;
   /** Why the browser stopped working (it crashed or closed), once it has. */
   readonly crashed: Effect.Effect<string | undefined>;
   /** When the video started, in epoch ms from `Clock`. */

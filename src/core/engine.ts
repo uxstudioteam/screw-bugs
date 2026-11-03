@@ -474,8 +474,12 @@ export class Engine extends Context.Service<
               );
               let crash: { readonly caseId: string; readonly message: string } | undefined;
               for (const [index, caseSpec] of cases.entries()) {
-                yield* session.beginCase;
+                // A case that continues goes on from the page the one before it left, whatever
+                // that case came to; the first case of a job cannot (see `JobSpec`).
+                const continuedFrom = caseSpec.continue === true ? cases[index - 1]?.id : undefined;
+                yield* session.beginCase({ continues: continuedFrom !== undefined });
                 const entry = yield* runCase(session.page, caseSpec, {
+                  continuedFrom,
                   jobUrl: spec.url,
                   caseNumber: index + 1,
                   evidenceFile: (fileName) => ({

@@ -476,8 +476,21 @@ export const CaseSpec = Schema.Struct({
     .annotate({
       description:
         'Run in order. Cases run one after another in one browser session, so cookies and storage ' +
-        'carry over. If the first step is not goto, the case starts at the job URL.',
+        'carry over. If the first step is not goto, the case starts at the job URL, unless it ' +
+        'continues.',
     }),
+  /**
+   * Starts where the case before it ended, on the same page, rather than at the job URL: for
+   * what a run makes along the way, such as a page generated at a new URL. Not on a job's first case.
+   */
+  continue: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        'Optional: true to start on the page the case before this one ended on, as it is, ' +
+        'instead of opening the job URL; for checks of what an earlier case made, each in a ' +
+        'case of its own. Runs even when that case failed. Not allowed on the first case.',
+    }),
+  ),
   /**
    * What success looks like, in one plain sentence, written by the caller when it plans the case.
    * Shown in the report next to the case; never interpreted, and it decides nothing.
@@ -533,7 +546,10 @@ export const JobSpec = Schema.Struct({
         Schema.makeFilter((cases) => {
           const ids = cases.map((c) => c.id);
           const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
-          return duplicate === undefined ? undefined : `Case ID "${duplicate}" is used twice`;
+          if (duplicate !== undefined) return `Case ID "${duplicate}" is used twice`;
+          return cases[0]?.continue === true
+            ? `The first case, "${cases[0].id}", cannot continue: there is no case before it to continue from. Remove "continue" from it, or put the case that sets the page up before it`
+            : undefined;
         }),
       )
       .annotate({

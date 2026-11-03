@@ -281,7 +281,7 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const written = new Map((bundle.findings?.cases ?? []).map((c) => [c.id, c]));
   return bundle.ledger.cases.map((entry) => {
     const spec = specs.get(entry.id);
-    const steps = spec ? withStartPage(spec.steps, bundle.spec.url) : [];
+    const steps = spec ? withStartPage(spec, bundle.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
     const records = new Map((entry.shots ?? []).map((shot) => [shot.path, shot]));
     const timings = new Map((entry.steps ?? []).map((timing) => [timing.index, timing]));

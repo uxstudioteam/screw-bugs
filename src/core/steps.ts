@@ -165,10 +165,16 @@ const wentOff: Record<Refusal['where'], string> = {
 
 /**
  * The first step of every case is a navigation, so each case starts from a known page: a case
- * that does not begin with goto starts at the job URL.
+ * that does not begin with goto starts at the job URL. A case that continues (`CaseSpec.continue`)
+ * starts where the case before it ended instead, with its own steps only.
  */
-export const withStartPage = (steps: ReadonlyArray<Step>, jobUrl: string): ReadonlyArray<Step> =>
-  steps[0]?.action === 'goto' ? steps : [{ action: 'goto', url: jobUrl }, ...steps];
+export const withStartPage = (
+  spec: Pick<CaseSpec, 'steps' | 'continue'>,
+  jobUrl: string,
+): ReadonlyArray<Step> =>
+  spec.continue === true || spec.steps[0]?.action === 'goto'
+    ? spec.steps
+    : [{ action: 'goto', url: jobUrl }, ...spec.steps];
 
 /** A step that could not run; `missing` counts only when what it looked for was not there. */
 const blocked = (error: PageActionFailed, missing?: Missing): StepOutcome => ({
@@ -587,6 +593,11 @@ export const runCase = (
      * checked, which is never sent.
      */
     readonly uploads?: ((path: string) => UploadSource | undefined) | undefined;
+    /**
+     * For a case that continues: the ID of the case before it, whose page it starts on. The
+     * ledger records it.
+     */
+    readonly continuedFrom?: string | undefined;
   },
 ): Effect.Effect<CaseEntry> =>
   Effect.gen(function* () {
@@ -595,7 +606,7 @@ export const runCase = (
     const shots: Array<Shot> = [];
     const timings: Array<StepTiming> = [];
     let count = 0;
-    const steps = withStartPage(spec.steps, options.jobUrl);
+    const steps = withStartPage(spec, options.jobUrl);
     // The implicit first goto is not one of the caller's steps, so it is reported as step 0.
     const offset = steps.length - spec.steps.length;
     /** The step running now, numbered as the ledger numbers them. */
@@ -655,7 +666,11 @@ export const runCase = (
         });
       });
 
-    const base = { id: spec.id, title: spec.title };
+    const base = {
+      id: spec.id,
+      title: spec.title,
+      ...(options.continuedFrom !== undefined ? { continuedFrom: options.continuedFrom } : {}),
+    };
     const done = (entry: Omit<CaseEntry, 'evidence' | 'evidenceNames'>): CaseEntry => ({
       ...entry,
       evidence,

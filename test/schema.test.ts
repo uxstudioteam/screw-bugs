@@ -161,6 +161,26 @@ describe('schema', () => {
     }),
   );
 
+  it.effect('lets any case but the first continue from the one before it', () =>
+    Effect.gen(function* () {
+      const steps = [{ action: 'expectText', text: 'Ready' }];
+      const job = (first: boolean) => ({
+        version: 1,
+        url: 'https://a.dev',
+        cases: [
+          { id: 'make', title: 'Make', steps, ...(first ? { continue: true } : {}) },
+          { id: 'check', title: 'Check', continue: true, steps },
+        ],
+      });
+      expect(Exit.isSuccess(yield* decodeJob(job(false)))).toBe(true);
+      const exit = yield* decodeJob(job(true));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain(
+        'The first case, "make", cannot continue: there is no case before it to continue from.',
+      );
+    }),
+  );
+
   it.effect('rejects new jobs with case IDs that differ only in case, but reads old ones', () =>
     Effect.gen(function* () {
       const step = { action: 'press', key: 'Tab' };

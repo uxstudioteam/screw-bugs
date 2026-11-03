@@ -41,7 +41,7 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
   const specs = new Map(casesOf(job.spec).map((spec) => [spec.id, spec]));
   const cases = ledger.cases.map((entry): EvidenceCase => {
     const spec = specs.get(entry.id);
-    const steps = spec ? withStartPage(spec.steps, job.spec.url) : [];
+    const steps = spec ? withStartPage(spec, job.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
     const timings = new Map((entry.steps ?? []).map((s) => [s.index, s]));
     return {
@@ -51,6 +51,7 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
       ...(entry.step !== undefined ? { step: entry.step } : {}),
       ...(entry.reason !== undefined ? { reason: entry.reason } : {}),
       ...(spec?.success?.trim() ? { success: spec.success } : {}),
+      ...(entry.continuedFrom !== undefined ? { continuedFrom: entry.continuedFrom } : {}),
       ...(entry.session !== undefined ? { session: entry.session } : {}),
       ...(entry.startMs !== undefined ? { startMs: Math.round(entry.startMs) } : {}),
       ...(entry.endMs !== undefined ? { endMs: Math.round(entry.endMs) } : {}),

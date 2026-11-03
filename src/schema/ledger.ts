@@ -15,6 +15,11 @@ export const CaseEntry = Schema.Struct({
   id: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
   status: CaseStatus,
+  /**
+   * For a case that continued (`CaseSpec.continue`): the ID of the case before it, on whose page
+   * it started rather than at the job URL.
+   */
+  continuedFrom: Schema.optionalKey(Schema.String),
   /** Why the case did not pass, in plain language. Never DOM or browser logs. */
   reason: Schema.optionalKey(Schema.String),
   /**

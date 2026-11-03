@@ -226,7 +226,10 @@ const StartRunInput = Schema.Struct({
       description:
         'Cases to run in order, one after another in one browser session (cookies and storage ' +
         'carry over), recorded as one video. Give each a "success" sentence saying what success ' +
-        'looks like. Omit for one "page loads" case ' +
+        'looks like. Every case starts at the job URL (or its first goto), unless it has ' +
+        '"continue":true: then it starts on the page the case before it ended on, such as a page ' +
+        'an earlier case generated, so each check can be a case of its own (not on the first case). ' +
+        'Omit for one "page loads" case ' +
         '(loads the URL, passes without an HTTP error, takes a screenshot). Step examples: ' +
         '{"action":"goto","url":"/login"}, ' +
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +

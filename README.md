@@ -372,6 +372,55 @@ input or chooser is given more than one file. A screenshot after the upload show
 ledger records each file's name and size (never its contents) with the step, and the evidence pack
 lists the file names. Files are never copied into the run folder.
 
+### Continuing a case
+
+Every case starts by opening the job URL (or its first `goto`), so what an earlier case made, such
+as a page generated at a URL that only exists in this run, would be gone. A case with
+`"continue": true` opens nothing: it starts on the page the case before it ended on, as it was.
+That way each check of what a case made is a case of its own, and one failure hides no other:
+
+```json
+{
+  "cases": [
+    {
+      "id": "generate",
+      "title": "Generate a portfolio",
+      "steps": [
+        { "action": "click", "target": { "role": "button", "name": "Generate" } },
+        { "action": "expectText", "text": "Your portfolio is ready", "timeoutMs": 120000 }
+      ]
+    },
+    {
+      "id": "no-sample-logos",
+      "title": "The portfolio shows no sample client logos",
+      "continue": true,
+      "steps": [{ "action": "expectNoText", "text": "Acme" }]
+    },
+    {
+      "id": "linkedin",
+      "title": "The LinkedIn link goes to the user's profile",
+      "continue": true,
+      "steps": [
+        {
+          "action": "expectLink",
+          "target": { "role": "link", "name": "LinkedIn" },
+          "href": "linkedin.com/in/"
+        }
+      ]
+    }
+  ]
+}
+```
+
+A continuing case runs whatever the case before it came to, failed or blocked; only a browser that
+crashed stops the run, as always. Tabs and windows the case before it opened are closed, and its
+page loads are not judged again, but a way off the web it took (such as a `data:` frame) still
+blocks the continuing case. The first case of a job cannot continue: that job is rejected
+(`The first case, "generate", cannot continue: there is no case before it to continue from. …`).
+The ledger and the evidence pack record `continuedFrom` (the ID of the case before it), and the
+report says `Continued from case generate, on the page it ended on`. Its steps are its own, from
+step 1, without the added opening navigation.
+
 A case may also have `success`: one plain sentence of what success looks like, shown in the report
 next to the case and never interpreted.
 
@@ -395,7 +444,7 @@ recorded as one continuous video (`video/session-1.webm`, at most 1280×720). Co
 carry over from one case to the next, so a case can rely on what an earlier one did (signing in)
 and can be affected by it. A failed or blocked case does not stop the session; only a browser that
 crashes does, and the cases after it are then `not_verified`. A case whose first step is not `goto`
-starts at the job URL. A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
+starts at the job URL, unless it continues (see below). A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
 error, and takes a screenshot. Waiting for elements and expectations gives up after 5 seconds, and
 page loads after 15, unless a step gives its own `timeoutMs`.
 

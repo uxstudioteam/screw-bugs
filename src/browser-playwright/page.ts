@@ -398,13 +398,14 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
 
     /**
      * Forgets everything of the last case: its loads (one still going is no longer judged), where
-     * it went and its HTTP errors. Loads from now on are the new case's step 0.
+     * it went and its HTTP errors. Loads from now on are the new case's step 0. With `keepRefused`,
+     * a way off the web it took is kept, for a case that goes on from its page.
      */
-    reset: () => {
+    reset: (keepRefused = false) => {
       loads = new Map();
       step = 0;
       stepTimeoutMs = NAVIGATION_TIMEOUT_MS;
-      refused = undefined;
+      if (!keepRefused) refused = undefined;
       httpErrors = [];
     },
   };
@@ -1283,13 +1284,14 @@ export const newSession = (
     const watch = watchContext(context, page, clock);
     return {
       page: pageOperations(page, watch),
-      beginCase: Effect.tryPromise(async () => {
-        for (const other of context.pages()) if (other !== page) await other.close();
-      }).pipe(
-        Effect.timeoutOption(ACTION_TIMEOUT_MS),
-        Effect.ignore,
-        Effect.andThen(Effect.sync(() => watch.reset())),
-      ),
+      beginCase: (options) =>
+        Effect.tryPromise(async () => {
+          for (const other of context.pages()) if (other !== page) await other.close();
+        }).pipe(
+          Effect.timeoutOption(ACTION_TIMEOUT_MS),
+          Effect.ignore,
+          Effect.andThen(Effect.sync(() => watch.reset(options?.continues === true))),
+        ),
       crashed: Effect.sync(() => crashed),
       videoStartedAt,
       close,
