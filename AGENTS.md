@@ -57,6 +57,10 @@ All code must:
   for browsers built into coding tools that cannot open `file://`. The server starts on first need,
   one per MCP process; `SCREW_BUGS_SERVE=0` turns it off (then the path alone). It binds
   127.0.0.1, checks the Host header and serves only report files inside `.screw-bugs/runs`.
+  Each project has a stable port in 41000–41999 (a hash of its runs folder's real path); when a
+  report server for the same folder holds it (`GET /.screw-bugs/identity` gives a marker and a
+  hash of the folder, never its path), the URL is that server's, and later calls check again and
+  take the port over once it is free. Anything else on the port means a free port instead.
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.

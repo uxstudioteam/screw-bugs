@@ -684,18 +684,34 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
 
 - From an agent, `run_status` (and `submit_findings`) give the report's URL on the line after its
   path. The MCP server starts a small local server for this the first time it has a report to give,
-  on a free port, and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0`
-  turns it off, and replies then give the path alone.
+  and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
+  replies then give the path alone.
 - From a terminal, `screw-bugs report <job-id> --serve` writes the report as `report` does, prints
-  its URL and serves until Ctrl+C (which exits with 130, like any interrupted command). It picks a
-  free port; `--port <n>` asks for one, and fails if that port is taken. With `--json` it prints
-  `{ "url": "...", "ok": true, "path": "..." }`.
+  its URL and serves until Ctrl+C (which exits with 130, like any interrupted command). With
+  `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
+
+**Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
+real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP
+processes, sessions and `report --serve`, as long as one of them serves the project.
+
+- If that port is free, the server takes it.
+- If a screw-bugs report server for the same project already holds it, that one is used: replies
+  give its URL, and `report --serve` prints it and ends at once (`"reused": true`). An MCP server
+  checks again each time it gives a URL, and takes the port over once the other process has gone.
+- If anything else holds it (another project whose hash landed on the same port, or another
+  program), the server takes a free port instead, and its links last as long as it runs.
+- `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
+  free one).
+
+A server tells others which folder it serves at `GET /.screw-bugs/identity`, which answers
+`{ "app": "screw-bugs-report-server", "root": "<hash>" }`: a hash of the folder's real path, never
+the path itself, behind the same checks as everything else.
 
 Both listen on 127.0.0.1 only, answer only requests addressed to `127.0.0.1` or `localhost`, and
 serve only the project's run folders, read-only: reports, screenshots, videos and JSON files. They
 never list folders or serve dotfiles, anything outside `.screw-bugs/runs` or symlinks out of it.
 Videos are served with HTTP range requests, so they play and seek (unlike `python3 -m
-http.server`). A URL works as long as the process that serves it runs.
+http.server`). A URL works as long as some process serves the project on its port.
 
 ### CI
 
