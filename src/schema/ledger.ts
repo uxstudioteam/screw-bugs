@@ -122,6 +122,8 @@ export const ReportBundle = Schema.Struct({
   files: Schema.Struct({
     ledger: Schema.String,
     html: Schema.optionalKey(Schema.String),
+    /** The walkthrough (`runFiles.walkthrough`), when one was written with this report. */
+    walkthrough: Schema.optionalKey(Schema.String),
     evidenceDir: Schema.String,
   }),
   /** The agent's write-up, once it submitted one. */
@@ -146,6 +148,11 @@ export const runFiles = {
   html: 'report.html',
   /** The report of a run whose process is gone, written by whoever reads its status. */
   interruptedHtml: 'report-interrupted.html',
+  /**
+   * The run's walkthrough: its video with every step as a clickable script. Written with
+   * `report.html`, by whoever writes that, never by itself or with `report-interrupted.html`.
+   */
+  walkthrough: 'walkthrough.html',
   evidenceDir: 'evidence',
   /** The evidence pack of an ended run, written by the run. */
   evidence: 'evidence.json',

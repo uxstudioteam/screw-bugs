@@ -67,6 +67,8 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .brand { font-weight: 700; letter-spacing: -0.01em; }
 .brand-sub { font-weight: 400; color: var(--ink-3); margin-left: 6px; }
 .job { flex: 1; }
+.walkthrough-link { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 14px; }
+.walkthrough-link .icon { width: 13px; height: 13px; }
 .job code { color: var(--ink-2); }
 .theme { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 6px; overflow: hidden; }
 .theme[hidden] { display: none; }

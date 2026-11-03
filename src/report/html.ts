@@ -11,13 +11,25 @@ import {
 import {
   type Box,
   type CaseEntry,
-  type CaseStatus,
   isWebUrl,
   type PlacedMark,
   type ReportBundle,
   runFiles,
 } from '../schema/index.js';
+import {
+  badge,
+  byAgent,
+  byCode,
+  html,
+  icon,
+  Markup,
+  safeRelative,
+  textParts,
+  themeSwitch,
+  type Value,
+} from './markup.js';
 import { cspHash } from './sha256.js';
+import { renderWalkthrough } from './walkthrough.js';
 import { styles } from './styles.js';
 import {
   type CaseView,
@@ -39,52 +51,10 @@ import {
   statusLabel,
   statuses,
   stepParts,
-  type TextPart,
   uploadNotes,
   type VideoView,
   waitNote,
 } from './view.js';
-
-/** Markup that is already safe. Everything else that goes into the page is escaped. */
-class Markup {
-  constructor(readonly value: string) {}
-  toString(): string {
-    return this.value;
-  }
-}
-
-const escapeHtml = (text: string): string =>
-  text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-
-type Value = Markup | string | number | boolean | null | undefined | ReadonlyArray<Value>;
-
-const render = (value: Value): string => {
-  if (value instanceof Markup) return value.value;
-  if (Array.isArray(value)) return value.map(render).join('');
-  if (value === undefined || value === null || value === false) return '';
-  return escapeHtml(String(value));
-};
-
-/** A template whose interpolations are escaped unless they are markup themselves. */
-const html = (strings: TemplateStringsArray, ...values: ReadonlyArray<Value>): Markup =>
-  new Markup(strings.reduce((out, string, i) => out + render(values[i - 1]) + string));
-
-/**
- * Paths from the ledger should look like `evidence/01/02-name.png` or `video/session-1.webm`.
- * Anything else (absolute paths, `..`, URL schemes) is not linked, so a damaged ledger cannot
- * point the page elsewhere.
- */
-const safeRelative = (path: string | undefined): string | undefined =>
-  path !== undefined &&
-  /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) &&
-  !path.split('/').includes('..')
-    ? path
-    : undefined;
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme
@@ -116,38 +86,6 @@ const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
 export const REPORT_CSP =
   "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
   `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
-
-/* One distinct shape per status, so a status never depends on color alone. */
-const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip' | 'play', Markup> = {
-  passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
-  failed: html`<path d="M5 5l6 6M11 5l-6 6" />`,
-  blocked: html`<path d="M4 8h8" />`,
-  not_verified: html`<circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" />`,
-  done: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
-  skipped: html``,
-  pen: html`<path d="M3 13l1-3.5 6.5-6.5 2.5 2.5-6.5 6.5zM9.5 4l2.5 2.5" />`,
-  chip: html`<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /><path d="M6 6.5h4M6 9.5h4" />`,
-  play: html`<path d="M5 3.5l7.5 4.5-7.5 4.5z" />`,
-};
-
-const icon = (kind: keyof typeof icons, extraClass = '') =>
-  html`<svg class="icon ${extraClass}" viewBox="0 0 16 16" aria-hidden="true">${icons[kind]}</svg>`;
-
-const badge = (status: CaseStatus) =>
-  html`<span class="badge s-${status}">${icon(status)}<span>${statusLabel[status]}</span></span>`;
-
-/** Who wrote a part of the page: the agent's write-up, or code that ran the browser. */
-const byAgent = html`<span class="by by-agent">${icon('pen')}Agent's write-up</span>`;
-const byCode = html`<span class="by by-code">${icon('chip')}Decided by code</span>`;
-
-const textParts = (parts: ReadonlyArray<TextPart>) =>
-  parts.map((part) =>
-    part.kind === 'text'
-      ? html`${part.text}`
-      : part.kind === 'value'
-        ? html`<q class="value">${part.text}</q>`
-        : html`<code>${part.text}</code>`,
-  );
 
 const caseAnchor = (id: string) => `case-${id}`;
 const videoId = (entry: CaseEntry) => `video-${entry.id}`;
@@ -856,12 +794,6 @@ const videoSummary = (bundle: ReportBundle) => {
   });
 };
 
-const themeSwitch = html`<div class="theme" id="theme" role="group" aria-label="Color theme" hidden>
-  <button type="button" data-theme-set="light" aria-pressed="false">Light</button
-  ><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button
-  ><button type="button" data-theme-set="system" aria-pressed="true">System</button>
-</div>`;
-
 /**
  * A self-contained HTML report: inline CSS, one tiny inline script, no fonts or network.
  * Screenshots and the video are linked by paths relative to the run folder, so the page works from
@@ -879,6 +811,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
   const host = URL.canParse(spec.url) ? new URL(spec.url).host : spec.url;
   const nextTests = findings?.nextTests ?? [];
+  const walkthrough = safeRelative(bundle.files.walkthrough);
   const page = html`<!doctype html>
     <html lang="en">
       <head>
@@ -899,6 +832,13 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
           <header class="masthead">
             <span class="brand">screw-bugs <span class="brand-sub">QA report</span></span>
             <span class="job"><code>${bundle.jobId}</code></span>
+            ${
+              walkthrough
+                ? html`<a class="walkthrough-link" href="${walkthrough}"
+                    >${icon('play')}Walkthrough</a
+                  >`
+                : ''
+            }
             ${themeSwitch}
           </header>
 
@@ -1001,4 +941,5 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
 /** The report module's renderer, for the engine to write a run's report. */
 export const ReportRendererHtml = Layer.succeed(ReportRenderer, {
   html: (bundle) => renderHtmlReport(bundle),
+  walkthrough: (bundle) => renderWalkthrough(bundle),
 });

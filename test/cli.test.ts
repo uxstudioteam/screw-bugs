@@ -734,6 +734,7 @@ layer(NodeServices.layer)('cli', (it) => {
       const root = yield* tempRoot;
       let renders = 0;
       const failing = Layer.succeed(ReportRenderer, {
+        walkthrough: () => '<p>Walkthrough</p>',
         html: () => {
           renders += 1;
           throw new Error('disk full');

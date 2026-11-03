@@ -1334,6 +1334,7 @@ layer(NodeServices.layer)('Engine', (it) => {
           Layer.merge(
             engineWith(root, browserWith(site), {
               renderer: Layer.succeed(ReportRenderer, {
+                walkthrough: () => '<p>Walkthrough</p>',
                 html: () => {
                   throw new Error('disk full');
                 },
