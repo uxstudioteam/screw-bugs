@@ -493,7 +493,10 @@ const SEEN_OPACITY = 0.1;
 interface VisibleFrame {
   readonly frame: Frame;
   readonly parent: number | undefined;
-  readonly element: Omit<ShotFrame, 'box' | 'url' | 'parent' | 'truncated' | 'unread'>;
+  readonly element: Omit<
+    ShotFrame,
+    'box' | 'url' | 'parent' | 'truncated' | 'unread' | 'framesUnread'
+  >;
   readonly content: Box;
   readonly shown: Box;
   readonly cut: Box | undefined;
@@ -1767,7 +1770,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const framed = yield* within(
           FRAMES_TIMEOUT_MS,
           Effect.gen(function* () {
-            const { listed, found } = yield* visibleFrames(page, view, FRAMES_MAX);
+            const { listed, found, unread } = yield* visibleFrames(page, view, FRAMES_MAX);
             let budget = FRAME_CANDIDATES_TOTAL;
             const read = [];
             for (const frame of listed) {
@@ -1809,7 +1812,12 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                         : undefined,
               });
             }
-            return { read, found };
+            // Frames that could not be described, by the document they are in (`-1` the page's):
+            // kept as counts, so a highlight that names a frame there is never taken as unique.
+            const unreadIn = new Map<number, number>();
+            for (const { parent } of unread)
+              unreadIn.set(parent ?? -1, (unreadIn.get(parent ?? -1) ?? 0) + 1);
+            return { read, found, unreadIn };
           }),
         );
         const bytes = yield* attempt(
@@ -1871,6 +1879,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             url: frame.frame.url().slice(0, 300),
             ...(inner?.truncated !== undefined ? { truncated: inner.truncated } : {}),
             ...(unread !== undefined ? { unread } : {}),
+            ...(framed?.unreadIn.has(index) === true
+              ? { framesUnread: framed.unreadIn.get(index)! }
+              : {}),
           });
           const cutOnImage =
             cut === undefined ? undefined : scaled({ ...cut, x: cut.x + dx, y: cut.y + dy }, scale);
@@ -1904,6 +1915,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           ...(framed !== undefined && framed.found > frames.length
             ? { framesFound: framed.found }
             : {}),
+          ...(framed?.unreadIn.has(-1) === true ? { framesUnread: framed.unreadIn.get(-1)! } : {}),
           ...(nodes.length > 0 ? { nodes } : {}),
         } satisfies ShotCapture;
       }),

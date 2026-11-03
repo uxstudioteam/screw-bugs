@@ -347,6 +347,11 @@ export const ShotFrame = Schema.Struct({
   truncated: Schema.optionalKey(Truncated),
   /** Why none of its elements were saved, such as a frame that did not answer in time. */
   unread: Schema.optionalKey(Schema.String),
+  /**
+   * How many frames in its document could not be described (see `ShotPage.framesUnread`).
+   * Missing when none, and in older sidecars.
+   */
+  framesUnread: Schema.optionalKey(Schema.Int),
 });
 export type ShotFrame = typeof ShotFrame.Type;
 
@@ -377,6 +382,12 @@ export const ShotPage = Schema.Struct({
   frames: Schema.optionalKey(Schema.Array(ShotFrame)),
   /** How many frames were visible, when more than `frames` holds. */
   framesFound: Schema.optionalKey(Schema.Int),
+  /**
+   * How many frames in the page itself could not be described, so whether they showed or what
+   * they are is unknown: a frame a highlight names cannot be told apart from them. Frames inside
+   * a frame are counted in that frame's `framesUnread`. Missing when none, and in older sidecars.
+   */
+  framesUnread: Schema.optionalKey(Schema.Int),
   /**
    * The elements that hold candidates, of the page and then of each frame, which candidates'
    * `up` point into. Missing in older sidecars.

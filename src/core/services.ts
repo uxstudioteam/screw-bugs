@@ -78,6 +78,8 @@ export interface ShotCapture {
   readonly frames?: ReadonlyArray<ShotFrame> | undefined;
   /** How many frames were visible, when more than `frames` holds. */
   readonly framesFound?: number | undefined;
+  /** How many frames in the page itself could not be described (see `ShotPage.framesUnread`). */
+  readonly framesUnread?: number | undefined;
   /** The elements that hold candidates (see `ShotPage.nodes`). */
   readonly nodes?: ReadonlyArray<PageNode> | undefined;
 }

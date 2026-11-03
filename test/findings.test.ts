@@ -1167,6 +1167,36 @@ describe('placing highlights in frames', () => {
       reason:
         "only 3 of this screenshot's 9 frames were saved, so the frame cannot be told apart for sure",
     });
+    // A frame in the page that could not be described could match too: never unique.
+    expect(
+      resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, { ...framed, framesUnread: 1 }),
+    ).toEqual({
+      _tag: 'ambiguous',
+      reason:
+        '1 other frame beside it could not be read, so the frame cannot be told apart for sure',
+    });
+    expect(
+      resolveHighlight(
+        { frame: { css: 'iframe.gone' }, text: 'x' },
+        { ...framed, framesUnread: 2 },
+      ),
+    ).toEqual({
+      _tag: 'missing',
+      reason: 'frame not found among the frames saved with this screenshot; 2 could not be read',
+    });
+    // Unread frames inside another frame say nothing about the page's own frames.
+    const deeper: ShotPage = {
+      ...framed,
+      frames: framed.frames!.map((f, i) => (i === 2 ? { ...f, framesUnread: 3 } : f)),
+    };
+    expect(resolveHighlight({ frame: preview, text: "Hi, I'm Nadia" }, deeper)._tag).toBe('found');
+    // An older sidecar, without the field, resolves as before.
+    expect(
+      resolveHighlight(
+        { frame: preview, text: "Hi, I'm Nadia" },
+        Schema.decodeUnknownSync(ShotPage)(JSON.parse(JSON.stringify(framed))),
+      )._tag,
+    ).toBe('found');
   });
 
   it("judges a frame's elements against that frame's own truncation", () => {

@@ -50,6 +50,15 @@ const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  // Two frames a highlight's `iframe.f` matches, one of which says it is visible with a string,
+  // so it cannot be described; and the same page with only one of them matching.
+  '/frames-unread': `<!doctype html><title>Frames</title>
+    <iframe class="f" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>
+    <iframe class="f" id="odd" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>
+    <script>document.getElementById('odd').checkVisibility = function () { return 'yes'; };</script>`,
+  '/frames-read': `<!doctype html><title>Frames</title>
+    <iframe class="f" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>
+    <iframe class="g" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>`,
   // Text in boxes with nothing between them in the markup, inline text that runs on, and text
   // nobody sees.
   '/nav': `<!doctype html><title>Nav</title>
@@ -3559,6 +3568,81 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(shot.candidates.some((c) => c.text === 'Page')).toBe(true);
         // A description without what it must have is refused too.
         expect(Schema.decodeUnknownExit(FrameInfo)({ tag: 'iframe' })._tag).toBe('Failure');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'never calls a frame unique beside one it could not read',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              {
+                id: 'unread',
+                title: 'Two matching frames, one unread',
+                steps: [
+                  { action: 'goto', url: '/frames-unread' },
+                  { action: 'screenshot', name: 'unread' },
+                ],
+              },
+              {
+                id: 'read',
+                title: 'One matching frame, all read',
+                steps: [
+                  { action: 'goto', url: '/frames-read' },
+                  { action: 'screenshot', name: 'read' },
+                ],
+              },
+            ],
+          });
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
+            ['unread', 'passed'],
+            ['read', 'passed'],
+          ]);
+
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          const sidecar = (index: number, name: string) =>
+            fs
+              .readFileString(
+                path.join(dir, ledger.cases[index]!.shots!.find((s) => s.name === name)!.page!),
+              )
+              .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))));
+          const highlight = { frame: { css: 'iframe.f' }, text: 'Inside' };
+          // The frame it could not read is left out, but counted: the one saved is not unique.
+          const unread = yield* sidecar(0, 'unread');
+          expect(unread.frames).toHaveLength(1);
+          expect(unread.framesUnread).toBe(1);
+          expect(resolveHighlight(highlight, unread)).toEqual({
+            _tag: 'ambiguous',
+            reason:
+              '1 other frame beside it could not be read, so the frame cannot be told apart for sure',
+          });
+          // Every frame read: the one that matches gets its box.
+          const read = yield* sidecar(1, 'read');
+          expect(read.frames).toHaveLength(2);
+          expect(read.framesUnread).toBeUndefined();
+          expect(resolveHighlight(highlight, read)._tag).toBe('found');
+        }).pipe(Effect.provide(engine));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

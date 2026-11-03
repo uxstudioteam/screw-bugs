@@ -694,6 +694,7 @@ export const runCase = (
               ? { frames: captured.frames }
               : {}),
             ...(captured.framesFound !== undefined ? { framesFound: captured.framesFound } : {}),
+            ...(captured.framesUnread !== undefined ? { framesUnread: captured.framesUnread } : {}),
             ...(captured.nodes !== undefined && captured.nodes.length > 0
               ? { nodes: captured.nodes }
               : {}),

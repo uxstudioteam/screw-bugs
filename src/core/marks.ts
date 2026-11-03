@@ -385,7 +385,7 @@ const documentOf = (page: ShotPage, frame: number | undefined): ShotPage => {
     return at === undefined ? c : { ...c, parent: at };
   });
   const truncated = frame === undefined ? page.truncated : page.frames?.[frame]?.truncated;
-  const { truncated: _t, frames: _f, framesFound: _n, ...rest } = page;
+  const { truncated: _t, frames: _f, framesFound: _n, framesUnread: _u, ...rest } = page;
   return { ...rest, candidates, ...(truncated !== undefined ? { truncated } : {}) };
 };
 
@@ -402,6 +402,8 @@ const resolveFrame = (
   if (problem !== undefined) return { _tag: 'missing', reason: problem };
   const frames = page.frames ?? [];
   const some = page.framesFound !== undefined && page.framesFound > frames.length;
+  /** Frames beside these that could not be described: any of them could match too. */
+  const unread = (parent === undefined ? page.framesUnread : frames[parent]?.framesUnread) ?? 0;
   const all = frames.flatMap((f, index) => {
     const how = f.parent === parent ? matchOf(target, f, css, () => frameElement(f)) : undefined;
     return how === undefined ? [] : [{ f, index, how }];
@@ -414,7 +416,9 @@ const resolveFrame = (
       _tag: 'missing',
       reason: some
         ? `frame not found among the ${frames.length} frames saved with this screenshot; the page had more`
-        : 'frame not found on this screenshot',
+        : unread > 0
+          ? `frame not found among the frames saved with this screenshot; ${unread} could not be read`
+          : 'frame not found on this screenshot',
     };
   const left = matched.some((m) => m.how === 'exact')
     ? matched.filter((m) => m.how === 'exact')
@@ -429,6 +433,11 @@ const resolveFrame = (
     return {
       _tag: 'ambiguous',
       reason: `only ${frames.length} of this screenshot's ${page.framesFound} frames were saved, so the frame cannot be told apart for sure`,
+    };
+  if (unread > 0)
+    return {
+      _tag: 'ambiguous',
+      reason: `${unread} other frame${unread === 1 ? '' : 's'} beside it could not be read, so the frame cannot be told apart for sure`,
     };
   if (first.f.unread !== undefined)
     return { _tag: 'missing', reason: `nothing in that frame was saved: ${first.f.unread}` };
