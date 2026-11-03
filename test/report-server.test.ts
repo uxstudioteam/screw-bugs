@@ -33,6 +33,13 @@ const project = Effect.gen(function* () {
     path.join(projectRoot, '.screw-bugs', 'secret.json'),
     path.join(run, 'link.json'),
   );
+  // Inside the runs folder: one to a file we serve, one to a dotfile we do not.
+  yield* fs.symlink(path.join(run, 'evidence', '01', '01-home.png'), path.join(run, 'alias.png'));
+  yield* fs.symlink(path.join(run, '.hidden.json'), path.join(run, 'sneaky.json'));
+  // Names whose "extension" is a key every object inherits.
+  for (const name of ['secret.constructor', 'x.__proto__', 'x.toString', 'x.hasOwnProperty']) {
+    yield* fs.writeFileString(path.join(run, name), 'secret');
+  }
   return { projectRoot, runs, run };
 });
 
@@ -98,6 +105,46 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const past = yield* get('/job-1/video/session-1.webm', { range: 'bytes=5000-' });
       expect(past.status).toBe(416);
       expect(past.headers['content-range']).toBe('bytes */1000');
+
+      const suffix = yield* get('/job-1/video/session-1.webm', { range: 'bytes=-100' });
+      expect(suffix.status).toBe(206);
+      expect(suffix.headers['content-range']).toBe('bytes 900-999/1000');
+      expect(new Uint8Array(yield* suffix.arrayBuffer)).toEqual(VIDEO.slice(900));
+
+      const backwards = yield* get('/job-1/video/session-1.webm', { range: 'bytes=99-0' });
+      expect(backwards.status).toBe(416);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('answers a malformed or multi-part Range with the whole file', () =>
+    Effect.gen(function* () {
+      const { get } = yield* serving;
+      for (const range of ['bytes=abc', 'items=0-99', 'bytes=0-1,5-6', 'bytes=-', 'bytes=1x-2']) {
+        const response = yield* get('/job-1/video/session-1.webm', { range });
+        expect([range, response.status, response.headers['content-range']]).toEqual([
+          range,
+          200,
+          undefined,
+        ]);
+        expect((yield* response.arrayBuffer).byteLength).toBe(1000);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('answers HEAD with the headers of GET and no body', () =>
+    Effect.gen(function* () {
+      const { base } = yield* serving;
+      const client = yield* HttpClient.HttpClient;
+      const head = yield* client.execute(
+        HttpClientRequest.head(`${base}/job-1/video/session-1.webm`),
+      );
+      expect(head.status).toBe(200);
+      expect(head.headers['content-type']).toBe('video/webm');
+      expect(head.headers['content-length']).toBe('1000');
+      expect(head.headers['accept-ranges']).toBe('bytes');
+      expect((yield* head.arrayBuffer).byteLength).toBe(0);
+      const missing = yield* client.execute(HttpClientRequest.head(`${base}/job-1/missing.png`));
+      expect(missing.status).toBe(404);
     }).pipe(Effect.scoped),
   );
 
@@ -113,8 +160,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         '/job-1/.hidden.json',
         '/job-1/notes.txt',
         '/job-1/link.json',
+        '/job-1/sneaky.json',
         '/job-1/..%2f..%2fsecret.json',
         '/%2e%2e/secret.json',
+        '/job-1/secret.constructor',
+        '/job-1/x.__proto__',
+        '/job-1/x.toString',
+        '/job-1/x.hasOwnProperty',
       ]) {
         expect([url, (yield* get(url)).status]).toEqual([url, 404]);
       }
@@ -129,6 +181,42 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       }
       expect((yield* callApp(runs, '/job-1/report.html')).status).toBe(200);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect('rejects a raw # or other odd request targets, so a fragment cannot hide a path', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      for (const url of [
+        // Checked as report.html by a guard that drops the fragment; served as link.json, a
+        // symlink to a secret outside the runs folder, by a server that keeps it.
+        '/job-1/report.html#/../../job-1/link.json',
+        '/job-1/report.html#x',
+        '/job-1/report.html?a#/../link.json',
+        'job-1/report.html',
+        'http://127.0.0.1:1/job-1/report.html',
+        '/job-1/report .html',
+        '/job-1/report.html\t',
+        '/job-1//report.html',
+        '/job-1/%5c..%5creport.html',
+        '/job-1/report%00.html',
+        '/job-1/%E0%A4%A.html',
+      ]) {
+        expect([url, (yield* callApp(runs, url)).status]).toEqual([url, 404]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    'serves the canonical path it checked: a symlink inside the folder, never a dotfile',
+    () =>
+      Effect.gen(function* () {
+        const { runs } = yield* project;
+        const alias = yield* callApp(runs, '/job-1/alias.png');
+        expect(alias.status).toBe(200);
+        expect(alias.headers['content-type']).toBe('image/png');
+        expect((yield* callApp(runs, '/job-1/sneaky.json')).status).toBe(404);
+        expect((yield* callApp(runs, '/job-1/report.html?v=2')).status).toBe(200);
+      }).pipe(Effect.scoped),
   );
 
   it.effect('answers only requests addressed to this machine by name, and only reads', () =>
@@ -147,6 +235,34 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     Effect.gen(function* () {
       const { base } = yield* serving;
       expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('closes its socket when its scope closes', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const client = yield* HttpClient.HttpClient;
+      const base = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const base = yield* startReportServer(runs, 0);
+          expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
+          return base;
+        }),
+      );
+      const after = yield* client.get(`${base}/job-1/report.html`).pipe(Effect.flip);
+      expect(after._tag).toBe('HttpClientError');
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('fails with serve_failed for a port that is taken', () =>
+    Effect.gen(function* () {
+      const { runs, base } = yield* serving;
+      const taken = Number(new URL(base).port);
+      const failure = yield* startReportServer(runs, taken).pipe(Effect.scoped, Effect.flip);
+      expect(failure.reason).toBe('serve_failed');
+      expect(failure.code).toBe(2);
+      expect(failure.message).toContain(`127.0.0.1:${taken}`);
+      expect(failure.message).toContain('--port');
     }).pipe(Effect.scoped),
   );
 
@@ -189,6 +305,48 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           expect(yield* server.urlOf(path.join(projectRoot, 'elsewhere.html'))).toBeUndefined();
         }),
       );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer starts once for calls that need it at the same time', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const report = path.join(run, 'report.html');
+      const urls = yield* withReportServer(projectRoot, (server) =>
+        Effect.all(
+          Array.from({ length: 8 }, () => server.urlOf(report)),
+          {
+            concurrency: 'unbounded',
+          },
+        ),
+      );
+      // Two servers would be on two free ports.
+      expect(new Set(urls).size).toBe(1);
+      expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/job-1\/report\.html$/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer gives no URL when it cannot start, and stops when its scope closes', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      // A file where the runs folder should be: the server cannot start.
+      const broken = yield* tempRoot;
+      yield* fs.makeDirectory(path.join(broken, '.screw-bugs'));
+      yield* fs.writeFileString(path.join(broken, '.screw-bugs', 'runs'), 'not a folder');
+      const none = yield* withReportServer(broken, (server) =>
+        server.urlOf(path.join(broken, '.screw-bugs', 'runs', 'job-1', 'report.html')),
+      );
+      expect(none).toBeUndefined();
+
+      const { projectRoot, run } = yield* project;
+      const url = yield* withReportServer(projectRoot, (server) =>
+        server.urlOf(path.join(run, 'report.html')),
+      );
+      const after = yield* client.get(url!).pipe(Effect.flip);
+      expect(after._tag).toBe('HttpClientError');
     }).pipe(Effect.scoped),
   );
 

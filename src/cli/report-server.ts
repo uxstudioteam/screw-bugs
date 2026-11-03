@@ -34,20 +34,46 @@ export const SERVED_TYPES: Readonly<Record<string, string>> = {
 
 const notFound = HttpServerResponse.text('Not found', { status: 404 });
 
-/** The path a request names under the root, as decoded segments; undefined for a bad one. */
+/** The extension of a file name we may serve (an own key of `SERVED_TYPES`), or undefined. */
+const servedExtension = (name: string): string | undefined => {
+  const dot = name.lastIndexOf('.');
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  return Object.hasOwn(SERVED_TYPES, extension) ? extension : undefined;
+};
+
+/**
+ * Whether these path segments name a file we may serve: no empty segment, `..`, dotfile or dot
+ * folder, and an allowed extension.
+ */
+const servable = (segments: ReadonlyArray<string>): boolean =>
+  segments.length > 0 &&
+  segments.every((s) => s !== '' && !s.startsWith('.')) &&
+  servedExtension(segments.at(-1)!) !== undefined;
+
+/** Whether `text` has a control character (C0 or DEL) or a backslash. */
+const hasControlOrBackslash = (text: string): boolean =>
+  [...text].some((c) => c === '\\' || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+
+/**
+ * The path a request target names under the root, as decoded segments; undefined for anything
+ * odd. A target is an absolute path, maybe with a query (dropped); no raw fragment (`#` is never
+ * sent by a browser), whitespace, control characters or backslashes, and none of the last two
+ * once decoded.
+ */
 const requestSegments = (url: string): ReadonlyArray<string> | undefined => {
-  const pathname = url.split(/[?#]/, 1)[0] ?? '';
+  if (!url.startsWith('/') || /[#\s]/.test(url) || hasControlOrBackslash(url)) return undefined;
+  const query = url.indexOf('?');
+  const pathname = query === -1 ? url : url.slice(0, query);
   let decoded: string;
   try {
     decoded = decodeURIComponent(pathname);
   } catch {
     return undefined;
   }
-  if (decoded.includes('\0') || decoded.includes('\\')) return undefined;
-  const segments = decoded.split('/').filter((s) => s !== '');
-  // No `..`, no dotfiles or dot folders, nothing empty.
-  if (segments.length === 0 || segments.some((s) => s.startsWith('.'))) return undefined;
-  return segments;
+  // Decoded, only what no file name here has; `#`, `?` and spaces are re-encoded when served.
+  if (hasControlOrBackslash(decoded)) return undefined;
+  const segments = decoded.slice(1).split('/');
+  return servable(segments) ? segments : undefined;
 };
 
 /**
@@ -66,16 +92,21 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
     mimeTypes: SERVED_TYPES,
   });
 
-  /** The real path of the file a request names, if it is one we may serve. */
-  const allowed = (url: string) =>
+  /**
+   * The file a request names, resolved once to its real path and checked there, as segments
+   * under the real root; undefined unless it is a file we may serve. Only this canonical path is
+   * served, so what is checked is what is sent.
+   */
+  const canonical = (url: string) =>
     Effect.gen(function* () {
       const segments = requestSegments(url);
-      const extension = segments?.at(-1)?.split('.').at(-1)?.toLowerCase();
-      if (!segments || !extension || SERVED_TYPES[extension] === undefined) return false;
+      if (!segments) return undefined;
       const resolved = path.resolveWithin(realRoot, segments.join('/'));
-      if (Option.isNone(resolved)) return false;
+      if (Option.isNone(resolved)) return undefined;
       const real = yield* fs.realPath(resolved.value).pipe(Effect.option);
-      return Option.isSome(real) && real.value.startsWith(realRoot + path.sep);
+      if (Option.isNone(real) || !real.value.startsWith(realRoot + path.sep)) return undefined;
+      const relative = path.relative(realRoot, real.value).split(path.sep);
+      return servable(relative) ? relative : undefined;
     });
 
   return Effect.gen(function* () {
@@ -89,8 +120,14 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
         headers: { allow: 'GET, HEAD' },
       });
     }
-    if (!(yield* allowed(request.url))) return notFound;
-    return yield* serveStatic.pipe(Effect.catch(HttpServerRespondable.toResponse));
+    const file = yield* canonical(request.url);
+    if (!file) return notFound;
+    // The static server gets the canonical path alone, encoded so it decodes back to exactly it.
+    const exact = request.modify({ url: `/${file.map(encodeURIComponent).join('/')}` });
+    return yield* serveStatic.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, exact),
+      Effect.catch(HttpServerRespondable.toResponse),
+    );
   }).pipe(
     Effect.map(HttpServerResponse.setHeader('x-content-type-options', 'nosniff')),
     Effect.catchCause(() => Effect.succeed(HttpServerResponse.text('Error', { status: 500 }))),
