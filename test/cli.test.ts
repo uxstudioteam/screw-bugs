@@ -21,6 +21,7 @@ import { HttpClient } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
+import { folderOf, stablePortOf } from '../src/cli/report-server.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
@@ -349,13 +350,17 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(page).toContain('The home page says hello.');
       expect(served.reused).toBe(false);
       // A second --serve for the project finds the first on the project's port, gives its URL and
-      // ends, holding nothing.
-      expect(
-        yield* run(
-          exitCodeIn(root, ['report', jobId, '--serve', '--json'], { env: { CI: 'true' } }),
-        ),
-      ).toBe(ExitCode.Ok);
-      expect(JSON.parse(printed.at(-1)!)).toMatchObject({ url: served.url, reused: true });
+      // ends, holding nothing. Only when the first got that port: something else on this machine
+      // may hold it, and then each serves on a free port of its own (tested in report-server).
+      const stable = stablePortOf((yield* folderOf(path.dirname(path.dirname(reportPath)))).rootId);
+      if (new URL(served.url).port === String(stable)) {
+        expect(
+          yield* run(
+            exitCodeIn(root, ['report', jobId, '--serve', '--json'], { env: { CI: 'true' } }),
+          ),
+        ).toBe(ExitCode.Ok);
+        expect(JSON.parse(printed.at(-1)!)).toMatchObject({ url: served.url, reused: true });
+      }
       // A port that is taken (by the server above) fails with a usage error, and serves nothing.
       const taken = new URL(served.url).port;
       expect(
