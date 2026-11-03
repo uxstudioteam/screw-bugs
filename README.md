@@ -19,6 +19,10 @@ npx screw-bugs@latest doctor
 
 `doctor` installs nothing. It tells you what is missing, the command that fixes it and why.
 
+Session videos need Playwright's ffmpeg. If `doctor` cannot find it, it warns (exit code stays 0)
+and prints the command that downloads it, `npx -y playwright-core@<version> install ffmpeg`, pinned
+to the Playwright that screw-bugs uses. Runs still work without it; they just have no video.
+
 ## Use from a coding agent (MCP)
 
 ```sh
@@ -259,7 +263,7 @@ navigation to a `data:` URL; nothing happens then.
 
 | Command                               | What it does                                   |
 | ------------------------------------- | ---------------------------------------------- |
-| `doctor`                              | Check Node, browser and disk space             |
+| `doctor`                              | Check Node, browser, video and disk space      |
 | `run [--spec job.json] [--url <url>]` | Run cases and wait; exit 1 unless all passed   |
 | `status <job-id>`                     | State and case results of a run                |
 | `answer <job-id> <question-id>`       | Answer a question a waiting run asked          |
@@ -379,6 +383,9 @@ pnpm install
 pnpm check   # format check, lint (including module boundaries), typecheck, tests
 pnpm build
 ```
+
+Tests that record video need Playwright's ffmpeg; CI downloads it with
+`pnpm exec playwright-core install ffmpeg`, and so can you.
 
 CI never runs automatically; start it by hand from the Actions tab (CI → "Run workflow") or with
 `gh workflow run CI -R uxstudioteam/screw-bugs --ref <branch>`.

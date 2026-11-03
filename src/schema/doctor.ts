@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-export const DoctorCheckId = Schema.Literals(['node', 'browser', 'disk']);
+export const DoctorCheckId = Schema.Literals(['node', 'browser', 'video', 'disk']);
 export type DoctorCheckId = typeof DoctorCheckId.Type;
 
 /** How to fix a failed check. Doctor only suggests; it never runs the command itself. */
@@ -18,10 +18,13 @@ export const DoctorCheck = Schema.Struct({
   ok: Schema.Boolean,
   detail: Schema.String,
   fix: Schema.optionalKey(DoctorFix),
+  /** A failed warning does not make the report fail: screw-bugs still runs, with less. */
+  severity: Schema.optionalKey(Schema.Literal('warning')),
 });
 export type DoctorCheck = typeof DoctorCheck.Type;
 
 export const DoctorReport = Schema.Struct({
+  /** True when every check is ok or only a warning. */
   ok: Schema.Boolean,
   checks: Schema.Array(DoctorCheck),
 });

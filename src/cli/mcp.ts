@@ -6,6 +6,7 @@ import {
   CaseSpec,
   Device,
   type CaseLedger,
+  type DoctorCheck,
   type DoctorReport,
   type EvidenceCase,
   type EvidencePack,
@@ -38,17 +39,28 @@ const replyFailure = (failure: Failure): CallToolResult => ({
 
 const trimPeriod = (text: string) => text.replace(/\.$/, '');
 
-export const formatDoctor = (report: DoctorReport): string => {
-  if (report.ok) return `Ready: ${report.checks.map((c) => c.detail).join(', ')}.`;
-  const failing = report.checks.filter((c) => !c.ok);
-  const problems = failing.map((c) => trimPeriod(c.detail)).join('; ');
-  const fixes = failing
+const fixesOf = (checks: ReadonlyArray<DoctorCheck>) =>
+  checks
     .flatMap((c) => (c.fix ? [c.fix] : []))
     .map(
       (f) => `${f.command ? `run \`${f.command}\`` : trimPeriod(f.action)} (${trimPeriod(f.why)})`,
     )
     .join('; ');
-  return `Not ready: ${problems}. To fix: ${fixes}.`;
+
+const problemsOf = (checks: ReadonlyArray<DoctorCheck>) =>
+  checks.map((c) => trimPeriod(c.detail)).join('; ');
+
+export const formatDoctor = (report: DoctorReport): string => {
+  const failing = report.checks.filter((c) => !c.ok);
+  if (!report.ok) return `Not ready: ${problemsOf(failing)}. To fix: ${fixesOf(failing)}.`;
+  const ready = `Ready: ${report.checks
+    .filter((c) => c.ok)
+    .map((c) => c.detail)
+    .join(', ')}.`;
+  // Only warnings are left: say what is missing and how to fix it, in one more sentence.
+  return failing.length === 0
+    ? ready
+    : `${ready} Warning: ${problemsOf(failing)}; to fix, ${fixesOf(failing)}.`;
 };
 
 export const formatLedger = (ledger: CaseLedger): string => {

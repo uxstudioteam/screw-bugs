@@ -78,11 +78,8 @@ export const BrowserPlaywright = Layer.succeed(Browser, {
 
 const PlaywrightPackage = Schema.Struct({ version: Schema.String });
 
-/**
- * Downloads the Chromium build that matches the bundled Playwright. Pinned to our version so the
- * browser revision is the one we look for.
- */
-export const installBrowserCommand = Effect.gen(function* () {
+/** The bundled Playwright's version, for install commands pinned to it. */
+const playwrightVersion = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = yield* path.fromFileUrl(
@@ -92,6 +89,56 @@ export const installBrowserCommand = Effect.gen(function* () {
   const { version } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlaywrightPackage))(
     text,
   );
-  return `npx -y playwright-core@${version} install chromium`;
+  return version;
   // Playwright's own package.json is part of the install; failing to read it is a defect.
 }).pipe(Effect.orDie);
+
+/**
+ * Downloads the Chromium build that matches the bundled Playwright. Pinned to our version so the
+ * browser revision is the one we look for.
+ */
+export const installBrowserCommand = playwrightVersion.pipe(
+  Effect.map((version) => `npx -y playwright-core@${version} install chromium`),
+);
+
+/** Downloads the ffmpeg build that the bundled Playwright records videos with. */
+export const installFfmpegCommand = playwrightVersion.pipe(
+  Effect.map((version) => `npx -y playwright-core@${version} install ffmpeg`),
+);
+
+/** Where Playwright's ffmpeg is, and whether it is there. `path` is undefined when unknown. */
+export interface FfmpegLookup {
+  readonly found: boolean;
+  readonly path: string | undefined;
+}
+
+/** The part of Playwright's internal registry that finds its ffmpeg. */
+interface PlaywrightBundle {
+  readonly registry: {
+    readonly registry: {
+      readonly findExecutable: (name: string) => { readonly executablePath: () => unknown };
+    };
+  };
+}
+
+/**
+ * Finds the ffmpeg Playwright records videos with, where Playwright itself looks (its registry
+ * follows PLAYWRIGHT_BROWSERS_PATH and the platform's cache folder). Never downloads anything.
+ */
+export const findFfmpeg: Effect.Effect<FfmpegLookup, never, FileSystem.FileSystem> = Effect.gen(
+  function* () {
+    // Boundary: Playwright's registry is only reachable through its untyped bundle, loaded as a
+    // promise. Any change in its shape fails here and reads as "not found".
+    const bundle: PlaywrightBundle = yield* Effect.tryPromise(async () => {
+      // A CommonJS module: its exports are the default export.
+      const loaded = await import(import.meta.resolve('playwright-core/lib/coreBundle'));
+      return loaded.default;
+    });
+    const path = yield* Effect.try(() =>
+      bundle.registry.registry.findExecutable('ffmpeg').executablePath(),
+    ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String)));
+    const fs = yield* FileSystem.FileSystem;
+    const found = yield* fs.exists(path);
+    return { found, path };
+  },
+).pipe(Effect.orElseSucceed((): FfmpegLookup => ({ found: false, path: undefined })));

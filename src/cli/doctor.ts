@@ -1,7 +1,12 @@
 // Boundary: Effect's FileSystem has no statfs, so free disk space is read with node:fs.
 import { statfs } from 'node:fs/promises';
 import { Effect, type FileSystem, type Path } from 'effect';
-import { installBrowserCommand } from '../browser-playwright/index.js';
+import {
+  type FfmpegLookup,
+  findFfmpeg,
+  installBrowserCommand,
+  installFfmpegCommand,
+} from '../browser-playwright/index.js';
 import { Browser, type BrowserInfo, type BrowserKind } from '../core/index.js';
 import type { DoctorCheck, DoctorReport } from '../schema/index.js';
 import { isAtLeast, minimumNode } from './node-version.js';
@@ -47,6 +52,25 @@ export const checkBrowser = (found: BrowserInfo | undefined, installCommand: str
         },
       };
 
+/** A warning, not a failure: without ffmpeg runs still work, only without a video. */
+export const checkVideo = (lookup: FfmpegLookup, installCommand: string): DoctorCheck =>
+  lookup.found
+    ? { id: 'video', ok: true, detail: 'Video recording available' }
+    : {
+        id: 'video',
+        ok: false,
+        severity: 'warning',
+        detail:
+          lookup.path === undefined
+            ? "Playwright's ffmpeg could not be looked up, so runs may have no video."
+            : `Playwright's ffmpeg is missing (looked for ${lookup.path}), so runs will have no video.`,
+        fix: {
+          action: "Download Playwright's ffmpeg with the command.",
+          command: installCommand,
+          why: 'screw-bugs records each browser session as a video with it; runs still work without one.',
+        },
+      };
+
 export const checkDisk = (path: string, freeBytes: number | undefined): DoctorCheck => {
   if (freeBytes === undefined) {
     return {
@@ -81,23 +105,36 @@ const freeBytes = (path: string) =>
     Effect.orElseSucceed(() => undefined),
   );
 
-/** Checks the machine without changing it: nothing is installed or downloaded. */
+/** A check passes when it is ok; a warning never makes the report fail. */
+const passes = (check: DoctorCheck) => check.ok || check.severity === 'warning';
+
+/**
+ * Checks the machine without changing it: nothing is installed or downloaded. `lookupFfmpeg` is
+ * replaceable so tests need not depend on this machine's Playwright cache.
+ */
 export const runDoctor = (
   projectRoot: string,
+  lookupFfmpeg: Effect.Effect<FfmpegLookup, never, FileSystem.FileSystem> = findFfmpeg,
 ): Effect.Effect<DoctorReport, never, Browser | PackageInfo | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const browser = yield* Browser;
     const { engines } = yield* PackageInfo;
-    const [found, free] = yield* Effect.all(
-      [browser.detect.pipe(Effect.orElseSucceed(() => undefined)), freeBytes(projectRoot)],
+    const [found, ffmpeg, free] = yield* Effect.all(
+      [
+        browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
+        lookupFfmpeg,
+        freeBytes(projectRoot),
+      ],
       { concurrency: 'unbounded' },
     );
     const installCommand = found ? '' : yield* installBrowserCommand;
+    const ffmpegCommand = ffmpeg.found ? '' : yield* installFfmpegCommand;
     const checks = [
       // Boundary: the version of the Node running us; there is no Effect service for it.
       checkNode(process.versions.node, engines.node),
       checkBrowser(found, installCommand),
+      checkVideo(ffmpeg, ffmpegCommand),
       checkDisk(projectRoot, free),
     ];
-    return { ok: checks.every((check) => check.ok), checks };
+    return { ok: checks.every(passes), checks };
   });

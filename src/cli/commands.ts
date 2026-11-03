@@ -43,7 +43,7 @@ const stub = (name: string, description: string) =>
 const formatDoctorHuman = (report: DoctorReport): string =>
   report.checks
     .flatMap((check) => [
-      `${check.ok ? '✓' : '✗'} ${check.id.padEnd(8)} ${check.detail}`,
+      `${check.ok ? '✓' : check.severity === 'warning' ? '!' : '✗'} ${check.id.padEnd(8)} ${check.detail}`,
       ...(check.fix
         ? [
             `           Fix: ${check.fix.action}`,

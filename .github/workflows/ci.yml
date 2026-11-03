@@ -26,6 +26,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The browser tests record session videos, which needs Playwright's ffmpeg (a small
+      # download). The runner has none, and without it sessions run without a video.
+      - run: pnpm exec playwright-core install ffmpeg
       - run: pnpm check
       - run: pnpm build
 

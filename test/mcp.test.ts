@@ -1,11 +1,17 @@
 import { NodeServices } from '@effect/platform-node';
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
-import { expect, layer } from '@effect/vitest';
+import { describe, expect, it, layer } from '@effect/vitest';
 import { Clock, DateTime, Effect, Fiber, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
-import { formatStatus, LISTED_CASES, makeMcpServer, REASON_MAX } from '../src/cli/mcp.js';
+import {
+  formatDoctor,
+  formatStatus,
+  LISTED_CASES,
+  makeMcpServer,
+  REASON_MAX,
+} from '../src/cli/mcp.js';
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import {
@@ -594,4 +600,36 @@ layer(platform)('MCP server', (it) => {
       }).pipe(Effect.provide(app));
     }),
   );
+});
+
+describe('doctor reply', () => {
+  const node = { id: 'node', ok: true, detail: 'Node 24.0.0' } as const;
+  const browser = { id: 'browser', ok: true, detail: 'Google Chrome 140' } as const;
+  const noVideo = {
+    id: 'video',
+    ok: false,
+    severity: 'warning',
+    detail: "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so runs will have no video.",
+    fix: {
+      action: "Download Playwright's ffmpeg with the command.",
+      command: 'npx -y playwright-core@1.0.0 install ffmpeg',
+      why: 'screw-bugs records each browser session as a video with it; runs still work without one.',
+    },
+  } as const;
+
+  it('is ready with a warning and its fix when only ffmpeg is missing', () => {
+    expect(formatDoctor({ ok: true, checks: [node, browser, noVideo] })).toBe(
+      'Ready: Node 24.0.0, Google Chrome 140. Warning: ' +
+        "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so runs will have no video; " +
+        'to fix, run `npx -y playwright-core@1.0.0 install ffmpeg` (screw-bugs records each ' +
+        'browser session as a video with it; runs still work without one).',
+    );
+  });
+
+  it('is plainly ready when video recording is available', () => {
+    const video = { id: 'video', ok: true, detail: 'Video recording available' } as const;
+    expect(formatDoctor({ ok: true, checks: [node, video] })).toBe(
+      'Ready: Node 24.0.0, Video recording available.',
+    );
+  });
 });

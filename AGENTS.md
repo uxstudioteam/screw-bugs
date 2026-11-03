@@ -71,6 +71,8 @@ All code must:
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
+- `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (Playwright's
+  ffmpeg, without which runs have no video) never fails doctor or changes its exit code.
 
 ## CI and repo
 
