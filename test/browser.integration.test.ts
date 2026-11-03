@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
 import { Clock, Effect, FileSystem, Layer, Path, Schema } from 'effect';
-import { chromium, devices } from 'playwright-core';
+import { type Browser as Chromium, chromium, devices } from 'playwright-core';
 import {
   actedAt,
   BrowserPlaywright,
@@ -3939,6 +3939,29 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     60_000,
   );
 
+  /**
+   * A real video of a 320 × 200 page, `ms` long, for the walkthrough's player. The page keeps
+   * painting: Playwright writes frames only as the page paints, and when its encoder starts late
+   * (as under load) it pads the last frame by just 1 s, so a page that stops painting can give a
+   * video of about 1 s however long it was open.
+   */
+  const recorded = (browser: Chromium, dir: string, ms: number) =>
+    // Boundary: Playwright's API is promises.
+    Effect.tryPromise(async () => {
+      const context = await browser.newContext({
+        recordVideo: { dir, size: { width: 320, height: 200 } },
+        viewport: { width: 320, height: 200 },
+      });
+      const page = await context.newPage();
+      await page.setContent(
+        `<p id="t">Fixture</p><script>(function tick() {` +
+          `t.textContent = 'Fixture ' + Math.round(performance.now()); requestAnimationFrame(tick) })()</script>`,
+      );
+      await page.waitForTimeout(ms);
+      await context.close();
+      return page.video()!.path();
+    });
+
   it.live(
     'walkthrough: a session video that does not load keeps the others playing',
     () =>
@@ -3954,18 +3977,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         // A real, short video for sessions 2 and 4; sessions 1 and 3 are not videos at all.
-        const recorded = yield* Effect.tryPromise(async () => {
-          const context = await browser.newContext({
-            recordVideo: { dir: path.join(dir, 'raw'), size: { width: 320, height: 200 } },
-            viewport: { width: 320, height: 200 },
-          });
-          const page = await context.newPage();
-          await page.goto(url);
-          await page.waitForTimeout(1200);
-          await context.close();
-          return page.video()!.path();
-        });
-        const video = yield* fs.readFile(recorded);
+        const video = yield* fs.readFile(yield* recorded(browser, path.join(dir, 'raw'), 1200));
         yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
         for (const n of [1, 3])
           yield* fs.writeFileString(path.join(dir, 'video', `session-${n}.webm`), 'not a video');
@@ -4033,11 +4045,14 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           const page = await browser.newPage();
           await page.goto(`file://${file}`);
           // Polled with `evaluate`: `waitForFunction` with text runs `eval`, which the CSP blocks.
+          // At most 10 s each, then it fails saying where the player was.
           const until = async (check: (s: State) => boolean) => {
-            // At most 10 s.
-            for (let tries = 0; ; tries++) {
+            const deadline = performance.now() + 10_000;
+            for (;;) {
               const now = await page.evaluate<State>(state);
-              if (check(now) || tries >= 200) return now;
+              if (check(now)) return now;
+              if (performance.now() > deadline)
+                throw new Error(`The player did not get there within 10 s: ${JSON.stringify(now)}`);
               await page.waitForTimeout(50);
             }
           };
@@ -4078,19 +4093,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         // A real video of a 320 × 200 viewport, a little over 3 s long.
-        const recorded = yield* Effect.tryPromise(async () => {
-          const context = await browser.newContext({
-            recordVideo: { dir: path.join(dir, 'raw'), size: { width: 320, height: 200 } },
-            viewport: { width: 320, height: 200 },
-          });
-          const page = await context.newPage();
-          await page.goto(url);
-          await page.waitForTimeout(3300);
-          await context.close();
-          return page.video()!.path();
-        });
+        const video = yield* recorded(browser, path.join(dir, 'raw'), 3300);
         yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
-        yield* fs.copyFile(recorded, path.join(dir, 'video', 'session-1.webm'));
+        yield* fs.copyFile(video, path.join(dir, 'video', 'session-1.webm'));
         const viewport = { width: 320, height: 200 };
         const job: JobRecord = {
           jobId: '20261103-101500-ab12' as never,
@@ -4200,22 +4205,29 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
           await page.goto(`file://${file}`);
-          const until = async (check: (s: State) => boolean) => {
-            // At most 10 s. Polled with `evaluate`: `waitForFunction` runs `eval`, which the CSP blocks.
-            for (let tries = 0; ; tries++) {
-              const now = await page.evaluate<State>(state);
-              if (check(now) || tries >= 200) return now;
-              await page.waitForTimeout(50);
-            }
+          // Waited for in the page, at most 5 s, failing with where the video was. (Not with
+          // `waitForFunction`: given text, it runs `eval`, which the CSP blocks.)
+          const inPage = <A>(wait: string, then: string) =>
+            page.evaluate<A>(`new Promise((resolve, reject) => {
+              const v = document.getElementById('wt-video');
+              const timer = setTimeout(() => reject(new Error('${wait} did not come within 5 s; the video is at ' +
+                v.currentTime + ' of ' + v.duration + ', ready ' + v.readyState + (v.error ? ', error ' + v.error.code : ''))), 5000);
+              const done = () => { clearTimeout(timer); resolve(${then}) };
+              ${wait === 'loadedmetadata' ? 'if (v.readyState > 0) return done();' : ''}
+              v.addEventListener('${wait}', done, { once: true });
+              ${wait === 'seeked' ? 'v.currentTime = Number(v.dataset.to);' : ''}
+            })`);
+          // The video's length once it loaded: the times below are all inside it.
+          const loaded = async () => {
+            const duration = await inPage<number>('loadedmetadata', 'v.duration');
+            expect(duration).toBeGreaterThan(3.05);
           };
+          // The state once the player drew time `t`: its own `seeked` handler runs before this one.
           const at = async (t: number) => {
-            await page.evaluate(`document.getElementById('wt-video').currentTime = ${t}`);
-            await until((s) => !s.seeking && Math.abs(s.time - t) < 0.01);
-            // The player's `seeked` comes just after.
-            await page.waitForTimeout(150);
-            return page.evaluate<State>(state);
+            await page.evaluate(`document.getElementById('wt-video').dataset.to = '${t}'`);
+            return inPage<State>('seeked', state);
           };
-          await until((s) => s.ready > 0);
+          await loaded();
           const seen = {
             before: await at(0.2),
             clicked: await at(1.1),
@@ -4225,12 +4237,12 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             after: await at(3.0),
           };
           // Turned off, it stays off after a reload; seeking shows nothing.
-          await page.locator('#wt-cursor-on').uncheck();
+          await page.locator('#wt-cursor-on').uncheck({ timeout: 5_000 });
           const off = await page.evaluate<State>(state);
-          await page.reload();
-          await until((s) => s.ready > 0);
+          await page.reload({ timeout: 10_000 });
+          await loaded();
           const reloaded = await at(1.1);
-          await page.locator('#wt-cursor-on').check();
+          await page.locator('#wt-cursor-on').check({ timeout: 5_000 });
           // With less motion: no glide, no ripple; the cursor is at the next point at once.
           await page.emulateMedia({ reducedMotion: 'reduce' });
           const still = { clicked: await at(1.1), gliding: await at(1.7) };
