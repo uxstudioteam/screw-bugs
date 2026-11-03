@@ -428,6 +428,8 @@ export class ReportRenderer extends Context.Service<
   ReportRenderer,
   {
     readonly html: (bundle: ReportBundle) => string;
+    /** The run's walkthrough (`runFiles.walkthrough`): its video and every step as a script. */
+    readonly walkthrough: (bundle: ReportBundle) => string;
   }
 >()('screw-bugs/ReportRenderer') {}
 

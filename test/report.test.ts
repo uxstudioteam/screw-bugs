@@ -320,7 +320,7 @@ describe('HTML report', () => {
     expect(page).toContain('@media (prefers-color-scheme: dark) { :root:not([data-theme="light"])');
     // With script: the switch, hidden until the script shows it, sets data-theme.
     expect(page).toContain(':root[data-theme="dark"]');
-    expect(page).toMatch(/<div class="theme" id="theme"[^>]*hidden>/);
+    expect(page).toMatch(/<div\s+class="theme"\s+id="theme"[^>]*hidden\s*>/);
     for (const theme of ['light', 'dark', 'system'])
       expect(page).toContain(`data-theme-set="${theme}"`);
     // The choice is kept where the browser allows, and a page from disk that forbids it still works.
