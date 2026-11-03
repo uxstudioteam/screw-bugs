@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { NodeServices } from '@effect/platform-node';
+import { NodeHttpClient, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
 import {
   ConfigProvider,
@@ -7,6 +7,7 @@ import {
   DateTime,
   Deferred,
   Effect,
+  Fiber,
   FileSystem,
   Layer,
   Path,
@@ -16,6 +17,7 @@ import {
   Stdio,
   Stream,
 } from 'effect';
+import { HttpClient } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
@@ -327,6 +329,28 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* exitCodeIn(root, ['report', jobId, '--format', 'pdf', '--json'])).toBe(
         ExitCode.Usage,
       );
+
+      // --serve prints the URL first and serves until interrupted (Ctrl+C).
+      const before = printed.length;
+      const serving = yield* Effect.forkChild(
+        run(exitCodeIn(root, ['report', jobId, '--serve', '--json'], { env: { CI: 'true' } })),
+      );
+      // Real I/O under the test clock: yield to the event loop until the URL is printed.
+      yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => printed.length > before }));
+      const served = JSON.parse(printed.at(-1)!);
+      expect(Object.keys(served)[0]).toBe('url');
+      expect(served.url).toMatch(
+        new RegExp(`^http://127\\.0\\.0\\.1:\\d+/${jobId}/report\\.html$`),
+      );
+      const page = yield* HttpClient.get(served.url).pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.provide(NodeHttpClient.layerNodeHttp),
+      );
+      expect(page).toContain('The home page says hello.');
+      yield* Fiber.interrupt(serving);
+      expect(
+        yield* exitCodeIn(root, ['report', jobId, '--serve', '--format', 'markdown', '--json']),
+      ).toBe(ExitCode.Usage);
     }),
   );
 

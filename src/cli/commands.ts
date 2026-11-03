@@ -1,4 +1,4 @@
-import { Console, Data, Effect, Option } from 'effect';
+import { Console, Data, Effect, Option, Path } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
@@ -8,6 +8,7 @@ import { ExitCode } from './exit-codes.js';
 import { Failure, notImplemented } from './failure.js';
 import { allPassed, formatEvidence, formatFindings, formatLedger, serveMcp } from './mcp.js';
 import { Operations } from './operations.js';
+import { fileUrl, startReportServer } from './report-server.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -39,6 +40,9 @@ const handle =
         ).pipe(Effect.andThen(Effect.fail(new ExitWith({ code: failure.code })))),
       ),
     );
+
+const usage = (message: string) =>
+  Effect.fail(new Failure({ code: ExitCode.Usage, reason: 'usage', message }));
 
 const stub = (name: string, description: string) =>
   Command.make(name, { json }, (flags) =>
@@ -233,11 +237,44 @@ const report = Command.make(
       ),
       Flag.withDefault('html' as const),
     ),
+    serve: Flag.Boolean('serve').pipe(
+      Flag.withDescription(
+        'Serve the run folders on 127.0.0.1 and print the report URL, for browsers that cannot open files (such as those built into coding tools); runs until Ctrl+C',
+      ),
+      Flag.withDefault(false),
+    ),
+    port: Flag.Int('port').pipe(
+      Flag.withDescription('Port for --serve (default: a free one)'),
+      Flag.optional,
+    ),
   },
   (flags) =>
     handle(flags.json)(
       Effect.gen(function* () {
         const { path, bundle } = yield* (yield* Operations).report(flags.jobId);
+        if (flags.serve) {
+          if (flags.format === 'markdown') {
+            return yield* usage('--serve serves the html report; leave out --format markdown.');
+          }
+          const port = Option.getOrElse(flags.port, () => 0);
+          if (!Number.isInteger(port) || port < 0 || port > 65535) {
+            return yield* usage(`--port must be 0-65535, not ${port}.`);
+          }
+          const paths = yield* Path.Path;
+          // The run folder's parent: every run of the project is served, so links between them work.
+          const root = paths.dirname(paths.dirname(path));
+          return yield* Effect.scoped(
+            Effect.gen(function* () {
+              const base = yield* startReportServer(root, port);
+              const url = fileUrl(paths, base, root, path) ?? base;
+              yield* flags.json
+                ? printJson({ url, ok: true, path })
+                : Console.log(`${url}\nServing ${root} on ${base} until Ctrl+C.`);
+              // Interrupted by Ctrl+C or SIGTERM, which closes the server with the scope.
+              return yield* Effect.never;
+            }),
+          );
+        }
         if (flags.format === 'markdown') {
           const markdown = renderPrSummary(bundle);
           return yield* flags.json
@@ -249,7 +286,7 @@ const report = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Write a run's report and print its path, or print a Markdown summary for a pull request",
+    "Write a run's report and print its path, print a Markdown summary for a pull request, or serve it over http with --serve",
   ),
 );
 
