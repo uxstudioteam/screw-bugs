@@ -63,12 +63,14 @@ Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not v
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/evidence.json
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/video/session-1.webm
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/report.html
+http://127.0.0.1:41234/20261029-104857-3f9a01c2/report.html
 ```
 
 Each reason is cut to 150 characters and every field is capped; at most 10 cases are listed, then
 `- and N more; see evidence.json.` A video that is missing or incomplete gets a line saying why.
 `evidence.json` has the whole pack. The report path comes once the run has ended and its report
-exists (see [Report](#report)).
+exists (see [Report](#report)), followed by its URL on the MCP server's local report server (see
+[Viewing reports](#viewing-reports)); `submit_findings` gives both too.
 
 ### Findings
 
@@ -586,6 +588,7 @@ navigation to a `data:` URL; nothing happens then.
 | `init`                                | Write `screw-bugs.json` for this project       |
 | `accounts`                            | Manage test accounts for logins                |
 | `report <job-id> [--format markdown]` | Write the report, or print a PR summary        |
+| `report <job-id> --serve [--port N]`  | Serve the report at a `http://127.0.0.1` URL   |
 | `findings <job-id> <file\|->`         | Submit an agent's write-up of an ended run     |
 | `share <job-id>`                      | Share a report through screw-bugs Cloud        |
 | `runs`                                | List recent runs                               |
@@ -670,6 +673,29 @@ where in the video they failed, the video's path, the paths of the screenshots w
 drawn in, and the report's path. It embeds no images, so it can be pasted into a PR as is. With
 `--json`, `report` prints `{ "ok": true, "path": "..." }` (plus `markdown` with
 `--format markdown`).
+
+### Viewing reports
+
+In a normal browser, open `report.html` from the run folder (or the path `run`, `status` and
+`run_status` give): it works from disk.
+
+Browsers built into coding tools, such as Cursor's browser or the browser pane of the Claude
+desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. Use a URL instead:
+
+- From an agent, `run_status` (and `submit_findings`) give the report's URL on the line after its
+  path. The MCP server starts a small local server for this the first time it has a report to give,
+  on a free port, and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0`
+  turns it off, and replies then give the path alone.
+- From a terminal, `screw-bugs report <job-id> --serve` writes the report as `report` does, prints
+  its URL and serves until Ctrl+C (which exits with 130, like any interrupted command). It picks a
+  free port; `--port <n>` asks for one, and fails if that port is taken. With `--json` it prints
+  `{ "url": "...", "ok": true, "path": "..." }`.
+
+Both listen on 127.0.0.1 only, answer only requests addressed to `127.0.0.1` or `localhost`, and
+serve only the project's run folders, read-only: reports, screenshots, videos and JSON files. They
+never list folders or serve dotfiles, anything outside `.screw-bugs/runs` or symlinks out of it.
+Videos are served with HTTP range requests, so they play and seek (unlike `python3 -m
+http.server`). A URL works as long as the process that serves it runs.
 
 ### CI
 
