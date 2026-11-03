@@ -1,7 +1,8 @@
 /*
- * SHA-256 in plain code, for the hash of the report's one inline script in its Content Security
- * Policy. The report module stays free of Node, and the renderer is synchronous, so neither
- * `node:crypto` nor Web Crypto (which is async) fits.
+ * SHA-256 (and HMAC-SHA256) in plain code, for the hash of the report's one inline script in its
+ * Content Security Policy, and the report server's identity proof. The report module stays free
+ * of Node, and the renderer is synchronous, so neither `node:crypto` nor Web Crypto (which is
+ * async) fits.
  */
 
 const K = Uint32Array.from([
@@ -77,6 +78,24 @@ export const sha256 = (bytes: Uint8Array): Uint8Array => {
   h.forEach((word, i) => outView.setUint32(i * 4, word));
   return out;
 };
+
+/** HMAC-SHA256 (RFC 2104) of `message` under `key`. */
+export const hmacSha256 = (key: Uint8Array, message: Uint8Array): Uint8Array => {
+  const block = new Uint8Array(64);
+  block.set(key.length > 64 ? sha256(key) : key);
+  const pad = (byte: number) => block.map((b) => b ^ byte);
+  const inner = new Uint8Array(64 + message.length);
+  inner.set(pad(0x36));
+  inner.set(message, 64);
+  const outer = new Uint8Array(64 + 32);
+  outer.set(pad(0x5c));
+  outer.set(sha256(inner), 64);
+  return sha256(outer);
+};
+
+/** Bytes as lowercase hex. */
+export const hex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
