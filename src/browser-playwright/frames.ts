@@ -13,6 +13,15 @@ export interface FrameElementInfo {
   readonly id?: string;
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
+  readonly attrs?: Record<string, string>;
+  /** The elements it is in, innermost first, as `PageNode`s without `parent`. */
+  readonly ancestors: ReadonlyArray<{
+    readonly tag: string;
+    readonly id?: string;
+    readonly classes?: ReadonlyArray<string>;
+    readonly testId?: string;
+    readonly attrs?: Record<string, string>;
+  }>;
   readonly visible: boolean;
   /** Its opacity with that of the elements around it in its document, as `captureState` reads it. */
   readonly opacity: number;
@@ -34,12 +43,64 @@ export interface FrameElementInfo {
 
 /**
  * What a highlight can name an `<iframe>` by (its tag, role, title or ARIA label, ID, classes and
- * test ID), whether it is visible, how transparent and how cut away it is, as `captureState` judges
- * its own elements, and where its document shows inside it.
+ * test ID, other attributes and the elements it is in, at most `ancestorsMax`), whether it is
+ * visible, how transparent and how cut away it is, as `captureState` judges its own elements, and
+ * where its document shows inside it.
  */
-export const frameElementInfo = (element: unknown): FrameElementInfo => {
+export const frameElementInfo = (
+  element: unknown,
+  options: {
+    readonly attrsMax: number;
+    readonly attrValueMax: number;
+    readonly ancestorsMax: number;
+  },
+): FrameElementInfo => {
   const g: any = globalThis;
   const el: any = element;
+  // The same attributes as `attrsOf` in `captureState`; each function must stand alone.
+  const unsaved = new Set([
+    'id',
+    'class',
+    'style',
+    'value',
+    'data-testid',
+    'srcset',
+    'sizes',
+    'd',
+    'points',
+  ]);
+  const attributesOf = (node: any): Record<string, string> | undefined => {
+    const out: Record<string, string> = {};
+    let n = 0;
+    for (const attribute of Array.from(node.attributes as ArrayLike<any>)) {
+      if (n >= options.attrsMax) break;
+      const name = String(attribute.name).toLowerCase();
+      if (unsaved.has(name) || name.startsWith('on')) continue;
+      out[name] = String(attribute.value).slice(0, options.attrValueMax);
+      n++;
+    }
+    return n > 0 ? out : undefined;
+  };
+  const describe = (node: any) => {
+    const classes = Array.from(node.classList as ArrayLike<string>).slice(0, 8);
+    const testId = node.getAttribute('data-testid');
+    const attrs = attributesOf(node);
+    return {
+      tag: String(node.tagName).toLowerCase(),
+      ...(node.id ? { id: String(node.id) } : {}),
+      ...(classes.length > 0 ? { classes } : {}),
+      ...(testId !== null ? { testId: String(testId) } : {}),
+      ...(attrs !== undefined ? { attrs } : {}),
+    };
+  };
+  const ancestors = [];
+  for (
+    let up = el.parentElement;
+    up && ancestors.length < options.ancestorsMax;
+    up = up.parentElement
+  )
+    ancestors.push(describe(up));
+  const attrs = attributesOf(el);
   const style = g.getComputedStyle(el);
   const px = (value: unknown) => Number.parseFloat(String(value)) || 0;
   const clean = (value: unknown): string | undefined => {
@@ -75,6 +136,8 @@ export const frameElementInfo = (element: unknown): FrameElementInfo => {
     ...(el.id ? { id: String(el.id) } : {}),
     ...(classes.length > 0 ? { classes } : {}),
     ...(testId !== null ? { testId: String(testId) } : {}),
+    ...(attrs !== undefined ? { attrs } : {}),
+    ancestors,
     visible:
       typeof el.checkVisibility === 'function'
         ? el.checkVisibility({ visibilityProperty: true })

@@ -116,8 +116,19 @@ finds it in the page state saved with that screenshot and draws the box: red for
 for what is as expected. One it cannot place unambiguously is reported in words, never guessed;
 so is one on a page with more elements than were saved with the screenshot, unless none of those
 could match it too.
-CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
-spaces. Images are found by `alt`, as in a step. An element inside an `<iframe>` is named with `frame`, as in a step
+A highlight takes the targets a step takes: `role` (with `name`), `text`, `label`, `alt` and
+`css`, with `frame`. Since the browser is gone by then, CSS is matched against what was saved with
+the screenshot: each element's tag, ID, classes and attributes (at most 12, values cut to 120
+characters; never `style`, event handlers or `value`), and the elements it is in. So tags, `*`,
+`#id`, `.class`, attribute selectors with every operator and the `i` flag
+(`iframe[data-test="preview"]`, `a[href*="linkedin.com/in/" i]`), `:not()`, lists (`a, button`)
+and the descendant and child combinators (`.clients img`, `footer > a`) work, for elements and for
+frames, including the frame selectors that hints suggest (`iframe[title='Inner box']`). What needs
+more than that, such as `:nth-child()`, `:hover`, the `+` and `~` combinators or Playwright's `>>`,
+is refused in words naming the highlight, such as
+`02-03 css "li:nth-child(2)": the CSS selector uses ":nth-child(2)", which cannot be checked
+against the page state saved with the screenshot; …`. Name such an element by role, text, label
+or alt instead. An element inside an `<iframe>` is named with `frame`, as in a step
 (`{ "frame": { "css": "iframe.preview" }, "text": "Hi, I'm Nadia" }`): the frame is found among
 the frames visible on that screenshot, the element among that frame's elements, and its box is cut
 to the part of the frame that shows. A highlight without `frame` names an element of the page

@@ -25,6 +25,8 @@ import {
   type ShotCapture,
 } from '../core/index.js';
 import {
+  ATTR_VALUE_MAX,
+  ATTRS_MAX,
   type Box,
   CANDIDATES_MAX,
   type Candidate,
@@ -39,12 +41,15 @@ import {
   FRAME_CANDIDATES_TOTAL,
   FACT_IMAGES_MAX,
   FACT_LINKS_MAX,
+  FRAME_ANCESTORS_MAX,
   FRAMES_MAX,
   framesOf,
   type HttpErrorFact,
   HTTP_ERRORS_MAX,
   isWebUrl,
+  NODES_MAX,
   type PageFacts,
+  type PageNode,
   type ShotFrame,
   type Target,
   URL_MAX,
@@ -451,6 +456,13 @@ const intersect = (box: Box, ...clips: ReadonlyArray<Box>): Box | undefined => {
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : undefined;
 };
 
+/** What `captureState` saves of each document for CSS selectors in highlights. */
+const SELECTOR_STATE = {
+  attrsMax: ATTRS_MAX,
+  attrValueMax: ATTR_VALUE_MAX,
+  nodesMax: NODES_MAX,
+} as const;
+
 /** A box around any page, for frames wherever they are (finite, so its edges add up). */
 const EVERYWHERE: Box = { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
 
@@ -497,7 +509,11 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             attempt(async () => {
               const handle = await child.frameElement();
               try {
-                const info = await handle.evaluate(frameElementInfo);
+                const info = await handle.evaluate(frameElementInfo, {
+                  attrsMax: ATTRS_MAX,
+                  attrValueMax: ATTR_VALUE_MAX,
+                  ancestorsMax: FRAME_ANCESTORS_MAX,
+                });
                 return { info, box: info.visible ? await handle.boundingBox() : null };
               } finally {
                 await handle.dispose();
@@ -545,6 +561,8 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             ...(info.id !== undefined ? { id: info.id } : {}),
             ...(info.classes !== undefined ? { classes: info.classes } : {}),
             ...(info.testId !== undefined ? { testId: info.testId } : {}),
+            ...(info.attrs !== undefined ? { attrs: info.attrs } : {}),
+            ...(info.ancestors.length > 0 ? { ancestors: info.ancestors } : {}),
           };
           const opacity = (outer?.opacity ?? 1) * info.opacity;
           listed.push({ frame: child, parent, element, content, shown, cut, opacity, sx, sy });
@@ -870,6 +888,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 max: CANDIDATES_MAX,
                 textMax: 200,
                 urlMax: URL_MAX,
+                ...SELECTOR_STATE,
               }),
             firstLine,
           ),
@@ -926,6 +945,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                             max,
                             textMax: 200,
                             urlMax: URL_MAX,
+                            ...SELECTOR_STATE,
                             opacity: frame.opacity,
                           }),
                         firstLine,
@@ -977,6 +997,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         // only outside where the frame shows is outside the screenshot (see `resolveHighlight`).
         const frames: Array<ShotFrame> = [];
         const inFrames: Array<Candidate> = [];
+        // The elements that hold candidates: the page's, then each frame's, so `up` and `parent`
+        // in a frame's are counted after those before them.
+        const nodes: Array<PageNode> = [...(state?.nodes ?? [])];
         for (const [index, { frame, inner, unread }] of (framed?.read ?? []).entries()) {
           const { content, shown, cut, sx, sy } = frame;
           const onPage = (b: Box): Box =>
@@ -990,6 +1013,11 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               scale,
             );
           const offset = own.length + inFrames.length;
+          const nodesBefore = nodes.length;
+          for (const node of inner?.nodes ?? [])
+            nodes.push(
+              node.parent === undefined ? node : { ...node, parent: node.parent + nodesBefore },
+            );
           frames.push({
             ...frame.element,
             ...(frame.parent !== undefined ? { parent: frame.parent } : {}),
@@ -1008,6 +1036,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               box: on,
               ...(c.content !== undefined ? { content: onPage(c.content) } : {}),
               ...(c.parent !== undefined ? { parent: c.parent + offset } : {}),
+              ...(c.up !== undefined ? { up: c.up + nodesBefore } : {}),
               ...(cutAway ? { visible: false } : {}),
               frame: index,
             });
@@ -1029,6 +1058,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           ...(framed !== undefined && framed.found > frames.length
             ? { framesFound: framed.found }
             : {}),
+          ...(nodes.length > 0 ? { nodes } : {}),
         } satisfies ShotCapture;
       }),
 

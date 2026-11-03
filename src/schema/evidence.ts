@@ -155,6 +155,45 @@ export const Session = Schema.Struct({
 });
 export type Session = typeof Session.Type;
 
+/**
+ * Attributes of an element that a CSS selector may name, such as `data-test`, `title`, `href` or
+ * `aria-label`, as they are in the page: at most `ATTRS_MAX`, values cut to `ATTR_VALUE_MAX`
+ * characters. Never `id`, `class` or `data-testid` (saved as such), `style`, event handlers or
+ * `value`, which may hold what was typed.
+ */
+export const Attributes = Schema.Record(Schema.String, Schema.String);
+export type Attributes = typeof Attributes.Type;
+
+export const ATTRS_MAX = 12;
+export const ATTR_VALUE_MAX = 120;
+
+/** What a selector may name about an element besides the element it is in. */
+const nodeFields = {
+  tag: Schema.String,
+  id: Schema.optionalKey(Schema.String),
+  classes: Schema.optionalKey(Schema.Array(Schema.String)),
+  testId: Schema.optionalKey(Schema.String),
+  attrs: Schema.optionalKey(Attributes),
+};
+
+/** An element around an `<iframe>`, as `ShotFrame.ancestors` lists them. */
+export const AncestorNode = Schema.Struct(nodeFields);
+export type AncestorNode = typeof AncestorNode.Type;
+
+/**
+ * An element that holds a saved one, for selectors that name what an element is in, such as
+ * `.clients img`: its tag, ID, classes, test ID and attributes, and the element it is in.
+ */
+export const PageNode = Schema.Struct({
+  ...nodeFields,
+  /** The element it is in, as an index into `ShotPage.nodes`; missing at the top of its document. */
+  parent: Schema.optionalKey(Schema.Int),
+});
+export type PageNode = typeof PageNode.Type;
+
+/** At most this many elements that hold saved ones are saved per document. */
+export const NODES_MAX = 800;
+
 /** An element on the page when a screenshot was taken, as a highlight can name it. */
 export const Candidate = Schema.Struct({
   tag: Schema.String,
@@ -177,6 +216,13 @@ export const Candidate = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   classes: Schema.optionalKey(Schema.Array(Schema.String)),
   testId: Schema.optionalKey(Schema.String),
+  /** Its other attributes a CSS selector may name (see `Attributes`); missing in older sidecars. */
+  attrs: Schema.optionalKey(Attributes),
+  /**
+   * The element it is in, as an index into `ShotPage.nodes`, for selectors that name it. Missing
+   * at the top of its document, when there was no room to save it, and in older sidecars.
+   */
+  up: Schema.optionalKey(Schema.Int),
   /** On the screenshot, in image pixels. */
   box: Box,
   /**
@@ -234,6 +280,13 @@ export const ShotFrame = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   classes: Schema.optionalKey(Schema.Array(Schema.String)),
   testId: Schema.optionalKey(Schema.String),
+  /** Its other attributes, as a candidate's (see `Attributes`); missing in older sidecars. */
+  attrs: Schema.optionalKey(Attributes),
+  /**
+   * The elements it is in, in the document it is in, innermost first (at most `FRAME_ANCESTORS_MAX`),
+   * for selectors such as `.preview-pane iframe`. Missing in older sidecars.
+   */
+  ancestors: Schema.optionalKey(Schema.Array(AncestorNode)),
   /** The frame it is in, as an index into `ShotPage.frames`; missing for the page itself. */
   parent: Schema.optionalKey(Schema.Int),
   /**
@@ -257,6 +310,8 @@ export const FRAMES_MAX = 8;
 export const FRAME_CANDIDATES_MAX = 150;
 /** At most this many elements of all frames together, on top of the page's own. */
 export const FRAME_CANDIDATES_TOTAL = 400;
+/** At most this many elements around an `<iframe>` are saved with it. */
+export const FRAME_ANCESTORS_MAX = 12;
 
 /**
  * The page state saved next to a screenshot (`<shot>.json`): the elements a highlight may name,
@@ -277,6 +332,11 @@ export const ShotPage = Schema.Struct({
   frames: Schema.optionalKey(Schema.Array(ShotFrame)),
   /** How many frames were visible, when more than `frames` holds. */
   framesFound: Schema.optionalKey(Schema.Int),
+  /**
+   * The elements that hold candidates, of the page and then of each frame, which candidates'
+   * `up` point into. Missing in older sidecars.
+   */
+  nodes: Schema.optionalKey(Schema.Array(PageNode)),
 });
 export type ShotPage = typeof ShotPage.Type;
 

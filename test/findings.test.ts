@@ -5,7 +5,7 @@ import {
   contentWithin,
   elementBoxes,
   evidencePackOf,
-  parseSimpleSelector,
+  parseSelector,
   placeMarks,
   resolveHighlight,
   resolveTarget,
@@ -397,7 +397,11 @@ describe('placing highlights', () => {
     });
     expect(resolveTarget({ css: 'main > a' }, shotPage)).toMatchObject({
       _tag: 'missing',
-      reason: expect.stringContaining('not one highlights support'),
+      reason: expect.stringContaining('names what the element is in'),
+    });
+    expect(resolveTarget({ css: 'a:hover' }, shotPage)).toMatchObject({
+      _tag: 'missing',
+      reason: expect.stringContaining('the CSS selector uses ":hover"'),
     });
     expect(resolveTarget({ text: 'Off screen' }, shotPage)).toEqual({
       _tag: 'missing',
@@ -664,16 +668,134 @@ describe('placing highlights', () => {
     expect(resolveTarget({ css: '#email' }, shotPage)).not.toHaveProperty('content');
   });
 
-  it('supports a documented subset of CSS', () => {
-    expect(parseSimpleSelector('button.primary#go[data-testid=x]')).toEqual({
-      tag: 'button',
-      id: 'go',
-      classes: ['primary'],
-      testId: 'x',
+  it('reads the CSS selectors steps use, and says in words which parts it cannot check', () => {
+    expect(parseSelector('iframe[data-test="preview"]')).toEqual({
+      _tag: 'selector',
+      selector: [
+        [
+          {
+            compound: {
+              tag: 'iframe',
+              ids: [],
+              classes: [],
+              attributes: [{ name: 'data-test', op: '=', value: 'preview' }],
+              not: [],
+            },
+          },
+        ],
+      ],
     });
-    expect(parseSimpleSelector("[data-testid='a b']")).toEqual({ classes: [], testId: 'a b' });
-    for (const unsupported of ['div p', 'a:hover', '[href]', 'a > b', '*', '#a#b', ''])
-      expect(parseSimpleSelector(unsupported)).toBeUndefined();
+    for (const css of [
+      'button.primary#go[data-testid=x]',
+      "[data-testid='a b']",
+      '[href]',
+      'a[href^="https://" i]',
+      'a > b',
+      'section.clients img',
+      '*',
+      'a, button',
+      'button:not(.ghost, [disabled])',
+      String.raw`.md\:flex`,
+      "iframe[title='Inner box']",
+    ])
+      expect(parseSelector(css)._tag, css).toBe('selector');
+    const reasons = Object.fromEntries(
+      ['li:nth-child(2)', 'a:hover', 'h2 + p', 'a >> text=Hi', '', '#', 'a[href'].map((css) => {
+        const parsed = parseSelector(css);
+        return [css, parsed._tag === 'unsupported' ? parsed.reason : parsed._tag];
+      }),
+    );
+    expect(reasons).toEqual({
+      'li:nth-child(2)':
+        'the CSS selector uses ":nth-child(2)", which cannot be checked against the page state saved with the screenshot',
+      'a:hover':
+        'the CSS selector uses ":hover", which cannot be checked against the page state saved with the screenshot',
+      'h2 + p':
+        'the CSS selector uses the "+" combinator, which needs the element\'s siblings, and those are not saved with the screenshot',
+      'a >> text=Hi':
+        'the CSS selector uses ">>", which chains Playwright selectors and cannot be checked against the page state saved with the screenshot',
+      '': 'the CSS selector is empty',
+      '#': 'the CSS selector has an #id without a name',
+      'a[href': 'the CSS selector has an attribute selector that does not end with ]',
+    });
+  });
+
+  it('matches attributes, what an element is in, and selector lists, as steps do', () => {
+    const portfolio: ShotPage = {
+      ...page([
+        {
+          tag: 'h2',
+          role: 'heading',
+          name: 'Clients',
+          text: 'Clients',
+          up: 2,
+          box: box(10, 10),
+        },
+        {
+          tag: 'img',
+          role: 'img',
+          name: 'Acme logo',
+          alt: 'Acme logo',
+          attrs: { alt: 'Acme logo', src: '/acme.png', 'data-test': 'logo' },
+          up: 3,
+          box: box(10, 40),
+        },
+        {
+          tag: 'a',
+          role: 'link',
+          name: 'LinkedIn',
+          text: 'LinkedIn',
+          href: 'https://www.linkedin.com/in/ada',
+          attrs: { href: 'https://www.linkedin.com/in/ada', rel: 'me' },
+          up: 4,
+          box: box(10, 80),
+        },
+        {
+          tag: 'a',
+          role: 'link',
+          name: 'Blog',
+          text: 'Blog',
+          classes: ['ghost'],
+          attrs: { href: '/blog' },
+          up: 4,
+          box: box(10, 120),
+        },
+      ]),
+      nodes: [
+        { tag: 'html' },
+        { tag: 'body', parent: 0 },
+        {
+          tag: 'section',
+          classes: ['clients', 'grid'],
+          attrs: { 'data-test': 'clients' },
+          parent: 1,
+        },
+        { tag: 'div', classes: ['row'], parent: 2 },
+        { tag: 'footer', parent: 1 },
+      ],
+    };
+    const found = (css: string) => resolveTarget({ css }, portfolio);
+    expect(found('img[data-test="logo"]')).toEqual({ _tag: 'found', box: box(10, 40) });
+    expect(found('[alt*="acme" i]')).toEqual({ _tag: 'found', box: box(10, 40) });
+    expect(found('.clients img')).toEqual({ _tag: 'found', box: box(10, 40) });
+    expect(found('[data-test=clients] > .row > img')).toEqual({ _tag: 'found', box: box(10, 40) });
+    expect(found('section > img')).toMatchObject({ _tag: 'missing' });
+    expect(found('a[href*="linkedin.com/in/"]')).toEqual({ _tag: 'found', box: box(10, 80) });
+    expect(found('footer a:not(.ghost)')).toEqual({ _tag: 'found', box: box(10, 80) });
+    expect(found('a[rel~=me], .nothing')).toEqual({ _tag: 'found', box: box(10, 80) });
+    expect(found('footer a')).toMatchObject({ _tag: 'ambiguous' });
+    expect(found('li:nth-child(2)')).toEqual({
+      _tag: 'missing',
+      reason:
+        'the CSS selector uses ":nth-child(2)", which cannot be checked against the page state saved with the screenshot; highlights take tags, #id, .class and [attribute] selectors (=, ~=, |=, ^=, $=, *=, with i), :not(), lists and the descendant and child combinators, or a role, text, label or alt',
+    });
+    // A sidecar from before ancestors were saved says so, rather than finding nothing.
+    const { nodes: _, ...older } = portfolio;
+    expect(resolveTarget({ css: '.clients img' }, older)).toEqual({
+      _tag: 'missing',
+      reason:
+        "the CSS selector names what the element is in, which this screenshot's page state does not hold (it was saved by an older version); name the element itself",
+    });
   });
 
   it('places every highlight of the findings on its screenshot, by number', () => {
@@ -822,6 +944,34 @@ describe('placing highlights in frames', () => {
     });
   });
 
+  it('finds frames by attributes and by what they are in, as steps do', () => {
+    const withAttrs: ShotPage = {
+      ...framed,
+      frames: framed.frames!.map((f, i) =>
+        i === 0
+          ? {
+              ...f,
+              attrs: { 'data-test': 'preview', title: 'Portfolio preview' },
+              ancestors: [{ tag: 'div', classes: ['pane'] }, { tag: 'body' }, { tag: 'html' }],
+            }
+          : { ...f, ancestors: [{ tag: 'body' }, { tag: 'html' }] },
+      ),
+    };
+    for (const frame of [
+      { css: 'iframe[data-test="preview"]' },
+      { css: "iframe[title='Portfolio preview']" },
+      { css: '.pane > iframe' },
+      { css: 'body .pane iframe#preview' },
+    ])
+      expect(resolveHighlight({ frame, text: "Hi, I'm Nadia" }, withAttrs), frame.css).toEqual({
+        _tag: 'found',
+        box: box(120, 210),
+      });
+    expect(
+      resolveHighlight({ frame: { css: 'body > iframe.preview' }, text: 'x' }, withAttrs),
+    ).toEqual({ _tag: 'missing', reason: 'frame not found on this screenshot' });
+  });
+
   it('cuts a box to where its frame shows, and says when none of it does', () => {
     // The section runs past the bottom of the preview.
     expect(resolveHighlight({ frame: preview, text: 'About me' }, framed)).toEqual({
@@ -904,7 +1054,13 @@ describe('placing highlights in frames', () => {
     });
     expect(resolveHighlight({ frame: { css: 'body iframe' }, text: 'x' }, framed)).toMatchObject({
       _tag: 'missing',
-      reason: expect.stringContaining("the frame's CSS selector is not one highlights support"),
+      reason: expect.stringContaining("the frame's CSS selector names what the element is in"),
+    });
+    expect(
+      resolveHighlight({ frame: { css: 'iframe:nth-of-type(2)' }, text: 'x' }, framed),
+    ).toMatchObject({
+      _tag: 'missing',
+      reason: expect.stringContaining('the frame\'s CSS selector uses ":nth-of-type(2)"'),
     });
     // Text that is only inside a frame: the reason says to name the frame.
     expect(resolveHighlight({ text: "Hi, I'm Nadia" }, framed)).toEqual({

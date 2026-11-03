@@ -259,7 +259,7 @@ const pages: Record<string, string> = {
     </section>
     <footer><a href="https://www.linkedin.com/in/ada">LinkedIn</a> <a href="/about">About</a>
       <a href="https://twitter.com/ada"><img src="/pic.png" alt="Twitter" width="16" height="16"></a></footer>
-    <iframe class="preview" style="width: 400px; height: 120px"
+    <iframe class="preview" data-test="preview" style="width: 400px; height: 120px"
       srcdoc="<img src='/pic.png' alt='Frame logo' width='30' height='30'><a href='https://ada.example/'>Site</a>"></iframe>`,
   // A generator that makes a page at a URL of its own, which only this page can show: loading
   // that URL afresh answers 404.
@@ -1307,6 +1307,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               max,
               textMax: 200,
               urlMax: 300,
+              attrsMax: 12,
+              attrValueMax: 120,
+              nodesMax: 800,
             });
             await page.close();
             return Schema.decodeUnknownSync(ShotPage)({
@@ -2640,6 +2643,16 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(whole.candidates.find((c) => c.text === 'About')?.href).toBe(`${url}about`);
           expect(resolveHighlight({ alt: 'Globex' }, whole)._tag).toBe('found');
           expect(resolveHighlight({ frame: preview, alt: 'Frame logo' }, whole)._tag).toBe('found');
+          // Highlights take the CSS steps take: attributes, what an element is in, frames too.
+          for (const target of [
+            { css: '.clients img[alt="Acme logo"]' },
+            { css: 'footer > a[href*="linkedin.com/in/"]' },
+            { css: 'section.clients > svg[role=img]' },
+            { frame: { css: 'iframe[data-test="preview"]' }, css: 'a[href^="https://ada"]' },
+            { frame: { css: 'body > iframe.preview' }, css: 'body img' },
+          ] satisfies ReadonlyArray<Target>)
+            expect(resolveHighlight(target, whole)._tag, JSON.stringify(target)).toBe('found');
+          expect(resolveHighlight({ css: 'section > a' }, whole)._tag).toBe('missing');
           // The evidence pack points at each screenshot's page state.
           const pack = JSON.parse(yield* fs.readFileString(path.join(dir, 'evidence.json')));
           expect(pack.cases[0].shots.find((s: { name: string }) => s.name === 'whole').page).toBe(

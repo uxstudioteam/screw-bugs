@@ -17,10 +17,22 @@ export interface CapturedCandidate {
   readonly id?: string;
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
+  readonly attrs?: Record<string, string>;
+  readonly up?: number;
   readonly box: { x: number; y: number; width: number; height: number };
   readonly content?: { x: number; y: number; width: number; height: number };
   readonly parent?: number;
   readonly visible?: boolean;
+}
+
+/** An element that holds a kept one, as `captureState` saves it: a `PageNode`. */
+export interface CapturedNode {
+  readonly tag: string;
+  readonly id?: string;
+  readonly classes?: ReadonlyArray<string>;
+  readonly testId?: string;
+  readonly attrs?: Record<string, string>;
+  readonly parent?: number;
 }
 
 /** What `captureState` found but did not keep; the `Truncated` of the screenshot's page state. */
@@ -42,13 +54,18 @@ export interface CapturedTruncation {
  * element that is there but not seen (see `seen`) is kept with `visible: false`. In a frame,
  * `opacity` is that of its `<iframe>` with what is around it (see `frameElementInfo`), so an
  * element is seen through it. Images get their alternative text and source, links their absolute
- * address, each cut to `urlMax` characters (a `data:` URL to its type).
+ * address, each cut to `urlMax` characters (a `data:` URL to its type). For CSS selectors, each
+ * element gets at most `attrsMax` of its attributes (as `Attributes` says which), and the
+ * elements that hold kept ones are saved too, at most `nodesMax`, each with the one it is in.
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
   readonly max: number;
   readonly textMax: number;
   readonly urlMax: number;
+  readonly attrsMax: number;
+  readonly attrValueMax: number;
+  readonly nodesMax: number;
   readonly opacity?: number;
 }) => {
   const g: any = globalThis;
@@ -208,6 +225,30 @@ export const captureState = (options: {
     el.getAttribute('role') === 'img' ||
     el.hasAttribute('aria-label') ||
     el.hasAttribute('aria-labelledby');
+  /** Attributes a selector may name; the same as `attributesOf` in `frameElementInfo`. */
+  const unsaved = new Set([
+    'id',
+    'class',
+    'style',
+    'value',
+    'data-testid',
+    'srcset',
+    'sizes',
+    'd',
+    'points',
+  ]);
+  const attrsOf = (el: any): Record<string, string> | undefined => {
+    const out: Record<string, string> = {};
+    let n = 0;
+    for (const attribute of Array.from(el.attributes as ArrayLike<any>)) {
+      if (n >= options.attrsMax) break;
+      const name = String(attribute.name).toLowerCase();
+      if (unsaved.has(name) || name.startsWith('on')) continue;
+      out[name] = String(attribute.value).slice(0, options.attrValueMax);
+      n++;
+    }
+    return n > 0 ? out : undefined;
+  };
   const ownText = (el: any) =>
     Array.from(el.childNodes as ArrayLike<any>).some(
       (node: any) => node.nodeType === 3 && String(node.textContent).trim() !== '',
@@ -346,6 +387,32 @@ export const captureState = (options: {
   const [dx, dy] = options.fullPage ? [g.scrollX, g.scrollY] : [0, 0];
   const index = new Map<any, number>();
   kept.forEach((f, i) => index.set(f.el, i));
+  /** The elements that hold kept ones, outer ones first; each saved once. */
+  const nodes: Array<CapturedNode> = [];
+  const nodeIndex = new Map<any, number>();
+  const nodeOf = (el: any): number | undefined => {
+    const chain: Array<any> = [];
+    let up = el;
+    for (; up && up.nodeType === 1 && !nodeIndex.has(up); up = up.parentElement) chain.push(up);
+    let parent = up ? nodeIndex.get(up) : undefined;
+    for (const node of chain.reverse()) {
+      if (nodes.length >= options.nodesMax) return undefined;
+      const classes = Array.from(node.classList as ArrayLike<string>).slice(0, 8);
+      const testId = node.getAttribute('data-testid');
+      const attrs = attrsOf(node);
+      nodes.push({
+        tag: String(node.tagName).toLowerCase(),
+        ...(node.id ? { id: String(node.id) } : {}),
+        ...(classes.length > 0 ? { classes } : {}),
+        ...(testId !== null ? { testId: String(testId) } : {}),
+        ...(attrs !== undefined ? { attrs } : {}),
+        ...(parent !== undefined ? { parent } : {}),
+      });
+      parent = nodes.length - 1;
+      nodeIndex.set(node, parent);
+    }
+    return parent;
+  };
   /** What a highlight matches an element by. */
   const describe = (el: any, tag: string, role: string | undefined) => {
     const label = labelOf(el, tag);
@@ -385,6 +452,8 @@ export const captureState = (options: {
     const content = contentOf(el);
     const src = srcOf(el, tag);
     const href = hrefOf(el, tag);
+    const attrs = attrsOf(el);
+    const up = el.parentElement ? nodeOf(el.parentElement) : undefined;
     return {
       tag,
       ...(role !== undefined ? { role } : {}),
@@ -397,6 +466,8 @@ export const captureState = (options: {
       ...(el.id ? { id: String(el.id) } : {}),
       ...(classes.length > 0 ? { classes } : {}),
       ...(testId !== undefined ? { testId } : {}),
+      ...(attrs !== undefined ? { attrs } : {}),
+      ...(up !== undefined ? { up } : {}),
       box: { x: rect.left + dx, y: rect.top + dy, width: rect.width, height: rect.height },
       ...(content !== undefined
         ? { content: { ...content, x: content.x + dx, y: content.y + dy } }
@@ -440,6 +511,7 @@ export const captureState = (options: {
     scrollX: Number(g.scrollX) || 0,
     scrollY: Number(g.scrollY) || 0,
     candidates,
+    nodes,
     ...(truncated !== undefined ? { truncated } : {}),
   };
 };

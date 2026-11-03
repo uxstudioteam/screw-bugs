@@ -640,6 +640,9 @@ export const runCase = (
               ? { frames: captured.frames }
               : {}),
             ...(captured.framesFound !== undefined ? { framesFound: captured.framesFound } : {}),
+            ...(captured.nodes !== undefined && captured.nodes.length > 0
+              ? { nodes: captured.nodes }
+              : {}),
           })
           .pipe(
             Effect.as(true),

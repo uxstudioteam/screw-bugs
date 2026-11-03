@@ -7,12 +7,23 @@ import {
   type Findings,
   framesOf,
   matchText,
+  type PageNode,
   type PlacedMark,
   type Shot,
+  type ShotFrame,
   type ShotPage,
   type Target,
   type Truncated,
 } from '../schema/index.js';
+import {
+  type CssElement,
+  parseSelector,
+  type Selector,
+  SUPPORTED_CSS,
+  selectorKey,
+  selectorMatches,
+  usesAncestors,
+} from './css.js';
 import { clipBox } from './labels.js';
 import { describeFrames, describeTarget } from './steps.js';
 
@@ -36,64 +47,85 @@ export type Resolution =
 
 const norm = matchText;
 
-/**
- * The CSS selectors highlights support: one compound selector of a tag, `#id`, `.class` and
- * `[data-testid="..."]` parts, such as `button.primary` or `[data-testid="submit"]`. No spaces,
- * combinators or pseudo-classes: they are matched against the attributes saved with the
- * screenshot, not a live page.
- */
-export interface SimpleSelector {
-  readonly tag?: string;
-  readonly id?: string;
-  readonly classes: ReadonlyArray<string>;
-  readonly testId?: string;
+/** Anything that may be matched like an element: a candidate, a saved frame or a saved node. */
+interface Named {
+  readonly tag: string;
+  readonly id?: string | undefined;
+  readonly classes?: ReadonlyArray<string> | undefined;
+  readonly testId?: string | undefined;
+  readonly attrs?: Readonly<Record<string, string>> | undefined;
 }
 
-const SELECTOR_PART = /^(#[\w-]+|\.[\w-]+|\[data-testid(?:=(?:"([^"]*)"|'([^']*)'|([\w-]+)))?\])/;
+/** An element as `css.ts` matches it, with the element it is in from `parent`. */
+const cssElement = (el: Named, parent: () => CssElement | undefined): CssElement => ({
+  tag: el.tag,
+  id: el.id,
+  classes: el.classes,
+  attribute: (name) =>
+    name === 'id'
+      ? el.id
+      : name === 'class'
+        ? el.classes?.join(' ')
+        : name === 'data-testid'
+          ? el.testId
+          : el.attrs?.[name],
+  parent,
+});
 
-export const SUPPORTED_CSS = 'a tag, #id, .class and [data-testid="..."], with no spaces';
-
-/** The selector, or undefined when it is outside the supported subset. */
-export const parseSimpleSelector = (css: string): SimpleSelector | undefined => {
-  let rest = css.trim();
-  const tag = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(rest)?.[0];
-  if (tag !== undefined) rest = rest.slice(tag.length);
-  let id: string | undefined;
-  let testId: string | undefined;
-  const classes: Array<string> = [];
-  while (rest.length > 0) {
-    const match = SELECTOR_PART.exec(rest);
-    if (match === null) return undefined;
-    const [part] = match;
-    if (part.startsWith('#')) {
-      if (id !== undefined) return undefined;
-      id = part.slice(1);
-    } else if (part.startsWith('.')) classes.push(part.slice(1));
-    else testId = match[2] ?? match[3] ?? match[4] ?? '';
-    rest = rest.slice(part.length);
-  }
-  if (tag === undefined && id === undefined && testId === undefined && classes.length === 0)
-    return undefined;
-  return {
-    ...(tag !== undefined ? { tag: tag.toLowerCase() } : {}),
-    ...(id !== undefined ? { id } : {}),
-    classes,
-    ...(testId !== undefined ? { testId } : {}),
-  };
+/** A saved node (`ShotPage.nodes`), with the ones it is in. */
+const nodeElement = (nodes: ReadonlyArray<PageNode>, index: number): CssElement | undefined => {
+  const node = nodes[index];
+  return node === undefined
+    ? undefined
+    : cssElement(node, () =>
+        node.parent === undefined ? undefined : nodeElement(nodes, node.parent),
+      );
 };
 
-const cssMatches = (selector: SimpleSelector, c: Candidate) =>
-  (selector.tag === undefined || c.tag.toLowerCase() === selector.tag) &&
-  (selector.id === undefined || c.id === selector.id) &&
-  selector.classes.every((name) => c.classes?.includes(name) ?? false) &&
-  (selector.testId === undefined ||
-    (c.testId !== undefined && (selector.testId === '' || c.testId === selector.testId)));
+/** A candidate as a selector sees it, with the saved elements it is in. */
+const candidateElement = (c: Candidate, page: ShotPage): CssElement =>
+  cssElement(c, () =>
+    c.up === undefined || page.nodes === undefined ? undefined : nodeElement(page.nodes, c.up),
+  );
+
+/** An `<iframe>` saved with a screenshot as a selector sees it, with what it is in. */
+const frameElement = (frame: ShotFrame): CssElement => {
+  const at = (depth: number): CssElement | undefined => {
+    const node = frame.ancestors?.[depth];
+    return node === undefined ? undefined : cssElement(node, () => at(depth + 1));
+  };
+  return cssElement(frame, () => at(0));
+};
+
+/** A target's CSS selector parsed, or why it cannot be checked against `page`, in words. */
+const selectorOf = (
+  target: ElementTarget,
+  page: ShotPage,
+  frames: boolean,
+): { readonly selector?: Selector; readonly problem?: string } => {
+  if (target.css === undefined) return {};
+  const parsed = parseSelector(target.css);
+  const whose = frames ? "the frame's CSS selector" : 'the CSS selector';
+  if (parsed._tag === 'unsupported')
+    return {
+      problem: `${parsed.reason.replace(/^the CSS selector/, whose)}; highlights take ${SUPPORTED_CSS}, or a role, text, label or alt`,
+    };
+  const saved = frames
+    ? (page.frames ?? []).some((f) => f.ancestors !== undefined)
+    : page.nodes !== undefined;
+  if (usesAncestors(parsed.selector) && !saved)
+    return {
+      problem: `${whose} names what the element is in, which this screenshot's page state does not hold (it was saved by an older version); name the element itself`,
+    };
+  return { selector: parsed.selector };
+};
 
 /** Whether `c` matches, and whether exactly (the whole name or text, not just part of it). */
 const matchOf = (
   target: ElementTarget,
-  c: Candidate,
-  css: SimpleSelector | undefined,
+  c: Candidate | ShotFrame,
+  css: Selector | undefined,
+  element: () => CssElement,
 ): 'exact' | 'partial' | undefined => {
   const by = (have: string | undefined, want: string) => {
     const [h, w] = [norm(have), norm(want)];
@@ -103,17 +135,17 @@ const matchOf = (
     if (norm(c.role) !== norm(target.role)) return undefined;
     return target.name === undefined ? 'exact' : by(c.name, target.name);
   }
-  if (target.text !== undefined) return by(c.text, target.text);
-  if (target.label !== undefined) return by(c.label, target.label);
-  if (target.alt !== undefined) return by(c.alt, target.alt);
-  return css !== undefined && cssMatches(css, c) ? 'exact' : undefined;
+  if (target.text !== undefined) return 'text' in c ? by(c.text, target.text) : undefined;
+  if (target.label !== undefined) return 'label' in c ? by(c.label, target.label) : undefined;
+  if (target.alt !== undefined) return 'alt' in c ? by(c.alt, target.alt) : undefined;
+  return css !== undefined && selectorMatches(css, element()) ? 'exact' : undefined;
 };
 
 /**
  * The key (see `candidateKey`) that any element matching `target` exactly has, when there is one
- * that `Truncated.unsaved` counts: not for a CSS selector of only a tag or classes.
+ * that `Truncated.unsaved` counts: for a CSS selector, only one of a single `#id` or test ID.
  */
-const exactKey = (target: ElementTarget, css: SimpleSelector | undefined): string | undefined => {
+const exactKey = (target: ElementTarget, css: Selector | undefined): string | undefined => {
   if (target.role !== undefined)
     return target.name === undefined
       ? candidateKey.role(target.role)
@@ -121,9 +153,9 @@ const exactKey = (target: ElementTarget, css: SimpleSelector | undefined): strin
   if (target.text !== undefined) return candidateKey.text(target.text);
   if (target.label !== undefined) return candidateKey.label(target.label);
   if (target.alt !== undefined) return candidateKey.alt(target.alt);
-  if (css?.id !== undefined) return candidateKey.id(css.id);
-  if (css?.testId !== undefined && css.testId !== '') return candidateKey.testId(css.testId);
-  return undefined;
+  const key = css === undefined ? undefined : selectorKey(css);
+  if (key === undefined) return undefined;
+  return 'id' in key ? candidateKey.id(key.id) : candidateKey.testId(key.testId);
 };
 
 /**
@@ -136,7 +168,7 @@ const exactKey = (target: ElementTarget, css: SimpleSelector | undefined): strin
  */
 const doubt = (
   target: ElementTarget,
-  css: SimpleSelector | undefined,
+  css: Selector | undefined,
   match: { readonly index: number; readonly how: 'exact' | 'partial' },
   truncated: Truncated,
   saved: number,
@@ -232,14 +264,10 @@ export const resolveTarget = (
   page: ShotPage,
   part?: ShownPart,
 ): Resolution => {
-  const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
-  if (target.css !== undefined && css === undefined)
-    return {
-      _tag: 'missing',
-      reason: `the CSS selector is not one highlights support (${SUPPORTED_CSS})`,
-    };
+  const { selector: css, problem } = selectorOf(target, page, false);
+  if (problem !== undefined) return { _tag: 'missing', reason: problem };
   const matched = page.candidates.flatMap((c, index) => {
-    const how = matchOf(target, c, css);
+    const how = matchOf(target, c, css, () => candidateElement(c, page));
     return how === undefined ? [] : [{ c, index, how }];
   });
   if (matched.length === 0)
@@ -328,16 +356,12 @@ const resolveFrame = (
   page: ShotPage,
   parent: number | undefined,
 ): { readonly _tag: 'frame'; readonly index: number } | Exclude<Resolution, { _tag: 'found' }> => {
-  const css = target.css !== undefined ? parseSimpleSelector(target.css) : undefined;
-  if (target.css !== undefined && css === undefined)
-    return {
-      _tag: 'missing',
-      reason: `the frame's CSS selector is not one highlights support (${SUPPORTED_CSS})`,
-    };
+  const { selector: css, problem } = selectorOf(target, page, true);
+  if (problem !== undefined) return { _tag: 'missing', reason: problem };
   const frames = page.frames ?? [];
   const some = page.framesFound !== undefined && page.framesFound > frames.length;
   const matched = frames.flatMap((f, index) => {
-    const how = f.parent === parent ? matchOf(target, f, css) : undefined;
+    const how = f.parent === parent ? matchOf(target, f, css, () => frameElement(f)) : undefined;
     return how === undefined ? [] : [{ f, index, how }];
   });
   if (matched.length === 0)
@@ -395,9 +419,11 @@ export const resolveHighlight = (target: Target, page: ShotPage): Resolution => 
   );
   if (frame === undefined) {
     if (resolution._tag !== 'missing' || page.frames === undefined) return resolution;
-    const css = element.css !== undefined ? parseSimpleSelector(element.css) : undefined;
+    const { selector: css } = selectorOf(element, page, false);
     const inFrame = page.candidates.some(
-      (c) => c.frame !== undefined && matchOf(element, c, css) !== undefined,
+      (c) =>
+        c.frame !== undefined &&
+        matchOf(element, c, css, () => candidateElement(c, page)) !== undefined,
     );
     return inFrame
       ? {

@@ -10,6 +10,7 @@ import type {
   JobSpec,
   JobState,
   PageFacts,
+  PageNode,
   ReportBundle,
   ShotFrame,
   Target,
@@ -77,6 +78,8 @@ export interface ShotCapture {
   readonly frames?: ReadonlyArray<ShotFrame> | undefined;
   /** How many frames were visible, when more than `frames` holds. */
   readonly framesFound?: number | undefined;
+  /** The elements that hold candidates (see `ShotPage.nodes`). */
+  readonly nodes?: ReadonlyArray<PageNode> | undefined;
 }
 
 /** The frames something is in, outermost first (see `framesOf`); empty for the page itself. */
