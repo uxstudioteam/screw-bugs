@@ -11,6 +11,7 @@ import type {
   JobState,
   PageFacts,
   PageNode,
+  Point,
   ReportBundle,
   ShotFrame,
   Target,
@@ -152,6 +153,21 @@ export interface TextScope {
   readonly target?: Target | undefined;
 }
 
+/**
+ * When and where an action of `BrowserPage` happened, for drawing it over the video
+ * (`StepAction`). Times are relative, so the caller puts them on the video's clock.
+ */
+export interface ActionTrace {
+  /** How long after the operation was called it acted, in ms: the click, the key, the load. */
+  readonly afterMs: number;
+  /** Where the mouse pressed, in the viewport in CSS pixels, when it did. */
+  readonly point?: Point | undefined;
+  /** The element acted on, in the viewport in CSS pixels, when it could be measured. */
+  readonly target?: Box | undefined;
+  /** The viewport's size in CSS pixels, which `point` and `target` are measured against. */
+  readonly viewport?: { readonly width: number; readonly height: number } | undefined;
+}
+
 /** How long an operation may wait; without one, the adapter's default for it. */
 export interface Wait {
   readonly timeoutMs?: number | undefined;
@@ -175,16 +191,17 @@ export interface UploadSource {
 export interface BrowserPage {
   /**
    * goto, reload, click, fill, upload and press fail only when the action itself could not be
-   * performed. What the documents they load come to is judged by `settle`.
+   * performed. What the documents they load come to is judged by `settle`. Each says when it
+   * acted and, for an element, where (see `ActionTrace`).
    */
-  readonly goto: (url: string, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
-  readonly reload: (wait?: Wait) => Effect.Effect<void, PageActionFailed>;
-  readonly click: (target: Target, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
+  readonly goto: (url: string, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
+  readonly reload: (wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
+  readonly click: (target: Target, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   readonly fill: (
     target: Target,
     value: string,
     wait?: Wait,
-  ) => Effect.Effect<void, PageActionFailed>;
+  ) => Effect.Effect<ActionTrace, PageActionFailed>;
   /**
    * Sets `files` (absolute paths) on the file input `target` matches, hidden or not, or else
    * clicks `target` and sets them on the file chooser that opens. Fails when there is neither,
@@ -194,8 +211,8 @@ export interface BrowserPage {
     target: Target,
     files: ReadonlyArray<string>,
     wait?: Wait,
-  ) => Effect.Effect<void, PageActionFailed>;
-  readonly press: (key: string) => Effect.Effect<void, PageActionFailed>;
+  ) => Effect.Effect<ActionTrace, PageActionFailed>;
+  readonly press: (key: string) => Effect.Effect<ActionTrace, PageActionFailed>;
   /**
    * The absolute URL the element links to, when it is (or is inside) a link with an `href`, so
    * a click can be refused before it goes anywhere. Waits for the element like `click` does.
@@ -236,7 +253,7 @@ export interface BrowserPage {
    * Scrolls an element into view (waiting for it like `click`), or the page or a frame (waiting
    * for the frame) to its top or bottom or by some pixels down.
    */
-  readonly scroll: (to: ScrollTo, wait?: Wait) => Effect.Effect<void, PageActionFailed>;
+  readonly scroll: (to: ScrollTo, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   /** Waits for the URL to contain `includes`. */
   readonly urlIncludes: (includes: string, wait?: Wait) => Effect.Effect<boolean, PageActionFailed>;
   readonly url: Effect.Effect<string>;

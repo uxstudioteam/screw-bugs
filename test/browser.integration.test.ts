@@ -3669,6 +3669,55 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
+    'says where and when it clicked, typed and scrolled: the point the page got the click at',
+    () =>
+      Effect.gen(function* () {
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        const session = yield* newSession(browser, 'desktop', undefined);
+        yield* session.page.goto(url);
+        const [pw] = browser.contexts()[0]!.pages();
+        // A button below the fold that remembers where it was clicked, and a field.
+        yield* Effect.tryPromise(() =>
+          pw!.setContent(
+            `<div style="height: 1500px"></div><label>Name <input id="n"></label>` +
+              `<button style="width: 120px; height: 40px; margin-left: 200px" ` +
+              `onclick="window.clicked = [event.clientX, event.clientY]">Save</button>`,
+          ),
+        );
+        const fill = yield* session.page.fill({ label: 'Name' }, 'Ada');
+        const click = yield* session.page.click({ role: 'button', name: 'Save' });
+        const clicked = yield* Effect.tryPromise(() =>
+          pw!.evaluate<ReadonlyArray<number>>('window.clicked'),
+        );
+        const viewport = pw!.viewportSize()!;
+        expect(click.viewport).toEqual(viewport);
+        // Measured after it was scrolled into view: in the viewport, the mouse at its middle,
+        // which is where the page got the click.
+        const box = click.target!;
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+        expect(click.point!.x).toBeCloseTo(box.x + box.width / 2, 0);
+        expect(click.point!.y).toBeCloseTo(box.y + box.height / 2, 0);
+        expect(Math.abs(click.point!.x - clicked[0]!)).toBeLessThanOrEqual(1);
+        expect(Math.abs(click.point!.y - clicked[1]!)).toBeLessThanOrEqual(1);
+        expect(click.afterMs).toBeGreaterThanOrEqual(0);
+        // Typing has its field but no mouse point.
+        expect(fill.target).toBeDefined();
+        expect(fill.point).toBeUndefined();
+        const scrolled = yield* session.page.scroll({ _tag: 'end', to: 'top', frames: [] });
+        expect(scrolled.point).toBeUndefined();
+        expect(scrolled.afterMs).toBeGreaterThanOrEqual(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
     'drops non-finite numbers a page gives from what a screenshot saves',
     () =>
       Effect.gen(function* () {

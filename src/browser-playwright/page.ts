@@ -14,6 +14,7 @@ import {
   type Response,
 } from 'playwright-core';
 import {
+  type ActionTrace,
   type BrowserPage,
   type BrowserSessionPage,
   clampBox,
@@ -532,6 +533,7 @@ export const PageBox = Schema.Struct({
   width: PageSize,
   height: PageSize,
 });
+type PageBoxType = typeof PageBox.Type;
 /** A candidate as `captureState` gives it: its boxes are `PageBox`es. */
 const PageCandidate = Schema.Struct({
   ...Candidate.fields,
@@ -964,7 +966,69 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
     });
 
   /** Gives a navigation the input causes time to start during its step. */
-  const thenPause = Effect.andThen(Effect.sleep(NAVIGATION_START_MS));
+  const thenPause = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(Effect.tap(() => Effect.sleep(NAVIGATION_START_MS)));
+
+  /** The viewport's size now, in CSS pixels; undefined when the page has none set. */
+  const viewportNow = () => {
+    const size = page.viewportSize();
+    return size === null ? undefined : { width: size.width, height: size.height };
+  };
+
+  /**
+   * Where `locator`'s element is in the viewport, right before acting on it: scrolled into view
+   * first, as acting does anyway, so the box is where the action happens. Best effort and
+   * bounded: undefined when it could not be measured, which never stops the action.
+   */
+  const measureBefore = (locator: Locator) =>
+    Effect.gen(function* () {
+      yield* within(
+        MEASURE_TIMEOUT_MS + 250,
+        attempt(() => locator.scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }), firstLine),
+      );
+      const box = yield* within(
+        MEASURE_TIMEOUT_MS + 250,
+        attempt(() => locator.boundingBox({ timeout: MEASURE_TIMEOUT_MS }), firstLine).pipe(
+          decodedAs(Schema.NullOr(PageBox)),
+        ),
+      );
+      return box ?? undefined;
+    });
+
+  /**
+   * The trace of an action on an element measured as `box`: where Playwright presses the mouse
+   * when given no position (with `pointer`), which is the middle of the part of the element in
+   * the viewport, and the element itself.
+   */
+  const traceOf = (
+    began: number,
+    acted: number,
+    box: PageBoxType | undefined,
+    pointer: boolean,
+  ): ActionTrace => {
+    const viewport = viewportNow();
+    const shown =
+      box === undefined
+        ? undefined
+        : viewport === undefined
+          ? box
+          : intersect(box, { x: 0, y: 0, ...viewport });
+    return {
+      afterMs: acted - began,
+      ...(box !== undefined ? { target: box } : {}),
+      ...(pointer && shown !== undefined
+        ? { point: { x: shown.x + shown.width / 2, y: shown.y + shown.height / 2 } }
+        : {}),
+      ...(viewport !== undefined ? { viewport } : {}),
+    };
+  };
+
+  /** Runs `act`, saying how long after `began` it was done (for actions with no element). */
+  const timedFrom = <E>(began: number, act: Effect.Effect<unknown, E>) =>
+    act.pipe(
+      Effect.andThen(Clock.currentTimeMillis),
+      Effect.map((acted): ActionTrace => ({ afterMs: acted - began, viewport: viewportNow() })),
+    );
 
   const fail = (message: string) => Effect.fail(new PageActionFailed({ message }));
 
@@ -1177,6 +1241,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
     );
 
   return {
+    // The page starts loading when they are called: that is when they acted.
     goto: (url, wait) => {
       const timeout = wait?.timeoutMs ?? NAVIGATION_TIMEOUT_MS;
       return attempt(
@@ -1185,7 +1250,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           isTimeout(error)
             ? `The page did not load within ${seconds(timeout)}.`
             : `Could not open ${url}: ${firstLine(error)}`,
-      ).pipe(Effect.asVoid);
+      ).pipe(Effect.as<ActionTrace>({ afterMs: 0 }));
     },
 
     reload: (wait) => {
@@ -1196,42 +1261,43 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           isTimeout(error)
             ? `The page did not reload within ${seconds(timeout)}.`
             : `Could not reload the page: ${firstLine(error)}`,
-      ).pipe(Effect.asVoid);
+      ).pipe(Effect.as<ActionTrace>({ afterMs: 0 }));
     },
 
-    click: (target, wait) => {
-      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
-      return element(target, timeout).pipe(
-        Effect.flatMap((locator) =>
-          attempt(
-            // `noWaitAfter`: return once the click is dispatched rather than wait for a
-            // navigation it starts, so a timeout here always means the click did not happen.
-            // Page loads are waited for and judged by `settle`.
-            () => locator.click({ timeout, noWaitAfter: true }),
-            (error) =>
-              isTimeout(error)
-                ? `The element was found but could not be clicked within ${seconds(timeout)}.`
-                : firstLine(error),
-          ),
-        ),
-        thenPause,
-      );
-    },
+    click: (target, wait) =>
+      Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
+        const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+        const locator = yield* element(target, timeout);
+        const box = yield* measureBefore(locator);
+        yield* attempt(
+          // `noWaitAfter`: return once the click is dispatched rather than wait for a
+          // navigation it starts, so a timeout here always means the click did not happen.
+          // Page loads are waited for and judged by `settle`.
+          () => locator.click({ timeout, noWaitAfter: true }),
+          (error) =>
+            isTimeout(error)
+              ? `The element was found but could not be clicked within ${seconds(timeout)}.`
+              : firstLine(error),
+        );
+        return traceOf(began, yield* Clock.currentTimeMillis, box, true);
+      }).pipe(thenPause),
 
-    fill: (target, value, wait) => {
-      const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
-      return element(target, timeout).pipe(
-        Effect.flatMap((locator) =>
-          attempt(
-            () => locator.fill(value, { timeout }),
-            (error) =>
-              isTimeout(error)
-                ? `The element was found but could not be filled within ${seconds(timeout)}.`
-                : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
-          ),
-        ),
-      );
-    },
+    fill: (target, value, wait) =>
+      Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
+        const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+        const locator = yield* element(target, timeout);
+        const box = yield* measureBefore(locator);
+        yield* attempt(
+          () => locator.fill(value, { timeout }),
+          (error) =>
+            isTimeout(error)
+              ? `The element was found but could not be filled within ${seconds(timeout)}.`
+              : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
+        );
+        return traceOf(began, yield* Clock.currentTimeMillis, box, false);
+      }),
 
     /*
      * A file input among the matches or inside one, visible or not (styled dropzones hide theirs),
@@ -1271,13 +1337,16 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           ).pipe(decodedAs(Schema.Boolean));
           if (!multiple && files.length > 1)
             return yield* fail(tooMany(`The file input for ${what}`));
-          return yield* attempt(
+          yield* attempt(
             () => input.setInputFiles([...files], { timeout: remaining }),
             (error) =>
               `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
           );
+          // No mouse: the files were set on the input directly, hidden or not.
+          return traceOf(startedAt, yield* Clock.currentTimeMillis, undefined, false);
         }
 
+        const box = yield* measureBefore(visible);
         // Both promises are subscribed at once: the chooser may open before the click returns.
         const chooser = yield* attempt(
           () =>
@@ -1287,20 +1356,30 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             ]).then(([opened]) => opened),
           (error) => (isTimeout(error) ? none : firstLine(error)),
         );
+        const clicked = yield* Clock.currentTimeMillis;
         if (!chooser.isMultiple() && files.length > 1)
           return yield* fail(tooMany(`The file chooser that ${what} opens`));
         yield* attempt(
           () => chooser.setFiles([...files], { timeout: remaining }),
           (error) => `The files could not be chosen for ${what}: ${firstLine(error)}`,
         );
+        return traceOf(startedAt, clicked, box, true);
       }).pipe(thenPause),
 
     // The keyboard never waits for navigations; it returns once the key is dispatched.
     press: (key) =>
-      attempt(
-        () => page.keyboard.press(key),
-        (error) => `Could not press ${key}: ${firstLine(error)}`,
-      ).pipe(thenPause),
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((began) =>
+          timedFrom(
+            began,
+            attempt(
+              () => page.keyboard.press(key),
+              (error) => `Could not press ${key}: ${firstLine(error)}`,
+            ),
+          ),
+        ),
+        thenPause,
+      ),
 
     linkUrl: (target, wait) => {
       const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
@@ -1661,19 +1740,28 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
     scroll: (to, wait) => {
       const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
       if (to._tag === 'target')
-        return element(to.target, timeout).pipe(
-          Effect.flatMap((locator) =>
-            attempt(
-              () => locator.scrollIntoViewIfNeeded({ timeout }),
-              (error) =>
-                isTimeout(error)
-                  ? `The element was found but could not be scrolled into view within ${seconds(timeout)}.`
-                  : firstLine(error),
+        return Effect.gen(function* () {
+          const began = yield* Clock.currentTimeMillis;
+          const locator = yield* element(to.target, timeout);
+          yield* attempt(
+            () => locator.scrollIntoViewIfNeeded({ timeout }),
+            (error) =>
+              isTimeout(error)
+                ? `The element was found but could not be scrolled into view within ${seconds(timeout)}.`
+                : firstLine(error),
+          );
+          const acted = yield* Clock.currentTimeMillis;
+          // Where it was scrolled to, measured just after.
+          const box = yield* within(
+            MEASURE_TIMEOUT_MS + 250,
+            attempt(() => locator.boundingBox({ timeout: MEASURE_TIMEOUT_MS }), firstLine).pipe(
+              decodedAs(Schema.NullOr(PageBox)),
             ),
-          ),
-          thenPause,
-        );
+          );
+          return traceOf(began, acted, box ?? undefined, false);
+        }).pipe(thenPause);
       return Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
         const [frame] = to.frames.slice(-1);
         if (frame !== undefined)
           yield* attempt(
@@ -1696,6 +1784,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               }),
           (error) => `Could not scroll: ${firstLine(error)}`,
         ).pipe(decodedAs(PageNumber));
+        return traceOf(began, yield* Clock.currentTimeMillis, undefined, false);
       }).pipe(thenPause);
     },
 

@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import {
+  type ActionKind,
   baseName,
   type CaseEntry,
   type CaseSpec,
@@ -17,6 +18,7 @@ import {
   type ShotKind,
   type ShotPage,
   type Step,
+  type StepAction,
   type StepTiming,
   type Target,
   uploadFileOf,
@@ -24,6 +26,7 @@ import {
 } from '../schema/index.js';
 import type { PageActionFailed } from './errors.js';
 import type {
+  ActionTrace,
   BrowserPage,
   Elsewhere,
   Frames,
@@ -375,7 +378,7 @@ const runStep = (
    * An action is blocked when it cannot be performed; what it loads is judged later. `missing`
    * is what it acted on, for when that was not there.
    */
-  const action = (effect: Effect.Effect<void, PageActionFailed>, missing?: Missing) =>
+  const action = (effect: Effect.Effect<unknown, PageActionFailed>, missing?: Missing) =>
     effect.pipe(
       Effect.as(ok),
       Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e, missing))),
@@ -815,6 +818,34 @@ export const runCase = (
           ),
         );
 
+    /** What the step running now did to the page, once it acted (see `StepAction`). */
+    let acted: StepAction | undefined;
+    /** Records an action as it happened, on the video's clock. */
+    const traced = (kind: ActionKind, act: Effect.Effect<ActionTrace, PageActionFailed>) =>
+      Effect.gen(function* () {
+        const askedAt = yield* options.now;
+        const trace = yield* act;
+        acted = {
+          kind,
+          atMs: Math.round(askedAt + trace.afterMs),
+          ...(trace.point !== undefined ? { point: trace.point } : {}),
+          ...(trace.target !== undefined ? { target: trace.target } : {}),
+          ...(trace.viewport !== undefined ? { viewport: trace.viewport } : {}),
+        };
+        return trace;
+      });
+    /** The page the steps act on, recording what each action did. */
+    const acting: BrowserPage = {
+      ...page,
+      goto: (url, wait) => traced('goto', page.goto(url, wait)),
+      reload: (wait) => traced('reload', page.reload(wait)),
+      click: (target, wait) => traced('click', page.click(target, wait)),
+      fill: (target, value, wait) => traced('fill', page.fill(target, value, wait)),
+      upload: (target, files, wait) => traced('upload', page.upload(target, files, wait)),
+      press: (key) => traced('press', page.press(key)),
+      scroll: (to, wait) => traced('scroll', page.scroll(to, wait)),
+    };
+
     const startMs = Math.round(yield* options.now);
     const uploads = options.uploads ?? (() => undefined);
     /** Records when step `index` ran, from `from` until now, and the files an upload sent. */
@@ -835,6 +866,7 @@ export const runCase = (
             startMs: from,
             endMs: Math.round(to),
             ...(files.length > 0 ? { files } : {}),
+            ...(acted !== undefined ? { action: acted } : {}),
           });
         }),
       );
@@ -844,6 +876,7 @@ export const runCase = (
         const settled = yield* settle(index);
         if (settled !== undefined) return settled;
         current = index + 1 - offset;
+        acted = undefined;
         const from = Math.round(yield* options.now);
         // A page can also navigate on its own, later; so the check runs again right before a capture.
         if (step.action === 'screenshot') {
@@ -854,7 +887,7 @@ export const runCase = (
           }
         }
         const outcome = yield* runStep(
-          page,
+          acting,
           step,
           options.jobUrl,
           (name) => capture(name, 'named', { fullPage: true }),
