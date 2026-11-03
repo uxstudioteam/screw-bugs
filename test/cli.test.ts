@@ -313,9 +313,11 @@ layer(NodeServices.layer)('cli', (it) => {
       yield* fs.remove(expected);
       expect(yield* printedBy(['report', jobId])).toEqual({ code: ExitCode.Ok, out: expected });
       expect(yield* readText(expected)).toContain('The home page says hello.');
+      const walkthroughFile = path.join(root, '.screw-bugs', 'runs', jobId, 'walkthrough.html');
       expect(JSON.parse((yield* printedBy(['report', jobId, '--json'])).out)).toEqual({
         ok: true,
         path: expected,
+        walkthroughPath: walkthroughFile,
       });
 
       const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
@@ -372,6 +374,77 @@ layer(NodeServices.layer)('cli', (it) => {
         yield* exitCodeIn(root, ['report', jobId, '--serve', '--format', 'markdown', '--json']),
       ).toBe(ExitCode.Usage);
     }),
+  );
+
+  it.effect(
+    'walkthrough writes walkthrough.html with the report, prints its path, or serves it',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        yield* exitCodeIn(root, ['init', '--json']);
+        const spec = path.join(root, 'job.json');
+        yield* writeText(
+          spec,
+          JSON.stringify({
+            version: 1,
+            url: 'https://a.dev/',
+            cases: [
+              { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+            ],
+          }),
+        );
+        const { printed, run } = capturing();
+        const printedBy = (args: ReadonlyArray<string>) =>
+          run(exitCodeIn(root, args, { env: { CI: 'true' } })).pipe(
+            Effect.map((code) => ({ code, out: printed.at(-1)! })),
+          );
+        const ran = yield* printedBy(['run', '--spec', spec, '--json']);
+        const { jobId, walkthroughPath } = JSON.parse(ran.out);
+        const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+        const file = path.join(dir, 'walkthrough.html');
+        // The run wrote it when it ended, and the report links it.
+        expect(walkthroughPath).toBe(file);
+        expect(yield* readText(path.join(dir, 'report.html'))).toContain('href="walkthrough.html"');
+        const failed = yield* readText(file);
+        expect(failed).toContain('Says hello');
+        expect(failed).toContain('Step 1 (expectText');
+
+        yield* fs.remove(file);
+        expect(yield* printedBy(['walkthrough', jobId])).toEqual({ code: ExitCode.Ok, out: file });
+        expect(yield* fs.exists(file)).toBe(true);
+        expect(JSON.parse((yield* printedBy(['walkthrough', jobId, '--json'])).out)).toEqual({
+          ok: true,
+          path: file,
+          reportPath: path.join(dir, 'report.html'),
+        });
+        expect(yield* exitCodeIn(root, ['walkthrough', '20990101-000000-0000', '--json'])).toBe(
+          ExitCode.Usage,
+        );
+
+        // --serve prints the walkthrough's URL on the project's report server, as report does.
+        const before = printed.length;
+        const serving = yield* Effect.forkChild(
+          run(
+            exitCodeIn(root, ['walkthrough', jobId, '--serve', '--json'], { env: { CI: 'true' } }),
+          ),
+        );
+        yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => printed.length > before }));
+        const served = JSON.parse(printed.at(-1)!);
+        expect(served.url).toMatch(
+          new RegExp(`^http://127\\.0\\.0\\.1:\\d+/${jobId}/walkthrough\\.html$`),
+        );
+        const page = yield* HttpClient.get(served.url).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.provide(NodeHttpClient.layerNodeHttp),
+        );
+        expect(page).toContain('Says hello');
+        yield* Fiber.interrupt(serving);
+        expect(
+          yield* run(exitCodeIn(root, ['walkthrough', jobId, '--serve', '--port', '70000'])),
+        ).toBe(ExitCode.Usage);
+      }),
   );
 
   it.effect('findings checks a write-up, saves it and re-renders the report, or exits 6', () =>
@@ -504,8 +577,15 @@ layer(NodeServices.layer)('cli', (it) => {
         expect(html).toContain('state-errored');
         expect(html).toContain(PROCESS_GONE);
         expect(html).toContain('The run stopped before this case.');
-        // report.html is the run's alone.
+        // report.html is the run's alone, and so is its walkthrough: an interrupted run has none.
         expect(yield* exists(path.join(dir, 'report.html'))).toBe(false);
+        expect(yield* exists(path.join(dir, 'walkthrough.html'))).toBe(false);
+        const { printed, run } = capturing();
+        expect(
+          yield* run(exitCodeIn(root, ['walkthrough', jobId, '--json'], { env: { CI: 'true' } })),
+        ).toBe(ExitCode.Usage);
+        expect(JSON.parse(printed.at(-1)!).error.reason).toBe('run_interrupted');
+        expect(yield* exists(path.join(dir, 'walkthrough.html'))).toBe(false);
       }),
   );
 
