@@ -121,6 +121,13 @@ export const videoSize = (viewport: { readonly width: number; readonly height: n
 export const CLOSE_TIMEOUT_MS = 30_000;
 /** How long measuring an element for a screenshot or reading page facts may take. */
 export const MEASURE_TIMEOUT_MS = 1_000;
+/**
+ * Recording where an action happened only reads the page, and bounds each read to this long, so
+ * it never makes a step wait noticeably longer (a click's own pause after it is as long).
+ */
+export const PLACE_TIMEOUT_MS = 250;
+/** How far an element may move during an action, in CSS pixels, and still be where it acted. */
+export const MOVED_PX = 2;
 /** How long saving what a screenshot needs besides the image may take. */
 export const CAPTURE_TIMEOUT_MS = 3_000;
 /**
@@ -534,6 +541,11 @@ export const PageBox = Schema.Struct({
   height: PageSize,
 });
 type PageBoxType = typeof PageBox.Type;
+/** Where an element is: its box, and the page's root box (see `placeOf`). */
+interface Place {
+  readonly box: PageBoxType;
+  readonly root: PageBoxType | undefined;
+}
 /** A candidate as `captureState` gives it: its boxes are `PageBox`es. */
 const PageCandidate = Schema.Struct({
   ...Candidate.fields,
@@ -976,29 +988,96 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
   };
 
   /**
-   * Where `locator`'s element is in the viewport, right before acting on it: scrolled into view
-   * first, as acting does anyway, so the box is where the action happens. Best effort and
-   * bounded: undefined when it could not be measured, which never stops the action.
+   * Recording an action never changes it: everything below only reads the page, never scrolls
+   * it, moves the mouse or adds anything to it, and gives up quietly (see `PLACE_TIMEOUT_MS`).
+   * Playwright does its own waiting and scrolling as it acts, out of sight, so where an element
+   * was is measured on both sides of the action and kept only when they agree.
    */
-  const measureBefore = (locator: Locator) =>
-    Effect.gen(function* () {
-      yield* within(
-        MEASURE_TIMEOUT_MS + 250,
-        attempt(() => locator.scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }), firstLine),
-      );
-      const box = yield* within(
-        MEASURE_TIMEOUT_MS + 250,
-        attempt(() => locator.boundingBox({ timeout: MEASURE_TIMEOUT_MS }), firstLine).pipe(
-          decodedAs(Schema.NullOr(PageBox)),
-        ),
-      );
-      return box ?? undefined;
-    });
+  const measured = (locator: Locator) =>
+    attempt(() => locator.boundingBox({ timeout: PLACE_TIMEOUT_MS }), firstLine).pipe(
+      decodedAs(Schema.NullOr(PageBox)),
+    );
 
   /**
-   * The trace of an action on an element measured as `box`: where Playwright presses the mouse
-   * when given no position (with `pointer`), which is the middle of the part of the element in
-   * the viewport, and the element itself.
+   * Where `locator`'s element is now, if it is there: its box, and the page's root box, which
+   * moves by as much as the page is scrolled. Waits for nothing, so a gone element costs nothing.
+   */
+  const placeOf = (locator: Locator) =>
+    within(
+      PLACE_TIMEOUT_MS,
+      Effect.gen(function* () {
+        if ((yield* attempt(() => locator.count(), firstLine)) === 0) return undefined;
+        const [box, root] = yield* Effect.all(
+          [measured(locator), measured(page.locator(':root'))],
+          { concurrency: 'unbounded' },
+        );
+        return box === null ? undefined : ({ box, root: root ?? undefined } satisfies Place);
+      }),
+    );
+
+  /**
+   * Where `locator`'s element is right before acting on it, and whether that is surely where the
+   * action will be even if it cannot be measured afterwards (when the action removes it): it is
+   * enabled, still and wholly in the viewport, so Playwright neither waits nor scrolls for it.
+   */
+  const placeBefore = (locator: Locator, inFrame: boolean) =>
+    Effect.gen(function* () {
+      const place = yield* placeOf(locator);
+      if (place === undefined) return undefined;
+      const enabled = yield* within(
+        PLACE_TIMEOUT_MS,
+        attempt(() => locator.isEnabled({ timeout: PLACE_TIMEOUT_MS }), firstLine),
+      );
+      const again = yield* placeOf(locator);
+      const viewport = viewportNow();
+      const sure =
+        !inFrame &&
+        enabled === true &&
+        again !== undefined &&
+        samePlace(place, again) &&
+        viewport !== undefined &&
+        place.box.x >= 0 &&
+        place.box.y >= 0 &&
+        place.box.x + place.box.width <= viewport.width &&
+        place.box.y + place.box.height <= viewport.height;
+      return { ...place, sure };
+    });
+
+  /** True when two places are the same box in the document, however far it was scrolled. */
+  const samePlace = (a: Place, b: Place) => {
+    const [ax, ay, bx, by] =
+      a.root !== undefined && b.root !== undefined
+        ? [a.box.x - a.root.x, a.box.y - a.root.y, b.box.x - b.root.x, b.box.y - b.root.y]
+        : [a.box.x, a.box.y, b.box.x, b.box.y];
+    return (
+      Math.abs(ax - bx) <= MOVED_PX &&
+      Math.abs(ay - by) <= MOVED_PX &&
+      Math.abs(a.box.width - b.box.width) <= MOVED_PX &&
+      Math.abs(a.box.height - b.box.height) <= MOVED_PX
+    );
+  };
+
+  /**
+   * The element's box where the action happened: measured after it, when it is where it was
+   * before (moved only by scrolling); else, when it is gone, before it if that was sure. Never a
+   * box it may have moved from or to on the way, while Playwright waited for it.
+   */
+  const actedOn = (
+    before: (Place & { readonly sure: boolean }) | undefined,
+    after: Place | undefined,
+  ) =>
+    after !== undefined
+      ? before !== undefined && samePlace(before, after)
+        ? after.box
+        : undefined
+      : before?.sure === true
+        ? before.box
+        : undefined;
+
+  /**
+   * The trace of an action on an element at `box`: where Playwright presses the mouse when
+   * given no position (with `pointer`), which is the middle of the part of the element in the
+   * viewport, and the element itself.
    */
   const traceOf = (
     began: number,
@@ -1269,7 +1348,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const began = yield* Clock.currentTimeMillis;
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
-        const box = yield* measureBefore(locator);
+        const before = yield* placeBefore(locator, target.frame !== undefined);
         yield* attempt(
           // `noWaitAfter`: return once the click is dispatched rather than wait for a
           // navigation it starts, so a timeout here always means the click did not happen.
@@ -1280,15 +1359,20 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               ? `The element was found but could not be clicked within ${seconds(timeout)}.`
               : firstLine(error),
         );
-        return traceOf(began, yield* Clock.currentTimeMillis, box, true);
-      }).pipe(thenPause),
+        const at = yield* Clock.currentTimeMillis;
+        // Measured during the pause that follows a click anyway, so it adds no time.
+        const [after] = yield* Effect.all([placeOf(locator), Effect.sleep(NAVIGATION_START_MS)], {
+          concurrency: 'unbounded',
+        });
+        return traceOf(began, at, actedOn(before, after), true);
+      }),
 
     fill: (target, value, wait) =>
       Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis;
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
-        const box = yield* measureBefore(locator);
+        const before = yield* placeBefore(locator, target.frame !== undefined);
         yield* attempt(
           () => locator.fill(value, { timeout }),
           (error) =>
@@ -1296,7 +1380,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               ? `The element was found but could not be filled within ${seconds(timeout)}.`
               : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
         );
-        return traceOf(began, yield* Clock.currentTimeMillis, box, false);
+        const at = yield* Clock.currentTimeMillis;
+        return traceOf(began, at, actedOn(before, yield* placeOf(locator)), false);
       }),
 
     /*
@@ -1346,7 +1431,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           return traceOf(startedAt, yield* Clock.currentTimeMillis, undefined, false);
         }
 
-        const box = yield* measureBefore(visible);
+        const before = yield* placeBefore(visible, target.frame !== undefined);
         // Both promises are subscribed at once: the chooser may open before the click returns.
         const chooser = yield* attempt(
           () =>
@@ -1357,6 +1442,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           (error) => (isTimeout(error) ? none : firstLine(error)),
         );
         const clicked = yield* Clock.currentTimeMillis;
+        const box = actedOn(before, yield* placeOf(visible));
         if (!chooser.isMultiple() && files.length > 1)
           return yield* fail(tooMany(`The file chooser that ${what} opens`));
         yield* attempt(

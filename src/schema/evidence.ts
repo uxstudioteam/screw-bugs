@@ -91,7 +91,10 @@ export const StepAction = Schema.Struct({
    * Playwright clicks. Only for actions that pressed the mouse.
    */
   point: Schema.optionalKey(Point),
-  /** The element acted on, in the viewport in CSS pixels, measured right before acting. */
+  /**
+   * The element acted on, in the viewport in CSS pixels, where it was as the action happened:
+   * measured on both sides of it and kept only when they agree. Without it, no `point` either.
+   */
   target: Schema.optionalKey(Box),
   /** The viewport's size in CSS pixels then, which `point` and `target` are measured against. */
   viewport: Schema.optionalKey(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
