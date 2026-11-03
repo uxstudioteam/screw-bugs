@@ -695,17 +695,32 @@ real path of its `.screw-bugs/runs` folder picks it. So a report link keeps work
 processes, sessions and `report --serve`, as long as one of them serves the project.
 
 - If that port is free, the server takes it.
-- If a screw-bugs report server for the same project already holds it, that one is used: replies
-  give its URL, and `report --serve` prints it and ends at once (`"reused": true`). An MCP server
-  checks again each time it gives a URL, and takes the port over once the other process has gone.
-- If anything else holds it (another project whose hash landed on the same port, or another
-  program), the server takes a free port instead, and its links last as long as it runs.
+- If this project's report server in another screw-bugs process holds it, and proves it (below),
+  that one is used: replies give its URL, and `report --serve` prints it and ends at once
+  (`"reused": true`).
+- If anything else holds it (another project whose hash landed on the same port, another program,
+  or anything that cannot prove it), the server tries the port once or twice more (its holder may
+  just have been stopping), then takes a free port, whose links last as long as it runs.
+- An MCP server that is not on the project's port tries it again each time it gives a URL. Once it
+  is free, it serves there too and gives that URL from then on; a free-port server it started
+  keeps running, so links it gave before still work.
 - `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
   free one).
 
-A server tells others which folder it serves at `GET /.screw-bugs/identity`, which answers
-`{ "app": "screw-bugs-report-server", "root": "<hash>" }`: a hash of the folder's real path, never
-the path itself, behind the same checks as everything else.
+**Proving a server is this project's.** Each project has a secret, `.screw-bugs/report-server.secret`:
+32 random bytes, made on first use, readable by its owner only (mode 0600; on Windows, where file
+modes do not apply, it gets the access new files there get by default). A server is reused only if
+it answers a challenge: `GET /.screw-bugs/identity?nonce=<64 hex digits>` (a fresh random nonce)
+must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>" }`, where
+`root` is a hash of the runs folder's real path (never the path) and `proof` is an HMAC-SHA256,
+under the secret, of the nonce, that hash and the port it answers on. Only a process that can read
+the secret can answer, and an answer passed on from this project's server on another port does not
+fit. The endpoint has the same Host and method checks as everything else, and answers 404 when the
+server has no secret. A secret that others can read is not used, and nothing is reused then.
+
+This check cannot stop a process from taking the port after it, such as one that grabs it in the
+moment between another screw-bugs process stopping and this one trying the port again. Links given
+out then reach that process until screw-bugs serves on the port again.
 
 Both listen on 127.0.0.1 only, answer only requests addressed to `127.0.0.1` or `localhost`, and
 serve only the project's run folders, read-only: reports, screenshots, videos and JSON files. They
