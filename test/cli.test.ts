@@ -347,6 +347,15 @@ layer(NodeServices.layer)('cli', (it) => {
         Effect.provide(NodeHttpClient.layerNodeHttp),
       );
       expect(page).toContain('The home page says hello.');
+      expect(served.reused).toBe(false);
+      // A second --serve for the project finds the first on the project's port, gives its URL and
+      // ends, holding nothing.
+      expect(
+        yield* run(
+          exitCodeIn(root, ['report', jobId, '--serve', '--json'], { env: { CI: 'true' } }),
+        ),
+      ).toBe(ExitCode.Ok);
+      expect(JSON.parse(printed.at(-1)!)).toMatchObject({ url: served.url, reused: true });
       // A port that is taken (by the server above) fails with a usage error, and serves nothing.
       const taken = new URL(served.url).port;
       expect(

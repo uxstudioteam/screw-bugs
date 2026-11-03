@@ -244,7 +244,9 @@ const report = Command.make(
       Flag.withDefault(false),
     ),
     port: Flag.Int('port').pipe(
-      Flag.withDescription('Port for --serve (default: a free one)'),
+      Flag.withDescription(
+        "Port for --serve, which fails if it is taken (default: the project's port in 41000-41999, else a free one)",
+      ),
       Flag.optional,
     ),
   },
@@ -256,8 +258,8 @@ const report = Command.make(
           if (flags.format === 'markdown') {
             return yield* usage('--serve serves the html report; leave out --format markdown.');
           }
-          const port = Option.getOrElse(flags.port, () => 0);
-          if (!Number.isInteger(port) || port < 0 || port > 65535) {
+          const port = Option.getOrUndefined(flags.port);
+          if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
             return yield* usage(`--port must be 0-65535, not ${port}.`);
           }
           const paths = yield* Path.Path;
@@ -265,11 +267,18 @@ const report = Command.make(
           const root = paths.dirname(paths.dirname(path));
           return yield* Effect.scoped(
             Effect.gen(function* () {
-              const base = yield* startReportServer(root, port);
+              const { base, reused } = yield* startReportServer(root, port);
               const url = fileUrl(paths, base, root, path) ?? base;
               yield* flags.json
-                ? printJson({ url, ok: true, path })
-                : Console.log(`${url}\nServing ${root} on ${base} until Ctrl+C.`);
+                ? printJson({ url, ok: true, path, reused })
+                : Console.log(
+                    reused
+                      ? `${url}\nAnother screw-bugs process already serves ${root} on ${base}; ` +
+                          'the link works while it runs.'
+                      : `${url}\nServing ${root} on ${base} until Ctrl+C.`,
+                  );
+              // Nothing to hold when another process serves the folder.
+              if (reused) return;
               // Interrupted by Ctrl+C or SIGTERM, which closes the server with the scope.
               return yield* Effect.never;
             }),
