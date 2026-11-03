@@ -102,6 +102,30 @@ describe('schema', () => {
       expect(Exit.isFailure(yield* click({ text: 'a', css: 'b' }))).toBe(true);
       expect(Exit.isFailure(yield* click({ name: 'Save' }))).toBe(true);
       expect(Exit.isSuccess(yield* click({ role: 'link' }))).toBe(true);
+      expect(Exit.isSuccess(yield* click({ alt: 'Acme logo' }))).toBe(true);
+      expect(Exit.isFailure(yield* click({ alt: 'Acme logo', text: 'Acme' }))).toBe(true);
+      expect(Exit.isFailure(yield* click({ alt: '' }))).toBe(true);
+    }),
+  );
+
+  it.effect('takes expectLink with a target and an address, contains by default', () =>
+    Effect.gen(function* () {
+      const link = { action: 'expectLink', target: { role: 'link', name: 'LinkedIn' } };
+      expect(Exit.isSuccess(yield* decodeStep({ ...link, href: 'linkedin.com/in/' }))).toBe(true);
+      expect(
+        Exit.isSuccess(
+          yield* decodeStep({
+            ...link,
+            target: { frame: { css: 'iframe.preview' }, alt: 'Acme logo' },
+            href: 'https://acme.example/',
+            match: 'exact',
+            timeoutMs: 10_000,
+          }),
+        ),
+      ).toBe(true);
+      expect(Exit.isFailure(yield* decodeStep({ ...link, href: '' }))).toBe(true);
+      expect(Exit.isFailure(yield* decodeStep({ ...link, href: 'x', match: 'prefix' }))).toBe(true);
+      expect(Exit.isFailure(yield* decodeStep({ action: 'expectLink', href: 'x' }))).toBe(true);
     }),
   );
 
@@ -423,11 +447,11 @@ describe('schema', () => {
       Effect.gen(function* () {
         failsWith(
           yield* decodeTarget({ frame: { css: 'iframe', text: 'x' }, text: 'a' }),
-          'Set exactly one of role, text, label or css',
+          'Set exactly one of role, text, label, alt or css',
         );
         failsWith(
           yield* decodeTarget({ frame: { name: 'Preview' }, text: 'a' }),
-          'Set exactly one of role, text, label or css',
+          'Set exactly one of role, text, label, alt or css',
         );
         failsWith(
           yield* decodeTarget({ frame: { css: '#inner', frame: { css: '#outer' } }, text: 'a' }),
@@ -444,7 +468,7 @@ describe('schema', () => {
         // A frame alone does not say which element.
         failsWith(
           yield* decodeTarget({ frame: { css: 'iframe' } }),
-          'Set exactly one of role, text, label or css',
+          'Set exactly one of role, text, label, alt or css',
         );
         expect(
           Exit.isFailure(yield* Effect.exit(Schema.decodeUnknownEffect(FrameTarget)({}))),
@@ -467,7 +491,7 @@ describe('schema', () => {
           expect(yield* Schema.decodeUnknownEffect(Step)(step)).toEqual(step);
         failsWith(
           yield* decodeStep({ action: 'expectText', text: 'Hi', frame: { text: 'x', css: 'y' } }),
-          'Set exactly one of role, text, label or css',
+          'Set exactly one of role, text, label, alt or css',
         );
       }),
     );

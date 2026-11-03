@@ -36,7 +36,7 @@ const Slug = Schema.String.check(
   }),
 );
 
-const targetKeys = ['role', 'text', 'label', 'css'] as const;
+const targetKeys = ['role', 'text', 'label', 'alt', 'css'] as const;
 
 /** Ways of finding an element, shared by a step's target and the frames it is in. */
 const targetFields = {
@@ -56,12 +56,19 @@ const targetFields = {
   label: Schema.optionalKey(
     Schema.NonEmptyString.annotate({ description: 'Text of the form label for an input.' }),
   ),
+  alt: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        'Alternative text of an image: the alt of an <img>, or the ARIA label of an element with ' +
+        'role img, such as an <svg> logo (case-insensitive substring).',
+    }),
+  ),
   css: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'A CSS selector.' })),
 };
 
 const oneWay = (target: { readonly [K in (typeof targetKeys)[number] | 'name']?: string }) => {
   const set = targetKeys.filter((key) => target[key] !== undefined);
-  if (set.length !== 1) return 'Set exactly one of role, text, label or css';
+  if (set.length !== 1) return 'Set exactly one of role, text, label, alt or css';
   if (target.name !== undefined && target.role === undefined) return 'name needs role';
   return undefined;
 };
@@ -90,7 +97,7 @@ export const FrameTarget = Schema.Struct({
   )
   .annotate({
     description:
-      'The <iframe> element: exactly one of role (optionally with name), text, label or css, such as {"css":"iframe.preview"}.',
+      'The <iframe> element: exactly one of role (optionally with name), text, label, alt or css, such as {"css":"iframe.preview"}.',
   });
 export type FrameTarget = typeof FrameTarget.Type;
 
@@ -119,7 +126,7 @@ export const Target = Schema.Struct({ ...targetFields, frame: Schema.optionalKey
   .check(Schema.makeFilter(oneWay))
   .annotate({
     description:
-      'Exactly one of role (optionally with name), text, label or css. The first visible match ' +
+      'Exactly one of role (optionally with name), text, label, alt or css. The first visible match ' +
       'is used. Add frame to look inside an <iframe>: {"frame":{"css":"iframe.preview"},"text":"Hi"}.',
   });
 export type Target = typeof Target.Type;
@@ -231,6 +238,10 @@ export const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? 
 /** The states `waitFor` waits for; see the step. */
 export const WaitState = Schema.Literals(['visible', 'hidden', 'attached', 'detached']);
 export type WaitState = typeof WaitState.Type;
+
+/** How `expectLink` compares a link's address with its `href`. */
+export const LinkMatch = Schema.Literals(['contains', 'exact']);
+export type LinkMatch = typeof LinkMatch.Type;
 
 /** The most pixels one `scroll` step may scroll by. */
 export const SCROLL_BY_MAX = 20_000;
@@ -379,6 +390,28 @@ export const Step = Schema.Union([
     includes: Schema.NonEmptyString.annotate({ description: 'Substring of the full URL.' }),
     timeoutMs: timeoutMs('for the URL (default 5000)'),
   }).annotate({ description: 'Expect the page URL to contain this.' }),
+  Schema.Struct({
+    action: Schema.Literal('expectLink'),
+    target: Target.annotate({
+      description: 'The link, or an element inside one, such as {"role":"link","name":"LinkedIn"}.',
+    }),
+    href: Schema.NonEmptyString.annotate({
+      description:
+        'What its address must hold, such as linkedin.com/in/; with match exact, the whole ' +
+        'address, absolute or a path resolved against the page URL.',
+    }),
+    match: Schema.optionalKey(
+      LinkMatch.annotate({
+        description: 'contains (default): the address contains href; exact: it is href.',
+      }),
+    ),
+    timeoutMs: timeoutMs('for the link (default 5000)'),
+  }).annotate({
+    description:
+      'Expect a link to go to an address, without following it: ' +
+      '{"action":"expectLink","target":{"role":"link","name":"LinkedIn"},"href":"linkedin.com/in/"}. ' +
+      'An element that is not a link, or a link elsewhere, fails the case.',
+  }),
   Schema.Struct({
     action: Schema.Literal('screenshot'),
     name: Slug.annotate({ description: 'File name without extension, such as after-login.' }),

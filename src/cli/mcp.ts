@@ -107,7 +107,8 @@ const caseLine = (c: { readonly id: string; readonly status: string; readonly re
  * The second line of a listed case: what an agent needs to write it up and the IDs its findings
  * may use. Short fields, each capped: the deciding step and when, screenshot IDs, timecodes (ms
  * into the session video), where the page was, HTTP errors and (for a case that did not pass)
- * visible text near where it stopped and the start of the first visible frame's text.
+ * visible text near where it stopped and the start of the first visible frame's text, and how
+ * many images and links the page showed (evidence.json lists them).
  */
 const detailLine = (c: EvidenceCase): string | undefined => {
   const decided = c.steps.find((s) => s.state === 'decided');
@@ -131,6 +132,9 @@ const detailLine = (c: EvidenceCase): string | undefined => {
     facts?.text && c.status !== 'passed' ? `text "${oneLine(facts.text, 100)}"` : undefined,
     facts?.frames?.[0]?.text && c.status !== 'passed'
       ? `frame "${oneLine(facts.frames[0].text, 100)}"`
+      : undefined,
+    facts?.images !== undefined || facts?.links !== undefined
+      ? `${facts.images?.length ?? 0} images, ${facts.links?.length ?? 0} links in evidence.json`
       : undefined,
   ].filter((field): field is string => field !== undefined);
   return fields.length > 0 ? `  ${fields.join('; ')}` : undefined;
@@ -234,7 +238,10 @@ const StartRunInput = Schema.Struct({
         '{"action":"waitFor","target":{"css":".restyling"},"state":"detached"} (state visible, ' +
         'hidden, attached or detached; default visible), ' +
         '{"action":"scroll","to":"bottom"} (exactly one of target, to "top"/"bottom", or by ' +
-        'pixels; then a screenshot of what is in view). ' +
+        'pixels; then a screenshot of what is in view), ' +
+        '{"action":"expectLink","target":{"role":"link","name":"LinkedIn"},"href":"linkedin.com/in/"} ' +
+        '(match contains, the default, or exact; the link is not followed). Targets: role (with ' +
+        'name), text, label, alt (an image\'s alt text, such as {"alt":"Acme logo"}) or css. ' +
         'Inside an <iframe>, give the frame like a target: ' +
         '{"action":"click","target":{"frame":{"css":"iframe.preview"},"text":"Contact"}}, ' +
         '{"action":"expectText","frame":{"css":"iframe.preview"},"text":"Hi, I\'m Nadia"}, ' +

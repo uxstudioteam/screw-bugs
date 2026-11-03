@@ -48,8 +48,9 @@ ledger, so it also works for runs started by another process. Once the run has e
 the counts, then a compact evidence pack: two lines per case (cases that did not pass first), the
 status and reason, then the deciding step and when it ran, the screenshot IDs, the timecodes (ms
 into the session video) a write-up may use, where the page was, HTTP errors, the visible text
-near where the case stopped and the start of the first visible frame's text (`frame "…"`, such as
-an `<iframe>` preview). Then the paths:
+near where the case stopped, the start of the first visible frame's text (`frame "…"`, such as
+an `<iframe>` preview) and how many images and links the page showed (`4 images, 6 links in
+evidence.json`). Then the paths:
 
 ```text
 Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.
@@ -116,7 +117,7 @@ for what is as expected. One it cannot place unambiguously is reported in words,
 so is one on a page with more elements than were saved with the screenshot, unless none of those
 could match it too.
 CSS targets in highlights support a tag, `#id`, `.class` and `[data-testid="..."]`, with no
-spaces. An element inside an `<iframe>` is named with `frame`, as in a step
+spaces. Images are found by `alt`, as in a step. An element inside an `<iframe>` is named with `frame`, as in a step
 (`{ "frame": { "css": "iframe.preview" }, "text": "Hi, I'm Nadia" }`): the frame is found among
 the frames visible on that screenshot, the element among that frame's elements, and its box is cut
 to the part of the frame that shows. A highlight without `frame` names an element of the page
@@ -199,6 +200,7 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | `press`      | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
 | `expectText` | `text`, `frame`?                      | Expect the text to become visible (case-insensitive substring)  |
 | `expectUrl`  | `includes`                            | Expect the page URL to contain this                             |
+| `expectLink` | `target`, `href`, `match`?            | Expect a link to go to an address, without following it         |
 | `waitFor`    | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
 | `scroll`     | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
 | `screenshot` | `name`                                | Save a full-page screenshot as evidence                         |
@@ -233,6 +235,43 @@ screenshot follows, with the target's box for `visible` and `attached`.
 what is in view follows, so content below the first screen, in the page or in a frame, shows up
 in the evidence. A target that is not found blocks the case. Pages that scroll an inner box of
 their own rather than the document need a `target` in that box.
+
+### Images and links
+
+Logos and icons are often images with no text of their own, so text targets never find them. A
+`target` finds an image by its alternative text with `alt`: the `alt` of an `<img>` (or an
+`<area>` or image button), or the ARIA label of an element with role `img`, such as an `<svg>`
+logo (case-insensitive substring, like `text`):
+
+```json
+{ "action": "waitFor", "target": { "alt": "Acme logo" } }
+```
+
+`expectLink` checks where a link goes without following it. Its target is the link, or an element
+inside one (such as a logo in a link); `href` is what its absolute address must contain, or with
+`"match": "exact"`, what it must be (a path such as `/about` is resolved against the page URL):
+
+```json
+{
+  "action": "expectLink",
+  "target": { "role": "link", "name": "LinkedIn" },
+  "href": "linkedin.com/in/"
+}
+```
+
+A link elsewhere fails the case with where it goes
+(`The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".`), and so
+does an element that is not a link, or none at all within the step's wait. A screenshot with the
+link's box follows when it passes. It takes `frame` in its target, as every target does.
+
+What a run saves says what images and links a page shows. Each screenshot's page state has, for
+images, their alt text (`alt`) and source (`src`; a `data:` URL is cut to its type, such as
+`data:image/png;base64,…`), and for links their absolute address (`href`); their boxes give their
+size. Every case's page facts (in the ledger and `evidence.json`) list the images visible in the
+page and in each visible frame when it ended, with alt text, source and size in CSS pixels, and
+the links, with text and address: at most 12 of each, addresses cut to 300 characters. Decorative
+images, with an empty `alt`, are left out. The evidence pack names each screenshot's page state
+file (`page`).
 
 ### Frames
 
@@ -347,7 +386,8 @@ Ada! Your account is ready."}` after signing up proves something; `{"action": "e
 "text": "Email"}` does not, since a field label is on the page before and after.
 
 A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` optional),
-`{ "text": "..." }`, `{ "label": "..." }` or `{ "css": "..." }`, plus an optional `frame` (see
+`{ "text": "..." }`, `{ "label": "..." }`, `{ "alt": "..." }` (an image's alt text, see
+[Images and links](#images-and-links)) or `{ "css": "..." }`, plus an optional `frame` (see
 [Frames](#frames)). When several elements match, the first visible one is used.
 
 Cases run one after another, in job order, in one browser session (one test user in one browser),

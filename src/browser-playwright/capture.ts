@@ -11,6 +11,9 @@ export interface CapturedCandidate {
   readonly name?: string;
   readonly text?: string;
   readonly label?: string;
+  readonly alt?: string;
+  readonly src?: string;
+  readonly href?: string;
   readonly id?: string;
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
@@ -38,12 +41,14 @@ export interface CapturedTruncation {
  * Each element's `content` is where its visible text and images are, as in `contentOf`. An
  * element that is there but not seen (see `seen`) is kept with `visible: false`. In a frame,
  * `opacity` is that of its `<iframe>` with what is around it (see `frameElementInfo`), so an
- * element is seen through it.
+ * element is seen through it. Images get their alternative text and source, links their absolute
+ * address, each cut to `urlMax` characters (a `data:` URL to its type).
  */
 export const captureState = (options: {
   readonly fullPage: boolean;
   readonly max: number;
   readonly textMax: number;
+  readonly urlMax: number;
   readonly opacity?: number;
 }) => {
   const g: any = globalThis;
@@ -165,6 +170,44 @@ export const captureState = (options: {
       : tag === 'img'
         ? clean(el.getAttribute('alt'))
         : (clean(textOf(el, options.textMax)) ?? clean(el.getAttribute('title'))));
+  /*
+   * An image's alternative text: the `alt` of an `<img>`, `<area>` or image button, else for an
+   * element with role img or an `<svg>`, its ARIA label or its `<title>`. The same as in
+   * `mediaFacts`; each function must stand alone.
+   */
+  const altOf = (el: any, tag: string, role: string | undefined): string | undefined => {
+    if (tag === 'img' || tag === 'area' || (tag === 'input' && el.type === 'image'))
+      return clean(el.getAttribute('alt'));
+    if (role !== 'img' && tag !== 'svg') return undefined;
+    const title = tag === 'svg' ? el.querySelector(':scope > title') : null;
+    return (
+      clean(el.getAttribute('aria-label')) ??
+      byIds(el.getAttribute('aria-labelledby')) ??
+      clean(title?.textContent)
+    );
+  };
+  const shortUrl = (value: unknown): string | undefined => {
+    const url = typeof value === 'string' ? value.trim() : '';
+    if (!url) return undefined;
+    return url.startsWith('data:')
+      ? `${url.slice(0, Math.min(url.indexOf(',') + 1 || 40, 60))}…`
+      : url.slice(0, options.urlMax);
+  };
+  const srcOf = (el: any, tag: string) =>
+    tag === 'img'
+      ? shortUrl(el.currentSrc || el.src)
+      : tag === 'input'
+        ? shortUrl(el.src)
+        : undefined;
+  const hrefOf = (el: any, tag: string) =>
+    (tag === 'a' || tag === 'area') && el.hasAttribute('href')
+      ? shortUrl(String(el.href))
+      : undefined;
+  /** An `<svg>` is read only when it is an image with a name, such as a logo. */
+  const namedSvg = (el: any) =>
+    el.getAttribute('role') === 'img' ||
+    el.hasAttribute('aria-label') ||
+    el.hasAttribute('aria-labelledby');
   const ownText = (el: any) =>
     Array.from(el.childNodes as ArrayLike<any>).some(
       (node: any) => node.nodeType === 3 && String(node.textContent).trim() !== '',
@@ -283,7 +326,7 @@ export const captureState = (options: {
   for (let i = 0; i < Math.min(all.length, scanMax); i++) {
     const el = all[i];
     const tag = String(el.tagName).toLowerCase();
-    if (skip.has(tag)) continue;
+    if (skip.has(tag) && !(tag === 'svg' && namedSvg(el))) continue;
     const role = roleOf(el, tag);
     const first =
       role !== undefined ||
@@ -309,7 +352,8 @@ export const captureState = (options: {
     const name = role === undefined ? undefined : nameOf(el, tag, label);
     const text = isField(tag) ? undefined : clean(textOf(el, options.textMax));
     const testId = el.getAttribute('data-testid');
-    return { label, name, text, testId: testId === null ? undefined : String(testId) };
+    const alt = altOf(el, tag, role);
+    return { label, name, text, alt, testId: testId === null ? undefined : String(testId) };
   };
   // The keys of `candidateKeys` in src/schema; the two must make the same strings.
   const matchText = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -318,6 +362,7 @@ export const captureState = (options: {
     name?: string | undefined;
     text?: string | undefined;
     label?: string | undefined;
+    alt?: string | undefined;
     id?: string | undefined;
     testId?: string | undefined;
   }) => [
@@ -327,6 +372,7 @@ export const captureState = (options: {
       : []),
     ...(c.text !== undefined ? [JSON.stringify(['text', matchText(c.text)])] : []),
     ...(c.label !== undefined ? [JSON.stringify(['label', matchText(c.label)])] : []),
+    ...(c.alt !== undefined ? [JSON.stringify(['alt', matchText(c.alt)])] : []),
     ...(c.id !== undefined ? [JSON.stringify(['id', c.id])] : []),
     ...(c.testId !== undefined ? [JSON.stringify(['testId', c.testId])] : []),
   ];
@@ -334,15 +380,20 @@ export const captureState = (options: {
     let parent: number | undefined;
     for (let up = el.parentElement; up && parent === undefined; up = up.parentElement)
       parent = index.get(up);
-    const { label, name, text, testId } = describe(el, tag, role);
+    const { label, name, text, alt, testId } = describe(el, tag, role);
     const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
     const content = contentOf(el);
+    const src = srcOf(el, tag);
+    const href = hrefOf(el, tag);
     return {
       tag,
       ...(role !== undefined ? { role } : {}),
       ...(name !== undefined ? { name } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(label !== undefined ? { label } : {}),
+      ...(alt !== undefined ? { alt } : {}),
+      ...(src !== undefined ? { src } : {}),
+      ...(href !== undefined ? { href } : {}),
       ...(el.id ? { id: String(el.id) } : {}),
       ...(classes.length > 0 ? { classes } : {}),
       ...(testId !== undefined ? { testId } : {}),
@@ -554,4 +605,104 @@ export const contentOf = (
   if (!walk(root) || right <= left || bottom <= top) return undefined;
   const own = root.getBoundingClientRect();
   return { x: left - own.left, y: top - own.top, width: right - left, height: bottom - top };
+};
+
+/** An image or link as `mediaFacts` returns it: an `ImageFact` or a `LinkFact`. */
+export interface MediaFacts {
+  readonly images: ReadonlyArray<{ alt?: string; src?: string; width: number; height: number }>;
+  readonly links: ReadonlyArray<{ text?: string; href: string }>;
+}
+
+/**
+ * The images and links visible in the document, in page order, at most `max` of each: images with
+ * their alternative text (as `captureState` reads it), source and size in CSS pixels, links with
+ * their text and absolute address. Texts are cut to `textMax` characters, addresses to `urlMax`
+ * (a `data:` URL to its type).
+ */
+export const mediaFacts = (options: {
+  readonly max: number;
+  readonly textMax: number;
+  readonly urlMax: number;
+}): MediaFacts => {
+  const g: any = globalThis;
+  const doc = g.document;
+  const clean = (value: unknown): string | undefined => {
+    const flat = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+    return flat ? flat.slice(0, options.textMax) : undefined;
+  };
+  const byIds = (ids: unknown) =>
+    typeof ids === 'string'
+      ? clean(
+          ids
+            .split(/\s+/)
+            .map((id) => String(doc.getElementById(id)?.textContent ?? ''))
+            .join(' '),
+        )
+      : undefined;
+  const shortUrl = (value: unknown): string | undefined => {
+    const url = typeof value === 'string' ? value.trim() : '';
+    if (!url) return undefined;
+    return url.startsWith('data:')
+      ? `${url.slice(0, Math.min(url.indexOf(',') + 1 || 40, 60))}…`
+      : url.slice(0, options.urlMax);
+  };
+  const shown = (el: any) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (typeof el.checkVisibility === 'function'
+        ? el.checkVisibility({ visibilityProperty: true })
+        : g.getComputedStyle(el).visibility !== 'hidden') &&
+      rect
+    );
+  };
+  const images: Array<{ alt?: string; src?: string; width: number; height: number }> = [];
+  const links: Array<{ text?: string; href: string }> = [];
+  const all: ArrayLike<any> = doc.body
+    ? doc.body.querySelectorAll('img, input[type=image], svg, [role=img], a[href], area[href]')
+    : [];
+  for (let i = 0; i < Math.min(all.length, 4000); i++) {
+    if (images.length >= options.max && links.length >= options.max) break;
+    const el = all[i];
+    const tag = String(el.tagName).toLowerCase();
+    if ((tag === 'a' || tag === 'area') && links.length < options.max) {
+      const rect = shown(el);
+      const href = shortUrl(String(el.href));
+      if (!rect || href === undefined) continue;
+      const text =
+        clean(el.getAttribute('aria-label')) ??
+        clean(el.innerText) ??
+        clean(el.querySelector('img[alt]')?.getAttribute('alt'));
+      links.push({ ...(text !== undefined ? { text } : {}), href });
+      continue;
+    }
+    if (tag === 'a' || tag === 'area' || images.length >= options.max) continue;
+    const role = el.getAttribute('role');
+    if (tag === 'svg' && role !== 'img' && !el.hasAttribute('aria-label')) continue;
+    // Decorative images, with an empty alt, are no one's content.
+    if (tag === 'img' && el.getAttribute('alt') === '') continue;
+    const rect = shown(el);
+    if (!rect) continue;
+    const title = tag === 'svg' ? el.querySelector(':scope > title') : null;
+    const alt =
+      tag === 'img' || tag === 'input'
+        ? clean(el.getAttribute('alt'))
+        : (clean(el.getAttribute('aria-label')) ??
+          byIds(el.getAttribute('aria-labelledby')) ??
+          clean(title?.textContent));
+    const src =
+      tag === 'img'
+        ? shortUrl(el.currentSrc || el.src)
+        : tag === 'input'
+          ? shortUrl(el.src)
+          : undefined;
+    images.push({
+      ...(alt !== undefined ? { alt } : {}),
+      ...(src !== undefined ? { src } : {}),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    });
+  }
+  return { images, links };
 };

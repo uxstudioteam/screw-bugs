@@ -8,6 +8,7 @@ import {
   elementOf,
   framesOf,
   isWebUrl,
+  type LinkMatch,
   loadTimeoutOf,
   REASON_MAX,
   schemeOf,
@@ -94,6 +95,7 @@ const describeElement = (target: ElementTarget): string => {
     return target.name === undefined ? target.role : `${target.role} "${target.name}"`;
   if (target.text !== undefined) return `text "${target.text}"`;
   if (target.label !== undefined) return `label "${target.label}"`;
+  if (target.alt !== undefined) return `alt "${target.alt}"`;
   return `css "${target.css ?? ''}"`;
 };
 
@@ -134,6 +136,8 @@ export const describeStep = (step: Step): string => {
           : `scroll by ${step.by ?? 0} px${describeFrames(framesOf(step.frame))}`;
     case 'expectUrl':
       return `expectUrl "${step.includes}"`;
+    case 'expectLink':
+      return `expectLink ${describeTarget(step.target)} ${step.match === 'exact' ? 'is' : 'contains'} "${step.href}"`;
     case 'screenshot':
       return `screenshot ${step.name}`;
   }
@@ -318,6 +322,20 @@ const notReached = (target: Target, state: WaitState, ms: number | undefined): s
   }
 };
 
+/**
+ * Whether a link's address `href` (absolute) is what an `expectLink` step expects: contains its
+ * `href`, or with `exact` is it, resolved against the page's URL `pageUrl` when it is a path.
+ */
+export const linkMatches = (
+  href: string,
+  expected: string,
+  match: LinkMatch,
+  pageUrl: string,
+): boolean =>
+  match === 'exact'
+    ? href === expected || href === resolveUrl(expected, pageUrl)
+    : href.includes(expected);
+
 /** What a scroll step scrolls, as `BrowserPage.scroll` takes it. */
 const scrollOf = (step: Extract<Step, { readonly action: 'scroll' }>): ScrollTo =>
   step.target !== undefined
@@ -489,6 +507,35 @@ const runStep = (
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
       );
+    case 'expectLink': {
+      const match = step.match ?? 'contains';
+      const missing = lookedFor(step.target, noMatch);
+      return Effect.all([page.linkUrl(step.target, { timeoutMs: step.timeoutMs }), page.url]).pipe(
+        Effect.map(([href, pageUrl]): StepOutcome => {
+          const what = describeTarget(step.target);
+          if (href === undefined)
+            return {
+              _tag: 'failed',
+              message: `The element matching ${what} is not a link: neither it nor an element around it has an address.`,
+            };
+          if (linkMatches(href, step.href, match, pageUrl)) return ok;
+          return {
+            _tag: 'failed',
+            message:
+              match === 'exact'
+                ? `The link goes to ${href}, not ${step.href}.`
+                : `The link goes to ${href}, which does not contain "${step.href}".`,
+          };
+        }),
+        // A link that is not there fails the expectation, as an element waitFor never sees does.
+        Effect.catchTag('PageActionFailed', (e) =>
+          Effect.succeed<StepOutcome>(
+            e.notFound === true ? { _tag: 'failed', message: e.message, missing } : blocked(e),
+          ),
+        ),
+        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+      );
+    }
     case 'screenshot':
       return capture(step.name).pipe(
         Effect.as(ok),
@@ -503,7 +550,8 @@ const targetOf = (step: Step): Target | undefined =>
   step.action === 'fill' ||
   step.action === 'upload' ||
   step.action === 'waitFor' ||
-  step.action === 'scroll'
+  step.action === 'scroll' ||
+  step.action === 'expectLink'
     ? step.target
     : undefined;
 

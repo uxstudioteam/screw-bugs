@@ -17,6 +17,7 @@ import {
   evidencePackOf,
   fileSlug,
   frameHint,
+  linkMatches,
   ReportRenderer,
   runCase,
   Storage,
@@ -1669,6 +1670,119 @@ layer(NodeServices.layer)('Engine', (it) => {
         expect(error._tag).toBe('RunNotEnded');
         yield* engine.stopRun(jobId);
       }).pipe(Effect.provide(engineWith(root, browserHangingAfterFirstPage(site))));
+    }),
+  );
+});
+
+describe('images and links', () => {
+  const mediaSite: FakeSite = {
+    ...site,
+    elements: [
+      ...(site.elements ?? []),
+      'link "LinkedIn"',
+      'link "Twitter"',
+      'alt "Acme logo"',
+      'css ".tagline"',
+      'link "Profile" in iframe css "iframe.preview"',
+    ],
+    links: {
+      ...site.links,
+      'link "LinkedIn"': 'https://www.linkedin.com/in/ada',
+      'link "Twitter"': 'https://twitter.com/ada',
+      'alt "Acme logo"': 'https://acme.example/',
+      'link "Profile" in iframe css "iframe.preview"': 'https://a.dev/about',
+    },
+  };
+  const run = (steps: ReadonlyArray<Step>, log: Array<string> = []) =>
+    runCase(fakePage(mediaSite, log), { id: 'c', title: 'C', steps }, caseOptions());
+
+  it('describes alt targets and expectLink steps in plain words', () => {
+    expect(describeStep({ action: 'click', target: { alt: 'Acme logo' } })).toBe(
+      'click alt "Acme logo"',
+    );
+    expect(
+      describeStep({
+        action: 'expectLink',
+        target: { role: 'link', name: 'LinkedIn' },
+        href: 'linkedin.com/in/',
+      }),
+    ).toBe('expectLink link "LinkedIn" contains "linkedin.com/in/"');
+    expect(
+      describeStep({
+        action: 'expectLink',
+        target: { frame: { css: 'iframe.preview' }, role: 'link', name: 'Profile' },
+        href: '/about',
+        match: 'exact',
+      }),
+    ).toBe('expectLink link "Profile" in iframe css "iframe.preview" is "/about"');
+  });
+
+  it('matches a link address by part, or exactly with paths resolved against the page', () => {
+    const page = 'https://a.dev/start';
+    expect(
+      linkMatches('https://www.linkedin.com/in/ada', 'linkedin.com/in/', 'contains', page),
+    ).toBe(true);
+    expect(linkMatches('https://twitter.com/ada', 'linkedin.com/in/', 'contains', page)).toBe(
+      false,
+    );
+    expect(linkMatches('https://a.dev/about', '/about', 'exact', page)).toBe(true);
+    expect(linkMatches('https://a.dev/about', 'https://a.dev/about', 'exact', page)).toBe(true);
+    expect(linkMatches('https://a.dev/about/team', '/about', 'exact', page)).toBe(false);
+  });
+
+  it.effect('passes a link that goes where it should, with a screenshot of it', () =>
+    Effect.gen(function* () {
+      const entry = yield* run([
+        {
+          action: 'expectLink',
+          target: { role: 'link', name: 'LinkedIn' },
+          href: 'linkedin.com/in/',
+        },
+        { action: 'expectLink', target: { alt: 'Acme logo' }, href: 'acme.example' },
+        {
+          action: 'expectLink',
+          target: { frame: { css: 'iframe.preview' }, role: 'link', name: 'Profile' },
+          href: '/about',
+          match: 'exact',
+        },
+      ]);
+      expect(entry.status).toBe('passed');
+      expect(entry.shots?.map((shot) => [shot.name, shot.target !== undefined])).toEqual([
+        ['step1-expectLink', true],
+        ['step2-expectLink', true],
+        ['step3-expectLink', true],
+      ]);
+    }),
+  );
+
+  it.effect('fails a link that goes elsewhere, an element that is not a link, or none', () =>
+    Effect.gen(function* () {
+      const reasons: Array<string | undefined> = [];
+      for (const step of [
+        {
+          action: 'expectLink',
+          target: { role: 'link', name: 'Twitter' },
+          href: 'linkedin.com/in/',
+        },
+        {
+          action: 'expectLink',
+          target: { role: 'link', name: 'LinkedIn' },
+          href: 'https://linkedin.com/in/ada',
+          match: 'exact',
+        },
+        { action: 'expectLink', target: { css: '.tagline' }, href: 'linkedin.com' },
+        { action: 'expectLink', target: { role: 'link', name: 'GitHub' }, href: 'github.com' },
+      ] satisfies ReadonlyArray<Step>) {
+        const entry = yield* run([step]);
+        expect(entry.status).toBe('failed');
+        reasons.push(entry.reason);
+      }
+      expect(reasons).toEqual([
+        'Step 1 (expectLink link "Twitter" contains "linkedin.com/in/"): The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".',
+        'Step 1 (expectLink link "LinkedIn" is "https://linkedin.com/in/ada"): The link goes to https://www.linkedin.com/in/ada, not https://linkedin.com/in/ada.',
+        'Step 1 (expectLink css ".tagline" contains "linkedin.com"): The element matching css ".tagline" is not a link: neither it nor an element around it has an address.',
+        'Step 1 (expectLink link "GitHub" contains "github.com"): No visible element matched link "GitHub".',
+      ]);
     }),
   );
 });

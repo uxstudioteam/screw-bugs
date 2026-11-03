@@ -247,6 +247,20 @@ const pages: Record<string, string> = {
     <iframe class="a" srcdoc="<p>Hey</p>"></iframe><iframe class="b" srcdoc="<p>Hey</p>"></iframe>
     <iframe class="c" srcdoc="<p>Hey</p>"></iframe>
     <iframe class="hidden" style="display: none" srcdoc="<p>Hidden frame text</p>"></iframe>`,
+  // Client logos that are images only (an <img> with alt text and an <svg> with a label), a
+  // decorative image, an inline one, social links, and a preview frame with a logo and a link.
+  '/media': `<!doctype html><title>Media</title>
+    <h1>Ada Lovelace</h1>
+    <section class="clients"><h2>Clients</h2>
+      <img src="/pic.png" alt="Acme logo" width="80" height="40">
+      <svg role="img" aria-label="Globex" width="60" height="30"><rect width="60" height="30"/></svg>
+      <img src="/pic.png" alt="" width="10" height="10">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" alt="Inline badge" width="20" height="20">
+    </section>
+    <footer><a href="https://www.linkedin.com/in/ada">LinkedIn</a> <a href="/about">About</a>
+      <a href="https://twitter.com/ada"><img src="/pic.png" alt="Twitter" width="16" height="16"></a></footer>
+    <iframe class="preview" style="width: 400px; height: 120px"
+      srcdoc="<img src='/pic.png' alt='Frame logo' width='30' height='30'><a href='https://ada.example/'>Site</a>"></iframe>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -1283,7 +1297,12 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           Effect.tryPromise(async () => {
             const page = await browser.newPage();
             await page.goto(`${url}many`);
-            const state = await page.evaluate(captureState, { fullPage: false, max, textMax: 200 });
+            const state = await page.evaluate(captureState, {
+              fullPage: false,
+              max,
+              textMax: 200,
+              urlMax: 300,
+            });
             await page.close();
             return Schema.decodeUnknownSync(ShotPage)({
               version: 1,
@@ -2489,6 +2508,138 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             page.candidates.find((c) => c.text === 'Middle marker')!.box.y / scale;
           expect(marker(yield* shotOf(1, 'step2-scroll'))).toBeCloseTo(500, 0);
           expect(marker(yield* shotOf(1, 'step4-scroll'))).toBeCloseTo(499, 0);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'saves images and links in page state, and checks links and images by alt text',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const preview = { css: 'iframe.preview' };
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url: `${url}media`,
+            cases: [
+              {
+                id: 'links',
+                title: 'Links and logos',
+                steps: [
+                  {
+                    action: 'expectLink',
+                    target: { role: 'link', name: 'LinkedIn' },
+                    href: 'linkedin.com/in/',
+                  },
+                  {
+                    action: 'expectLink',
+                    target: { role: 'link', name: 'About' },
+                    href: '/about',
+                    match: 'exact',
+                  },
+                  { action: 'expectLink', target: { alt: 'twitter' }, href: 'twitter.com/ada' },
+                  { action: 'waitFor', target: { alt: 'Globex' } },
+                  {
+                    action: 'expectLink',
+                    target: { frame: preview, role: 'link', name: 'Site' },
+                    href: 'https://ada.example/',
+                    match: 'exact',
+                  },
+                  { action: 'waitFor', target: { frame: preview, alt: 'Frame logo' } },
+                  { action: 'screenshot', name: 'whole' },
+                ],
+              },
+              {
+                id: 'wrong',
+                title: 'A link that goes elsewhere',
+                steps: [
+                  {
+                    action: 'expectLink',
+                    target: { role: 'link', name: 'LinkedIn' },
+                    href: 'twitter.com',
+                    timeoutMs: 1_000,
+                  },
+                ],
+              },
+              {
+                id: 'not-link',
+                title: 'A heading is not a link',
+                steps: [
+                  {
+                    action: 'expectLink',
+                    target: { role: 'heading', name: 'Ada Lovelace' },
+                    href: 'ada',
+                  },
+                ],
+              },
+            ],
+          } as never);
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status, c.reason])).toEqual([
+            ['links', 'passed', undefined],
+            [
+              'wrong',
+              'failed',
+              'Step 1 (expectLink link "LinkedIn" contains "twitter.com"): The link goes to https://www.linkedin.com/in/ada, which does not contain "twitter.com".',
+            ],
+            [
+              'not-link',
+              'failed',
+              'Step 1 (expectLink heading "Ada Lovelace" contains "ada"): The element matching heading "Ada Lovelace" is not a link: neither it nor an element around it has an address.',
+            ],
+          ]);
+          // The facts list what the page shows: logos by alt text and source, social links.
+          const facts = ledger.cases[0]!.facts!;
+          expect(facts.images).toEqual([
+            { alt: 'Acme logo', src: `${url}pic.png`, width: 80, height: 40 },
+            { alt: 'Globex', width: 60, height: 30 },
+            { alt: 'Inline badge', src: 'data:image/png;base64,…', width: 20, height: 20 },
+            { alt: 'Twitter', src: `${url}pic.png`, width: 16, height: 16 },
+          ]);
+          expect(facts.links).toEqual([
+            { text: 'LinkedIn', href: 'https://www.linkedin.com/in/ada' },
+            { text: 'About', href: `${url}about` },
+            { text: 'Twitter', href: 'https://twitter.com/ada' },
+          ]);
+          expect(facts.frames?.[0]).toMatchObject({
+            images: [{ alt: 'Frame logo', src: `${url}pic.png`, width: 30, height: 30 }],
+            links: [{ text: 'Site', href: 'https://ada.example/' }],
+          });
+          // The page state of a screenshot has them too, and highlights find images by alt text.
+          const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+          const shot = ledger.cases[0]!.shots!.find((s) => s.name === 'whole')!;
+          const whole = yield* fs
+            .readFileString(path.join(dir, shot.page!))
+            .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))));
+          const acme = whole.candidates.find((c) => c.alt === 'Acme logo');
+          expect(acme).toMatchObject({ tag: 'img', src: `${url}pic.png` });
+          expect(whole.candidates.find((c) => c.alt === 'Globex')).toMatchObject({ tag: 'svg' });
+          expect(whole.candidates.find((c) => c.alt === 'Inline badge')?.src).toBe(
+            'data:image/png;base64,…',
+          );
+          expect(whole.candidates.find((c) => c.text === 'About')?.href).toBe(`${url}about`);
+          expect(resolveHighlight({ alt: 'Globex' }, whole)._tag).toBe('found');
+          expect(resolveHighlight({ frame: preview, alt: 'Frame logo' }, whole)._tag).toBe('found');
+          // The evidence pack points at each screenshot's page state.
+          const pack = JSON.parse(yield* fs.readFileString(path.join(dir, 'evidence.json')));
+          expect(pack.cases[0].shots.find((s: { name: string }) => s.name === 'whole').page).toBe(
+            shot.page,
+          );
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,

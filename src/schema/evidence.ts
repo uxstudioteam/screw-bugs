@@ -65,6 +65,26 @@ export const StepTiming = Schema.Struct({
 });
 export type StepTiming = typeof StepTiming.Type;
 
+/**
+ * An image visible in a page when the case ended: its alternative text (the `alt` of an `<img>`,
+ * or the ARIA label of an element with role img, such as an `<svg>` logo), where it comes from
+ * (`data:` URLs shortened) and its size on the page in CSS pixels.
+ */
+export const ImageFact = Schema.Struct({
+  alt: Schema.optionalKey(Schema.String),
+  src: Schema.optionalKey(Schema.String),
+  width: Schema.Number,
+  height: Schema.Number,
+});
+export type ImageFact = typeof ImageFact.Type;
+
+/** A link visible in a page when the case ended: its text and its absolute address. */
+export const LinkFact = Schema.Struct({
+  text: Schema.optionalKey(Schema.String),
+  href: Schema.String,
+});
+export type LinkFact = typeof LinkFact.Type;
+
 /** A response with an HTTP error status that the case's pages got, documents or not. */
 export const HttpErrorFact = Schema.Struct({ url: Schema.String, status: Schema.Int });
 export type HttpErrorFact = typeof HttpErrorFact.Type;
@@ -83,12 +103,24 @@ export const PageFacts = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   /** At most `HTTP_ERRORS_MAX`, in the order they came. */
   httpErrors: Schema.Array(HttpErrorFact),
+  /** Images visible in the page, at most `FACT_IMAGES_MAX`, in page order. */
+  images: Schema.optionalKey(Schema.Array(ImageFact)),
+  /** Links visible in the page, at most `FACT_LINKS_MAX`, in page order. */
+  links: Schema.optionalKey(Schema.Array(LinkFact)),
   /**
    * The start of the visible text of each frame visible in the page (an `<iframe>` preview), at
-   * most `FACT_FRAMES_MAX`, in page order, each cut to `FACT_TEXT_MAX` characters.
+   * most `FACT_FRAMES_MAX`, in page order, each cut to `FACT_TEXT_MAX` characters; with its
+   * images and links, as for the page.
    */
   frames: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ url: Schema.String, text: Schema.optionalKey(Schema.String) })),
+    Schema.Array(
+      Schema.Struct({
+        url: Schema.String,
+        text: Schema.optionalKey(Schema.String),
+        images: Schema.optionalKey(Schema.Array(ImageFact)),
+        links: Schema.optionalKey(Schema.Array(LinkFact)),
+      }),
+    ),
   ),
 });
 export type PageFacts = typeof PageFacts.Type;
@@ -96,6 +128,10 @@ export type PageFacts = typeof PageFacts.Type;
 export const FACT_TEXT_MAX = 200;
 export const HTTP_ERRORS_MAX = 5;
 export const FACT_FRAMES_MAX = 3;
+export const FACT_IMAGES_MAX = 12;
+export const FACT_LINKS_MAX = 12;
+/** Image sources and link addresses are cut to this many characters. */
+export const URL_MAX = 300;
 
 /**
  * One test user in one browser, start to end, recorded as one continuous video. A run without a
@@ -129,6 +165,15 @@ export const Candidate = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   /** For form fields: the text of their label. */
   label: Schema.optionalKey(Schema.String),
+  /**
+   * For images: their alternative text, the `alt` of an `<img>` or the ARIA label of an element
+   * with role img, such as an `<svg>` logo. Missing in older sidecars, as are `src` and `href`.
+   */
+  alt: Schema.optionalKey(Schema.String),
+  /** For images: where they come from, cut to `URL_MAX` characters; `data:` URLs shortened. */
+  src: Schema.optionalKey(Schema.String),
+  /** For links: their absolute address, cut to `URL_MAX` characters. */
+  href: Schema.optionalKey(Schema.String),
   id: Schema.optionalKey(Schema.String),
   classes: Schema.optionalKey(Schema.Array(Schema.String)),
   testId: Schema.optionalKey(Schema.String),
@@ -237,7 +282,7 @@ export type ShotPage = typeof ShotPage.Type;
 
 /**
  * The exact-match keys of a candidate, as `Truncated.unsaved` counts them: its role, its role
- * with its name, its text, its label (each whitespace-collapsed and lower case, as highlights
+ * with its name, its text, its label, its alt text (each whitespace-collapsed and lower case, as highlights
  * match them), its ID and its test ID. `captureState` makes the same keys inside the page.
  */
 export const candidateKey = {
@@ -246,6 +291,7 @@ export const candidateKey = {
     JSON.stringify(['role', matchText(role), matchText(name)]),
   text: (text: string) => JSON.stringify(['text', matchText(text)]),
   label: (label: string) => JSON.stringify(['label', matchText(label)]),
+  alt: (alt: string) => JSON.stringify(['alt', matchText(alt)]),
   id: (id: string) => JSON.stringify(['id', id]),
   testId: (testId: string) => JSON.stringify(['testId', testId]),
 } as const;
@@ -260,6 +306,7 @@ export const candidateKeys = (c: Candidate): ReadonlyArray<string> => [
   ...(c.role !== undefined && c.name !== undefined ? [candidateKey.roleName(c.role, c.name)] : []),
   ...(c.text !== undefined ? [candidateKey.text(c.text)] : []),
   ...(c.label !== undefined ? [candidateKey.label(c.label)] : []),
+  ...(c.alt !== undefined ? [candidateKey.alt(c.alt)] : []),
   ...(c.id !== undefined ? [candidateKey.id(c.id)] : []),
   ...(c.testId !== undefined ? [candidateKey.testId(c.testId)] : []),
 ];
@@ -302,6 +349,11 @@ export const EvidenceCase = Schema.Struct({
       kind: ShotKind,
       step: Schema.Int,
       path: Schema.String,
+      /**
+       * The page state saved with it (a `ShotPage`): every element a highlight may name, with
+       * images' alt text and source and links' addresses.
+       */
+      page: Schema.optionalKey(Schema.String),
     }),
   ),
   facts: Schema.optionalKey(PageFacts),

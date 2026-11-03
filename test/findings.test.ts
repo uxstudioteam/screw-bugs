@@ -356,6 +356,25 @@ describe('placing highlights', () => {
     expect(resolveTarget({ css: '#email' }, shotPage)).toEqual({ _tag: 'found', box: box(10, 40) });
   });
 
+  it('finds an image by its alt text, as a step does', () => {
+    const logos = page([
+      { tag: 'section', classes: ['clients'], text: 'Our clients', box: box(0, 0, 1280, 400) },
+      {
+        tag: 'img',
+        role: 'img',
+        name: 'Acme logo',
+        alt: 'Acme logo',
+        src: 'https://a.dev/acme.png',
+        box: box(10, 40),
+        parent: 0,
+      },
+      { tag: 'svg', role: 'img', name: 'Globex', alt: 'Globex', box: box(10, 80), parent: 0 },
+    ]);
+    expect(resolveTarget({ alt: 'acme' }, logos)).toEqual({ _tag: 'found', box: box(10, 40) });
+    expect(resolveTarget({ alt: 'Globex' }, logos)).toEqual({ _tag: 'found', box: box(10, 80) });
+    expect(resolveTarget({ alt: 'Initech' }, logos)).toMatchObject({ _tag: 'missing' });
+  });
+
   it('prefers the innermost match, then an exact one', () => {
     // "Sign in" is the heading's, the button's and the page's text: the page holds both, so it
     // drops out; heading and button stay, and neither is more exact: ambiguous.
@@ -426,7 +445,7 @@ describe('placing highlights', () => {
     expect(resolveTarget({ role: 'button', name: 'Canc' }, twin)).toEqual({
       _tag: 'ambiguous',
       reason:
-        "only 2 of this page's 401 elements were saved with the screenshot, so only an exact name, text, label, #id or test ID can be told apart; name it exactly",
+        "only 2 of this page's 401 elements were saved with the screenshot, so only an exact name, text, label, alt text, #id or test ID can be told apart; name it exactly",
     });
     // No unsaved element has the key: proven.
     expect(resolveTarget({ role: 'button', name: 'Cancel' }, twin)).toEqual({

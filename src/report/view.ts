@@ -58,6 +58,7 @@ const elementParts = (target: ElementTarget): ReadonlyArray<TextPart> => {
       : [t(`${target.role} `), v(target.name)];
   if (target.text !== undefined) return [t('text '), v(target.text)];
   if (target.label !== undefined) return [t('the field labelled '), v(target.label)];
+  if (target.alt !== undefined) return [t('the image '), v(target.alt)];
   return [t('the element matching '), c(target.css ?? '')];
 };
 
@@ -72,7 +73,9 @@ const frameParts = (frame: FramePath | undefined): ReadonlyArray<TextPart> =>
           ? [t(' in the frame with text '), v(f.text)]
           : f.label !== undefined
             ? [t(' in the frame labelled '), v(f.label)]
-            : [t(' in the frame '), c(f.css ?? '')],
+            : f.alt !== undefined
+              ? [t(' in the frame with alt text '), v(f.alt)]
+              : [t(' in the frame '), c(f.css ?? '')],
     );
 
 const targetParts = (target: Target): ReadonlyArray<TextPart> => [
@@ -129,6 +132,13 @@ export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
       ];
     case 'expectUrl':
       return [t('Expect the URL to contain '), c(step.includes)];
+    case 'expectLink':
+      return [
+        t('Expect '),
+        ...targetParts(step.target),
+        t(step.match === 'exact' ? ' to link to exactly ' : ' to link to an address with '),
+        c(step.href),
+      ];
     case 'screenshot':
       return [t('Take a screenshot '), v(step.name)];
   }

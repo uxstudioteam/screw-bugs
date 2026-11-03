@@ -105,6 +105,7 @@ const matchOf = (
   }
   if (target.text !== undefined) return by(c.text, target.text);
   if (target.label !== undefined) return by(c.label, target.label);
+  if (target.alt !== undefined) return by(c.alt, target.alt);
   return css !== undefined && cssMatches(css, c) ? 'exact' : undefined;
 };
 
@@ -119,6 +120,7 @@ const exactKey = (target: ElementTarget, css: SimpleSelector | undefined): strin
       : candidateKey.roleName(target.role, target.name);
   if (target.text !== undefined) return candidateKey.text(target.text);
   if (target.label !== undefined) return candidateKey.label(target.label);
+  if (target.alt !== undefined) return candidateKey.alt(target.alt);
   if (css?.id !== undefined) return candidateKey.id(css.id);
   if (css?.testId !== undefined && css.testId !== '') return candidateKey.testId(css.testId);
   return undefined;
@@ -144,7 +146,7 @@ const doubt = (
   const cut = `only ${saved} of this page's ${truncated.found} elements were saved with the screenshot`;
   const key = exactKey(target, css);
   if (match.how !== 'exact' || key === undefined)
-    return `${cut}, so only an exact name, text, label, #id or test ID can be told apart; name it exactly`;
+    return `${cut}, so only an exact name, text, label, alt text, #id or test ID can be told apart; name it exactly`;
   const others = truncated.unsaved[key] ?? 0;
   if (others > 0)
     return `${cut}, and ${others} more ${others === 1 ? 'element that was not saved matches' : 'elements that were not saved match'} too; name it more precisely`;

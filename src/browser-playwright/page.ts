@@ -37,6 +37,8 @@ import {
   FACT_TEXT_MAX,
   FRAME_CANDIDATES_MAX,
   FRAME_CANDIDATES_TOTAL,
+  FACT_IMAGES_MAX,
+  FACT_LINKS_MAX,
   FRAMES_MAX,
   framesOf,
   type HttpErrorFact,
@@ -45,8 +47,16 @@ import {
   type PageFacts,
   type ShotFrame,
   type Target,
+  URL_MAX,
 } from '../schema/index.js';
-import { captureState, contentOf, nearText, revealPage } from './capture.js';
+import {
+  captureState,
+  contentOf,
+  type MediaFacts,
+  mediaFacts,
+  nearText,
+  revealPage,
+} from './capture.js';
 import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
@@ -112,18 +122,39 @@ export const REVEAL = {
 /** The page, or the document of a frame in it. */
 type Scope = Page | Frame | FrameLocator;
 
+/**
+ * Images whose alternative text contains `alt`, ignoring case: by their `alt` attribute or ARIA
+ * label, as `captureState` reads it, and by their accessible name as an image.
+ */
+const imagesIn = (scope: Scope, alt: string) => {
+  const value = JSON.stringify(alt);
+  return scope
+    .locator(
+      [
+        `img[alt*=${value} i]`,
+        `area[alt*=${value} i]`,
+        `input[type=image][alt*=${value} i]`,
+        `[role=img][aria-label*=${value} i]`,
+        `svg[aria-label*=${value} i]`,
+      ].join(', '),
+    )
+    .or(scope.getByRole('img', { name: alt }));
+};
+
 /** Every element `target` matches in `scope`, visible or not, in page order. */
 const matchesIn = (scope: Scope, target: ElementTarget) =>
-  target.role !== undefined
-    ? scope.getByRole(
-        target.role as Parameters<Page['getByRole']>[0],
-        target.name !== undefined ? { name: target.name } : {},
-      )
-    : target.text !== undefined
-      ? scope.getByText(target.text)
-      : target.label !== undefined
-        ? scope.getByLabel(target.label)
-        : scope.locator(target.css ?? '');
+  target.alt !== undefined
+    ? imagesIn(scope, target.alt)
+    : target.role !== undefined
+      ? scope.getByRole(
+          target.role as Parameters<Page['getByRole']>[0],
+          target.name !== undefined ? { name: target.name } : {},
+        )
+      : target.text !== undefined
+        ? scope.getByText(target.text)
+        : target.label !== undefined
+          ? scope.getByLabel(target.label)
+          : scope.locator(target.css ?? '');
 
 /**
  * The document `frames` lead to, outermost first: each the first visible match of its target in
@@ -530,6 +561,14 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
 export const ELSEWHERE_TIMEOUT_MS = 1_000;
 const NAMED_FRAME_MS = 250;
 
+/** Images and links as `PageFacts` holds them: only lists that have something in them. */
+const mediaFields = (media: MediaFacts | undefined) => ({
+  ...(media !== undefined && media.images.length > 0 ? { images: [...media.images] } : {}),
+  ...(media !== undefined && media.links.length > 0
+    ? { links: media.links.slice(0, FACT_LINKS_MAX) }
+    : {}),
+});
+
 /** The little of a file input `upload` reads; this project is built without DOM types. */
 interface FileInputElement {
   readonly multiple: boolean;
@@ -824,7 +863,13 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const state = yield* within(
           CAPTURE_TIMEOUT_MS,
           attempt(
-            () => page.evaluate(captureState, { fullPage, max: CANDIDATES_MAX, textMax: 200 }),
+            () =>
+              page.evaluate(captureState, {
+                fullPage,
+                max: CANDIDATES_MAX,
+                textMax: 200,
+                urlMax: URL_MAX,
+              }),
             firstLine,
           ),
         );
@@ -879,6 +924,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                             fullPage: false,
                             max,
                             textMax: 200,
+                            urlMax: URL_MAX,
                             opacity: frame.opacity,
                           }),
                         firstLine,
@@ -1088,6 +1134,17 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
+        /** The images and links a document shows, as facts; none when it does not answer. */
+        const media = (frame: Frame) =>
+          within(
+            MEASURE_TIMEOUT_MS,
+            attempt(
+              () =>
+                frame.evaluate(mediaFacts, { max: FACT_IMAGES_MAX, textMax: 100, urlMax: URL_MAX }),
+              firstLine,
+            ),
+          ).pipe(Effect.map(mediaFields));
+        const own = yield* media(page.mainFrame());
         // The start of each visible frame's text, such as a preview the page shows in one.
         const visible = yield* within(
           FRAMES_TIMEOUT_MS,
@@ -1108,13 +1165,18 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               firstLine,
             ),
           );
-          frames.push({ url: frame.url().slice(0, 300), ...(excerpt ? { text: excerpt } : {}) });
+          frames.push({
+            url: frame.url().slice(0, 300),
+            ...(excerpt ? { text: excerpt } : {}),
+            ...(yield* media(frame)),
+          });
         }
         return {
           url: page.url().slice(0, 300),
           ...(title?.trim() ? { title: title.trim().slice(0, 120) } : {}),
           ...(shown ? { text: shown } : {}),
           httpErrors: [...watch.httpErrors()],
+          ...own,
           ...(frames.length > 0 ? { frames } : {}),
         } satisfies PageFacts;
       }),

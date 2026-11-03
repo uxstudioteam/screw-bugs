@@ -76,6 +76,7 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
         kind: shot.kind,
         step: shot.step,
         path: shot.path,
+        ...(shot.page !== undefined ? { page: shot.page } : {}),
       })),
       ...(entry.facts !== undefined ? { facts: entry.facts } : {}),
     };
