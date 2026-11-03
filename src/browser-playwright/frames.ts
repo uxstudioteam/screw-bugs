@@ -202,7 +202,8 @@ export const scrollDocument = (
  */
 export const frameSelector = (element: unknown): string => {
   const el: any = element;
-  const doc = el.ownerDocument;
+  // Its document, or the shadow root it is in: selectors (Playwright's) reach into open ones.
+  const doc = el.getRootNode?.() ?? el.ownerDocument;
   const tag = String(el.tagName).toLowerCase();
   const usable = (value: unknown): value is string =>
     typeof value === 'string' && value.trim() !== '' && value.length <= 60;

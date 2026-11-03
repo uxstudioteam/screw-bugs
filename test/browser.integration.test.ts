@@ -291,6 +291,7 @@ const pages: Record<string, string> = {
   '/nine-frames': `<!doctype html><title>Nine frames</title><p>Frames</p>
     ${Array.from({ length: 9 }, (_, i) => `<iframe class="f${i + 1}" style="width: 120px; height: 40px" srcdoc="<p>${i === 8 ? 'Sample client' : `Frame ${i + 1}`}</p>"></iframe>`).join('')}`,
   '/many-frames': `<!doctype html><title>Many frames</title><p>Frames</p>
+    <section class="about"><p>About me</p></section>
     ${Array.from({ length: 21 }, (_, i) => `<iframe style="width: 60px; height: 30px" srcdoc="<p>F${i}</p>"></iframe>`).join('')}`,
   '/late-frame': `<!doctype html><title>Late frame</title><p>Preview</p>
     <iframe class="late" style="width: 300px; height: 80px"
@@ -298,13 +299,46 @@ const pages: Record<string, string> = {
   '/empty-frame': `<!doctype html><title>Empty frame</title><p>Preview</p>
     <iframe class="empty" style="width: 300px; height: 80px" srcdoc="<body></body>"></iframe>`,
   // What real pages carry and nobody reads: a 1×1 tracking frame, and a blank placeholder frame.
+  // A 1×1 frame that stays empty, one that cannot be read and a blank placeholder: none can be
+  // judged, and none shows anything to read.
   '/trackers': `<!doctype html><title>Trackers</title><p>Portfolio</p>
-    <iframe class="pixel" style="width: 1px; height: 1px; border: 0" srcdoc="<p>Sample tracker</p>"></iframe>
-    <iframe class="widget" style="width: 300px; height: 80px"></iframe>
+    <iframe class="pixel" style="width: 1px; height: 1px; border: 0" srcdoc="<body></body>"></iframe>
+    <iframe class="pixel-broken" style="width: 1px; height: 1px; border: 0"
+      srcdoc="<p>x</p><script>window.getComputedStyle = () => { throw new Error('no'); };</script>"></iframe>
+    <iframe class="widget" style="width: 300px; height: 80px"></iframe>`,
+  // What tiny frames show is still read: a 1×1 frame with text, and a thin one people can read.
+  '/pixel-text': `<!doctype html><title>Pixel text</title><p>Portfolio</p>
+    <iframe class="pixel" style="width: 1px; height: 1px; border: 0" srcdoc="<p>Sample tracker</p>"></iframe>`,
+  '/thin-frame': `<!doctype html><title>Thin frame</title><p>Portfolio</p>
+    <iframe class="thin" style="width: 300px; height: 15px; border: 0"
+      srcdoc="<body style='margin: 0; font: 12px/14px sans-serif'>Forbidden</body>"></iframe>`,
+  // A blank frame a script fills only after the 1 s watch would have ended.
+  '/written-late': `<!doctype html><title>Written late</title><p>Portfolio</p>
     <iframe class="written" style="width: 300px; height: 80px"></iframe>
     <script>setTimeout(() => {
       document.querySelector('.written').contentDocument.body.innerHTML = '<p>Sample written</p>';
-    }, 300)</script>`,
+    }, 1500)</script>`,
+  // Custom elements: text, an image and a frame in open shadow roots, slotted text, and one that
+  // shows only what a closed shadow root holds.
+  '/shadow': `<!doctype html><title>Shadow</title><p>Portfolio</p>
+    <x-banner></x-banner><x-logo></x-logo><x-card><span>Slotted sample</span></x-card>
+    <x-preview></x-preview>
+    <script>
+      const open = (name, html) => customElements.define(name, class extends HTMLElement {
+        connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = html; }
+      });
+      open('x-banner', '<p>Forbidden</p>');
+      open('x-logo', '<img src="/pic.png" alt="Shadow logo" width="20" height="20">');
+      open('x-card', '<div class="card"><slot></slot></div>');
+      open('x-preview', '<iframe class="shadowed" style="width: 300px; height: 60px" srcdoc="<p>Shadow frame text</p>"></iframe>');
+    </script>`,
+  '/closed': `<!doctype html><title>Closed</title><p>Portfolio</p>
+    <x-secret style="display: block; width: 200px; height: 40px"></x-secret>
+    <script>
+      customElements.define('x-secret', class extends HTMLElement {
+        connectedCallback() { this.attachShadow({ mode: 'closed' }).innerHTML = '<p>Secret</p>'; }
+      });
+    </script>`,
   '/broken-frame': `<!doctype html><title>Broken frame</title><p>Preview</p>
     <iframe class="broken" style="width: 300px; height: 80px"
       srcdoc="<p>Sample inside</p><script>window.getComputedStyle = () => { throw new Error('no'); };</script>"></iframe>`,
@@ -2875,6 +2909,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     'never passes an absence check on a search that did not see everything',
     () =>
       Effect.gen(function* () {
+        const path = yield* Path.Path;
         const root = yield* tempRoot;
         const engine = Engine.layer.pipe(
           Layer.provide(
@@ -2906,8 +2941,28 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               absent('late', '/late-frame', { text: 'Late client' }),
               absent('empty', '/empty-frame', { text: 'Sample', timeoutMs: 500 }),
               absent('unreadable', '/broken-frame', { text: 'Sample', timeoutMs: 500 }),
-              absent('tiny-and-blank', '/trackers', { text: 'Sample tracker' }),
-              absent('written', '/trackers', { text: 'Sample written' }),
+              absent('tiny-and-blank', '/trackers', { text: 'Sample', timeoutMs: 2_000 }),
+              absent('pixel-text', '/pixel-text', { text: 'Sample tracker' }),
+              absent('thin', '/thin-frame', { text: 'Forbidden' }),
+              absent('written', '/written-late', { text: 'Sample written' }),
+              absent('scoped', '/many-frames', {
+                text: 'Sample',
+                target: { css: 'section.about' },
+              }),
+              absent('shadow-text', '/shadow', { text: 'Forbidden' }),
+              absent('shadow-alt', '/shadow', { text: 'Shadow logo' }),
+              absent('slotted', '/shadow', { text: 'Slotted sample' }),
+              absent('shadow-frame', '/shadow', { text: 'Shadow frame text' }),
+              absent('closed', '/closed', { text: 'Anything', timeoutMs: 500 }),
+              {
+                id: 'shadow-seen',
+                title: 'shadow-seen',
+                steps: [
+                  { action: 'goto', url: '/shadow' },
+                  { action: 'expectText', text: 'Forbidden' },
+                  { action: 'screenshot', name: 'whole' },
+                ],
+              },
               absent('own-label', '/roots', { text: 'Forbidden', target: { role: 'button' } }),
               absent('own-alt', '/roots', { text: 'Acme', target: { css: 'img.logo' } }),
               absent('image-root', '/roots', { text: 'Globex', target: { css: 'img.logo' } }),
@@ -2942,14 +2997,53 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               'blocked',
               'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
             ],
-            // A 1×1 frame and a blank about:blank one do not block; what a script writes into
-            // a blank one is read.
+            // 1×1 frames that stay empty or cannot be read, and a blank one, do not block.
             ['tiny-and-blank', 'passed', undefined],
+            // What small frames show is read all the same.
+            [
+              'pixel-text',
+              'failed',
+              'Step 2 (expectNoText "Sample tracker"): "Sample tracker" is on the page, in iframe css "iframe.pixel" (text "Sample tracker").',
+            ],
+            [
+              'thin',
+              'failed',
+              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page, in iframe css "iframe.thin" (text "Forbidden").',
+            ],
+            // A blank frame is watched for the whole wait, not only the 1 s watch.
             [
               'written',
               'failed',
               'Step 2 (expectNoText "Sample written"): "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
             ],
+            // The 21 frames elsewhere on the page do not count for a check of one section.
+            ['scoped', 'passed', undefined],
+            [
+              'shadow-text',
+              'failed',
+              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page (text "Forbidden").',
+            ],
+            [
+              'shadow-alt',
+              'failed',
+              'Step 2 (expectNoText "Shadow logo"): "Shadow logo" is on the page (image alt "Shadow logo").',
+            ],
+            [
+              'slotted',
+              'failed',
+              'Step 2 (expectNoText "Slotted sample"): "Slotted sample" is on the page (text "Slotted sample").',
+            ],
+            [
+              'shadow-frame',
+              'failed',
+              'Step 2 (expectNoText "Shadow frame text"): "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
+            ],
+            [
+              'closed',
+              'blocked',
+              'Step 2 (expectNoText "Anything"): Not everything could be looked at (where it looks, the custom element <x-secret> shows content in a closed shadow root, which cannot be read), so it cannot be told that "Anything" is not there.',
+            ],
+            ['shadow-seen', 'passed', undefined],
             [
               'own-label',
               'failed',
@@ -2964,6 +3058,16 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['transparent', 'passed', undefined],
             ['transparent-alt', 'passed', undefined],
           ]);
+          // Screenshots and page facts see open shadow roots too.
+          const seen = ledger.cases.find((c) => c.id === 'shadow-seen')!;
+          expect(seen.facts?.images?.map((image) => image.alt)).toContain('Shadow logo');
+          const fs = yield* FileSystem.FileSystem;
+          const shot = seen.shots!.find((s) => s.name === 'whole')!;
+          const saved = yield* fs
+            .readFileString(path.join(root, '.screw-bugs', 'runs', jobId, shot.page!))
+            .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage))));
+          expect(resolveHighlight({ text: 'Forbidden' }, saved)._tag).toBe('found');
+          expect(resolveHighlight({ alt: 'Shadow logo' }, saved)._tag).toBe('found');
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     120_000,
@@ -3002,7 +3106,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         // Past what it reads, it says so rather than that the text is absent.
         expect(yield* find({ text: 'Nowhere', labelsMax: 1_000 })).toEqual({
           _tag: 'incomplete',
-          reason: 'it holds 6001 images and labelled elements, more than the 1000 that are read',
+          reason: 'it holds more than the 1000 images and labelled elements that are read',
         });
         yield* Effect.tryPromise(() =>
           page.setContent(`${'<p>Line</p>'.repeat(100)}<p>Needle</p>`),

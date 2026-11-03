@@ -381,7 +381,14 @@ export const captureState = (options: {
     return true;
   };
 
-  const all: ArrayLike<any> = doc.body ? doc.body.querySelectorAll('*') : [];
+  // Every element, those in open shadow roots too (after the page's own, root by root).
+  const all: Array<any> = [];
+  const roots: Array<any> = doc.body ? [doc.body] : [];
+  for (let i = 0; i < roots.length; i++)
+    for (const el of Array.from(roots[i].querySelectorAll('*') as ArrayLike<any>)) {
+      all.push(el);
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+    }
   const found: Array<{
     el: any;
     tag: string;
@@ -754,9 +761,15 @@ export const mediaFacts = (options: {
   };
   const images: Array<{ alt?: string; src?: string; width: number; height: number }> = [];
   const links: Array<{ text?: string; href: string }> = [];
-  const all: ArrayLike<any> = doc.body
-    ? doc.body.querySelectorAll('img, input[type=image], svg, [role=img], a[href], area[href]')
-    : [];
+  // Those in open shadow roots too, after the page's own.
+  const wanted = 'img, input[type=image], svg, [role=img], a[href], area[href]';
+  const all: Array<any> = [];
+  const roots: Array<any> = doc.body ? [doc.body] : [];
+  for (let i = 0; i < roots.length; i++)
+    for (const el of Array.from(roots[i].querySelectorAll('*') as ArrayLike<any>)) {
+      if (el.matches(wanted)) all.push(el);
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+    }
   for (let i = 0; i < Math.min(all.length, 4000); i++) {
     if (images.length >= options.max && links.length >= options.max) break;
     const el = all[i];
@@ -802,41 +815,26 @@ export const mediaFacts = (options: {
   return { images, links };
 };
 
-/** Where `findText` found its text: as visible text, an image's alt text or an ARIA label. */
-export interface FoundText {
-  readonly as: 'text' | 'alt' | 'label';
-  /** The text, alt text or label that holds it, around it and cut to `max` characters. */
-  readonly value: string;
-  /** Where it is, as a short selector such as `.clients` or `#about`; missing when nothing says. */
-  readonly near?: string;
-}
-
-/**
- * What `findText` came to: the text was found, it was not, or the document was too big to read
- * whole, so that it cannot be said that it is not there.
- */
-export type TextSearch =
-  | ({ readonly _tag: 'found' } & FoundText)
-  | { readonly _tag: 'absent' }
-  | { readonly _tag: 'incomplete'; readonly reason: string };
-
 /**
  * Whether `root` (an element, or a document's `<html>`) shows anything yet: visible text, or a
- * visible image, video, canvas or field, itself included. An `<iframe>` does not count: what it
- * shows is its own document's. Seen as `findText` sees, with `opacity` that of the `<iframe>` its
- * document is in. Before it shows something, an absence of text proves nothing.
+ * visible image, video, canvas or field, itself included, in open shadow roots too. An `<iframe>`
+ * does not count: what it shows is its own document's. Seen as `findText` sees, with `opacity`
+ * that of the `<iframe>` its document is in. Before it shows something, an absence of text proves
+ * nothing.
  */
 export const hasContent = (root: unknown, options: { readonly opacity: number }): boolean => {
   const g: any = globalThis;
   const top: any = root;
   const doc = top.ownerDocument;
+  /** The element an element is in, across the edge of a shadow root. */
+  const up = (el: any) => el.parentElement ?? el.parentNode?.host ?? null;
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
     if (!el || el === doc.documentElement) return options.opacity;
     const known = opacities.get(el);
     if (known !== undefined) return known;
     const own = Number.parseFloat(g.getComputedStyle(el).opacity);
-    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(up(el));
     opacities.set(el, value);
     return value;
   };
@@ -853,24 +851,56 @@ export const hasContent = (root: unknown, options: { readonly opacity: number })
   };
   const media = 'img, svg, video, canvas, picture, input, select, textarea, [role=img]';
   if (top.matches?.(media) && seen(top)) return true;
-  // Text: each visible text node, through what holds it.
-  const walker = doc.createTreeWalker(top, 4);
-  for (let node = walker.nextNode(), n = 0; node && n < 20_000; node = walker.nextNode(), n++)
-    if (String(node.data).trim() !== '' && node.parentElement && seen(node.parentElement))
-      return true;
-  const found: ArrayLike<any> = top.querySelectorAll(media);
-  for (let i = 0; i < Math.min(found.length, 2000); i++) if (seen(found[i])) return true;
+  // The root and every open shadow root inside it, each read on its own.
+  const scopes: Array<any> = [top];
+  let checked = 0;
+  for (let i = 0; i < scopes.length && checked < 20_000; i++) {
+    const scope = scopes[i];
+    if (scope.shadowRoot) scopes.push(scope.shadowRoot);
+    const walker = doc.createTreeWalker(scope, 5);
+    for (let node = walker.nextNode(); node && checked < 20_000; node = walker.nextNode()) {
+      checked++;
+      if (node.nodeType === 1) {
+        if (node.shadowRoot) scopes.push(node.shadowRoot);
+        if (node.matches(media) && seen(node)) return true;
+      } else if (String(node.data).trim() !== '') {
+        const holder = node.parentElement ?? node.parentNode?.host;
+        if (holder && seen(holder)) return true;
+      }
+    }
+  }
   return false;
 };
+
+/** Where `findText` found its text: as visible text, an image's alt text or an ARIA label. */
+export interface FoundText {
+  readonly as: 'text' | 'alt' | 'label';
+  /** The text, alt text or label that holds it, around it and cut to `max` characters. */
+  readonly value: string;
+  /** Where it is, as a short selector such as `.clients` or `#about`; missing when nothing says. */
+  readonly near?: string;
+}
+
+/**
+ * What `findText` came to: the text was found, it was not, or the document could not be read
+ * whole (too big, or content in a closed shadow root), so that it cannot be said that it is not
+ * there.
+ */
+export type TextSearch =
+  | ({ readonly _tag: 'found' } & FoundText)
+  | { readonly _tag: 'absent' }
+  | { readonly _tag: 'incomplete'; readonly reason: string };
 
 /**
  * Looks for `text` (case-insensitive, whitespace collapsed, as `getByText` matches) in what `root`
  * shows, `root` itself included: its visible text, the alt text of its visible images (and the
  * ARIA label or `<title>` of those with role img, such as an `<svg>` logo), and the ARIA labels of
- * its visible elements. Visible as `captureState` judges it: with a size, not hidden, and not
- * almost transparent with what is around it (`opacity` is that of the `<iframe>` the document is
- * in). Text in frames inside it is not looked at here. When the document is bigger than it reads
- * (`nodesMax` nodes of text, `labelsMax` labelled elements), it says so rather than "absent".
+ * its visible elements. Open shadow roots are read as they render: a host shows its shadow root,
+ * a `<slot>` what is assigned to it. Visible as `captureState` judges it: with a size, not hidden,
+ * and not almost transparent with what is around it (`opacity` is that of the `<iframe>` the
+ * document is in). Text in frames inside it is not looked at here. When the document is bigger
+ * than it reads (`nodesMax` nodes of text, `labelsMax` labelled elements), or a custom element
+ * shows content that only a closed shadow root can hold, it says so rather than "absent".
  */
 export const findText = (
   root: unknown,
@@ -893,13 +923,15 @@ export const findText = (
   const want = norm(options.text);
   if (want === '') return { _tag: 'absent' };
   const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
+  /** The element an element is in, across the edge of a shadow root. */
+  const up = (el: any) => el.parentElement ?? el.parentNode?.host ?? null;
   const opacities = new Map<any, number>();
   const opacityOf = (el: any): number => {
     if (!el || el === doc.documentElement) return options.opacity;
     const known = opacities.get(el);
     if (known !== undefined) return known;
     const own = Number.parseFloat(g.getComputedStyle(el).opacity);
-    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(up(el));
     opacities.set(el, value);
     return value;
   };
@@ -937,19 +969,28 @@ export const findText = (
   ]);
   const ident = /^-?[A-Za-z_][\w-]*$/;
   const nearOf = (el: any): string | undefined => {
-    for (let up = el, depth = 0; up && depth < 8; up = up.parentElement, depth++) {
-      const tag = String(up.tagName).toLowerCase();
+    for (let at = el, depth = 0; at && depth < 8; at = up(at), depth++) {
+      const tag = String(at.tagName).toLowerCase();
       if (tag === 'body' || tag === 'html') return undefined;
-      if (up.id && ident.test(up.id)) return `#${up.id}`;
-      const testId = up.getAttribute('data-testid');
+      if (at.id && ident.test(at.id)) return `#${at.id}`;
+      const testId = at.getAttribute('data-testid');
       if (testId) return `[data-testid="${String(testId).slice(0, 40)}"]`;
-      const name = Array.from(up.classList as ArrayLike<string>).find(
+      const name = Array.from(at.classList as ArrayLike<string>).find(
         (c) => ident.test(c) && c.length <= 30,
       );
       if (name !== undefined) return `.${name}`;
       if (landmarks.has(tag)) return tag;
     }
     return undefined;
+  };
+  /** The nodes an element shows, as it renders: its open shadow root's, a slot's assigned ones. */
+  const shownChildren = (node: any): ArrayLike<any> => {
+    if (node.shadowRoot) return node.shadowRoot.childNodes;
+    if (node.localName === 'slot' && typeof node.assignedNodes === 'function') {
+      const assigned = node.assignedNodes({ flatten: true });
+      return assigned.length > 0 ? assigned : node.childNodes;
+    }
+    return node.childNodes;
   };
 
   // Visible text, read the way it reads (as in `captureState`), each character with its node.
@@ -971,7 +1012,8 @@ export const findText = (
     }
   };
   let budget = options.nodesMax;
-  /** `faint`: almost transparent with what is around it, so nothing in it is seen. */
+  /** A custom element that shows content none of which it can read: a closed shadow root. */
+  let closed: string | undefined;
   const walk = (node: any, shown: boolean, opacity: number): void => {
     if (--budget < 0) return;
     if (node.nodeType === 3) {
@@ -988,23 +1030,40 @@ export const findText = (
     const through = opacity * (Number.isFinite(own) ? own : 1);
     // Opacity only falls further down: nothing inside is seen either.
     if (through < SEEN) return;
+    // A defined custom element without an open shadow root and with no content of its own, that
+    // still takes up room a person could read in: what it shows can only be in a closed root.
+    if (
+      closed === undefined &&
+      node.localName.includes('-') &&
+      !node.shadowRoot &&
+      g.customElements?.get(node.localName) !== undefined &&
+      node.childNodes.length === 0 &&
+      shown
+    ) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width >= 16 && rect.height >= 16) closed = `<${node.localName}>`;
+    }
     const apart = style.display !== 'inline' && !contents;
     if (apart) push(' ', node);
-    for (const child of Array.from(node.childNodes as ArrayLike<any>))
+    for (const child of Array.from(shownChildren(node)))
       walk(child, style.visibility === 'visible', through);
     if (apart) push(' ', node);
   };
   const start = top.localName === 'html' ? (doc.body ?? top) : top;
-  walk(start, true, opacityOf(start.parentElement));
+  walk(start, true, opacityOf(up(start)));
   const at = chars.join('').indexOf(want);
   if (at >= 0) {
     const owner = owners[at];
-    let el = owner.nodeType === 1 ? owner : owner.parentElement;
+    const first = owner.nodeType === 1 ? owner : (owner.parentElement ?? owner.parentNode?.host);
     // Up to the element whose own text holds all of it, when it runs across several.
-    for (let up = 0; up < 6 && el && norm(el.innerText).indexOf(want) < 0; up++)
-      el = el.parentElement;
-    const holder = el ?? owner.parentElement;
-    const value = around(String(holder?.innerText ?? want));
+    let holder = first;
+    for (let el = first, step = 0; el && step < 6; el = up(el), step++)
+      if (norm(el.innerText).includes(want)) {
+        holder = el;
+        break;
+      }
+    const text = String(holder?.innerText ?? '');
+    const value = around(norm(text).includes(want) ? text : options.text);
     const near = holder ? nearOf(holder) : undefined;
     return { _tag: 'found', as: 'text', value, ...(near !== undefined ? { near } : {}) };
   }
@@ -1014,25 +1073,33 @@ export const findText = (
       reason: `it holds more than ${options.nodesMax} elements and text nodes, more than are read`,
     };
 
-  // Alt text and labels, which hold no text of their own; the root's own too.
-  const byIds = (ids: unknown) =>
-    typeof ids === 'string'
-      ? ids
-          .split(/\s+/)
-          .map((id) => String(doc.getElementById(id)?.textContent ?? ''))
-          .join(' ')
-      : '';
+  // Alt text and labels, which hold no text of their own; the root's own, and in shadow roots.
+  const byIds = (el: any, ids: unknown) => {
+    if (typeof ids !== 'string') return '';
+    const where = el.getRootNode?.() ?? doc;
+    return ids
+      .split(/\s+/)
+      .map((id) =>
+        String((where.getElementById ?? doc.getElementById.bind(doc))(id)?.textContent ?? ''),
+      )
+      .join(' ');
+  };
   const selector =
     'img[alt], area[alt], input[type=image][alt], [aria-label], [aria-labelledby], svg';
-  const labelled: Array<any> = [
-    ...(top.matches?.(selector) ? [top] : []),
-    ...Array.from(top.querySelectorAll(selector) as ArrayLike<any>),
-  ];
-  if (labelled.length > options.labelsMax)
-    return {
-      _tag: 'incomplete',
-      reason: `it holds ${labelled.length} images and labelled elements, more than the ${options.labelsMax} that are read`,
-    };
+  const labelled: Array<any> = top.matches?.(selector) ? [top] : [];
+  // The root, then every open shadow root found in what was read so far.
+  const roots: Array<any> = [top, ...(top.shadowRoot ? [top.shadowRoot] : [])];
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of Array.from(roots[i].querySelectorAll('*') as ArrayLike<any>)) {
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (el.matches(selector)) labelled.push(el);
+    }
+    if (labelled.length > options.labelsMax)
+      return {
+        _tag: 'incomplete',
+        reason: `it holds more than the ${options.labelsMax} images and labelled elements that are read`,
+      };
+  }
   for (const el of labelled) {
     const tag = String(el.localName);
     const image =
@@ -1046,10 +1113,10 @@ export const findText = (
       tag === 'img' || tag === 'area' || tag === 'input'
         ? String(el.getAttribute('alt') ?? '')
         : String(el.getAttribute('aria-label') ?? '') ||
-          byIds(el.getAttribute('aria-labelledby')) ||
+          byIds(el, el.getAttribute('aria-labelledby')) ||
           String(title?.textContent ?? '');
     if (!norm(value).includes(want) || !visible(el)) continue;
-    const near = nearOf(el.parentElement ?? el);
+    const near = nearOf(up(el) ?? el);
     return {
       _tag: 'found',
       as: image ? 'alt' : 'label',
@@ -1057,5 +1124,10 @@ export const findText = (
       ...(near !== undefined ? { near } : {}),
     };
   }
+  if (closed !== undefined)
+    return {
+      _tag: 'incomplete',
+      reason: `the custom element ${closed} shows content in a closed shadow root, which cannot be read`,
+    };
   return { _tag: 'absent' };
 };

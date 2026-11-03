@@ -283,15 +283,25 @@ Step 4 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.pre
 
 A page (or frame, or target) that shows nothing at all within the wait blocks the case
 (`Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.`), and so does
-a target that is not there. Frames nobody can read from are left out: one that shows less than
-16×16 CSS pixels where it shows (a 1×1 tracking pixel, a collapsed widget), with the frames inside
-it, and an empty `about:blank` frame nothing was loaded into (a placeholder; what a script writes
-into it is read once it is there). An absence is never told from a look that did not see everything:
-when, by the end of the wait, any other frame where it looks showed nothing (such as one still
-loading its page), a frame could not be read, or the page
-shows more than 20 frames, or a document holds more than it reads (200,000 elements and text
-nodes, 20,000 images and labelled elements), the case is blocked and the reason says what was
-missed, such as
+a target that is not there. Every visible frame where it looks is read, whatever its size. Only
+what happens when a frame cannot be judged depends on it, and on what the frame holds:
+
+- A frame smaller than 16×16 CSS pixels in both directions where it shows (a 1×1 tracking pixel)
+  that cannot be read or stays empty blocks nothing: it cannot show text a person can read. Text
+  it does show is still found.
+- A frame that stays empty and is tiny, or is a blank `about:blank` frame nothing was loaded into
+  (a placeholder a script may fill), is watched for the whole `timeoutMs` rather than 1 second:
+  text that appears in it at any point then fails the case; if it stays empty, the case passes.
+
+Open shadow roots (custom elements, web components) are read as they render, slotted content
+included, for text, alt text, labels and the frames inside them. Content in a closed shadow root
+cannot be read: a defined custom element without an open root and without content of its own
+that takes up at least 16×16 pixels is taken to show one, and blocks the case. An absence is never
+told from a look that did not see everything: when, by the end of the wait, any other frame where
+it looks showed nothing (such as one still loading its page) or could not be read, where it looks
+shows more than 20 frames (frames elsewhere on the page do not count for a check with `frame` or
+`target`), or a document holds more than it reads (200,000 elements and text nodes, 20,000 images
+and labelled elements), the case is blocked and the reason says what was missed, such as
 `Not everything could be looked at (the frame iframe css "iframe.preview" showed nothing within 5 s), so it cannot be told that "Acme" is not there.` A screenshot of what is in view follows a pass. Check after the page
 has done its work, such as after an `expectText` for its success message, and in a case that
 continues from the one that made it (see [Continuing a case](#continuing-a-case)).

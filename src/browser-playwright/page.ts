@@ -3,6 +3,7 @@ import {
   type BrowserContext,
   devices,
   errors,
+  type ElementHandle,
   type Frame,
   type FrameLocator,
   type Locator,
@@ -506,8 +507,11 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
   Effect.gen(function* () {
     const listed: Array<VisibleFrame> = [];
     let found = 0;
-    /** Frames whose element could not be read, so whether they show anything is unknown. */
-    let unread = 0;
+    /**
+     * Frames whose element could not be read, so whether they show anything is unknown, with the
+     * listed frame they are in (undefined for the page itself).
+     */
+    const unread: Array<{ readonly frame: Frame; readonly parent: number | undefined }> = [];
     const visit = (frame: Frame, parent: number | undefined, clip: Box): Effect.Effect<void> =>
       Effect.gen(function* () {
         for (const child of frame.childFrames()) {
@@ -528,7 +532,7 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             }, firstLine),
           );
           if (read === undefined) {
-            unread++;
+            unread.push({ frame: child, parent });
             continue;
           }
           if (read.box === null) continue;
@@ -611,12 +615,16 @@ const framePath = (listed: ReadonlyArray<VisibleFrame>, index: number) =>
 
 /** How often `watchText` looks again, while it waits and while it watches. */
 export const WATCH_POLL_MS = 200;
-/** The most frames `watchText` reads; a page that shows more cannot be told free of a text. */
-export const ABSENCE_FRAMES_MAX = 20;
 /**
- * A frame that shows less than this many CSS pixels across or down, where it shows, cannot show
- * text a person can read (a 1×1 tracking pixel, a collapsed widget), so `watchText` skips it, and
- * the frames inside it, which show only within it.
+ * The most frames `watchText` reads where it looks; where more show, it cannot be told free of a
+ * text. It lists at most `FRAMES_LISTED_MAX` frames of the page to tell which those are.
+ */
+export const ABSENCE_FRAMES_MAX = 20;
+export const FRAMES_LISTED_MAX = 200;
+/**
+ * A frame that shows less than this many CSS pixels both across and down, where it shows (a 1×1
+ * tracking pixel), is read like any other, but when it cannot be read or stays empty, that
+ * blocks nothing: it cannot show text a person can read.
  */
 export const READABLE_FRAME_PX = 16;
 /** How much of one document `findText` reads before it says it could not read it whole. */
@@ -625,7 +633,8 @@ export const ABSENCE_BUDGET = { nodesMax: 200_000, labelsMax: 20_000 } as const;
 /** One look of `watchText`: see `TextWatch`; `waiting` while there is nothing yet to look at. */
 type Survey =
   | Extract<TextWatch, { readonly _tag: 'shown' }>
-  | { readonly _tag: 'absent' }
+  /** `quiet`: a frame where it looks may still be filled, so it is watched for the whole wait. */
+  | { readonly _tag: 'absent'; readonly quiet: boolean }
   | { readonly _tag: 'incomplete'; readonly reason: string }
   | { readonly _tag: 'waiting'; readonly reason?: string };
 
@@ -861,6 +870,15 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         // A read that failed, or did not answer in time.
         const outOfTime = 'could not be read';
         const named = (path: Frames) => describeFrames(path).replace(/^ in /, '');
+        /**
+         * Whether `outer` holds `inner`, across the edges of shadow roots: an `<iframe>` in a custom
+         * element's shadow root is in what the element shows.
+         */
+        const holds = (outer: ElementHandle, inner: ElementHandle) =>
+          outer.evaluate((o, i) => {
+            for (let n: any = i; n; n = n.parentNode ?? n.host) if (n === o) return true;
+            return false;
+          }, inner);
         /** One complete look, or why it was not complete, or what is not ready to be looked at. */
         const survey: Effect.Effect<Survey> = Effect.gen(function* () {
           const handle = yield* within(
@@ -894,59 +912,74 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             );
             const visible = yield* within(
               FRAMES_TIMEOUT_MS,
-              visibleFrames(page, EVERYWHERE, ABSENCE_FRAMES_MAX),
+              visibleFrames(page, EVERYWHERE, FRAMES_LISTED_MAX),
             );
             if (visible === undefined || rootFrame === null)
               return { _tag: 'incomplete', reason: `the frames in the page ${outOfTime}` };
-            if (visible.unread > 0)
-              return {
-                _tag: 'incomplete',
-                reason: `${visible.unread} ${visible.unread === 1 ? 'frame' : 'frames'} in the page could not be read`,
-              };
             if (visible.found > visible.listed.length)
               return {
                 _tag: 'incomplete',
-                reason: `the page shows ${visible.found} frames, more than the ${ABSENCE_FRAMES_MAX} that are read`,
+                reason: `the page shows more than ${FRAMES_LISTED_MAX} frames, more than are read`,
               };
+            /** Whether a frame in `parent` (a listed one, or the page) is inside where it looks. */
             const inside: Array<boolean> = [];
+            const inScope = (frame: Frame, parent: number | undefined) =>
+              parent !== undefined && inside[parent] === true
+                ? Effect.succeed<boolean | undefined>(true)
+                : frame.parentFrame() !== rootFrame
+                  ? Effect.succeed<boolean | undefined>(false)
+                  : within(
+                      MEASURE_TIMEOUT_MS,
+                      attempt(async () => {
+                        const el = await frame.frameElement();
+                        try {
+                          return await holds(handle, el);
+                        } finally {
+                          await el.dispose();
+                        }
+                      }, firstLine),
+                    );
+            for (const frame of visible.listed) {
+              const isIn = yield* inScope(frame.frame, frame.parent);
+              if (isIn === undefined)
+                return { _tag: 'incomplete', reason: `a frame where it looks ${outOfTime}` };
+              inside.push(isIn);
+            }
+            // A frame whose element could not be read: whether it is there to see is unknown.
+            for (const { frame, parent } of visible.unread) {
+              const isIn = yield* inScope(frame, parent);
+              if (isIn !== false)
+                return { _tag: 'incomplete', reason: `a frame where it looks ${outOfTime}` };
+            }
+            const where = visible.listed.flatMap((frame, index) =>
+              inside[index] === true && frame.opacity >= SEEN_OPACITY ? [index] : [],
+            );
+            if (where.length > ABSENCE_FRAMES_MAX)
+              return {
+                _tag: 'incomplete',
+                reason: `${target === undefined && frames.length === 0 ? 'the page' : 'where it looks'} shows ${where.length} frames, more than the ${ABSENCE_FRAMES_MAX} that are read`,
+              };
             let framesFilled = false;
             /** The first frame where it looks that shows nothing yet, though it may. */
             let unready: string | undefined;
-            for (const [index, frame] of visible.listed.entries()) {
-              const holds =
-                frame.parent !== undefined && inside[frame.parent] === true
-                  ? true
-                  : frame.frame.parentFrame() === rootFrame
-                    ? yield* within(
-                        MEASURE_TIMEOUT_MS,
-                        attempt(async () => {
-                          const el = await frame.frame.frameElement();
-                          try {
-                            return await handle.evaluate(
-                              (outer, inner) => (outer as any).contains(inner),
-                              el,
-                            );
-                          } finally {
-                            await el.dispose();
-                          }
-                        }, firstLine),
-                      )
-                    : false;
-              if (holds === undefined)
-                return { _tag: 'incomplete', reason: `a frame in the page ${outOfTime}` };
-              inside.push(holds);
-              // A frame there but too transparent or too small to read shows nothing a person
-              // can read, nor do those inside it.
-              if (
-                !holds ||
-                frame.opacity < SEEN_OPACITY ||
-                frame.shown.width < READABLE_FRAME_PX ||
-                frame.shown.height < READABLE_FRAME_PX
-              )
-                continue;
+            /** A frame that may show it later and need not: watch it for the whole wait. */
+            let quiet = false;
+            for (const index of where) {
+              const frame = visible.listed[index]!;
+              // Too small in both directions to read from, such as a tracking pixel: what it
+              // shows is read, but one that cannot be read or shows nothing blocks nothing.
+              const tiny =
+                frame.shown.width < READABLE_FRAME_PX && frame.shown.height < READABLE_FRAME_PX;
               const path = yield* framePath(visible.listed, index).pipe(
                 Effect.orElseSucceed(() => [{ css: 'iframe' }]),
               );
+              const unreadable = (reason: string): Survey | undefined => {
+                if (tiny) {
+                  quiet = true;
+                  return undefined;
+                }
+                return { _tag: 'incomplete', reason: `the frame ${named(path)}${reason}` };
+              };
               const inner = yield* within(
                 MEASURE_TIMEOUT_MS,
                 attempt(
@@ -961,14 +994,20 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
-              if (inner === undefined)
-                return { _tag: 'incomplete', reason: `the frame ${named(path)} ${outOfTime}` };
+              if (inner === undefined) {
+                const blocks = unreadable(` ${outOfTime}`);
+                if (blocks !== undefined) return blocks;
+                continue;
+              }
               if (inner._tag === 'found') {
                 const { _tag, ...seen } = inner;
                 return { _tag: 'shown', seen: { ...seen, frames: path } };
               }
-              if (inner._tag === 'incomplete')
-                return { _tag: 'incomplete', reason: `the frame ${named(path)}: ${inner.reason}` };
+              if (inner._tag === 'incomplete') {
+                const blocks = unreadable(`: ${inner.reason}`);
+                if (blocks !== undefined) return blocks;
+                continue;
+              }
               const shows = yield* within(
                 MEASURE_TIMEOUT_MS,
                 attempt(
@@ -983,21 +1022,25 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
-              if (shows === undefined)
-                return { _tag: 'incomplete', reason: `the frame ${named(path)} ${outOfTime}` };
+              if (shows === undefined) {
+                const blocks = unreadable(` ${outOfTime}`);
+                if (blocks !== undefined) return blocks;
+                continue;
+              }
               if (shows) {
                 framesFilled = true;
                 continue;
               }
-              // A blank frame nothing was ever loaded into (about:blank, such as a widget's
-              // placeholder) holds nothing to show; what a script writes into it later is read
-              // when it is there. Any other frame that shows nothing yet may still be rendering.
+              // A tiny frame, or a blank one nothing was loaded into (about:blank, such as a
+              // widget's placeholder), may be filled later and may stay empty: it is watched for
+              // the whole wait, and blocks nothing if it stays empty. Any other frame that shows
+              // nothing yet may still be rendering.
               const url = frame.frame.url();
-              if (url === 'about:blank' || url === '') continue;
-              unready ??= `the frame ${named(path)} showed nothing`;
+              if (tiny || url === 'about:blank' || url === '') quiet = true;
+              else unready ??= `the frame ${named(path)} showed nothing`;
             }
             if (unready !== undefined) return { _tag: 'waiting', reason: unready };
-            return filled || framesFilled ? { _tag: 'absent' } : { _tag: 'waiting' };
+            return filled || framesFilled ? { _tag: 'absent', quiet } : { _tag: 'waiting' };
           } finally {
             yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);
           }
@@ -1011,7 +1054,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           const now = yield* Clock.currentTimeMillis;
           if (looked._tag === 'absent') {
             watchedFrom ??= now;
-            if (now - watchedFrom >= watchMs) return { _tag: 'absent' } satisfies TextWatch;
+            // A frame that may still be filled is watched until the end of the wait.
+            if (now - watchedFrom >= watchMs && (!looked.quiet || now >= deadline))
+              return { _tag: 'absent' } satisfies TextWatch;
           } else {
             watchedFrom = undefined;
             if (now >= deadline)
