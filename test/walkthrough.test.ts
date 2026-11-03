@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
 import { WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
 import { sha256, base64 } from '../src/report/sha256.js';
@@ -84,7 +85,9 @@ const ledger: CaseLedger = {
           width: 1280,
           height: 800,
           target: { x: 128, y: 80, width: 640, height: 40 },
-          atMs: 2900,
+          // Measured at 2.9 s; reading frames and taking the image went on until 7 s.
+          targetAtMs: 2900,
+          atMs: 7000,
         },
         {
           // A full-page screenshot is not what the video shows: no box from it.
@@ -174,6 +177,23 @@ describe('walkthrough', () => {
     expect(fill).toContain('data-label="Step 2"');
     expect(row(page, 'note-3')).not.toContain('data-box');
     expect(row(page, 'note-1')).not.toContain('data-box');
+  });
+
+  it('draws no box from an older run that did not record when the element was measured', () => {
+    const [note, saved] = ledger.cases;
+    const older = renderWalkthrough(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: [
+          {
+            ...note!,
+            shots: (note!.shots ?? []).map(Struct.omit(['targetAtMs'])),
+          },
+          saved!,
+        ],
+      }),
+    );
+    expect(row(older, 'note-2')).not.toContain('data-box');
   });
 
   it('lists the case that failed at the top and says why at the step that decided it', () => {

@@ -1717,6 +1717,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
 
     screenshot: (path, { fullPage, target: asked }) =>
       Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
         // Nothing is waited for: an element that is not visible now (gone, or a hidden file input
         // an upload set) gets no box, at once.
         const visible =
@@ -1769,6 +1770,9 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                   firstLine,
                 ),
               );
+        // When the box was measured, which is what the video shows it at: reading the frames and
+        // taking the image after this can take seconds.
+        const measuredAfterMs = (yield* Clock.currentTimeMillis) - began;
         // Where its text is inside it, relative to its own box; best effort, as the box is.
         const inside =
           target === undefined || measured === undefined || measured === null
@@ -1930,6 +1934,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           url: page.url(),
           target: onImage ? box : undefined,
           ...(onImage && content !== undefined ? { targetContent: content } : {}),
+          ...(onImage ? { targetAfterMs: measuredAfterMs } : {}),
           ...(box !== undefined && !onImage
             ? { targetProblem: 'the element was outside this screenshot' }
             : {}),

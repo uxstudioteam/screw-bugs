@@ -1466,10 +1466,14 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(shot.targetProblem).toBeUndefined();
           expect(shot.target!.y).toBeGreaterThanOrEqual(0);
           expect(shot.target!.y + shot.target!.height).toBeLessThanOrEqual(shot.height);
+          // Measured before the image was taken, on the same clock.
+          expect(shot.targetAtMs).toBeDefined();
+          expect(shot.targetAtMs!).toBeLessThanOrEqual(shot.atMs!);
 
           const unreachable = ledger.cases[1]!.shots!.find((s) => s.name === 'step1-click')!;
           expect(unreachable.target).toBeUndefined();
           expect(unreachable.targetProblem).toBe('the element was outside this screenshot');
+          expect(unreachable).not.toHaveProperty('targetAtMs');
           const { path } = yield* engine.writeReport(jobId);
           const html = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(path));
           expect(html).toContain(

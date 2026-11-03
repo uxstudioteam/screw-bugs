@@ -133,8 +133,8 @@ const fraction = (n: number) => String(Math.round(Math.max(0, Math.min(1, n)) * 
 /**
  * Where the element a step acted on was in the video, as shares of the frame, and when to draw
  * it. Only from the viewport screenshot taken at the step (which is what the video shows), and
- * only when its element was measured on it: the element Playwright acted on, located the same
- * way. Never for a full-page screenshot, which the video does not show.
+ * only when its element was measured on it, and when (`targetAtMs`): the element Playwright
+ * acted on, located the same way. Never for a full-page screenshot, which the video does not show.
  */
 export const stepBox = (
   entry: CaseEntry,
@@ -148,14 +148,17 @@ export const stepBox = (
       s.step === step.index &&
       !s.fullPage &&
       s.target !== undefined &&
-      s.atMs !== undefined &&
+      s.targetAtMs !== undefined &&
       s.width > 0 &&
       s.height > 0,
   );
-  if (shot === undefined || shot.target === undefined || shot.atMs === undefined) return undefined;
+  if (shot === undefined || shot.target === undefined || shot.targetAtMs === undefined)
+    return undefined;
   const on = clampBox(shot.target, shot.width, shot.height);
   if (on === undefined) return undefined;
-  const at = shot.atMs;
+  // When the box was measured, not when the image was taken: reading the page's frames and
+  // taking the image come after, and can take seconds. Older runs did not record it: no box.
+  const at = shot.targetAtMs;
   const from = Math.max(timing.startMs, at - BOX_BEFORE_MS);
   const to = Math.max(at, Math.min(timing.endMs, at + BOX_AFTER_MS));
   return {

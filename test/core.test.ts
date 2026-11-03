@@ -37,6 +37,7 @@ import {
   browserHangingAfterFirstPage,
   BrowserMissing,
   browserWith,
+  type FakePage,
   type FakeSite,
   FAKE_TARGET_BOX,
   fakePage,
@@ -205,6 +206,41 @@ describe('step executor', () => {
 
       const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
       expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
+    }),
+  );
+
+  it.effect('records when the element was measured, apart from when the image was taken', () =>
+    Effect.gen(function* () {
+      // A screenshot that measures its element 50 ms in, then spends 4 s on frames and the image.
+      let ms = 1000;
+      const base = fakePage(site);
+      const slow: FakePage = {
+        ...base,
+        screenshot: (path, options) =>
+          base.screenshot(path, options).pipe(
+            Effect.map((captured) => {
+              ms += 4000;
+              return { ...captured, targetAfterMs: 50 };
+            }),
+          ),
+      };
+      const entry = yield* runCase(
+        slow,
+        {
+          id: 'c',
+          title: 'C',
+          steps: [{ action: 'click', target: { role: 'link', name: 'Top' } }],
+        },
+        caseOptions({ now: Effect.sync(() => ms) }),
+      );
+      expect(entry.shots?.[0]).toMatchObject({ atMs: 5000, targetAtMs: 1050 });
+      // No box, no time for it.
+      const none = yield* runCase(
+        slow,
+        { id: 'c', title: 'C', steps: [{ action: 'screenshot', name: 'plain' }] },
+        caseOptions({ now: Effect.sync(() => ms) }),
+      );
+      expect(none.shots?.[0]).not.toHaveProperty('targetAtMs');
     }),
   );
 
