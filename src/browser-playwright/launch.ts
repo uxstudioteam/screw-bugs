@@ -42,7 +42,9 @@ const launchAny = (headed: boolean) =>
     for (const candidate of candidates) {
       const result = yield* Effect.result(
         Effect.acquireRelease(launch(candidate, headed), (browser) =>
-          Effect.promise(() => browser.close()),
+          // Everything it was for has ended by now; a browser that fails to close changes none of
+          // it, and ends with the process.
+          Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         ),
       );
       if (result._tag === 'Success') return { candidate, browser: result.success };

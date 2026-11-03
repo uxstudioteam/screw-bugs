@@ -11,6 +11,7 @@ import {
   hasContent,
   revealPage,
 } from '../src/browser-playwright/capture.js';
+import { annotateAll } from '../src/browser-playwright/annotate.js';
 import {
   CdpCalled,
   CdpDocument,
@@ -3413,6 +3414,60 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ._tag,
         ).toBe('Failure');
       }).pipe(Effect.scoped),
+    60_000,
+  );
+
+  it.live(
+    'a context that fails to close changes neither a session nor an annotated copy',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const real = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        // Every context it makes closes, then says it failed to.
+        const browser = new Proxy(real, {
+          get: (target, key) => {
+            if (key === 'newContext')
+              return async (options?: Parameters<typeof real.newContext>[0]) => {
+                const context = await target.newContext(options);
+                const close = context.close.bind(context);
+                context.close = async (...args) => {
+                  await close(...args);
+                  throw new Error('close failed');
+                };
+                return context;
+              };
+            const value = Reflect.get(target, key, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+        const image = path.join(root, 'shot.png');
+        const shot = yield* Effect.gen(function* () {
+          const session = yield* newSession(browser, 'desktop', undefined);
+          yield* session.page.goto(url);
+          const shot = yield* session.page.screenshot(image, { fullPage: false });
+          // Closing says nothing went wrong with a video it never had.
+          expect(yield* session.close).toEqual({ videoProblem: undefined });
+          return shot;
+        }).pipe(Effect.scoped);
+        const out = path.join(root, 'annotated.png');
+        const written = yield* annotateAll(browser, [
+          {
+            image,
+            out,
+            width: shot.width,
+            height: shot.height,
+            marks: [{ box: { x: 10, y: 10, width: 100, height: 40 }, color: 'red', label: '1' }],
+          },
+        ]);
+        expect(written).toEqual([out]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
 });

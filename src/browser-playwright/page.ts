@@ -2023,7 +2023,9 @@ export const newSession = (
             }),
           failed,
         ),
-        (context) => Effect.promise(() => context.close()).pipe(Effect.ignore),
+        // Only reached when opening it went wrong, or once the session closed it already
+        // (`closeAll`): a failure to close it again cannot change what the session found.
+        (context) => attempt(() => context.close(), firstLine).pipe(Effect.ignore),
       ).pipe(
         Effect.flatMap((context) =>
           attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
@@ -2077,7 +2079,14 @@ export const newSession = (
               .catch(() => undefined);
         return videoProblem;
       })());
-    const close = Effect.promise(closeAll).pipe(
+    // Closing never fails the session: what went wrong is said about the video, which it is for.
+    const close = attempt(
+      closeAll,
+      (error) => `The video could not be saved: ${firstLine(error)}`,
+    ).pipe(
+      Effect.catchTag('PageActionFailed', (error) =>
+        Effect.succeed(video === undefined ? videoProblem : error.message),
+      ),
       Effect.timeoutOption(CLOSE_TIMEOUT_MS),
       Effect.map((problem) => ({
         videoProblem:

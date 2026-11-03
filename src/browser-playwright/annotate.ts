@@ -88,7 +88,8 @@ const annotateOne = (browser: PlaywrightBrowser, job: AnnotateJob) =>
         javaScriptEnabled: false,
       }),
     ),
-    (context) => Effect.promise(() => context.close()).pipe(Effect.ignore),
+    // A copy that was written stays written: a context that fails to close changes nothing.
+    (context) => Effect.tryPromise(() => context.close()).pipe(Effect.ignore),
   ).pipe(
     Effect.flatMap((context) =>
       Effect.tryPromise(async () => {
