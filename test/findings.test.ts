@@ -798,6 +798,87 @@ describe('placing highlights', () => {
     });
   });
 
+  it('never takes a selector as matching or not when that depends on what was cut short', () => {
+    const long = 'a'.repeat(120);
+    const cut: ShotPage = page([
+      {
+        tag: 'div',
+        text: 'Long',
+        attrs: { 'data-x': long },
+        cutAttrs: ['data-x'],
+        omittedAttrs: ['style'],
+        box: box(10, 10),
+      },
+      {
+        tag: 'button',
+        role: 'button',
+        name: 'Go',
+        text: 'Go',
+        classes: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'],
+        moreClasses: true,
+        box: box(10, 40),
+      },
+    ]);
+    // More attributes than were saved: any it may have had is in doubt, on it alone.
+    const many: ShotPage = page([
+      { tag: 'p', text: 'Plain', attrs: { 'data-y': 'b' }, moreAttrs: true, box: box(10, 80) },
+      { tag: 'p', text: 'Other', box: box(10, 120) },
+    ]);
+    const sure = (css: string) => resolveTarget({ css }, cut);
+    const notWhole = expect.stringContaining('was not saved whole with the screenshot');
+    const none = 'element not found on this screenshot';
+    // Equality: a value as long as what was kept is not it; one that goes on past it may be.
+    expect(sure(`[data-x="${long}"]`)).toEqual({ _tag: 'missing', reason: none });
+    expect(sure(`[data-x="${long}b"]`)).toEqual({ _tag: 'missing', reason: notWhole });
+    expect(sure(`[data-x="b${long}"]`)).toEqual({ _tag: 'missing', reason: none });
+    // Its end was cut away; its start was kept.
+    expect(sure('[data-x$="b"]')).toEqual({ _tag: 'missing', reason: notWhole });
+    expect(sure('[data-x^="aaa"]')).toMatchObject({ _tag: 'found' });
+    expect(sure('[data-x^="b"]')).toEqual({ _tag: 'missing', reason: none });
+    expect(sure('[data-x*="aaa"]')).toMatchObject({ _tag: 'found' });
+    expect(sure('[data-x*="ab"]')).toEqual({ _tag: 'missing', reason: notWhole });
+    // Negation of what was not saved: a class past the 8 kept, an attribute never saved.
+    expect(sure('button:not(.c9)')).toEqual({ _tag: 'missing', reason: notWhole });
+    expect(sure('button:not(.c1)')).toEqual({ _tag: 'missing', reason: none });
+    expect(sure('div:not([style])')).toEqual({ _tag: 'missing', reason: notWhole });
+    expect(resolveTarget({ css: 'p:not([data-z])' }, many)).toEqual({
+      _tag: 'missing',
+      reason: notWhole,
+    });
+    expect(resolveTarget({ css: 'p[data-y=b]' }, many)).toMatchObject({ _tag: 'found' });
+  });
+
+  it('compares attribute values with or without case as HTML does', () => {
+    const fields: ShotPage = page([
+      { tag: 'input', role: 'textbox', name: 'A', attrs: { type: 'TEXT' }, box: box(10, 10) },
+      { tag: 'div', text: 'X', attrs: { 'data-kind': 'X', lang: 'EN-us' }, box: box(10, 40) },
+      { tag: 'p', text: 'É', attrs: { 'data-name': 'É' }, box: box(10, 80) },
+      {
+        tag: 'svg',
+        role: 'img',
+        alt: 'E',
+        attrs: { type: 'TEXT' },
+        foreign: true,
+        box: box(10, 120),
+      },
+    ]);
+    const at = (css: string) => {
+      const found = resolveTarget({ css }, fields);
+      return found._tag === 'found' ? found.box.y : found._tag;
+    };
+    expect(at('input[type=text]')).toBe(10);
+    expect(at('input[type="text" s]')).toBe('missing');
+    expect(at('input[type=TEXT s]')).toBe(10);
+    expect(at('[data-kind=x]')).toBe('missing');
+    expect(at('[data-kind=x i]')).toBe(40);
+    expect(at('[lang|=en]')).toBe(40);
+    // `i` folds ASCII letters only.
+    expect(at('[data-name="é" i]')).toBe('missing');
+    // Not an HTML element: its type is compared as it is.
+    expect(at('svg[type=text]')).toBe('missing');
+    expect(at('svg[type=text i]')).toBe(120);
+  });
+
   it('places every highlight of the findings on its screenshot, by number', () => {
     const placed = placeMarks(
       findings({

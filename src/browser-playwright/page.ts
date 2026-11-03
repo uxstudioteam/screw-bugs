@@ -499,12 +499,15 @@ interface VisibleFrame {
 /**
  * The frames visible in the page, outer ones before those inside them, at most `max`, each
  * shown at least partly inside `view` (CSS pixels of the main viewport) and the frames around
- * it; with how many there were in all. A frame whose element cannot be read is left out.
+ * it; with how many there were in all. A frame whose element cannot be read is left out, and
+ * counted in `unread`.
  */
 const visibleFrames = (page: Page, view: Box, max: number) =>
   Effect.gen(function* () {
     const listed: Array<VisibleFrame> = [];
     let found = 0;
+    /** Frames whose element could not be read, so whether they show anything is unknown. */
+    let unread = 0;
     const visit = (frame: Frame, parent: number | undefined, clip: Box): Effect.Effect<void> =>
       Effect.gen(function* () {
         for (const child of frame.childFrames()) {
@@ -524,7 +527,11 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
               }
             }, firstLine),
           );
-          if (read === undefined || read.box === null) continue;
+          if (read === undefined) {
+            unread++;
+            continue;
+          }
+          if (read.box === null) continue;
           const { info, box } = read;
           const sx = info.offsetWidth > 0 ? box.width / info.offsetWidth : 1;
           const sy = info.offsetHeight > 0 ? box.height / info.offsetHeight : 1;
@@ -566,7 +573,13 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
             ...(info.classes !== undefined ? { classes: info.classes } : {}),
             ...(info.testId !== undefined ? { testId: info.testId } : {}),
             ...(info.attrs !== undefined ? { attrs: info.attrs } : {}),
+            ...(info.cutAttrs !== undefined ? { cutAttrs: info.cutAttrs } : {}),
+            ...(info.omittedAttrs !== undefined ? { omittedAttrs: info.omittedAttrs } : {}),
+            ...(info.moreAttrs === true ? { moreAttrs: true } : {}),
+            ...(info.moreClasses === true ? { moreClasses: true } : {}),
+            ...(info.foreign === true ? { foreign: true } : {}),
             ...(info.ancestors.length > 0 ? { ancestors: info.ancestors } : {}),
+            ...(info.moreAncestors === true ? { moreAncestors: true } : {}),
           };
           const opacity = (outer?.opacity ?? 1) * info.opacity;
           listed.push({ frame: child, parent, element, content, shown, cut, opacity, sx, sy });
@@ -574,7 +587,7 @@ const visibleFrames = (page: Page, view: Box, max: number) =>
         }
       });
     yield* visit(page.mainFrame(), undefined, view);
-    return { listed, found };
+    return { listed, found, unread };
   });
 
 /** The frames that lead to a listed one, outermost first, each as a person names it. */
@@ -598,6 +611,17 @@ const framePath = (listed: ReadonlyArray<VisibleFrame>, index: number) =>
 
 /** How often `watchText` looks again, while it waits and while it watches. */
 export const WATCH_POLL_MS = 200;
+/** The most frames `watchText` reads; a page that shows more cannot be told free of a text. */
+export const ABSENCE_FRAMES_MAX = 20;
+/** How much of one document `findText` reads before it says it could not read it whole. */
+export const ABSENCE_BUDGET = { nodesMax: 200_000, labelsMax: 20_000 } as const;
+
+/** One look of `watchText`: see `TextWatch`; `waiting` while there is nothing yet to look at. */
+type Survey =
+  | Extract<TextWatch, { readonly _tag: 'shown' }>
+  | { readonly _tag: 'absent' }
+  | { readonly _tag: 'incomplete'; readonly reason: string }
+  | { readonly _tag: 'waiting'; readonly reason?: string };
 
 /**
  * How long looking for what a step did not find elsewhere may take, all together (see
@@ -804,10 +828,10 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         firstLine,
       ).pipe(untilTimeout),
 
-    watchText: (text, { frames, target, everyFrame }, watchMs, wait) =>
+    watchText: (text, { frames, target }, watchMs, wait) =>
       Effect.gen(function* () {
         const timeout = wait?.timeoutMs ?? EXPECT_TIMEOUT_MS;
-        const startedAt = yield* Clock.currentTimeMillis;
+        const deadline = (yield* Clock.currentTimeMillis) + timeout;
         // Where it looks: the target (waited for like a click's), or the root of the frame or page.
         let root: Locator;
         if (target !== undefined) root = yield* element(target, timeout);
@@ -827,60 +851,161 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             );
           root = scopeOf(page, frames).locator(':root');
         }
-        const look = <A>(run: (locator: Locator) => Promise<A>) =>
-          within(
+        const search = { text, max: 60, ...ABSENCE_BUDGET };
+        // A read that failed, or did not answer in time.
+        const outOfTime = 'could not be read';
+        const named = (path: Frames) => describeFrames(path).replace(/^ in /, '');
+        /** One complete look, or why it was not complete, or what is not ready to be looked at. */
+        const survey: Effect.Effect<Survey> = Effect.gen(function* () {
+          const handle = yield* within(
             MEASURE_TIMEOUT_MS,
-            attempt(() => run(root), firstLine),
+            attempt(() => root.elementHandle({ timeout: MEASURE_TIMEOUT_MS }), firstLine),
           );
-        const sleep = Effect.sleep(WATCH_POLL_MS);
-        // Not before the page shows something: before it renders, every text is absent.
-        for (;;) {
-          if (
-            (yield* look((l) =>
-              l.evaluate(hasContent, undefined, { timeout: MEASURE_TIMEOUT_MS }),
-            )) === true
-          )
-            break;
-          if ((yield* Clock.currentTimeMillis) - startedAt >= timeout)
-            return { _tag: 'empty' } satisfies TextWatch;
-          yield* sleep;
-        }
-        const options = { text, max: 60 };
-        const watchedFrom = yield* Clock.currentTimeMillis;
-        for (;;) {
-          const own = yield* look((l) =>
-            l.evaluate(findText, options, { timeout: MEASURE_TIMEOUT_MS }),
-          );
-          if (own !== undefined)
-            return { _tag: 'shown', seen: { ...own, frames: [] } } satisfies TextWatch;
-          if (everyFrame) {
-            // As a person sees the page: with what its visible frames show.
+          if (handle === undefined)
+            return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
+          try {
+            const own = yield* within(
+              MEASURE_TIMEOUT_MS,
+              attempt(() => handle.evaluate(findText, { ...search, opacity: 1 }), firstLine),
+            );
+            if (own === undefined)
+              return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
+            if (own._tag === 'found') {
+              const { _tag, ...seen } = own;
+              return { _tag: 'shown', seen: { ...seen, frames: [] } };
+            }
+            if (own._tag === 'incomplete')
+              return { _tag: 'incomplete', reason: `where it looks, ${own.reason}` };
+            const filled = yield* within(
+              MEASURE_TIMEOUT_MS,
+              attempt(() => handle.evaluate(hasContent, { opacity: 1 }), firstLine),
+            );
+            if (filled === undefined)
+              return { _tag: 'incomplete', reason: `where it looks ${outOfTime}` };
+            // The frames inside where it looks, as a person sees them: every one must be read.
+            const rootFrame = yield* attempt(() => handle.ownerFrame(), firstLine).pipe(
+              Effect.orElseSucceed(() => null),
+            );
             const visible = yield* within(
               FRAMES_TIMEOUT_MS,
-              visibleFrames(page, EVERYWHERE, FRAMES_MAX),
+              visibleFrames(page, EVERYWHERE, ABSENCE_FRAMES_MAX),
             );
-            for (const [index, frame] of (visible?.listed ?? []).entries()) {
-              if (frame.opacity < SEEN_OPACITY) continue;
-              const found = yield* within(
+            if (visible === undefined || rootFrame === null)
+              return { _tag: 'incomplete', reason: `the frames in the page ${outOfTime}` };
+            if (visible.unread > 0)
+              return {
+                _tag: 'incomplete',
+                reason: `${visible.unread} ${visible.unread === 1 ? 'frame' : 'frames'} in the page could not be read`,
+              };
+            if (visible.found > visible.listed.length)
+              return {
+                _tag: 'incomplete',
+                reason: `the page shows ${visible.found} frames, more than the ${ABSENCE_FRAMES_MAX} that are read`,
+              };
+            const inside: Array<boolean> = [];
+            let framesFilled = false;
+            for (const [index, frame] of visible.listed.entries()) {
+              const holds =
+                frame.parent !== undefined && inside[frame.parent] === true
+                  ? true
+                  : frame.frame.parentFrame() === rootFrame
+                    ? yield* within(
+                        MEASURE_TIMEOUT_MS,
+                        attempt(async () => {
+                          const el = await frame.frame.frameElement();
+                          try {
+                            return await handle.evaluate(
+                              (outer, inner) => (outer as any).contains(inner),
+                              el,
+                            );
+                          } finally {
+                            await el.dispose();
+                          }
+                        }, firstLine),
+                      )
+                    : false;
+              if (holds === undefined)
+                return { _tag: 'incomplete', reason: `a frame in the page ${outOfTime}` };
+              inside.push(holds);
+              // A frame there but too transparent to see shows nothing, nor do those inside it.
+              if (!holds || frame.opacity < SEEN_OPACITY) continue;
+              const path = yield* framePath(visible.listed, index).pipe(
+                Effect.orElseSucceed(() => [{ css: 'iframe' }]),
+              );
+              const inner = yield* within(
                 MEASURE_TIMEOUT_MS,
                 attempt(
                   () =>
                     frame.frame
                       .locator(':root')
-                      .evaluate(findText, options, { timeout: MEASURE_TIMEOUT_MS }),
+                      .evaluate(
+                        findText,
+                        { ...search, opacity: frame.opacity },
+                        { timeout: MEASURE_TIMEOUT_MS },
+                      ),
                   firstLine,
                 ),
               );
-              if (found === undefined) continue;
-              const path = yield* framePath(visible!.listed, index).pipe(
-                Effect.orElseSucceed(() => [{ css: 'iframe' }]),
+              if (inner === undefined)
+                return { _tag: 'incomplete', reason: `the frame ${named(path)} ${outOfTime}` };
+              if (inner._tag === 'found') {
+                const { _tag, ...seen } = inner;
+                return { _tag: 'shown', seen: { ...seen, frames: path } };
+              }
+              if (inner._tag === 'incomplete')
+                return { _tag: 'incomplete', reason: `the frame ${named(path)}: ${inner.reason}` };
+              const shows = yield* within(
+                MEASURE_TIMEOUT_MS,
+                attempt(
+                  () =>
+                    frame.frame
+                      .locator(':root')
+                      .evaluate(
+                        hasContent,
+                        { opacity: frame.opacity },
+                        { timeout: MEASURE_TIMEOUT_MS },
+                      ),
+                  firstLine,
+                ),
               );
-              return { _tag: 'shown', seen: { ...found, frames: path } } satisfies TextWatch;
+              if (shows === undefined)
+                return { _tag: 'incomplete', reason: `the frame ${named(path)} ${outOfTime}` };
+              // A frame that has not rendered yet may still show it.
+              if (!shows)
+                return {
+                  _tag: 'waiting',
+                  reason: `the frame ${named(path)} showed nothing`,
+                };
+              framesFilled = true;
             }
+            return filled || framesFilled ? { _tag: 'absent' } : { _tag: 'waiting' };
+          } finally {
+            yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);
           }
-          if ((yield* Clock.currentTimeMillis) - watchedFrom >= watchMs)
-            return { _tag: 'absent' } satisfies TextWatch;
-          yield* sleep;
+        });
+        // Absent only once every look for `watchMs` was complete and found nothing; before the
+        // page and its frames show something, every text is absent, so that proves nothing.
+        let watchedFrom: number | undefined;
+        for (;;) {
+          const looked = yield* survey;
+          if (looked._tag === 'shown') return looked satisfies TextWatch;
+          const now = yield* Clock.currentTimeMillis;
+          if (looked._tag === 'absent') {
+            watchedFrom ??= now;
+            if (now - watchedFrom >= watchMs) return { _tag: 'absent' } satisfies TextWatch;
+          } else {
+            watchedFrom = undefined;
+            if (now >= deadline)
+              return looked._tag === 'incomplete'
+                ? ({ _tag: 'incomplete', reason: looked.reason } satisfies TextWatch)
+                : looked.reason === undefined
+                  ? ({ _tag: 'empty' } satisfies TextWatch)
+                  : ({
+                      _tag: 'incomplete',
+                      reason: `${looked.reason} within ${seconds(timeout)}`,
+                    } satisfies TextWatch);
+          }
+          yield* Effect.sleep(WATCH_POLL_MS);
         }
       }),
 

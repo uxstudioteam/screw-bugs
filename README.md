@@ -123,7 +123,14 @@ characters; never `style`, event handlers or `value`), and the elements it is in
 `#id`, `.class`, attribute selectors with every operator and the `i` flag
 (`iframe[data-test="preview"]`, `a[href*="linkedin.com/in/" i]`), `:not()`, lists (`a, button`)
 and the descendant and child combinators (`.clients img`, `footer > a`) work, for elements and for
-frames, including the frame selectors that hints suggest (`iframe[title='Inner box']`). What needs
+frames, including the frame selectors that hints suggest (`iframe[title='Inner box']`). Values are
+compared as Chromium does: ignoring ASCII case for the attributes HTML lists as case-insensitive
+(such as `type`, `lang`, `rel` and `target`) on HTML elements, and with the `i` flag (ASCII letters
+only); otherwise exactly, or with the `s` flag (which Chromium itself does not take, so a step
+cannot use it). Whatever was not saved whole is never guessed at: a selector whose result depends
+on a value cut at 120 characters (such as `[data-x$="…"]`), on an attribute that was not saved
+(such as `style`, or past the first 12), on a class past the first 8 (as in `:not(.ghost)`) or on
+an enclosing element that was not saved is refused in words, as one that matches nothing is not. What needs
 more than that, such as `:nth-child()`, `:hover`, the `+` and `~` combinators or Playwright's `>>`,
 is refused in words naming the highlight, such as
 `02-03 css "li:nth-child(2)": the CSS selector uses ":nth-child(2)", which cannot be checked
@@ -259,11 +266,15 @@ that is only images, such as client logos, fails it as it should:
 ```
 
 Without `frame` or `target`, it looks at the page and at every frame visible in it, as a person
-sees the page; with `frame`, only in that frame's document; with `target`, only inside that
-element (give a frame in the target itself). It does not pass just because the page has not
-rendered yet: it first waits until there is something to look at (any visible text or image),
-up to its `timeoutMs` (default 5000), and then watches for 1 second, so text that shows a moment
-late still counts. The reason says where it was found:
+sees the page; with `frame`, in that frame's document and the frames inside it; with `target`,
+inside that element (itself included, so its own `aria-label` or `alt` counts) and the frames
+inside it (give a frame in the target itself). What is not seen does not count: hidden, without
+a size, or almost transparent (opacity below 0.1, with what is around it and its frame). It does
+not pass just because the page has not rendered yet: it first waits until there is something to
+look at (any visible text or image; an `<iframe>` counts only by what it shows) and every frame
+where it looks shows something, up to its `timeoutMs` (default 5000), and then watches for 1
+second, so text that shows a moment late still counts. It passes only when every look in that
+second read everything it had to. The reason says where it was found:
 
 ```text
 Step 3 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).
@@ -272,7 +283,12 @@ Step 4 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.pre
 
 A page (or frame, or target) that shows nothing at all within the wait blocks the case
 (`Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.`), and so does
-a target that is not there. A screenshot of what is in view follows a pass. Check after the page
+a target that is not there. An absence is never told from a look that did not see everything:
+when, by the end of the wait, a frame where it looks showed nothing, could not be read, or the page
+shows more than 20 frames, or a document holds more than it reads (200,000 elements and text
+nodes, 20,000 images and labelled elements), the case is blocked and the reason says what was
+missed, such as
+`Not everything could be looked at (the frame iframe css "iframe.preview" showed nothing within 5 s), so it cannot be told that "Acme" is not there.` A screenshot of what is in view follows a pass. Check after the page
 has done its work, such as after an `expectText` for its success message, and in a case that
 continues from the one that made it (see [Continuing a case](#continuing-a-case)).
 

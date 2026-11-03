@@ -14,6 +14,11 @@ export interface FrameElementInfo {
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
   readonly attrs?: Record<string, string>;
+  readonly cutAttrs?: ReadonlyArray<string>;
+  readonly omittedAttrs?: ReadonlyArray<string>;
+  readonly moreAttrs?: boolean;
+  readonly moreClasses?: boolean;
+  readonly foreign?: boolean;
   /** The elements it is in, innermost first, as `PageNode`s without `parent`. */
   readonly ancestors: ReadonlyArray<{
     readonly tag: string;
@@ -21,7 +26,13 @@ export interface FrameElementInfo {
     readonly classes?: ReadonlyArray<string>;
     readonly testId?: string;
     readonly attrs?: Record<string, string>;
+    readonly cutAttrs?: ReadonlyArray<string>;
+    readonly omittedAttrs?: ReadonlyArray<string>;
+    readonly moreAttrs?: boolean;
+    readonly moreClasses?: boolean;
+    readonly foreign?: boolean;
   }>;
+  readonly moreAncestors?: boolean;
   readonly visible: boolean;
   /** Its opacity with that of the elements around it in its document, as `captureState` reads it. */
   readonly opacity: number;
@@ -57,50 +68,60 @@ export const frameElementInfo = (
 ): FrameElementInfo => {
   const g: any = globalThis;
   const el: any = element;
-  // The same attributes as `attrsOf` in `captureState`; each function must stand alone.
-  const unsaved = new Set([
-    'id',
-    'class',
-    'style',
-    'value',
-    'data-testid',
-    'srcset',
-    'sizes',
-    'd',
-    'points',
-  ]);
-  const attributesOf = (node: any): Record<string, string> | undefined => {
-    const out: Record<string, string> = {};
-    let n = 0;
+  /*
+   * What a selector may name of an element, as saved (the same as in `captureState`; each function must stand alone): its classes (at most 8), and its attributes
+   * other than its ID, classes and test ID (saved as such), each value cut to `attrValueMax`
+   * characters, at most `attrsMax`. Values never saved (`style`, `value`, event handlers…) and
+   * those past the limit are named in `omittedAttrs`, and what was cut or left out is said, so
+   * a selector that depends on it is never taken as matching or not.
+   */
+  const unsaved = new Set(['style', 'value', 'srcset', 'sizes', 'd', 'points']);
+  const namedApart = new Set(['id', 'class', 'data-testid']);
+  const savedOf = (node: any) => {
+    const attrs: Record<string, string> = {};
+    const cutAttrs: Array<string> = [];
+    const omittedAttrs: Array<string> = [];
+    let kept = 0;
+    let moreAttrs = false;
     for (const attribute of Array.from(node.attributes as ArrayLike<any>)) {
-      if (n >= options.attrsMax) break;
       const name = String(attribute.name).toLowerCase();
-      if (unsaved.has(name) || name.startsWith('on')) continue;
-      out[name] = String(attribute.value).slice(0, options.attrValueMax);
-      n++;
+      if (namedApart.has(name)) continue;
+      const value = String(attribute.value);
+      if (unsaved.has(name) || name.startsWith('on') || kept >= options.attrsMax) {
+        if (omittedAttrs.length < options.attrsMax) omittedAttrs.push(name);
+        else moreAttrs = true;
+        continue;
+      }
+      attrs[name] = value.slice(0, options.attrValueMax);
+      if (value.length > options.attrValueMax) cutAttrs.push(name);
+      kept++;
     }
-    return n > 0 ? out : undefined;
+    const all = Array.from(node.classList as ArrayLike<string>);
+    const classes = all.slice(0, 8);
+    return {
+      ...(classes.length > 0 ? { classes } : {}),
+      ...(all.length > classes.length ? { moreClasses: true } : {}),
+      ...(kept > 0 ? { attrs } : {}),
+      ...(cutAttrs.length > 0 ? { cutAttrs } : {}),
+      ...(omittedAttrs.length > 0 ? { omittedAttrs } : {}),
+      ...(moreAttrs ? { moreAttrs: true } : {}),
+      ...(node.namespaceURI !== 'http://www.w3.org/1999/xhtml' ? { foreign: true } : {}),
+    };
   };
   const describe = (node: any) => {
-    const classes = Array.from(node.classList as ArrayLike<string>).slice(0, 8);
     const testId = node.getAttribute('data-testid');
-    const attrs = attributesOf(node);
     return {
       tag: String(node.tagName).toLowerCase(),
       ...(node.id ? { id: String(node.id) } : {}),
-      ...(classes.length > 0 ? { classes } : {}),
       ...(testId !== null ? { testId: String(testId) } : {}),
-      ...(attrs !== undefined ? { attrs } : {}),
+      ...savedOf(node),
     };
   };
   const ancestors = [];
-  for (
-    let up = el.parentElement;
-    up && ancestors.length < options.ancestorsMax;
-    up = up.parentElement
-  )
+  let up = el.parentElement;
+  for (; up && ancestors.length < options.ancestorsMax; up = up.parentElement)
     ancestors.push(describe(up));
-  const attrs = attributesOf(el);
+  const moreAncestors = up !== null && up !== undefined;
   const style = g.getComputedStyle(el);
   const px = (value: unknown) => Number.parseFloat(String(value)) || 0;
   const clean = (value: unknown): string | undefined => {
@@ -110,7 +131,6 @@ export const frameElementInfo = (
   const role = clean(el.getAttribute('role'))?.split(' ')[0];
   const name = clean(el.getAttribute('aria-label')) ?? clean(el.getAttribute('title'));
   const testId = el.getAttribute('data-testid');
-  const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
   const [padLeft, padTop] = [px(style.paddingLeft), px(style.paddingTop)];
   const doc = el.ownerDocument;
   let opacity = 1;
@@ -134,10 +154,10 @@ export const frameElementInfo = (
     ...(role !== undefined ? { role } : {}),
     ...(name !== undefined ? { name } : {}),
     ...(el.id ? { id: String(el.id) } : {}),
-    ...(classes.length > 0 ? { classes } : {}),
     ...(testId !== null ? { testId: String(testId) } : {}),
-    ...(attrs !== undefined ? { attrs } : {}),
+    ...savedOf(el),
     ancestors,
+    ...(moreAncestors ? { moreAncestors: true } : {}),
     visible:
       typeof el.checkVisibility === 'function'
         ? el.checkVisibility({ visibilityProperty: true })

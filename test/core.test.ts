@@ -1974,7 +1974,7 @@ describe('expectNoText', () => {
     }),
   );
 
-  it.effect('is blocked when nothing shows, or its target is not there', () =>
+  it.effect('is blocked when nothing shows, its target is not there, or not all was seen', () =>
     Effect.gen(function* () {
       const blank = yield* run([{ action: 'expectNoText', text: 'Acme' }], [], { blank: true });
       expect([blank.status, blank.reason]).toEqual([
@@ -1987,6 +1987,14 @@ describe('expectNoText', () => {
       expect([missing.status, missing.reason]).toEqual([
         'blocked',
         'Step 1 (expectNoText "Acme" in css ".partners"): No visible element matched css ".partners".',
+      ]);
+      // An absence is never told from a look that could not see everything.
+      const partial = yield* run([{ action: 'expectNoText', text: 'Acme' }], [], {
+        unreadable: '1 frame in the page could not be read',
+      });
+      expect([partial.status, partial.reason]).toEqual([
+        'blocked',
+        'Step 1 (expectNoText "Acme"): Not everything could be looked at (1 frame in the page could not be read), so it cannot be told that "Acme" is not there.',
       ]);
     }),
   );

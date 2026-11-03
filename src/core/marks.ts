@@ -1,4 +1,6 @@
 import {
+  ATTR_VALUE_MAX,
+  ATTRS_MAX,
   type Box,
   type Candidate,
   candidateKey,
@@ -54,22 +56,43 @@ interface Named {
   readonly classes?: ReadonlyArray<string> | undefined;
   readonly testId?: string | undefined;
   readonly attrs?: Readonly<Record<string, string>> | undefined;
+  readonly cutAttrs?: ReadonlyArray<string> | undefined;
+  readonly omittedAttrs?: ReadonlyArray<string> | undefined;
+  readonly moreAttrs?: boolean | undefined;
+  readonly moreClasses?: boolean | undefined;
+  readonly foreign?: boolean | undefined;
 }
 
-/** An element as `css.ts` matches it, with the element it is in from `parent`. */
-const cssElement = (el: Named, parent: () => CssElement | undefined): CssElement => ({
+/**
+ * An element as `css.ts` matches it, with the element it is in from `parent`, and what of it was
+ * not saved whole. Its ID and test ID are saved whole; its `class` attribute is its saved classes.
+ */
+const cssElement = (
+  el: Named,
+  parent: () => CssElement | undefined,
+  parentCut = false,
+): CssElement => ({
   tag: el.tag,
   id: el.id,
   classes: el.classes,
-  attribute: (name) =>
-    name === 'id'
-      ? el.id
-      : name === 'class'
-        ? el.classes?.join(' ')
-        : name === 'data-testid'
-          ? el.testId
-          : el.attrs?.[name],
+  classesCut: el.moreClasses,
+  attributesCut: el.moreAttrs,
+  foreign: el.foreign,
+  attribute: (name) => {
+    if (name === 'id') return el.id === undefined ? undefined : { value: el.id };
+    if (name === 'data-testid') return el.testId === undefined ? undefined : { value: el.testId };
+    if (name === 'class')
+      return el.classes === undefined
+        ? el.moreClasses === true
+          ? { value: '', cut: true }
+          : undefined
+        : { value: el.classes.join(' '), cut: el.moreClasses };
+    const value = el.attrs?.[name];
+    if (value !== undefined) return { value, cut: el.cutAttrs?.includes(name) };
+    return el.omittedAttrs?.includes(name) === true ? 'unsaved' : undefined;
+  },
   parent,
+  parentCut,
 });
 
 /** A saved node (`ShotPage.nodes`), with the ones it is in. */
@@ -84,17 +107,27 @@ const nodeElement = (nodes: ReadonlyArray<PageNode>, index: number): CssElement 
 
 /** A candidate as a selector sees it, with the saved elements it is in. */
 const candidateElement = (c: Candidate, page: ShotPage): CssElement =>
-  cssElement(c, () =>
-    c.up === undefined || page.nodes === undefined ? undefined : nodeElement(page.nodes, c.up),
+  cssElement(
+    c,
+    () =>
+      c.up === undefined || page.nodes === undefined ? undefined : nodeElement(page.nodes, c.up),
+    c.upCut === true,
   );
 
 /** An `<iframe>` saved with a screenshot as a selector sees it, with what it is in. */
 const frameElement = (frame: ShotFrame): CssElement => {
+  const ancestors = frame.ancestors ?? [];
   const at = (depth: number): CssElement | undefined => {
-    const node = frame.ancestors?.[depth];
-    return node === undefined ? undefined : cssElement(node, () => at(depth + 1));
+    const node = ancestors[depth];
+    return node === undefined
+      ? undefined
+      : cssElement(
+          node,
+          () => at(depth + 1),
+          depth === ancestors.length - 1 && frame.moreAncestors === true,
+        );
   };
-  return cssElement(frame, () => at(0));
+  return cssElement(frame, () => at(0), ancestors.length === 0 && frame.moreAncestors === true);
 };
 
 /** A target's CSS selector parsed, or why it cannot be checked against `page`, in words. */
@@ -126,7 +159,7 @@ const matchOf = (
   c: Candidate | ShotFrame,
   css: Selector | undefined,
   element: () => CssElement,
-): 'exact' | 'partial' | undefined => {
+): 'exact' | 'partial' | 'unsure' | undefined => {
   const by = (have: string | undefined, want: string) => {
     const [h, w] = [norm(have), norm(want)];
     return h === w ? 'exact' : h.includes(w) ? 'partial' : undefined;
@@ -138,8 +171,14 @@ const matchOf = (
   if (target.text !== undefined) return 'text' in c ? by(c.text, target.text) : undefined;
   if (target.label !== undefined) return 'label' in c ? by(c.label, target.label) : undefined;
   if (target.alt !== undefined) return 'alt' in c ? by(c.alt, target.alt) : undefined;
-  return css !== undefined && selectorMatches(css, element()) ? 'exact' : undefined;
+  if (css === undefined) return undefined;
+  const matches = selectorMatches(css, element());
+  return matches === true ? 'exact' : matches === undefined ? 'unsure' : undefined;
 };
+
+/** Why a selector is not matched when whether it matches depends on what was not saved whole. */
+const notSavedWhole = (whose: string) =>
+  `${whose} depends on an attribute value, attribute, class or enclosing element that was not saved whole with the screenshot (values are cut to ${ATTR_VALUE_MAX} characters, at most ${ATTRS_MAX} attributes and 8 classes are kept), so it cannot be told what it matches; name it by role, text, label or alt, or by what was saved whole`;
 
 /**
  * The key (see `candidateKey`) that any element matching `target` exactly has, when there is one
@@ -266,10 +305,13 @@ export const resolveTarget = (
 ): Resolution => {
   const { selector: css, problem } = selectorOf(target, page, false);
   if (problem !== undefined) return { _tag: 'missing', reason: problem };
-  const matched = page.candidates.flatMap((c, index) => {
+  const all = page.candidates.flatMap((c, index) => {
     const how = matchOf(target, c, css, () => candidateElement(c, page));
     return how === undefined ? [] : [{ c, index, how }];
   });
+  if (all.some((m) => m.how === 'unsure'))
+    return { _tag: 'missing', reason: notSavedWhole('the CSS selector') };
+  const matched = all.flatMap((m) => (m.how === 'unsure' ? [] : [{ ...m, how: m.how }]));
   if (matched.length === 0)
     return {
       _tag: 'missing',
@@ -360,10 +402,13 @@ const resolveFrame = (
   if (problem !== undefined) return { _tag: 'missing', reason: problem };
   const frames = page.frames ?? [];
   const some = page.framesFound !== undefined && page.framesFound > frames.length;
-  const matched = frames.flatMap((f, index) => {
+  const all = frames.flatMap((f, index) => {
     const how = f.parent === parent ? matchOf(target, f, css, () => frameElement(f)) : undefined;
     return how === undefined ? [] : [{ f, index, how }];
   });
+  if (all.some((m) => m.how === 'unsure'))
+    return { _tag: 'missing', reason: notSavedWhole("the frame's CSS selector") };
+  const matched = all.flatMap((m) => (m.how === 'unsure' ? [] : [{ ...m, how: m.how }]));
   if (matched.length === 0)
     return {
       _tag: 'missing',

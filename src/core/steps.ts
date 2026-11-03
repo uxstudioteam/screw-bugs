@@ -476,19 +476,18 @@ const runStep = (
     case 'expectNoText': {
       const frames = step.target === undefined ? framesOf(step.frame) : [];
       return page
-        .watchText(
-          step.text,
-          {
-            frames,
-            target: step.target,
-            everyFrame: step.target === undefined && step.frame === undefined,
-          },
-          ABSENCE_WATCH_MS,
-          { timeoutMs: step.timeoutMs },
-        )
+        .watchText(step.text, { frames, target: step.target }, ABSENCE_WATCH_MS, {
+          timeoutMs: step.timeoutMs,
+        })
         .pipe(
           Effect.map((watched): StepOutcome => {
             if (watched._tag === 'absent') return ok;
+            // An absence is never told from a look that did not see everything.
+            if (watched._tag === 'incomplete')
+              return {
+                _tag: 'blocked',
+                message: `Not everything could be looked at (${watched.reason}), so it cannot be told that "${step.text}" is not there.`,
+              };
             if (watched._tag === 'empty')
               return {
                 _tag: 'blocked',

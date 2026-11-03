@@ -5,7 +5,12 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
-import { captureState, revealPage } from '../src/browser-playwright/capture.js';
+import {
+  captureState,
+  findText,
+  hasContent,
+  revealPage,
+} from '../src/browser-playwright/capture.js';
 import { ELSEWHERE_TIMEOUT_MS, REVEAL } from '../src/browser-playwright/page.js';
 import { checkUploads } from '../src/cli/uploads.js';
 import {
@@ -281,6 +286,36 @@ const pages: Record<string, string> = {
   '/slow-render': `<!doctype html><title>Slow render</title>
     <script>setTimeout(() => { document.body.innerHTML = '<img src="/pic.png" alt="Acme logo" width="20" height="20">'; }, 600)</script>`,
   '/blank': `<!doctype html><title>Blank</title>`,
+  // Frames past what an absence check used to read, one that renders late, one that never shows
+  // anything, and one whose document cannot be read (it breaks what reading it needs).
+  '/nine-frames': `<!doctype html><title>Nine frames</title><p>Frames</p>
+    ${Array.from({ length: 9 }, (_, i) => `<iframe class="f${i + 1}" style="width: 120px; height: 40px" srcdoc="<p>${i === 8 ? 'Sample client' : `Frame ${i + 1}`}</p>"></iframe>`).join('')}`,
+  '/many-frames': `<!doctype html><title>Many frames</title><p>Frames</p>
+    ${Array.from({ length: 21 }, (_, i) => `<iframe style="width: 60px; height: 30px" srcdoc="<p>F${i}</p>"></iframe>`).join('')}`,
+  '/late-frame': `<!doctype html><title>Late frame</title><p>Preview</p>
+    <iframe class="late" style="width: 300px; height: 80px"
+      srcdoc="<body><script>setTimeout(() => { document.body.innerHTML = '<p>Late client</p>'; }, 1500)</script></body>"></iframe>`,
+  '/empty-frame': `<!doctype html><title>Empty frame</title><p>Preview</p>
+    <iframe class="empty" style="width: 300px; height: 80px" srcdoc="<body></body>"></iframe>`,
+  '/broken-frame': `<!doctype html><title>Broken frame</title><p>Preview</p>
+    <iframe class="broken" style="width: 300px; height: 80px"
+      srcdoc="<p>Sample inside</p><script>window.getComputedStyle = () => { throw new Error('no'); };</script>"></iframe>`,
+  // What an absence check sees: its target's own label or image, and what is transparent.
+  '/roots': `<!doctype html><title>Roots</title>
+    <button aria-label="Forbidden">Ready</button>
+    <img class="logo" src="/pic.png" alt="Acme logo" width="40" height="20">
+    <div style="opacity: 0"><p>Hidden sample</p></div>
+    <p style="opacity: 0.05">Faint sample</p>
+    <img src="/pic.png" alt="Ghost logo" width="40" height="20" style="opacity: 0">
+    <section style="opacity: 0"><span aria-label="Ghost label">x</span></section>`,
+  // Attribute values HTML compares with and without case, and one longer than what is saved.
+  '/case': `<!doctype html><title>Case</title>
+    <input data-k="a" type="TEXT" aria-label="A">
+    <input data-k="b" type="checkbox" aria-label="B">
+    <div data-k="c" data-kind="X" lang="EN-us">Cee</div>
+    <p data-k="d" data-name="É">Dee</p>
+    <svg data-k="e" role="img" aria-label="E" type="TEXT" width="10" height="10"><rect width="10" height="10"/></svg>
+    <a data-k="f" href="/x" data-long="${'a'.repeat(130)}b">Long</a>`,
   '/agent': `<!doctype html><title>Agent</title>
     <meta name="viewport" content="width=device-width">
     <p id="agent"></p>
@@ -2827,5 +2862,210 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     90_000,
+  );
+  it.live(
+    'never passes an absence check on a search that did not see everything',
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        const engine = Engine.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              BrowserPlaywright,
+              storageAt(root),
+              AccountBookEmpty,
+              NotifierSilent,
+              ReportRendererHtml,
+            ),
+          ),
+        );
+        const absent = (id: string, goto: string, step: Record<string, unknown>) => ({
+          id,
+          title: id,
+          steps: [
+            { action: 'goto', url: goto },
+            { action: 'expectNoText', ...step },
+          ],
+        });
+        yield* Effect.gen(function* () {
+          const engine = yield* Engine;
+          const jobId = yield* engine.startRun({
+            version: 1,
+            url,
+            cases: [
+              absent('ninth', '/nine-frames', { text: 'Sample client' }),
+              absent('too-many', '/many-frames', { text: 'Sample', timeoutMs: 500 }),
+              absent('late', '/late-frame', { text: 'Late client' }),
+              absent('empty', '/empty-frame', { text: 'Sample', timeoutMs: 500 }),
+              absent('unreadable', '/broken-frame', { text: 'Sample', timeoutMs: 500 }),
+              absent('own-label', '/roots', { text: 'Forbidden', target: { role: 'button' } }),
+              absent('own-alt', '/roots', { text: 'Acme', target: { css: 'img.logo' } }),
+              absent('image-root', '/roots', { text: 'Globex', target: { css: 'img.logo' } }),
+              absent('transparent', '/roots', { text: 'sample' }),
+              absent('transparent-alt', '/roots', { text: 'Ghost' }),
+            ],
+          } as never);
+          const ledger = yield* engine.awaitRun(jobId);
+          expect(ledger.cases.map((c) => [c.id, c.status, c.reason])).toEqual([
+            [
+              'ninth',
+              'failed',
+              'Step 2 (expectNoText "Sample client"): "Sample client" is on the page, in iframe css "iframe.f9" (text "Sample client").',
+            ],
+            [
+              'too-many',
+              'blocked',
+              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the page shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
+            ],
+            [
+              'late',
+              'failed',
+              'Step 2 (expectNoText "Late client"): "Late client" is on the page, in iframe css "iframe.late" (text "Late client").',
+            ],
+            [
+              'empty',
+              'blocked',
+              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.empty" showed nothing within 0.5 s), so it cannot be told that "Sample" is not there.',
+            ],
+            [
+              'unreadable',
+              'blocked',
+              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
+            ],
+            [
+              'own-label',
+              'failed',
+              'Step 2 (expectNoText "Forbidden" in button): "Forbidden" is in that element (ARIA label "Forbidden").',
+            ],
+            [
+              'own-alt',
+              'failed',
+              'Step 2 (expectNoText "Acme" in css "img.logo"): "Acme" is in that element (image alt "Acme logo").',
+            ],
+            ['image-root', 'passed', undefined],
+            ['transparent', 'passed', undefined],
+            ['transparent-alt', 'passed', undefined],
+          ]);
+        }).pipe(Effect.provide(engine));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    120_000,
+  );
+
+  it.live(
+    'reads a whole document for an absence, or says it could not, and matches CSS as Chromium does',
+    () =>
+      Effect.gen(function* () {
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.promise(() => browser.close()),
+        );
+        const page = yield* Effect.tryPromise(() => browser.newPage());
+        const search = {
+          text: 'Needle',
+          max: 60,
+          opacity: 1,
+          nodesMax: 200_000,
+          labelsMax: 20_000,
+        };
+        const find = (options: Partial<typeof search> = {}) =>
+          Effect.tryPromise(() =>
+            page.locator(':root').evaluate(findText, { ...search, ...options }),
+          );
+        // Alt text far past the first 5,000 images is found.
+        yield* Effect.tryPromise(() =>
+          page.setContent(
+            `<p>Logos</p>${'<img alt="x" width="2" height="2">'.repeat(6_000)}<img alt="Needle logo" width="2" height="2">`,
+          ),
+        );
+        expect(yield* find()).toEqual({ _tag: 'found', as: 'alt', value: 'Needle logo' });
+        // Past what it reads, it says so rather than that the text is absent.
+        expect(yield* find({ text: 'Nowhere', labelsMax: 1_000 })).toEqual({
+          _tag: 'incomplete',
+          reason: 'it holds 6001 images and labelled elements, more than the 1000 that are read',
+        });
+        yield* Effect.tryPromise(() =>
+          page.setContent(`${'<p>Line</p>'.repeat(100)}<p>Needle</p>`),
+        );
+        expect(yield* find({ text: 'Nowhere', nodesMax: 50 })).toEqual({
+          _tag: 'incomplete',
+          reason: 'it holds more than 50 elements and text nodes, more than are read',
+        });
+        expect((yield* find({ nodesMax: 1_000 }))._tag).toBe('found');
+        // Nothing transparent shows yet, so there is nothing to look at.
+        yield* Effect.tryPromise(() =>
+          page.setContent(
+            '<div style="opacity: 0"><p>Soon</p><img alt="x" width="9" height="9"></div>',
+          ),
+        );
+        expect(
+          yield* Effect.tryPromise(() =>
+            page.locator(':root').evaluate(hasContent, { opacity: 1 }),
+          ),
+        ).toBe(false);
+
+        // Attribute selectors give what Chromium's own give, or refuse what was cut short. (Chromium
+        // does not take the `s` flag at all, so it is checked in the unit tests only.)
+        yield* Effect.tryPromise(() => page.goto(`${url}case`));
+        const state = yield* Effect.tryPromise(() =>
+          page.evaluate(captureState, {
+            fullPage: false,
+            max: 400,
+            textMax: 200,
+            urlMax: 300,
+            attrsMax: 12,
+            attrValueMax: 120,
+            nodesMax: 800,
+          }),
+        );
+        const saved = Schema.decodeUnknownSync(ShotPage)({
+          version: 1,
+          url: `${url}case`,
+          width: 1280,
+          height: 720,
+          candidates: state.candidates,
+          nodes: state.nodes,
+          scale: state.scale,
+        });
+        const keyOf = (box: { x: number; y: number }) =>
+          saved.candidates.find((c) => c.box.x === box.x && c.box.y === box.y)?.attrs?.['data-k'];
+        for (const css of [
+          '[type=text]',
+          '[type=CHECKBOX]',
+          '[data-kind=x]',
+          '[data-kind=x i]',
+          '[data-kind=X]',
+          '[lang|=en]',
+          '[lang=en-US]',
+          '[data-name="é" i]',
+          'svg[type=text]',
+          'svg[type=text i]',
+          'div:not([lang=EN-US])',
+        ]) {
+          const chromium = yield* Effect.tryPromise(() =>
+            page.evaluate(
+              (selector) =>
+                Array.from(
+                  (globalThis as any).document.querySelectorAll(selector) as ArrayLike<any>,
+                ).map((el) => el.getAttribute('data-k')),
+              css,
+            ),
+          );
+          const ours = resolveTarget({ css }, saved);
+          expect(chromium.length, css).toBeLessThanOrEqual(1);
+          expect(ours._tag === 'found' ? keyOf(ours.box) : undefined, css).toBe(
+            chromium[0] ?? undefined,
+          );
+        }
+        // Chromium sees its end; what was saved does not, so the highlight is refused in words.
+        expect(yield* Effect.tryPromise(() => page.locator('[data-long$=b]').count())).toBe(1);
+        expect(resolveTarget({ css: '[data-long$=b]' }, saved)).toEqual({
+          _tag: 'missing',
+          reason: expect.stringContaining('was not saved whole with the screenshot'),
+        });
+      }).pipe(Effect.scoped),
+    60_000,
   );
 });

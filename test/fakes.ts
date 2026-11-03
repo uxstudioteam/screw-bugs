@@ -74,6 +74,8 @@ export interface FakeSite {
   readonly seen?: Record<string, TextSeen>;
   /** A page that shows nothing at all. */
   readonly blank?: boolean;
+  /** Why not all of the page could be looked at, when it could not. */
+  readonly unreadable?: string;
 }
 
 /** Where a fake screenshot says a step's element is. */
@@ -210,6 +212,8 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
               : describeFrames(scope.frames);
           log.push(`watchText ${text}${where} for ${watchMs}${waited(wait)}`);
           if (site.blank === true) return { _tag: 'empty' } as const;
+          if (site.unreadable !== undefined)
+            return { _tag: 'incomplete', reason: site.unreadable } as const;
           if (site.texts?.includes(`${text}${where}`))
             return { _tag: 'shown', seen: { as: 'text', value: text, frames: [] } } as const;
           const seen = site.seen?.[text];

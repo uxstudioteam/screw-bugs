@@ -13,7 +13,8 @@ export interface AttributeTest {
   /** Undefined for `[name]`: the attribute is there, whatever its value. */
   readonly op?: '=' | '~=' | '|=' | '^=' | '$=' | '*=';
   readonly value?: string;
-  readonly ignoreCase?: boolean;
+  /** `i` compares ignoring ASCII case, `s` with it; without one, as HTML says for the attribute. */
+  readonly flag?: 'i' | 's';
 }
 
 /** One compound selector: everything about one element, such as `iframe.preview[title=Hi]`. */
@@ -147,16 +148,19 @@ const attributeOf = (reader: Reader): AttributeTest | string => {
   const value = reader.peek() === '"' || reader.peek() === "'" ? reader.quoted() : reader.ident();
   if (value === undefined) return 'an attribute selector without a value it can read';
   reader.skipSpace();
-  let ignoreCase: boolean | undefined;
   const flag = reader.peek()?.toLowerCase();
   if (flag === 'i' || flag === 's') {
-    ignoreCase = flag === 'i';
     reader.at++;
     reader.skipSpace();
   }
   if (reader.peek() !== ']') return 'an attribute selector that does not end with ]';
   reader.at++;
-  return { name: name.toLowerCase(), op, value, ...(ignoreCase === true ? { ignoreCase } : {}) };
+  return {
+    name: name.toLowerCase(),
+    op,
+    value,
+    ...(flag === 'i' || flag === 's' ? { flag } : {}),
+  };
 };
 
 /** One compound selector; inside `:not()`, `inNot` stops it at `)`. */
@@ -265,64 +269,221 @@ export const parseSelector = (css: string): Parsed => {
   return { _tag: 'selector', selector: list };
 };
 
-/** An element as a selector sees it: its own attributes, and the element it is in. */
+/**
+ * An attribute's value as saved: `cut` when only its start was kept, so it is longer than `value`.
+ */
+export interface AttributeValue {
+  readonly value: string;
+  readonly cut?: boolean | undefined;
+}
+
+/**
+ * An element as a selector sees it: its own attributes, and the element it is in. What was not
+ * saved whole is said, so a selector that depends on it is not taken as matching or not.
+ */
 export interface CssElement {
   readonly tag: string;
   readonly id?: string | undefined;
   readonly classes?: ReadonlyArray<string> | undefined;
-  /** An attribute's value, or undefined when it does not have it. */
-  readonly attribute: (name: string) => string | undefined;
+  /** More classes than `classes` holds. */
+  readonly classesCut?: boolean | undefined;
+  /**
+   * An attribute's value, undefined when it does not have it (as far as was saved), or `unsaved`
+   * when it has it but its value was not saved.
+   */
+  readonly attribute: (name: string) => AttributeValue | 'unsaved' | undefined;
+  /** More attributes than were saved, so one `attribute` does not give may still be there. */
+  readonly attributesCut?: boolean | undefined;
+  /** Not an HTML element (such as an `<svg>`), whose attribute values HTML never folds. */
+  readonly foreign?: boolean | undefined;
   /** The element it is in; undefined at the top of its document, or when that was not saved. */
   readonly parent: () => CssElement | undefined;
+  /** It is in an element that was not saved, so `parent` stops short of the top. */
+  readonly parentCut?: boolean | undefined;
 }
 
-const attributeMatches = (el: CssElement, test: AttributeTest): boolean => {
-  const have = el.attribute(test.name);
-  if (have === undefined) return false;
-  if (test.op === undefined || test.value === undefined) return true;
-  const [h, w] =
-    test.ignoreCase === true ? [have.toLowerCase(), test.value.toLowerCase()] : [have, test.value];
-  switch (test.op) {
+/**
+ * Whether something holds: true, false, or undefined when it depends on what was not saved (an
+ * attribute value cut short, attributes, classes or ancestors left out).
+ */
+export type Maybe = boolean | undefined;
+
+const and = (values: Iterable<() => Maybe>): Maybe => {
+  let sure = true;
+  for (const value of values) {
+    const v = value();
+    if (v === false) return false;
+    if (v === undefined) sure = false;
+  }
+  return sure ? true : undefined;
+};
+
+const not = (value: Maybe): Maybe => (value === undefined ? undefined : !value);
+
+/**
+ * Attributes whose values HTML compares ignoring ASCII case in selectors, on HTML elements, unless
+ * the selector says `s` (HTML's list of case-insensitive attribute values).
+ */
+export const CASE_INSENSITIVE_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'accept',
+  'accept-charset',
+  'align',
+  'alink',
+  'axis',
+  'bgcolor',
+  'charset',
+  'checked',
+  'clear',
+  'codetype',
+  'color',
+  'compact',
+  'declare',
+  'defer',
+  'dir',
+  'direction',
+  'disabled',
+  'enctype',
+  'face',
+  'frame',
+  'hreflang',
+  'http-equiv',
+  'lang',
+  'language',
+  'link',
+  'media',
+  'method',
+  'multiple',
+  'nohref',
+  'noresize',
+  'noshade',
+  'nowrap',
+  'readonly',
+  'rel',
+  'rev',
+  'rules',
+  'scope',
+  'scrolling',
+  'selected',
+  'shape',
+  'target',
+  'text',
+  'type',
+  'valign',
+  'valuetype',
+  'vlink',
+]);
+
+/** ASCII letters in lower case, and nothing else changed, as CSS folds case. */
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+
+/**
+ * Whether an attribute value of which only `have` is known (all of it, or with `cut` its start)
+ * stands in relation `op` to `want`.
+ */
+const compare = (
+  op: NonNullable<AttributeTest['op']>,
+  have: string,
+  want: string,
+  cut: boolean,
+): Maybe => {
+  // What is known of a value cut short: its start, and that more follows.
+  const starts = (prefix: string): Maybe =>
+    have.length >= prefix.length
+      ? have.startsWith(prefix)
+      : prefix.startsWith(have)
+        ? cut
+          ? undefined
+          : false
+        : false;
+  switch (op) {
     case '=':
-      return h === w;
-    case '~=':
-      return w !== '' && h.split(/\s+/).includes(w);
-    case '|=':
-      return h === w || h.startsWith(`${w}-`);
+      if (!cut) return have === want;
+      return want.length <= have.length ? false : want.startsWith(have) ? undefined : false;
     case '^=':
-      return w !== '' && h.startsWith(w);
+      return want !== '' && (cut ? starts(want) : have.startsWith(want));
     case '$=':
-      return w !== '' && h.endsWith(w);
+      return want === '' ? false : cut ? undefined : have.endsWith(want);
     case '*=':
-      return w !== '' && h.includes(w);
+      return want === '' ? false : have.includes(want) ? true : cut ? undefined : false;
+    case '~=': {
+      if (want === '' || /\s/.test(want)) return false;
+      const words = have.split(/\s+/);
+      // The last word of a value cut short may go on.
+      const whole = cut ? words.slice(0, -1) : words;
+      return whole.includes(want) ? true : cut ? undefined : false;
+    }
+    case '|=': {
+      if (!cut) return have === want || have.startsWith(`${want}-`);
+      // Longer than `want` and starting with it: only `want-…` can match.
+      return want.length < have.length ? have.startsWith(`${want}-`) : starts(`${want}-`);
+    }
   }
 };
 
-const compoundMatches = (el: CssElement, compound: Compound): boolean =>
-  (compound.tag === undefined || el.tag.toLowerCase() === compound.tag) &&
-  compound.ids.every((id) => el.id === id) &&
-  compound.classes.every((name) => el.classes?.includes(name) ?? false) &&
-  compound.attributes.every((test) => attributeMatches(el, test)) &&
-  compound.not.every((inner) => !compoundMatches(el, inner));
+const attributeMatches = (el: CssElement, test: AttributeTest): Maybe => {
+  const have = el.attribute(test.name);
+  if (have === 'unsaved') return undefined;
+  if (have === undefined) return el.attributesCut === true ? undefined : false;
+  if (test.op === undefined || test.value === undefined) return true;
+  const fold =
+    test.flag === 'i' ||
+    (test.flag === undefined && el.foreign !== true && CASE_INSENSITIVE_ATTRIBUTES.has(test.name));
+  const [h, w] = fold ? [asciiLower(have.value), asciiLower(test.value)] : [have.value, test.value];
+  return compare(test.op, h, w, have.cut === true);
+};
+
+const compoundMatches = (el: CssElement, compound: Compound): Maybe =>
+  and([
+    () => compound.tag === undefined || el.tag.toLowerCase() === compound.tag,
+    ...compound.ids.map((id) => () => el.id === id),
+    ...compound.classes.map(
+      (name) => () =>
+        (el.classes?.includes(name) ?? false) ? true : el.classesCut === true ? undefined : false,
+    ),
+    ...compound.attributes.map((test) => () => attributeMatches(el, test)),
+    ...compound.not.map((inner) => () => not(compoundMatches(el, inner))),
+  ]);
 
 /** Whether `el` matches `parts[0..last]`, with `parts[last]` on `el` itself. */
-const partsMatch = (el: CssElement, parts: ReadonlyArray<Part>, last: number): boolean => {
+const partsMatch = (el: CssElement, parts: ReadonlyArray<Part>, last: number): Maybe => {
   const part = parts[last];
   if (part === undefined) return true;
-  if (!compoundMatches(el, part.compound)) return false;
-  if (last === 0) return true;
+  const own = compoundMatches(el, part.compound);
+  if (own === false || last === 0) return own;
+  let rest: Maybe = false;
   if (part.combinator === 'child') {
     const up = el.parent();
-    return up !== undefined && partsMatch(up, parts, last - 1);
+    rest =
+      up !== undefined
+        ? partsMatch(up, parts, last - 1)
+        : el.parentCut === true
+          ? undefined
+          : false;
+  } else {
+    let at: CssElement = el;
+    for (let up = el.parent(); up !== undefined; at = up, up = up.parent()) {
+      const there = partsMatch(up, parts, last - 1);
+      if (there === true) {
+        rest = true;
+        break;
+      }
+      if (there === undefined) rest = undefined;
+    }
+    if (rest === false && at.parentCut === true) rest = undefined;
   }
-  for (let up = el.parent(); up !== undefined; up = up.parent())
-    if (partsMatch(up, parts, last - 1)) return true;
-  return false;
+  return rest === false ? false : own === true && rest === true ? true : undefined;
 };
 
-/** Whether `el` matches any selector of the list. */
-export const selectorMatches = (selector: Selector, el: CssElement): boolean =>
-  selector.some((parts) => partsMatch(el, parts, parts.length - 1));
+/** Whether `el` matches any selector of the list; undefined when that depends on what was not saved. */
+export const selectorMatches = (selector: Selector, el: CssElement): Maybe => {
+  let sure = true;
+  for (const parts of selector) {
+    const v = partsMatch(el, parts, parts.length - 1);
+    if (v === true) return true;
+    if (v === undefined) sure = false;
+  }
+  return sure ? false : undefined;
+};
 
 /** Whether the selector looks at an element's ancestors at all. */
 export const usesAncestors = (selector: Selector): boolean =>
@@ -341,7 +502,7 @@ export const selectorKey = (
   const [id] = compound.ids;
   if (id !== undefined) return { id };
   const test = compound.attributes.find(
-    (a) => a.name === 'data-testid' && a.op === '=' && a.ignoreCase !== true && a.value !== '',
+    (a) => a.name === 'data-testid' && a.op === '=' && a.flag !== 'i' && a.value !== '',
   );
   return test?.value !== undefined ? { testId: test.value } : undefined;
 };

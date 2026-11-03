@@ -174,6 +174,19 @@ const nodeFields = {
   classes: Schema.optionalKey(Schema.Array(Schema.String)),
   testId: Schema.optionalKey(Schema.String),
   attrs: Schema.optionalKey(Attributes),
+  /** Attributes in `attrs` whose values were cut to `ATTR_VALUE_MAX` characters. */
+  cutAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * Attributes it has whose values are not saved (such as `style` or `value`), at most
+   * `ATTRS_MAX` names; a selector that names one cannot be checked.
+   */
+  omittedAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** It had more attributes than `attrs` and `omittedAttrs` name. */
+  moreAttrs: Schema.optionalKey(Schema.Boolean),
+  /** It had more classes than `classes` holds. */
+  moreClasses: Schema.optionalKey(Schema.Boolean),
+  /** Not an HTML element, such as an `<svg>`: HTML never folds the case of its attributes. */
+  foreign: Schema.optionalKey(Schema.Boolean),
 };
 
 /** An element around an `<iframe>`, as `ShotFrame.ancestors` lists them. */
@@ -218,11 +231,27 @@ export const Candidate = Schema.Struct({
   testId: Schema.optionalKey(Schema.String),
   /** Its other attributes a CSS selector may name (see `Attributes`); missing in older sidecars. */
   attrs: Schema.optionalKey(Attributes),
+  /** Attributes in `attrs` whose values were cut to `ATTR_VALUE_MAX` characters. */
+  cutAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * Attributes it has whose values are not saved (such as `style` or `value`), at most
+   * `ATTRS_MAX` names; a selector that names one cannot be checked.
+   */
+  omittedAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** It had more attributes than `attrs` and `omittedAttrs` name. */
+  moreAttrs: Schema.optionalKey(Schema.Boolean),
+  /** It had more classes than `classes` holds. */
+  moreClasses: Schema.optionalKey(Schema.Boolean),
+  /** Not an HTML element, such as an `<svg>`: HTML never folds the case of its attributes. */
+  foreign: Schema.optionalKey(Schema.Boolean),
+
   /**
    * The element it is in, as an index into `ShotPage.nodes`, for selectors that name it. Missing
    * at the top of its document, when there was no room to save it, and in older sidecars.
    */
   up: Schema.optionalKey(Schema.Int),
+  /** It is in an element that was not saved, as there was no room (see `NODES_MAX`). */
+  upCut: Schema.optionalKey(Schema.Boolean),
   /** On the screenshot, in image pixels. */
   box: Box,
   /**
@@ -282,11 +311,27 @@ export const ShotFrame = Schema.Struct({
   testId: Schema.optionalKey(Schema.String),
   /** Its other attributes, as a candidate's (see `Attributes`); missing in older sidecars. */
   attrs: Schema.optionalKey(Attributes),
+  /** Attributes in `attrs` whose values were cut to `ATTR_VALUE_MAX` characters. */
+  cutAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * Attributes it has whose values are not saved (such as `style` or `value`), at most
+   * `ATTRS_MAX` names; a selector that names one cannot be checked.
+   */
+  omittedAttrs: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** It had more attributes than `attrs` and `omittedAttrs` name. */
+  moreAttrs: Schema.optionalKey(Schema.Boolean),
+  /** It had more classes than `classes` holds. */
+  moreClasses: Schema.optionalKey(Schema.Boolean),
+  /** Not an HTML element, such as an `<svg>`: HTML never folds the case of its attributes. */
+  foreign: Schema.optionalKey(Schema.Boolean),
+
   /**
    * The elements it is in, in the document it is in, innermost first (at most `FRAME_ANCESTORS_MAX`),
    * for selectors such as `.preview-pane iframe`. Missing in older sidecars.
    */
   ancestors: Schema.optionalKey(Schema.Array(AncestorNode)),
+  /** It is in more elements than `ancestors` holds. */
+  moreAncestors: Schema.optionalKey(Schema.Boolean),
   /** The frame it is in, as an index into `ShotPage.frames`; missing for the page itself. */
   parent: Schema.optionalKey(Schema.Int),
   /**

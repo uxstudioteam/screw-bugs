@@ -132,14 +132,17 @@ export type TextWatch =
   | { readonly _tag: 'absent' }
   | { readonly _tag: 'shown'; readonly seen: TextSeen }
   /** Nothing showed where it looked within the wait, so its absence would prove nothing. */
-  | { readonly _tag: 'empty' };
+  | { readonly _tag: 'empty' }
+  /** Not all of where it had to look could be read, such as a frame that did not answer. */
+  | { readonly _tag: 'incomplete'; readonly reason: string };
 
-/** Where `BrowserPage.watchText` looks: in `target`, or in `frames`, or the page and its frames. */
+/**
+ * Where `BrowserPage.watchText` looks: in `target`, or else the document `frames` lead to (the
+ * page itself when empty); the frames visible inside it too.
+ */
 export interface TextScope {
   readonly frames: Frames;
   readonly target?: Target | undefined;
-  /** With neither `target` nor `frames`: whether the frames visible in the page count too. */
-  readonly everyFrame: boolean;
 }
 
 /** How long an operation may wait; without one, the adapter's default for it. */
@@ -202,8 +205,10 @@ export interface BrowserPage {
   ) => Effect.Effect<boolean, PageActionFailed>;
   /**
    * Waits until where `scope` says shows anything at all (any visible text or image, waiting for
-   * `target` or the frame like `click` does), then watches it for `watchMs` for `text`, as
-   * visible text, image alt text or an ARIA label. `empty` when nothing showed within the wait.
+   * `target` or the frame like `click` does), and every frame inside it does too, then watches it
+   * for `watchMs` for `text`, as visible text, image alt text or an ARIA label. `absent` only
+   * when every look in that time read all of it; `incomplete` when, by the end of the wait, not
+   * all of it could be read; `empty` when nothing showed within the wait.
    */
   readonly watchText: (
     text: string,

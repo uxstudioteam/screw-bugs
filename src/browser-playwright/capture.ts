@@ -18,7 +18,13 @@ export interface CapturedCandidate {
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
   readonly attrs?: Record<string, string>;
+  readonly cutAttrs?: ReadonlyArray<string>;
+  readonly omittedAttrs?: ReadonlyArray<string>;
+  readonly moreAttrs?: boolean;
+  readonly moreClasses?: boolean;
+  readonly foreign?: boolean;
   readonly up?: number;
+  readonly upCut?: boolean;
   readonly box: { x: number; y: number; width: number; height: number };
   readonly content?: { x: number; y: number; width: number; height: number };
   readonly parent?: number;
@@ -32,6 +38,11 @@ export interface CapturedNode {
   readonly classes?: ReadonlyArray<string>;
   readonly testId?: string;
   readonly attrs?: Record<string, string>;
+  readonly cutAttrs?: ReadonlyArray<string>;
+  readonly omittedAttrs?: ReadonlyArray<string>;
+  readonly moreAttrs?: boolean;
+  readonly moreClasses?: boolean;
+  readonly foreign?: boolean;
   readonly parent?: number;
 }
 
@@ -225,29 +236,45 @@ export const captureState = (options: {
     el.getAttribute('role') === 'img' ||
     el.hasAttribute('aria-label') ||
     el.hasAttribute('aria-labelledby');
-  /** Attributes a selector may name; the same as `attributesOf` in `frameElementInfo`. */
-  const unsaved = new Set([
-    'id',
-    'class',
-    'style',
-    'value',
-    'data-testid',
-    'srcset',
-    'sizes',
-    'd',
-    'points',
-  ]);
-  const attrsOf = (el: any): Record<string, string> | undefined => {
-    const out: Record<string, string> = {};
-    let n = 0;
-    for (const attribute of Array.from(el.attributes as ArrayLike<any>)) {
-      if (n >= options.attrsMax) break;
+  /*
+   * What a selector may name of an element, as saved (the same as in `frameElementInfo`; each function must stand alone): its classes (at most 8), and its attributes
+   * other than its ID, classes and test ID (saved as such), each value cut to `attrValueMax`
+   * characters, at most `attrsMax`. Values never saved (`style`, `value`, event handlers…) and
+   * those past the limit are named in `omittedAttrs`, and what was cut or left out is said, so
+   * a selector that depends on it is never taken as matching or not.
+   */
+  const unsaved = new Set(['style', 'value', 'srcset', 'sizes', 'd', 'points']);
+  const namedApart = new Set(['id', 'class', 'data-testid']);
+  const savedOf = (node: any) => {
+    const attrs: Record<string, string> = {};
+    const cutAttrs: Array<string> = [];
+    const omittedAttrs: Array<string> = [];
+    let kept = 0;
+    let moreAttrs = false;
+    for (const attribute of Array.from(node.attributes as ArrayLike<any>)) {
       const name = String(attribute.name).toLowerCase();
-      if (unsaved.has(name) || name.startsWith('on')) continue;
-      out[name] = String(attribute.value).slice(0, options.attrValueMax);
-      n++;
+      if (namedApart.has(name)) continue;
+      const value = String(attribute.value);
+      if (unsaved.has(name) || name.startsWith('on') || kept >= options.attrsMax) {
+        if (omittedAttrs.length < options.attrsMax) omittedAttrs.push(name);
+        else moreAttrs = true;
+        continue;
+      }
+      attrs[name] = value.slice(0, options.attrValueMax);
+      if (value.length > options.attrValueMax) cutAttrs.push(name);
+      kept++;
     }
-    return n > 0 ? out : undefined;
+    const all = Array.from(node.classList as ArrayLike<string>);
+    const classes = all.slice(0, 8);
+    return {
+      ...(classes.length > 0 ? { classes } : {}),
+      ...(all.length > classes.length ? { moreClasses: true } : {}),
+      ...(kept > 0 ? { attrs } : {}),
+      ...(cutAttrs.length > 0 ? { cutAttrs } : {}),
+      ...(omittedAttrs.length > 0 ? { omittedAttrs } : {}),
+      ...(moreAttrs ? { moreAttrs: true } : {}),
+      ...(node.namespaceURI !== 'http://www.w3.org/1999/xhtml' ? { foreign: true } : {}),
+    };
   };
   const ownText = (el: any) =>
     Array.from(el.childNodes as ArrayLike<any>).some(
@@ -397,15 +424,12 @@ export const captureState = (options: {
     let parent = up ? nodeIndex.get(up) : undefined;
     for (const node of chain.reverse()) {
       if (nodes.length >= options.nodesMax) return undefined;
-      const classes = Array.from(node.classList as ArrayLike<string>).slice(0, 8);
       const testId = node.getAttribute('data-testid');
-      const attrs = attrsOf(node);
       nodes.push({
         tag: String(node.tagName).toLowerCase(),
         ...(node.id ? { id: String(node.id) } : {}),
-        ...(classes.length > 0 ? { classes } : {}),
         ...(testId !== null ? { testId: String(testId) } : {}),
-        ...(attrs !== undefined ? { attrs } : {}),
+        ...savedOf(node),
         ...(parent !== undefined ? { parent } : {}),
       });
       parent = nodes.length - 1;
@@ -448,11 +472,9 @@ export const captureState = (options: {
     for (let up = el.parentElement; up && parent === undefined; up = up.parentElement)
       parent = index.get(up);
     const { label, name, text, alt, testId } = describe(el, tag, role);
-    const classes = Array.from(el.classList as ArrayLike<string>).slice(0, 8);
     const content = contentOf(el);
     const src = srcOf(el, tag);
     const href = hrefOf(el, tag);
-    const attrs = attrsOf(el);
     const up = el.parentElement ? nodeOf(el.parentElement) : undefined;
     return {
       tag,
@@ -464,10 +486,11 @@ export const captureState = (options: {
       ...(src !== undefined ? { src } : {}),
       ...(href !== undefined ? { href } : {}),
       ...(el.id ? { id: String(el.id) } : {}),
-      ...(classes.length > 0 ? { classes } : {}),
       ...(testId !== undefined ? { testId } : {}),
-      ...(attrs !== undefined ? { attrs } : {}),
+      ...savedOf(el),
       ...(up !== undefined ? { up } : {}),
+      // An element it is in could not be saved, so selectors cannot see all it is in.
+      ...(up === undefined && el.parentElement ? { upCut: true } : {}),
       box: { x: rect.left + dx, y: rect.top + dy, width: rect.width, height: rect.height },
       ...(content !== undefined
         ? { content: { ...content, x: content.x + dx, y: content.y + dy } }
@@ -789,47 +812,98 @@ export interface FoundText {
 }
 
 /**
- * Whether `root` (an element, or a document's `<html>`) shows anything yet: visible text, or a
- * visible image, video, canvas, field or frame. Before it does, an absence of text proves nothing.
+ * What `findText` came to: the text was found, it was not, or the document was too big to read
+ * whole, so that it cannot be said that it is not there.
  */
-export const hasContent = (root: unknown): boolean => {
+export type TextSearch =
+  | ({ readonly _tag: 'found' } & FoundText)
+  | { readonly _tag: 'absent' }
+  | { readonly _tag: 'incomplete'; readonly reason: string };
+
+/**
+ * Whether `root` (an element, or a document's `<html>`) shows anything yet: visible text, or a
+ * visible image, video, canvas or field, itself included. An `<iframe>` does not count: what it
+ * shows is its own document's. Seen as `findText` sees, with `opacity` that of the `<iframe>` its
+ * document is in. Before it shows something, an absence of text proves nothing.
+ */
+export const hasContent = (root: unknown, options: { readonly opacity: number }): boolean => {
   const g: any = globalThis;
-  const el: any = root;
-  if (String(el.innerText ?? '').trim() !== '') return true;
-  const media: ArrayLike<any> = el.querySelectorAll(
-    'img, svg, video, canvas, picture, input, select, textarea, iframe, [role=img]',
-  );
-  for (let i = 0; i < Math.min(media.length, 500); i++) {
-    const rect = media[i].getBoundingClientRect();
-    const shown =
-      typeof media[i].checkVisibility === 'function'
-        ? media[i].checkVisibility({ visibilityProperty: true })
-        : g.getComputedStyle(media[i]).visibility !== 'hidden';
-    if (rect.width > 0 && rect.height > 0 && shown) return true;
-  }
+  const top: any = root;
+  const doc = top.ownerDocument;
+  const opacities = new Map<any, number>();
+  const opacityOf = (el: any): number => {
+    if (!el || el === doc.documentElement) return options.opacity;
+    const known = opacities.get(el);
+    if (known !== undefined) return known;
+    const own = Number.parseFloat(g.getComputedStyle(el).opacity);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    opacities.set(el, value);
+    return value;
+  };
+  const seen = (el: any) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (typeof el.checkVisibility === 'function'
+        ? el.checkVisibility({ visibilityProperty: true })
+        : g.getComputedStyle(el).visibility !== 'hidden') &&
+      opacityOf(el) >= 0.1
+    );
+  };
+  const media = 'img, svg, video, canvas, picture, input, select, textarea, [role=img]';
+  if (top.matches?.(media) && seen(top)) return true;
+  // Text: each visible text node, through what holds it.
+  const walker = doc.createTreeWalker(top, 4);
+  for (let node = walker.nextNode(), n = 0; node && n < 20_000; node = walker.nextNode(), n++)
+    if (String(node.data).trim() !== '' && node.parentElement && seen(node.parentElement))
+      return true;
+  const found: ArrayLike<any> = top.querySelectorAll(media);
+  for (let i = 0; i < Math.min(found.length, 2000); i++) if (seen(found[i])) return true;
   return false;
 };
 
 /**
  * Looks for `text` (case-insensitive, whitespace collapsed, as `getByText` matches) in what `root`
- * shows: its visible text, the alt text of its visible images (and the ARIA label or `<title>` of
- * those with role img, such as an `<svg>` logo), and the ARIA labels of its visible elements.
- * Undefined when it is in none of them. Text in frames inside it is not looked at here.
+ * shows, `root` itself included: its visible text, the alt text of its visible images (and the
+ * ARIA label or `<title>` of those with role img, such as an `<svg>` logo), and the ARIA labels of
+ * its visible elements. Visible as `captureState` judges it: with a size, not hidden, and not
+ * almost transparent with what is around it (`opacity` is that of the `<iframe>` the document is
+ * in). Text in frames inside it is not looked at here. When the document is bigger than it reads
+ * (`nodesMax` nodes of text, `labelsMax` labelled elements), it says so rather than "absent".
  */
 export const findText = (
   root: unknown,
-  options: { readonly text: string; readonly max: number },
-): FoundText | undefined => {
+  options: {
+    readonly text: string;
+    readonly max: number;
+    readonly opacity: number;
+    readonly nodesMax: number;
+    readonly labelsMax: number;
+  },
+): TextSearch => {
   const g: any = globalThis;
   const top: any = root;
+  const doc = top.ownerDocument;
   const norm = (value: unknown) =>
     String(value ?? '')
       .replace(/\s+/g, ' ')
       .trim()
       .toLowerCase();
   const want = norm(options.text);
-  if (want === '') return undefined;
+  if (want === '') return { _tag: 'absent' };
   const unread = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe']);
+  const opacities = new Map<any, number>();
+  const opacityOf = (el: any): number => {
+    if (!el || el === doc.documentElement) return options.opacity;
+    const known = opacities.get(el);
+    if (known !== undefined) return known;
+    const own = Number.parseFloat(g.getComputedStyle(el).opacity);
+    const value = (Number.isFinite(own) ? own : 1) * opacityOf(el.parentElement);
+    opacities.set(el, value);
+    return value;
+  };
+  const SEEN = 0.1;
   const visible = (el: any) => {
     const rect = el.getBoundingClientRect();
     return (
@@ -837,7 +911,8 @@ export const findText = (
       rect.height > 0 &&
       (typeof el.checkVisibility === 'function'
         ? el.checkVisibility({ visibilityProperty: true })
-        : g.getComputedStyle(el).visibility !== 'hidden')
+        : g.getComputedStyle(el).visibility !== 'hidden') &&
+      opacityOf(el) >= SEEN
     );
   };
   /** The part of `value` around where `want` is in it, at most `max` characters. */
@@ -895,11 +970,12 @@ export const findText = (
       }
     }
   };
-  let budget = 200_000;
-  const walk = (node: any, shown: boolean): void => {
+  let budget = options.nodesMax;
+  /** `faint`: almost transparent with what is around it, so nothing in it is seen. */
+  const walk = (node: any, shown: boolean, opacity: number): void => {
     if (--budget < 0) return;
     if (node.nodeType === 3) {
-      if (shown) push(String(node.data), node);
+      if (shown && opacity >= SEEN) push(String(node.data), node);
       return;
     }
     if (node.nodeType !== 1 || unread.has(node.localName)) return;
@@ -908,13 +984,18 @@ export const findText = (
     const contents = style.display === 'contents';
     if (!contents && (node.checkVisibility ? !node.checkVisibility() : style.display === 'none'))
       return;
+    const own = Number.parseFloat(style.opacity);
+    const through = opacity * (Number.isFinite(own) ? own : 1);
+    // Opacity only falls further down: nothing inside is seen either.
+    if (through < SEEN) return;
     const apart = style.display !== 'inline' && !contents;
     if (apart) push(' ', node);
     for (const child of Array.from(node.childNodes as ArrayLike<any>))
-      walk(child, style.visibility === 'visible');
+      walk(child, style.visibility === 'visible', through);
     if (apart) push(' ', node);
   };
-  walk(top.localName === 'html' ? (top.ownerDocument.body ?? top) : top, true);
+  const start = top.localName === 'html' ? (doc.body ?? top) : top;
+  walk(start, true, opacityOf(start.parentElement));
   const at = chars.join('').indexOf(want);
   if (at >= 0) {
     const owner = owners[at];
@@ -925,22 +1006,34 @@ export const findText = (
     const holder = el ?? owner.parentElement;
     const value = around(String(holder?.innerText ?? want));
     const near = holder ? nearOf(holder) : undefined;
-    return { as: 'text', value, ...(near !== undefined ? { near } : {}) };
+    return { _tag: 'found', as: 'text', value, ...(near !== undefined ? { near } : {}) };
   }
+  if (budget < 0)
+    return {
+      _tag: 'incomplete',
+      reason: `it holds more than ${options.nodesMax} elements and text nodes, more than are read`,
+    };
 
-  // Alt text and labels, which hold no text of their own.
+  // Alt text and labels, which hold no text of their own; the root's own too.
   const byIds = (ids: unknown) =>
     typeof ids === 'string'
       ? ids
           .split(/\s+/)
-          .map((id) => String(top.ownerDocument.getElementById(id)?.textContent ?? ''))
+          .map((id) => String(doc.getElementById(id)?.textContent ?? ''))
           .join(' ')
       : '';
-  const labelled: ArrayLike<any> = top.querySelectorAll(
-    'img[alt], area[alt], input[type=image][alt], [aria-label], [aria-labelledby], svg',
-  );
-  for (let i = 0; i < Math.min(labelled.length, 5000); i++) {
-    const el = labelled[i];
+  const selector =
+    'img[alt], area[alt], input[type=image][alt], [aria-label], [aria-labelledby], svg';
+  const labelled: Array<any> = [
+    ...(top.matches?.(selector) ? [top] : []),
+    ...Array.from(top.querySelectorAll(selector) as ArrayLike<any>),
+  ];
+  if (labelled.length > options.labelsMax)
+    return {
+      _tag: 'incomplete',
+      reason: `it holds ${labelled.length} images and labelled elements, more than the ${options.labelsMax} that are read`,
+    };
+  for (const el of labelled) {
     const tag = String(el.localName);
     const image =
       tag === 'img' ||
@@ -958,10 +1051,11 @@ export const findText = (
     if (!norm(value).includes(want) || !visible(el)) continue;
     const near = nearOf(el.parentElement ?? el);
     return {
+      _tag: 'found',
       as: image ? 'alt' : 'label',
       value: around(value),
       ...(near !== undefined ? { near } : {}),
     };
   }
-  return undefined;
+  return { _tag: 'absent' };
 };
