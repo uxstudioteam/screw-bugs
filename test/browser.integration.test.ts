@@ -2,9 +2,15 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
-import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { Clock, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, devices } from 'playwright-core';
-import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
+import {
+  actedAt,
+  BrowserPlaywright,
+  deviceLabel,
+  MOBILE_DEVICE,
+  STALL_MS,
+} from '../src/browser-playwright/index.js';
 import {
   captureState,
   findText,
@@ -553,6 +559,31 @@ describe('mobile device profile', () => {
   it('is what reports call the mobile device', () => {
     expect(deviceLabel('mobile')).toBe(`${MOBILE_DEVICE} (Chromium)`);
     expect(deviceLabel('desktop')).toBe('Desktop');
+  });
+});
+
+describe('when an action acted', () => {
+  const probe = (sent: number, back?: number) => ({ sent, back });
+
+  it('is when it returned, when the page answered every probe quickly', () => {
+    expect(actedAt([], 500)).toBe(500);
+    expect(actedAt([probe(0, 3), probe(28, 31), probe(56, 60)], 70)).toBe(70);
+  });
+
+  it('is where the stall that lasted until it returned began: its handlers held the page', () => {
+    // Still waiting at the end, or answered just before it; quick probes after that are skipped.
+    expect(actedAt([probe(0, 3), probe(28, 31), probe(56)], 1600)).toBe(56);
+    expect(actedAt([probe(0, 3), probe(28, 1590)], 1600)).toBe(28);
+    expect(actedAt([probe(0, 3), probe(28, 1570), probe(1595, 1597)], 1600)).toBe(28);
+    // A handler for the press and another for the click: from the first.
+    expect(actedAt([probe(0, 3), probe(28, 800), probe(801, 1590)], 1600)).toBe(28);
+  });
+
+  it('is not a stall long before it returned, such as the page busy while the button waited', () => {
+    expect(actedAt([probe(0, 900), probe(925, 928), probe(953, 956)], 1000)).toBe(1000);
+    expect(actedAt([probe(0, 900)], 1000)).toBe(1000);
+    // Too short to be anything but noise.
+    expect(actedAt([probe(0, 3), probe(28, 28 + STALL_MS - 1)], 28 + STALL_MS)).toBe(28 + STALL_MS);
   });
 });
 
@@ -3781,6 +3812,39 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(Math.abs(click.point.y - clicked[1]!)).toBeLessThanOrEqual(1);
         }
         if (click.target !== undefined) expect(click.target.x).toBeCloseTo(420, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'says a click or a key acted when the page got it, not once its slow handler was done',
+    () =>
+      Effect.gen(function* () {
+        // Handlers that hold the page for 1.5 s, saying when they started.
+        const hold = `const t = Date.now(); while (Date.now() - t < 1500);`;
+        const { session, read } = yield* sessionOn(
+          `<button style="width: 120px; height: 40px" disabled id="b" ` +
+            `onclick="window.clickedAt = Date.now(); ${hold}">Slow</button>` +
+            `<label>Name <input id="n" oninput="window.typedAt = Date.now(); ${hold}"></label>` +
+            `<script>setTimeout(() => { b.disabled = false }, 400);` +
+            `addEventListener('keydown', () => { window.pressedAt = Date.now(); ${hold} })</script>`,
+        );
+        const clickCalled = yield* Clock.currentTimeMillis;
+        const click = yield* session.page.click({ role: 'button', name: 'Slow' });
+        const fillCalled = yield* Clock.currentTimeMillis;
+        const fill = yield* session.page.fill({ label: 'Name' }, 'Ada');
+        const pressCalled = yield* Clock.currentTimeMillis;
+        const press = yield* session.page.press('Enter');
+        const clickedAt = yield* read<number>('window.clickedAt');
+        const typedAt = yield* read<number>('window.typedAt');
+        const pressedAt = yield* read<number>('window.pressedAt');
+        // Each took more than the handler's 1.5 s, but acted near its start.
+        expect(Math.abs(clickCalled + click.afterMs - clickedAt)).toBeLessThan(100);
+        expect(Math.abs(fillCalled + fill.afterMs - typedAt)).toBeLessThan(100);
+        expect(Math.abs(pressCalled + press.afterMs - pressedAt)).toBeLessThan(100);
+        // The click waited for the button to be enabled first.
+        expect(click.afterMs).toBeGreaterThanOrEqual(350);
+        expect(click.point).toBeDefined();
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
