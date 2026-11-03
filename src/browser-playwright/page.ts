@@ -613,6 +613,12 @@ const framePath = (listed: ReadonlyArray<VisibleFrame>, index: number) =>
 export const WATCH_POLL_MS = 200;
 /** The most frames `watchText` reads; a page that shows more cannot be told free of a text. */
 export const ABSENCE_FRAMES_MAX = 20;
+/**
+ * A frame that shows less than this many CSS pixels across or down, where it shows, cannot show
+ * text a person can read (a 1×1 tracking pixel, a collapsed widget), so `watchText` skips it, and
+ * the frames inside it, which show only within it.
+ */
+export const READABLE_FRAME_PX = 16;
 /** How much of one document `findText` reads before it says it could not read it whole. */
 export const ABSENCE_BUDGET = { nodesMax: 200_000, labelsMax: 20_000 } as const;
 
@@ -904,6 +910,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               };
             const inside: Array<boolean> = [];
             let framesFilled = false;
+            /** The first frame where it looks that shows nothing yet, though it may. */
+            let unready: string | undefined;
             for (const [index, frame] of visible.listed.entries()) {
               const holds =
                 frame.parent !== undefined && inside[frame.parent] === true
@@ -927,8 +935,15 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               if (holds === undefined)
                 return { _tag: 'incomplete', reason: `a frame in the page ${outOfTime}` };
               inside.push(holds);
-              // A frame there but too transparent to see shows nothing, nor do those inside it.
-              if (!holds || frame.opacity < SEEN_OPACITY) continue;
+              // A frame there but too transparent or too small to read shows nothing a person
+              // can read, nor do those inside it.
+              if (
+                !holds ||
+                frame.opacity < SEEN_OPACITY ||
+                frame.shown.width < READABLE_FRAME_PX ||
+                frame.shown.height < READABLE_FRAME_PX
+              )
+                continue;
               const path = yield* framePath(visible.listed, index).pipe(
                 Effect.orElseSucceed(() => [{ css: 'iframe' }]),
               );
@@ -970,14 +985,18 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               );
               if (shows === undefined)
                 return { _tag: 'incomplete', reason: `the frame ${named(path)} ${outOfTime}` };
-              // A frame that has not rendered yet may still show it.
-              if (!shows)
-                return {
-                  _tag: 'waiting',
-                  reason: `the frame ${named(path)} showed nothing`,
-                };
-              framesFilled = true;
+              if (shows) {
+                framesFilled = true;
+                continue;
+              }
+              // A blank frame nothing was ever loaded into (about:blank, such as a widget's
+              // placeholder) holds nothing to show; what a script writes into it later is read
+              // when it is there. Any other frame that shows nothing yet may still be rendering.
+              const url = frame.frame.url();
+              if (url === 'about:blank' || url === '') continue;
+              unready ??= `the frame ${named(path)} showed nothing`;
             }
+            if (unready !== undefined) return { _tag: 'waiting', reason: unready };
             return filled || framesFilled ? { _tag: 'absent' } : { _tag: 'waiting' };
           } finally {
             yield* Effect.promise(() => handle.dispose()).pipe(Effect.ignore);

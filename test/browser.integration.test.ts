@@ -297,6 +297,14 @@ const pages: Record<string, string> = {
       srcdoc="<body><script>setTimeout(() => { document.body.innerHTML = '<p>Late client</p>'; }, 1500)</script></body>"></iframe>`,
   '/empty-frame': `<!doctype html><title>Empty frame</title><p>Preview</p>
     <iframe class="empty" style="width: 300px; height: 80px" srcdoc="<body></body>"></iframe>`,
+  // What real pages carry and nobody reads: a 1×1 tracking frame, and a blank placeholder frame.
+  '/trackers': `<!doctype html><title>Trackers</title><p>Portfolio</p>
+    <iframe class="pixel" style="width: 1px; height: 1px; border: 0" srcdoc="<p>Sample tracker</p>"></iframe>
+    <iframe class="widget" style="width: 300px; height: 80px"></iframe>
+    <iframe class="written" style="width: 300px; height: 80px"></iframe>
+    <script>setTimeout(() => {
+      document.querySelector('.written').contentDocument.body.innerHTML = '<p>Sample written</p>';
+    }, 300)</script>`,
   '/broken-frame': `<!doctype html><title>Broken frame</title><p>Preview</p>
     <iframe class="broken" style="width: 300px; height: 80px"
       srcdoc="<p>Sample inside</p><script>window.getComputedStyle = () => { throw new Error('no'); };</script>"></iframe>`,
@@ -2898,6 +2906,8 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               absent('late', '/late-frame', { text: 'Late client' }),
               absent('empty', '/empty-frame', { text: 'Sample', timeoutMs: 500 }),
               absent('unreadable', '/broken-frame', { text: 'Sample', timeoutMs: 500 }),
+              absent('tiny-and-blank', '/trackers', { text: 'Sample tracker' }),
+              absent('written', '/trackers', { text: 'Sample written' }),
               absent('own-label', '/roots', { text: 'Forbidden', target: { role: 'button' } }),
               absent('own-alt', '/roots', { text: 'Acme', target: { css: 'img.logo' } }),
               absent('image-root', '/roots', { text: 'Globex', target: { css: 'img.logo' } }),
@@ -2931,6 +2941,14 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               'unreadable',
               'blocked',
               'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
+            ],
+            // A 1×1 frame and a blank about:blank one do not block; what a script writes into
+            // a blank one is read.
+            ['tiny-and-blank', 'passed', undefined],
+            [
+              'written',
+              'failed',
+              'Step 2 (expectNoText "Sample written"): "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
             ],
             [
               'own-label',

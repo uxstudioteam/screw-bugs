@@ -283,8 +283,12 @@ Step 4 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.pre
 
 A page (or frame, or target) that shows nothing at all within the wait blocks the case
 (`Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.`), and so does
-a target that is not there. An absence is never told from a look that did not see everything:
-when, by the end of the wait, a frame where it looks showed nothing, could not be read, or the page
+a target that is not there. Frames nobody can read from are left out: one that shows less than
+16×16 CSS pixels where it shows (a 1×1 tracking pixel, a collapsed widget), with the frames inside
+it, and an empty `about:blank` frame nothing was loaded into (a placeholder; what a script writes
+into it is read once it is there). An absence is never told from a look that did not see everything:
+when, by the end of the wait, any other frame where it looks showed nothing (such as one still
+loading its page), a frame could not be read, or the page
 shows more than 20 frames, or a document holds more than it reads (200,000 elements and text
 nodes, 20,000 images and labelled elements), the case is blocked and the reason says what was
 missed, such as
