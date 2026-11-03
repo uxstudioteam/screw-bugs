@@ -1,11 +1,24 @@
 import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { expect, layer } from '@effect/vitest';
-import { ConfigProvider, Effect, FileSystem, Layer, Path } from 'effect';
-import { Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { ConfigProvider, Effect, Exit, FileSystem, Layer, Path, Schema, Scope } from 'effect';
+import {
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+  HttpServerRequest,
+  HttpServerResponse,
+} from 'effect/http';
+import { createServer } from 'node:http';
 import {
   fileUrl,
+  Identity,
+  IDENTITY_PATH,
   makeReportApp,
   ReportServer,
+  rootIdOf,
+  serveOnPreferredPort,
+  STABLE_PORTS,
+  stablePortOf,
   startReportServer,
 } from '../src/cli/report-server.js';
 import { tempRoot } from './fakes.js';
@@ -46,7 +59,7 @@ const project = Effect.gen(function* () {
 /** A real server on a free port, and a client that sends raw paths and any Host header. */
 const serving = Effect.gen(function* () {
   const files = yield* project;
-  const base = yield* startReportServer(files.runs, 0);
+  const { base } = yield* startReportServer(files.runs, 0);
   const client = yield* HttpClient.HttpClient;
   const get = (url: string, headers: Record<string, string> = {}) =>
     client.execute(HttpClientRequest.get(`${base}${url}`, { headers }));
@@ -244,7 +257,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const client = yield* HttpClient.HttpClient;
       const base = yield* Effect.scoped(
         Effect.gen(function* () {
-          const base = yield* startReportServer(runs, 0);
+          const { base } = yield* startReportServer(runs, 0);
           expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
           return base;
         }),
@@ -360,6 +373,141 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         { SCREW_BUGS_SERVE: '0' },
       );
       expect(url).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  /** The stable port and identity hash of a folder. */
+  const stableOf = (folder: string) =>
+    FileSystem.FileSystem.use((fs) => fs.realPath(folder)).pipe(
+      Effect.map((real) => ({ rootId: rootIdOf(real), port: stablePortOf(rootIdOf(real)) })),
+    );
+
+  const portOf = (base: string) => Number(new URL(base).port);
+
+  /** A second project, with its own run. */
+  const otherProject = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projectRoot = yield* tempRoot;
+    const runs = path.join(projectRoot, '.screw-bugs', 'runs');
+    yield* fs.makeDirectory(path.join(runs, 'job-2'), { recursive: true });
+    yield* fs.writeFileString(path.join(runs, 'job-2', 'report.html'), '<title>other</title>');
+    return { projectRoot, runs };
+  });
+
+  it.effect('gives a folder the same port in the documented range, also through a symlink', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { runs, projectRoot } = yield* project;
+      const first = yield* stableOf(runs);
+      expect(yield* stableOf(runs)).toEqual(first);
+      const alias = path.join(projectRoot, 'runs-alias');
+      yield* fs.symlink(runs, alias);
+      expect(yield* stableOf(alias)).toEqual(first);
+      expect(first.port).toBeGreaterThanOrEqual(STABLE_PORTS.first);
+      expect(first.port).toBeLessThan(STABLE_PORTS.first + STABLE_PORTS.count);
+      expect(first.rootId).toMatch(/^[0-9a-f]{64}$/);
+      expect(stablePortOf('0'.repeat(64))).toBe(41000);
+      expect(stablePortOf('000003e7' + '0'.repeat(56))).toBe(41999);
+      expect(stablePortOf('000003e8' + '0'.repeat(56))).toBe(41000);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('serves on the stable port, and a second server for the folder reuses the first', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const { port, rootId } = yield* stableOf(runs);
+      const first = yield* startReportServer(runs);
+      expect(first).toEqual({ base: `http://127.0.0.1:${port}`, reused: false });
+      expect(yield* startReportServer(runs)).toEqual({ base: first.base, reused: true });
+
+      // The same on any port, without depending on the stable one being free.
+      const free = yield* startReportServer(runs, 0);
+      expect(yield* serveOnPreferredPort(runs, portOf(free.base), rootId)).toEqual({
+        base: free.base,
+        reused: true,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('falls back to a free port when a server for another folder holds the port', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const other = yield* otherProject;
+      const taken = portOf((yield* startReportServer(runs, 0)).base);
+      const { rootId } = yield* stableOf(other.runs);
+      const served = yield* serveOnPreferredPort(other.runs, taken, rootId);
+      expect(served.reused).toBe(false);
+      expect(portOf(served.base)).not.toBe(taken);
+      const client = yield* HttpClient.HttpClient;
+      expect((yield* client.get(`${served.base}/job-2/report.html`)).status).toBe(200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('falls back to a free port when another program holds the port', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const { rootId } = yield* stableOf(runs);
+      for (const answer of [
+        HttpServerResponse.text('<html>someone else</html>'),
+        HttpServerResponse.jsonUnsafe({ app: 'something-else', root: rootId }),
+        HttpServerResponse.jsonUnsafe({ app: 'screw-bugs-report-server' }),
+        HttpServerResponse.text('Not found', { status: 404 }),
+      ]) {
+        const foreign = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
+        yield* foreign.serve(Effect.succeed(answer));
+        const taken = 'port' in foreign.address ? foreign.address.port : 0;
+        const served = yield* serveOnPreferredPort(runs, taken, rootId);
+        expect(served.reused).toBe(false);
+        expect(portOf(served.base)).not.toBe(taken);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('answers the identity endpoint only through the Host check, without the path', () =>
+    Effect.gen(function* () {
+      const { get, base, runs, projectRoot } = yield* serving;
+      const response = yield* get(IDENTITY_PATH);
+      expect(response.status).toBe(200);
+      const body = yield* response.text;
+      const identity = Schema.decodeUnknownSync(Schema.fromJsonString(Identity))(body);
+      expect(identity.root).toBe((yield* stableOf(runs)).rootId);
+      expect(Object.keys(JSON.parse(body)).sort()).toEqual(['app', 'root']);
+      for (const leak of [projectRoot, runs, '.screw-bugs', 'runs', '/']) {
+        expect(body).not.toContain(leak);
+      }
+      expect((yield* get(IDENTITY_PATH, { host: 'evil.example' })).status).toBe(403);
+      const client = yield* HttpClient.HttpClient;
+      const post = yield* client.execute(HttpClientRequest.post(`${base}${IDENTITY_PATH}`));
+      expect(post.status).toBe(405);
+      // Only that exact path; nothing else under the dot folder.
+      expect((yield* get('/.screw-bugs/identity.json')).status).toBe(404);
+      expect((yield* get(`${IDENTITY_PATH}?x=1`)).status).toBe(404);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer uses the server of another process, and takes over once it is gone', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run, runs } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      // Another process's server for the same folder, on the stable port.
+      const elsewhere = yield* Scope.make();
+      const other = yield* startReportServer(runs).pipe(Scope.provide(elsewhere));
+      expect(other.reused).toBe(false);
+      yield* withReportServer(projectRoot, (server) =>
+        Effect.gen(function* () {
+          const url = yield* server.urlOf(report);
+          expect(url).toBe(`${other.base}/job-1/report.html`);
+          yield* Scope.close(elsewhere, Exit.void);
+          expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
+          // The next call finds the port free and serves on it itself.
+          expect(yield* server.urlOf(report)).toBe(url);
+          expect((yield* client.get(url!)).status).toBe(200);
+        }),
+      );
     }).pipe(Effect.scoped),
   );
 });

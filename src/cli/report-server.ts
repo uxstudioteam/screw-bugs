@@ -1,13 +1,30 @@
-import { NodeHttpServer } from '@effect/platform-node';
+import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
 // Boundary: NodeHttpServer serves a Node `http.Server`; this is the only thing taken from node:http.
 import { createServer } from 'node:http';
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Scope } from 'effect';
 import {
+  Config,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Schema,
+  Scope,
+  Semaphore,
+} from 'effect';
+import {
+  HttpClient,
+  HttpIncomingMessage,
+  HttpClientResponse,
   HttpServerRequest,
   HttpServerRespondable,
   HttpServerResponse,
   HttpStaticServer,
 } from 'effect/http';
+import { sha256 } from '../report/index.js';
 import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
@@ -21,6 +38,35 @@ import { Failure } from './failure.js';
  */
 
 export const REPORT_HOST = '127.0.0.1';
+
+/**
+ * Without `--port`, a project's report server takes a port from this range, the same one every
+ * time: a hash of the runs folder's real path picks it, so report links keep working across
+ * processes and sessions.
+ */
+export const STABLE_PORTS = { first: 41000, count: 1000 } as const;
+
+/**
+ * Says which runs folder a report server serves, so another process for the same folder can use
+ * it instead of starting its own. Answered after the same Host and method checks as files.
+ */
+export const IDENTITY_PATH = '/.screw-bugs/identity';
+
+/** What `IDENTITY_PATH` answers: a fixed marker, and a hash of the served folder, never its path. */
+export const Identity = Schema.Struct({
+  app: Schema.Literal('screw-bugs-report-server'),
+  root: Schema.String,
+});
+
+/** The hash that identifies a served folder (its real absolute path), as hex. */
+export const rootIdOf = (realRoot: string): string =>
+  Array.from(sha256(new TextEncoder().encode(`screw-bugs report root\0${realRoot}`)), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+
+/** The stable port for a served folder, from its `rootIdOf` hash. */
+export const stablePortOf = (rootId: string): number =>
+  STABLE_PORTS.first + (Number.parseInt(rootId.slice(0, 8), 16) % STABLE_PORTS.count);
 
 /** What a report links to; anything else is a 404. */
 export const SERVED_TYPES: Readonly<Record<string, string>> = {
@@ -84,6 +130,10 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const realRoot = yield* fs.realPath(root);
+  const identity = HttpServerResponse.jsonUnsafe({
+    app: 'screw-bugs-report-server',
+    root: rootIdOf(realRoot),
+  } satisfies typeof Identity.Type);
   const hosts = new Set([`${REPORT_HOST}:${port}`, `localhost:${port}`]);
   const serveStatic = yield* HttpStaticServer.make({
     root: realRoot,
@@ -120,6 +170,7 @@ export const makeReportApp = Effect.fnUntraced(function* (root: string, port: nu
         headers: { allow: 'GET, HEAD' },
       });
     }
+    if (request.url === IDENTITY_PATH) return identity;
     const file = yield* canonical(request.url);
     if (!file) return notFound;
     // The static server gets the canonical path alone, encoded so it decodes back to exactly it.
@@ -141,26 +192,77 @@ export const fileUrl = (path: Path.Path, base: string, root: string, file: strin
   return `${base}/${relative.split(path.sep).map(encodeURIComponent).join('/')}`;
 };
 
-/**
- * Starts the server for `root` on `port` (0 picks a free one) for as long as the scope is open,
- * and returns its base URL, such as `http://127.0.0.1:41234`.
- */
-export const startReportServer = (root: string, port: number) =>
+/** Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL. */
+const listen = (root: string, port: number) =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port, host: REPORT_HOST });
     const bound = 'port' in server.address ? server.address.port : port;
     yield* server.serve(yield* makeReportApp(root, bound));
     return `http://${REPORT_HOST}:${bound}`;
+  }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
+
+/** How long to wait for whatever holds a port to say what it is. */
+const IDENTITY_TIMEOUT = Duration.seconds(2);
+
+/**
+ * Whether a screw-bugs report server for the folder with `rootId` answers on `port`. Anything else
+ * there (another program, a server for another folder, no answer in time) is false.
+ */
+export const servesSameRoot = (port: number, rootId: string) =>
+  HttpClient.get(`http://${REPORT_HOST}:${port}${IDENTITY_PATH}`).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
+    Effect.map((identity) => identity.root === rootId),
+    Effect.timeout(IDENTITY_TIMEOUT),
+    Effect.scoped,
+    Effect.provide(NodeHttpClient.layerNodeHttp),
+    Effect.catch(() => Effect.succeed(false)),
+  );
+
+export interface Served {
+  /** Such as `http://127.0.0.1:41234`. */
+  readonly base: string;
+  /** Another process serves this folder there; this one holds nothing. */
+  readonly reused: boolean;
+}
+
+/**
+ * Serves `root` on `preferred` if it is free; uses the server already there if it serves the same
+ * folder; otherwise serves on a free port. Exported for tests, which pick `preferred`.
+ */
+export const serveOnPreferredPort = (root: string, preferred: number, rootId: string) =>
+  Effect.gen(function* () {
+    const own = yield* listen(root, preferred).pipe(
+      Effect.map(Option.some),
+      Effect.catchTag('ServeError', () => Effect.succeed(Option.none<string>())),
+    );
+    if (Option.isSome(own)) return { base: own.value, reused: false } satisfies Served;
+    if (yield* servesSameRoot(preferred, rootId)) {
+      return { base: `http://${REPORT_HOST}:${preferred}`, reused: true } satisfies Served;
+    }
+    return { base: yield* listen(root, 0), reused: false } satisfies Served;
+  });
+
+/**
+ * Serves `root` while the scope is open. With `port`, exactly there (0 picks a free one), failing
+ * if it is taken. Without, on the folder's stable port (see `STABLE_PORTS`), or the server for the
+ * same folder already on it, or else a free port.
+ */
+export const startReportServer = (root: string, port?: number) =>
+  Effect.gen(function* () {
+    if (port !== undefined) return { base: yield* listen(root, port), reused: false } as Served;
+    const fs = yield* FileSystem.FileSystem;
+    const rootId = rootIdOf(yield* fs.realPath(root));
+    return yield* serveOnPreferredPort(root, stablePortOf(rootId), rootId);
   }).pipe(
-    Effect.provide(NodeHttpServer.layerHttpServices),
     Effect.catchTag('ServeError', (error) =>
       Effect.fail(
         new Failure({
           code: ExitCode.Usage,
           reason: 'serve_failed',
           message:
-            `Could not serve reports on ${REPORT_HOST}:${port}` +
-            (port === 0 ? '' : ' (is the port in use? Try another --port, or leave it out)') +
+            `Could not serve reports on ${REPORT_HOST}:${port ?? 0}` +
+            (port ? ' (is the port in use? Try another --port, or leave it out)' : '') +
             `: ${String(error.cause)}`,
         }),
       ),
@@ -184,9 +286,11 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
 );
 
 /**
- * Report URLs for a long-lived process (the MCP server): the server starts on first need, on a
- * free port, and lives as long as the process. Without it, or when it cannot start, there is no
- * URL and callers give the file path alone.
+ * Report URLs for a long-lived process (the MCP server). The server starts on first need, on the
+ * project's stable port, and lives as long as the process. While another process serves the same
+ * folder there, its URL is given instead, and each later call checks again, so this process takes
+ * the port over once that one has gone. Without a server, or when none can start, there is no URL
+ * and callers give the file path alone.
  */
 export class ReportServer extends Context.Service<
   ReportServer,
@@ -204,11 +308,24 @@ export class ReportServer extends Context.Service<
         if (!(yield* serveEnabled)) return { urlOf: () => Effect.succeed(undefined) };
         const scope = yield* Scope.Scope;
         const fs = yield* FileSystem.FileSystem;
-        const base = yield* Effect.cached(
-          fs
+        const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+        const lock = yield* Semaphore.make(1);
+        /** The base URL of the server this process runs, once it runs one. */
+        let owned: string | undefined;
+
+        /** Starts or finds a server; one attempt at a time, so calls at once start one. */
+        const base = Effect.gen(function* () {
+          if (owned !== undefined) return Option.some(owned);
+          // A scope per attempt, kept only when this process ends up serving.
+          const attempt = yield* Scope.fork(scope);
+          const served = yield* fs
             .makeDirectory(root, { recursive: true })
-            .pipe(Effect.andThen(startReportServer(root, 0)), Scope.provide(scope), Effect.option),
-        );
+            .pipe(Effect.andThen(startReportServer(root)), Scope.provide(attempt), Effect.option);
+          if (Option.isSome(served) && !served.value.reused) owned = served.value.base;
+          else yield* Scope.close(attempt, Exit.void);
+          return Option.map(served, (s) => s.base);
+        }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
+
         return {
           urlOf: (file: string) =>
             base.pipe(
