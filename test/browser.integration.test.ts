@@ -16,6 +16,7 @@ import {
   CdpCalled,
   CdpDocument,
   ContentBox,
+  FrameInfo,
   ELSEWHERE_TIMEOUT_MS,
   NearText,
   newSession,
@@ -3515,6 +3516,49 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         ).toBe('Failure');
         expect(Schema.decodeUnknownExit(NearText)('Hi')._tag).toBe('Success');
         expect(Schema.decodeUnknownExit(NearText)(42)._tag).toBe('Failure');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'blocks an absence check on a frame whose description does not decode, and drops it from shots',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        const session = yield* newSession(browser, 'desktop', undefined);
+        yield* session.page.goto(url);
+        const [pw] = browser.contexts()[0]!.pages();
+        // The frame shows, but says it is visible with a string: its description does not fit.
+        yield* Effect.tryPromise(() =>
+          pw!.setContent(
+            `<p>Page</p><iframe class="f" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>` +
+              "<script>HTMLIFrameElement.prototype.checkVisibility = function () { return 'yes'; };</script>",
+          ),
+        );
+        // Unknown, so the text cannot be told absent: blocked, never passed.
+        const watched = yield* session.page.watchText('Nowhere', { frames: [] }, 400, {
+          timeoutMs: 800,
+        });
+        expect(watched).toEqual({
+          _tag: 'incomplete',
+          reason: expect.stringContaining('a frame in the page could not be read'),
+        });
+        // A screenshot is still taken, without the frame it could not describe.
+        const shot = yield* session.page.screenshot(path.join(root, 'a.png'), {
+          fullPage: false,
+        });
+        expect(shot.frames).toBeUndefined();
+        expect(shot.candidates.some((c) => c.text === 'Page')).toBe(true);
+        // A description without what it must have is refused too.
+        expect(Schema.decodeUnknownExit(FrameInfo)({ tag: 'iframe' })._tag).toBe('Failure');
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

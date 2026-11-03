@@ -29,6 +29,7 @@ import {
   type TextWatch,
 } from '../core/index.js';
 import {
+  AncestorNode,
   ATTR_VALUE_MAX,
   ATTRS_MAX,
   Box,
@@ -513,11 +514,29 @@ interface FrameScope {
   readonly holds: (child: Frame) => Effect.Effect<boolean | undefined>;
 }
 
+/** What `frameElementInfo` gives, decoded as it comes back from the page (see `FrameElementInfo`). */
+export const FrameInfo = Schema.Struct({
+  ...AncestorNode.fields,
+  role: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  ancestors: Schema.Array(AncestorNode),
+  moreAncestors: Schema.optionalKey(Schema.Boolean),
+  visible: Schema.Boolean,
+  opacity: Schema.Number,
+  clip: Schema.optionalKey(Box),
+  left: Schema.Number,
+  top: Schema.Number,
+  width: Schema.Number,
+  height: Schema.Number,
+  offsetWidth: Schema.Number,
+  offsetHeight: Schema.Number,
+});
+
 /**
  * The frames visible in the page, outer ones before those inside them, at most `max`, each
  * shown at least partly inside `view` (CSS pixels of the main viewport) and the frames around
- * it; with how many there were in all. A frame whose element cannot be read is left out, and
- * counted in `unread`.
+ * it; with how many there were in all. A frame whose element cannot be read, or whose description
+ * does not decode, is left out, and counted in `unread`.
  */
 const visibleFrames = (page: Page, view: Box, max: number, scope?: FrameScope) =>
   Effect.gen(function* () {
@@ -558,11 +577,14 @@ const visibleFrames = (page: Page, view: Box, max: number, scope?: FrameScope) =
             attempt(async () => {
               const handle = await child.frameElement();
               try {
-                const info = await handle.evaluate(frameElementInfo, {
-                  attrsMax: ATTRS_MAX,
-                  attrValueMax: ATTR_VALUE_MAX,
-                  ancestorsMax: FRAME_ANCESTORS_MAX,
-                });
+                // Decoded here, between the two calls on the handle; one that does not fit throws.
+                const info = Schema.decodeUnknownSync(FrameInfo)(
+                  await handle.evaluate(frameElementInfo, {
+                    attrsMax: ATTRS_MAX,
+                    attrValueMax: ATTR_VALUE_MAX,
+                    ancestorsMax: FRAME_ANCESTORS_MAX,
+                  }),
+                );
                 return { info, box: info.visible ? await handle.boundingBox() : null };
               } finally {
                 await handle.dispose();
@@ -661,7 +683,7 @@ const framePath = (listed: ReadonlyArray<VisibleFrame>, index: number) =>
       const css = yield* attempt(async () => {
         const handle = await frame.frameElement();
         try {
-          return await handle.evaluate(frameSelector);
+          return Schema.decodeUnknownSync(Schema.String)(await handle.evaluate(frameSelector));
         } finally {
           await handle.dispose();
         }
@@ -1219,7 +1241,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 timeout: remaining,
               }),
             firstLine,
-          );
+          ).pipe(decodedAs(Schema.Boolean));
           if (!multiple && files.length > 1)
             return yield* fail(tooMany(`The file input for ${what}`));
           return yield* attempt(
@@ -1269,7 +1291,10 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             firstLine,
           ),
         ),
-        Effect.map((href) => (typeof href === 'string' ? href : undefined)),
+        // Anything but a string (an SVG link's `href` is an object) is no address.
+        Effect.map((href) =>
+          Option.getOrUndefined(Schema.decodeUnknownOption(Schema.String)(href)),
+        ),
       );
     },
 
@@ -1398,7 +1423,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                       attempt(async () => {
                         const el = await child.frameElement();
                         try {
-                          return await holds(handle, el);
+                          // Not a boolean: whether it holds the frame is unknown, so it is unread.
+                          return Schema.decodeUnknownSync(Schema.Boolean)(await holds(handle, el));
                         } finally {
                           await el.dispose();
                         }
@@ -1642,7 +1668,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 timeout,
               }),
           (error) => `Could not scroll: ${firstLine(error)}`,
-        );
+        ).pipe(decodedAs(Schema.Number));
       }).pipe(thenPause);
     },
 
