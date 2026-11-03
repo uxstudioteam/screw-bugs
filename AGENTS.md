@@ -88,7 +88,11 @@ All code must:
   from each step's recorded action (`StepTiming.action`: kind, time on the video's clock, the
   mouse point and element box in viewport CSS pixels, the viewport size; never typed text),
   following the player's time. Nothing is injected into the page under test, and the video and
-  screenshots are never altered for it.
+  screenshots are never altered for it. Recording an action never changes how it behaves or
+  whether it passes: it only reads the page (never scrolls it or sends input; not even
+  Playwright's `trial` actions, which send real mouse events), within `PLACE_TIMEOUT_MS`. An
+  element's box and point are kept only when measured the same before and after the action (as
+  far as scrolling goes), so a step gets no point rather than a wrong one.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it

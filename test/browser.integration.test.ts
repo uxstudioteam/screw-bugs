@@ -3717,6 +3717,108 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     60_000,
   );
 
+  /**
+   * A session on a real browser, on a page made of `html`, with Playwright's own handle on it to
+   * read what the page got.
+   */
+  const sessionOn = (html: string) =>
+    Effect.gen(function* () {
+      // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+      const browser = yield* Effect.acquireRelease(
+        Effect.tryPromise(() =>
+          chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+        ),
+        (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+      );
+      const session = yield* newSession(browser, 'desktop', undefined);
+      yield* session.page.goto(url);
+      const pw = browser.contexts()[0]!.pages()[0]!;
+      yield* Effect.tryPromise(() => pw.setContent(html));
+      const read = <A>(expression: string) => Effect.tryPromise(() => pw.evaluate<A>(expression));
+      return { session, read, viewport: pw.viewportSize()! };
+    });
+
+  it.live(
+    'recording where it clicks never scrolls: a button that goes away when scrolled to early is still clicked',
+    () =>
+      Effect.gen(function* () {
+        // Below the fold and disabled for a while; scrolling to it while it is disabled removes
+        // it. Playwright scrolls only once it is enabled, so clicking it works.
+        const { session, read } = yield* sessionOn(
+          `<div style="height: 1500px"></div>` +
+            `<button id="b" disabled onclick="window.clicked = [event.clientX, event.clientY]">Go</button>` +
+            `<script>addEventListener('scroll', () => { if (b.disabled) b.remove() });` +
+            `setTimeout(() => { b.disabled = false }, 600)</script>`,
+        );
+        const click = yield* session.page.click(
+          { role: 'button', name: 'Go' },
+          { timeoutMs: 5_000 },
+        );
+        const clicked = yield* read<ReadonlyArray<number>>('window.clicked');
+        expect(clicked).toHaveLength(2);
+        // Scrolled to by Playwright, not by recording; still where the page got the click.
+        expect(Math.abs(click.point!.x - clicked[0]!)).toBeLessThanOrEqual(1);
+        expect(Math.abs(click.point!.y - clicked[1]!)).toBeLessThanOrEqual(1);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'records the point the page got a click at, or none, for a button that moves while disabled',
+    () =>
+      Effect.gen(function* () {
+        const { session, read } = yield* sessionOn(
+          `<button id="b" disabled style="position: absolute; left: 20px; top: 50px; width: 120px; height: 40px" ` +
+            `onclick="window.clicked = [event.clientX, event.clientY]">Move</button>` +
+            `<script>setTimeout(() => { b.style.left = '420px'; b.disabled = false }, 500)</script>`,
+        );
+        const click = yield* session.page.click({ role: 'button', name: 'Move' });
+        const clicked = yield* read<ReadonlyArray<number>>('window.clicked');
+        expect(clicked[0]).toBeCloseTo(480, 0);
+        // Where it was while it waited is never recorded as where it was clicked.
+        if (click.point !== undefined) {
+          expect(Math.abs(click.point.x - clicked[0]!)).toBeLessThanOrEqual(1);
+          expect(Math.abs(click.point.y - clicked[1]!)).toBeLessThanOrEqual(1);
+        }
+        if (click.target !== undefined) expect(click.target.x).toBeCloseTo(420, 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'records the point Playwright clicks for turned, half-shown and closing buttons, and sends the page only that click',
+    () =>
+      Effect.gen(function* () {
+        const { session, read, viewport } = yield* sessionOn(
+          `<button style="position: absolute; left: 100px; top: 100px; width: 120px; height: 40px; transform: rotate(30deg) scale(1.5)" ` +
+            `onclick="window.clicked = [event.clientX, event.clientY]">Turned</button>` +
+            `<button style="position: fixed; right: -60px; top: 300px; width: 120px; height: 40px" ` +
+            `onclick="window.clicked = [event.clientX, event.clientY]">Half</button>` +
+            `<button style="position: absolute; left: 400px; top: 200px; width: 120px; height: 40px" ` +
+            `onclick="window.clicked = [event.clientX, event.clientY]; this.remove()">Close</button>` +
+            `<script>window.seen = [];` +
+            `for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])` +
+            `addEventListener(type, () => seen.push(type), true)</script>`,
+        );
+        for (const name of ['Turned', 'Half', 'Close']) {
+          const click = yield* session.page.click({ role: 'button', name });
+          const clicked = yield* read<ReadonlyArray<number>>('window.clicked');
+          expect(Math.abs(click.point!.x - clicked[0]!)).toBeLessThanOrEqual(1);
+          expect(Math.abs(click.point!.y - clicked[1]!)).toBeLessThanOrEqual(1);
+          expect(click.point!.x).toBeLessThanOrEqual(viewport.width);
+          // One press and release, and nothing else.
+          expect(yield* read<ReadonlyArray<string>>('seen.splice(0)')).toEqual([
+            'pointerdown',
+            'mousedown',
+            'pointerup',
+            'mouseup',
+            'click',
+          ]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
   it.live(
     'drops non-finite numbers a page gives from what a screenshot saves',
     () =>

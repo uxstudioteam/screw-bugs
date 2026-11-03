@@ -700,7 +700,9 @@ painted into the video or the screenshots: a cursor that glides to each point th
 (the middle of the element in view, which is where Playwright clicks) and rests there, a ripple
 where it pressed, a ring around a field while it is typed into, and a short label such as
 `Click "Save"`, `Type "this is a new line"` or `Press Enter`, in the step's words. It follows
-the video's time, so seeking or pausing anywhere shows the state at that moment. With reduced
+the video's time, so seeking or pausing anywhere shows the state at that moment. Recording it
+never changes the run: it only reads the page, so a step whose element moved while Playwright
+waited for it gets no cursor point rather than a wrong one. With reduced
 motion the cursor jumps instead of gliding and there is no ripple. **Show cursor** under the video
 turns it off; the choice is remembered like the theme. Runs from before actions were recorded
 have none of it.
