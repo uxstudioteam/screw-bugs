@@ -84,6 +84,11 @@ All code must:
   `screw-bugs walkthrough`), just before it; the report links it only when it was written. Never
   by read paths, and never with `report-interrupted.html`. Its boxes over the video come only from
   a step's viewport screenshot that measured the acted-on element, drawn only around that moment.
+  Its cursor, click ripples, typing rings and action labels are an overlay drawn by its script
+  from each step's recorded action (`StepTiming.action`: kind, time on the video's clock, the
+  mouse point and element box in viewport CSS pixels, the viewport size; never typed text),
+  following the player's time. Nothing is injected into the page under test, and the video and
+  screenshots are never altered for it.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
