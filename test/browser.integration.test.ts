@@ -59,6 +59,9 @@ const pages: Record<string, string> = {
   '/frames-read': `<!doctype html><title>Frames</title>
     <iframe class="f" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>
     <iframe class="g" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>`,
+  // A page that says it is scrolled to Infinity.
+  '/scroll-infinite': `<!doctype html><title>Scroll</title><div style="height: 3000px">Tall</div>
+    <script>Object.defineProperty(window, 'scrollY', { get: () => Infinity });</script>`,
   // Text in boxes with nothing between them in the markup, inline text that runs on, and text
   // nobody sees.
   '/nav': `<!doctype html><title>Nav</title>
@@ -3573,7 +3576,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
-    'never calls a frame unique beside one it could not read',
+    'never calls a frame unique beside one it could not read, and blocks a scroll to Infinity',
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -3612,13 +3615,24 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                   { action: 'screenshot', name: 'read' },
                 ],
               },
+              {
+                id: 'scroll',
+                title: 'A page scrolled to Infinity',
+                steps: [
+                  { action: 'goto', url: '/scroll-infinite' },
+                  { action: 'scroll', by: 200 },
+                ],
+              },
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
           expect(ledger.cases.map((c) => [c.id, c.status])).toEqual([
             ['unread', 'passed'],
             ['read', 'passed'],
+            ['scroll', 'blocked'],
           ]);
+          // Its answer does not fit: the step is blocked, never passed with it.
+          expect(ledger.cases[2]!.reason).toContain('The page gave an answer that does not fit');
 
           const dir = path.join(root, '.screw-bugs', 'runs', jobId);
           const sidecar = (index: number, name: string) =>
@@ -3643,6 +3657,62 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           expect(read.framesUnread).toBeUndefined();
           expect(resolveHighlight(highlight, read)._tag).toBe('found');
         }).pipe(Effect.provide(engine));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'drops non-finite numbers a page gives from what a screenshot saves',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        // Boundary: Playwright's API is promises. The installed Chrome, else Playwright's own.
+        const browser = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        const session = yield* newSession(browser, 'desktop', undefined);
+        yield* session.page.goto(url);
+        const [pw] = browser.contexts()[0]!.pages();
+        // A frame whose element says it is Infinity wide: left out of the shot, and counted.
+        yield* Effect.tryPromise(() =>
+          pw!.setContent(
+            `<p>Page</p><iframe class="f" srcdoc="<p>Inside</p>" style="width: 300px; height: 150px"></iframe>` +
+              "<script>Object.defineProperty(document.querySelector('iframe'), 'offsetWidth', { get: () => Infinity });</script>",
+          ),
+        );
+        const framed = yield* session.page.screenshot(path.join(root, 'a.png'), {
+          fullPage: false,
+        });
+        expect(framed.frames).toBeUndefined();
+        expect(framed.framesUnread).toBe(1);
+        expect(framed.candidates.some((c) => c.text === 'Page')).toBe(true);
+        // A page whose pixel ratio is Infinity: its state is dropped, the screenshot still taken.
+        yield* Effect.tryPromise(() =>
+          pw!.setContent(
+            '<p>Page</p>' +
+              "<script>Object.defineProperty(window, 'devicePixelRatio', { get: () => Infinity });</script>",
+          ),
+        );
+        const scaled = yield* session.page.screenshot(path.join(root, 'b.png'), {
+          fullPage: false,
+        });
+        expect(scaled.candidates).toEqual([]);
+        expect(scaled.scale).toBe(1);
+        expect(scaled.width).toBeGreaterThan(0);
+        // Boxes and sizes: never NaN or ±Infinity, never negative sizes.
+        for (const box of [
+          { x: 0, y: 0, width: Number.NaN, height: 1 },
+          { x: Number.POSITIVE_INFINITY, y: 0, width: 1, height: 1 },
+          { x: 0, y: 0, width: -1, height: 1 },
+        ])
+          expect(Schema.decodeUnknownExit(ContentBox)(box)._tag).toBe('Failure');
+        expect(
+          Schema.decodeUnknownExit(ContentBox)({ x: -5, y: 0, width: 1, height: 1 })._tag,
+        ).toBe('Success');
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

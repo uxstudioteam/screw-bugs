@@ -517,6 +517,30 @@ interface FrameScope {
   readonly holds: (child: Frame) => Effect.Effect<boolean | undefined>;
 }
 
+/*
+ * Numbers as page functions give them. Playwright carries NaN and ±Infinity across, and
+ * `Schema.Number` lets them through, so these are finite; sizes are not negative and a scale is
+ * above 0. What does not fit fails to decode, as any other answer that does not fit.
+ */
+const PageNumber = Schema.Finite;
+const PageSize = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const PageScale = Schema.Finite.check(Schema.isGreaterThan(0));
+/** A box a page function gives, in CSS pixels: the stored `Box`, held to finite numbers. */
+export const PageBox = Schema.Struct({
+  x: PageNumber,
+  y: PageNumber,
+  width: PageSize,
+  height: PageSize,
+});
+/** A candidate as `captureState` gives it: its boxes are `PageBox`es. */
+const PageCandidate = Schema.Struct({
+  ...Candidate.fields,
+  box: PageBox,
+  content: Schema.optionalKey(PageBox),
+});
+/** An image fact as `mediaFacts` gives it: its size is finite. */
+const PageImageFact = Schema.Struct({ ...ImageFact.fields, width: PageSize, height: PageSize });
+
 /** What `frameElementInfo` gives, decoded as it comes back from the page (see `FrameElementInfo`). */
 export const FrameInfo = Schema.Struct({
   ...AncestorNode.fields,
@@ -525,14 +549,14 @@ export const FrameInfo = Schema.Struct({
   ancestors: Schema.Array(AncestorNode),
   moreAncestors: Schema.optionalKey(Schema.Boolean),
   visible: Schema.Boolean,
-  opacity: Schema.Number,
-  clip: Schema.optionalKey(Box),
-  left: Schema.Number,
-  top: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-  offsetWidth: Schema.Number,
-  offsetHeight: Schema.Number,
+  opacity: PageSize,
+  clip: Schema.optionalKey(PageBox),
+  left: PageNumber,
+  top: PageNumber,
+  width: PageSize,
+  height: PageSize,
+  offsetWidth: PageSize,
+  offsetHeight: PageSize,
 });
 
 /**
@@ -801,21 +825,21 @@ export const CdpCalled = Schema.Struct({
  * those of a screenshot's page state, in CSS pixels and without a frame.
  */
 export const CapturedState = Schema.Struct({
-  scale: Schema.Number,
-  scrollX: Schema.Number,
-  scrollY: Schema.Number,
-  candidates: Schema.Array(Candidate),
+  scale: PageScale,
+  scrollX: PageNumber,
+  scrollY: PageNumber,
+  candidates: Schema.Array(PageCandidate),
   nodes: Schema.Array(PageNode),
   truncated: Schema.optionalKey(Truncated),
 });
 /** What `contentOf` gives. */
-export const ContentBox = Schema.UndefinedOr(Box);
+export const ContentBox = Schema.UndefinedOr(PageBox);
 /** What `nearText` gives. */
 export const NearText = Schema.UndefinedOr(Schema.String);
 
 /** What `mediaFacts` gives, decoded as it comes back from the page. */
 const MediaFactsResult = Schema.Struct({
-  images: Schema.Array(ImageFact),
+  images: Schema.Array(PageImageFact),
   links: Schema.Array(LinkFact),
 });
 
@@ -1671,7 +1695,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 timeout,
               }),
           (error) => `Could not scroll: ${firstLine(error)}`,
-        ).pipe(decodedAs(Schema.Number));
+        ).pipe(decodedAs(PageNumber));
       }).pipe(thenPause);
     },
 
