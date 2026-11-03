@@ -266,11 +266,30 @@ export class Engine extends Context.Service<
       const renderReport = (job: JobRecord, ledger: CaseLedger, interrupted = false) =>
         Effect.gen(function* () {
           const write = (own: ReportBundle) => {
+            // The walkthrough goes first, so the report links it only once it is there; a
+            // walkthrough that could not be written leaves the report without the link.
             if (!interrupted)
-              return bounded(
-                runFiles.html,
-                storage.writeReport(job.jobId, renderer.html(own)),
-              ).pipe(Effect.map((path) => ({ path, bundle: own })));
+              return Effect.sync(() => renderer.walkthrough(own)).pipe(
+                Effect.flatMap((page) =>
+                  bounded(
+                    runFiles.walkthrough,
+                    storage.writeFile(job.jobId, runFiles.walkthrough, page),
+                  ),
+                ),
+                Effect.as<ReportBundle>({
+                  ...own,
+                  files: { ...own.files, walkthrough: runFiles.walkthrough },
+                }),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.succeed(own),
+                ),
+                Effect.flatMap((bundle) =>
+                  bounded(
+                    runFiles.html,
+                    storage.writeReport(job.jobId, renderer.html(bundle)),
+                  ).pipe(Effect.map((path) => ({ path, bundle }))),
+                ),
+              );
             const bundle = { ...own, files: { ...own.files, html: runFiles.interruptedHtml } };
             return bounded(
               runFiles.interruptedHtml,
