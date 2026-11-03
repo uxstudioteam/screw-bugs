@@ -708,8 +708,7 @@ processes, sessions and `report --serve`, as long as one of them serves the proj
   free one).
 
 **Proving a server is this project's.** Each project has a secret, `.screw-bugs/report-server.secret`:
-32 random bytes, made on first use, readable by its owner only (mode 0600; on Windows, where file
-modes do not apply, it gets the access new files there get by default). A server is reused only if
+32 random bytes, made on first use, readable by its owner only (mode 0600). A server is reused only if
 it answers a challenge: `GET /.screw-bugs/identity?nonce=<64 hex digits>` (a fresh random nonce)
 must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>" }`, where
 `root` is a hash of the runs folder's real path (never the path) and `proof` is an HMAC-SHA256,
@@ -717,6 +716,12 @@ under the secret, of the nonce, that hash and the port it answers on. Only a pro
 the secret can answer, and an answer passed on from this project's server on another port does not
 fit. The endpoint has the same Host and method checks as everything else, and answers 404 when the
 server has no secret. A secret that others can read is not used, and nothing is reused then.
+
+On Windows there are no proofs: mode 0600 does not make a file private there (a folder's inherited
+access rules may let other users read it), so a secret could be read and proofs forged. So on
+Windows no secret is made, another process's server is never reused (not even this project's), and
+a taken project port always means a free port of the server's own. Links there last as long as the
+process that gave them, unless it got the project's port.
 
 This check cannot stop a process from taking the port after it, such as one that grabs it in the
 moment between another screw-bugs process stopping and this one trying the port again. Links given
