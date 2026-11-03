@@ -1,6 +1,6 @@
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { Effect, Path, Schema } from 'effect';
+import { Effect, Option, Path, Schema } from 'effect';
 import { LEDGER_FILE } from '../store-local/index.js';
 import {
   CaseSpec,
@@ -17,6 +17,7 @@ import {
 import type { Failure } from './failure.js';
 import { type FindingsResult, MAX_WAIT_SECONDS, Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
+import { ReportServer } from './report-server.js';
 
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
@@ -26,6 +27,8 @@ import { PackageInfo } from './package-info.js';
  * one line per field; the full pack is evidence.json. start_run whose upload files are missing or
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
  * one sentence asking the agent to create them, then the project folder.
+ * Wherever a report path is given, its http://127.0.0.1 URL follows on the next line (see
+ * `ReportServer`), for browsers built into coding tools, which cannot open file:// pages.
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -307,6 +310,18 @@ export const makeMcpServer = Effect.gen(function* () {
   const ops = yield* Operations;
   const path = yield* Path.Path;
   const { name, version } = yield* PackageInfo;
+  const reportServer = yield* Effect.serviceOption(ReportServer);
+  /** The report's path, then its URL on the local report server (for in-tool browsers). */
+  const reportLinks = (reportPath: string | undefined) =>
+    reportPath === undefined
+      ? Effect.succeed([])
+      : Option.match(reportServer, {
+          onNone: () => Effect.succeed([reportPath]),
+          onSome: (server) =>
+            server
+              .urlOf(reportPath)
+              .pipe(Effect.map((url) => (url ? [reportPath, url] : [reportPath]))),
+        });
   // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
   // server was made with (clock, config, logger), not a fresh default runtime.
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -342,8 +357,14 @@ export const makeMcpServer = Effect.gen(function* () {
     },
     ({ jobId, waitSeconds }) =>
       run(
-        ops.runStatus(jobId, { waitSeconds }),
-        ({ ledger, runDir, reportPath, evidence, evidencePath }) =>
+        ops
+          .runStatus(jobId, { waitSeconds })
+          .pipe(
+            Effect.flatMap((status) =>
+              reportLinks(status.reportPath).pipe(Effect.map((report) => ({ ...status, report }))),
+            ),
+          ),
+        ({ ledger, runDir, report, evidence, evidencePath }) =>
           reply(formatStatus(ledger, evidence), [
             runDir,
             path.join(runDir, LEDGER_FILE),
@@ -351,7 +372,7 @@ export const makeMcpServer = Effect.gen(function* () {
             ...evidence.videos.flatMap((v) =>
               v.path !== undefined && isOver(ledger) ? [path.join(runDir, v.path)] : [],
             ),
-            ...(reportPath ? [reportPath] : []),
+            ...report,
           ]),
       ),
   );
@@ -364,12 +385,16 @@ export const makeMcpServer = Effect.gen(function* () {
       inputSchema: input(SubmitFindingsInput),
     },
     ({ jobId, findings }) =>
-      run(ops.submitFindings(jobId, findings), (result) =>
-        reply(formatFindings(result), [
-          result.path,
-          ...(result.reportPath ? [result.reportPath] : []),
-          ...result.annotated,
-        ]),
+      run(
+        ops
+          .submitFindings(jobId, findings)
+          .pipe(
+            Effect.flatMap((result) =>
+              reportLinks(result.reportPath).pipe(Effect.map((report) => ({ result, report }))),
+            ),
+          ),
+        ({ result, report }) =>
+          reply(formatFindings(result), [result.path, ...report, ...result.annotated]),
       ),
   );
 

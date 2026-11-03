@@ -8,6 +8,7 @@ import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
+import { ReportServer } from './report-server.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
@@ -22,7 +23,8 @@ const AppVersionLive = Layer.effect(
 );
 
 /**
- * The production wiring: the engine on top of the local adapters, for one project folder. It
+ * The production wiring: the engine on top of the local adapters, and the report server, for one
+ * project folder. It
  * needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
  */
 export const appLayer = (projectRoot: string) =>
@@ -40,6 +42,8 @@ export const appLayer = (projectRoot: string) =>
       ),
     ),
     Layer.provideMerge(PackageInfo.layer),
+    // Starts nothing until the MCP server first gives a report URL.
+    Layer.merge(ReportServer.layer(projectRoot)),
   );
 
 /** Runs the CLI and resolves to the process exit code. */

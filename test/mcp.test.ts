@@ -8,6 +8,7 @@ import { Failure } from '../src/cli/failure.js';
 import { formatDoctor, formatStatus, LISTED_CASES, makeMcpServer } from '../src/cli/mcp.js';
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
+import { ReportServer } from '../src/cli/report-server.js';
 import {
   Engine,
   HEARTBEAT_INTERVAL_MS,
@@ -138,9 +139,12 @@ const ops: Operations['Service'] = {
 };
 
 /** Speaks raw JSON-RPC to the server, so the test needs no MCP client package. */
-const connect = (with_: Operations['Service'] = ops) =>
+const connect = (with_: Operations['Service'] = ops, reportServer?: ReportServer['Service']) =>
   Effect.gen(function* () {
-    const server = yield* makeMcpServer.pipe(Effect.provideService(Operations, with_));
+    const server = yield* makeMcpServer.pipe(
+      Effect.provideService(Operations, with_),
+      reportServer ? Effect.provideService(ReportServer, reportServer) : (self) => self,
+    );
     const [client, serverSide] = InMemoryTransport.createLinkedPair();
     yield* Effect.promise(() => server.connect(serverSide));
     const pending = new Map<number, (message: any) => void>();
@@ -434,6 +438,60 @@ layer(platform)('MCP server', (it) => {
       });
       expect(bad.result.isError).toBe(true);
       expect(text(bad)).toContain('findings.headline');
+    }),
+  );
+
+  /** A report server that gives a URL for files under the runs folder, as the real one does. */
+  const reportServer: ReportServer['Service'] = {
+    urlOf: (file) =>
+      Effect.succeed(
+        file.startsWith('/p/.screw-bugs/runs/')
+          ? `http://127.0.0.1:4321/${file.slice('/p/.screw-bugs/runs/'.length)}`
+          : undefined,
+      ),
+  };
+
+  it.effect('run_status and submit_findings give the report URL after its path', () =>
+    Effect.gen(function* () {
+      const request = yield* connect(ops, reportServer);
+      const status = text(
+        yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+      );
+      expect(status.split('\n').slice(-2)).toEqual([
+        '/p/.screw-bugs/runs/job-1/report.html',
+        'http://127.0.0.1:4321/job-1/report.html',
+      ]);
+      const saved = text(
+        yield* request('tools/call', {
+          name: 'submit_findings',
+          arguments: {
+            jobId: 'job-1',
+            findings: { headline: 'Login is broken.', fixes: [], cases: [] },
+          },
+        }),
+      );
+      expect(saved).toContain(
+        '/p/.screw-bugs/runs/job-1/report.html\nhttp://127.0.0.1:4321/job-1/report.html\n',
+      );
+    }),
+  );
+
+  it.effect('start_run gives no report URL, and starts no server, before there is a report', () =>
+    Effect.gen(function* () {
+      let asked = 0;
+      const request = yield* connect(ops, {
+        urlOf: () =>
+          Effect.sync(() => {
+            asked++;
+            return undefined;
+          }),
+      });
+      const response = yield* request('tools/call', {
+        name: 'start_run',
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+      });
+      expect(text(response)).not.toContain('http://127.0.0.1');
+      expect(asked).toBe(0);
     }),
   );
 

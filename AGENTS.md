@@ -19,7 +19,8 @@ All code must:
   launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
-  (`src/cli/signals.ts`, the process ID layer). Functions that run inside the page under test
+  (`src/cli/signals.ts`, the process ID layer), and `node:http`'s `createServer` for the report
+  server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`) are plain browser code.
 
 ## Module boundaries
@@ -41,7 +42,7 @@ All code must:
   its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
   at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
   (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
-  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report). Never
+  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report and its URL). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
@@ -51,6 +52,11 @@ All code must:
   with synthetic test content and start again; then the project folder. Never DOM or logs.
   `screw-bugs run` exits with `FilesNeeded` (7), and `--json` lists the files. screw-bugs never
   creates the files itself.
+- Wherever a reply gives a report path (`run_status`, `submit_findings`), the report's
+  `http://127.0.0.1:<port>/…` URL on the MCP server's report server follows it on its own line,
+  for browsers built into coding tools that cannot open `file://`. The server starts on first need,
+  one per MCP process; `SCREW_BUGS_SERVE=0` turns it off (then the path alone). It binds
+  127.0.0.1, checks the Host header and serves only report files inside `.screw-bugs/runs`.
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.
