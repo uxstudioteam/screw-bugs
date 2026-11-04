@@ -692,7 +692,12 @@ the next one plays. Cases that did not pass are listed at the top, each with a l
 was decided, and the step that decided one says its status and reason, in the report's words.
 While a step that acted on an element is playing, a box over the video shows that element: taken
 from the step's screenshot of the viewport, measured as the step ran, and drawn only around the
-moment it was measured. Steps with no such measurement get no box.
+moment it was measured. Steps with no such measurement get no box. Boxes on the video, on the
+report's screenshots and on the annotated copies are placed where the screen showed the element,
+also on a phone, where a page without a viewport meta tag is laid out wider than the screen and
+shown smaller, or a page is zoomed in: each screenshot records the visual viewport its boxes were
+measured in (`visual` in `ledger.json` and its page state). Where that cannot be told for sure,
+and in runs on a phone from before it was recorded, no box is drawn and the report says why.
 
 Over the video it also shows what the mouse and keyboard did, drawn by the page from where and when
 each action happened as the run recorded it (`steps[].action` in `ledger.json`), never painted into
