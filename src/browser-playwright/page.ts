@@ -644,18 +644,25 @@ const STAMP_SLACK_MS = 1;
 /** The trusted input the page under test got, while an action ran (see `watchInput`). */
 export interface InputWatch {
   /**
-   * Runs `act` untouched, and gives with its result the first event of `types` that reached the
-   * page while it ran and was dispatched no earlier than when it began; undefined when none did.
+   * Runs `act` untouched, and gives with its result `dispatched`: what reads the first event of
+   * `types` that reached the page while it ran (dispatched no earlier than when it began and no
+   * later than when it returned); undefined when none was heard. Read it as late as the step
+   * allows, after its pause: the browser reports an event on another channel than the one `act`
+   * returns on, so it may come in only after `act` has returned.
    */
   readonly during: <A, E>(
     types: ReadonlySet<Dispatched['type']>,
     act: Effect.Effect<A, E>,
-  ) => Effect.Effect<{ readonly value: A; readonly dispatched: Dispatched | undefined }, E>;
+  ) => Effect.Effect<
+    { readonly value: A; readonly dispatched: Effect.Effect<Dispatched | undefined> },
+    E
+  >;
 }
 
 /** An `InputWatch` that sees nothing: every action is recorded without a time or a point. */
 const unobserved: InputWatch = {
-  during: (_types, act) => Effect.map(act, (value) => ({ value, dispatched: undefined })),
+  during: (_types, act) =>
+    Effect.map(act, (value) => ({ value, dispatched: Effect.succeed(undefined) })),
 };
 
 /**
@@ -670,6 +677,15 @@ const unobserved: InputWatch = {
  * `document.open` (which removes every listener of its window) and browsers without CDP report
  * nothing, and so do actions there.
  *
+ * An event comes in after the action that sent it may have returned: Playwright's input returns
+ * when the browser acknowledges it on Playwright's own CDP session, while the binding call comes
+ * from the page's renderer on this one, and the two are not ordered (under load the call came in
+ * after a click had returned). So an action's watcher stays open, taking only events dispatched
+ * while the action ran, until a call this session sends to the renderer afterwards is answered:
+ * the renderer answers on the same channel it reports binding calls on, after every report it
+ * sent before. That waits on nothing: the step reads its event after its pause, and an event
+ * still not in then is not recorded.
+ *
  * Setting up never fails the session: without it, every action reports nothing. The CDP session
  * is let go of when the scope closes, before the session's context is.
  */
@@ -678,6 +694,8 @@ const watchInput = (page: Page): Effect.Effect<InputWatch, never, Scope.Scope> =
     interface Watcher {
       readonly types: ReadonlySet<string>;
       readonly since: number;
+      /** When the action returned; until then, any time after `since`. */
+      until: number;
       first: Dispatched | undefined;
     }
     const watchers = new Set<Watcher>();
@@ -690,10 +708,14 @@ const watchInput = (page: Page): Effect.Effect<InputWatch, never, Scope.Scope> =
         if (
           watcher.first === undefined &&
           watcher.types.has(dispatched.type) &&
-          dispatched.at >= watcher.since - STAMP_SLACK_MS
+          dispatched.at >= watcher.since - STAMP_SLACK_MS &&
+          dispatched.at <= watcher.until + STAMP_SLACK_MS
         )
           watcher.first = dispatched;
     };
+    const scope = yield* Effect.scope;
+    /** The session set up, once it is. */
+    let watching: CDPSession | undefined;
     yield* Effect.gen(function* () {
       const session = yield* Effect.acquireRelease(
         attempt(() => page.context().newCDPSession(page), firstLine),
@@ -728,6 +750,7 @@ const watchInput = (page: Page): Effect.Effect<InputWatch, never, Scope.Scope> =
           }),
         firstLine,
       );
+      watching = session;
     }).pipe(Effect.timeoutOption(INPUT_SETUP_TIMEOUT_MS), Effect.ignore);
     return {
       during: (types, act) =>
@@ -735,14 +758,31 @@ const watchInput = (page: Page): Effect.Effect<InputWatch, never, Scope.Scope> =
           const watcher: Watcher = {
             types,
             since: yield* Clock.currentTimeMillis,
+            until: Infinity,
             first: undefined,
           };
+          const session = watching;
+          // Answered once every binding call the renderer sent before it has come in.
+          const caughtUp =
+            session === undefined
+              ? Effect.void
+              : within(
+                  INPUT_SETUP_TIMEOUT_MS,
+                  attempt(() => session.send('Runtime.getIsolateId'), firstLine),
+                );
           const value = yield* Effect.acquireUseRelease(
             Effect.sync(() => watchers.add(watcher)),
             () => act,
-            () => Effect.sync(() => watchers.delete(watcher)),
+            () =>
+              Effect.gen(function* () {
+                watcher.until = yield* Clock.currentTimeMillis;
+                yield* caughtUp.pipe(
+                  Effect.ensuring(Effect.sync(() => watchers.delete(watcher))),
+                  Effect.forkIn(scope),
+                );
+              }),
           );
-          return { value, dispatched: watcher.first };
+          return { value, dispatched: Effect.sync(() => watcher.first) };
         }),
     } satisfies InputWatch;
   });
@@ -1249,6 +1289,21 @@ const pageOperations = (
   };
 
   /**
+   * The step's pause (see `thenPause`), then the trace of the action that began at `began`, from
+   * the event `InputWatch.during` gave: read once the pause is over, when an event the browser
+   * dispatched while the action ran has come in.
+   */
+  const tracedAfterPause = (
+    began: number,
+    dispatched: Effect.Effect<Dispatched | undefined>,
+    pointer: boolean,
+  ) =>
+    Effect.sleep(NAVIGATION_START_MS).pipe(
+      Effect.andThen(dispatched),
+      Effect.map((event) => traceOf(began, event, pointer)),
+    );
+
+  /**
    * The trace of an action that sends no input, such as scrolling: when it returned, and the
    * element measured after it, where it acted: `box` as `boundingBox` gives it, shown at the
    * visual viewport's `scale` then (see `visibleFrames`), so where it shows in the viewport.
@@ -1580,8 +1635,7 @@ const pageOperations = (
                 : firstLine(error),
           ),
         );
-        yield* Effect.sleep(NAVIGATION_START_MS);
-        return traceOf(began, dispatched, true);
+        return yield* tracedAfterPause(began, dispatched, true);
       }),
 
     fill: (target, value, wait) =>
@@ -1644,6 +1698,7 @@ const pageOperations = (
             (error) =>
               `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
           );
+          yield* Effect.sleep(NAVIGATION_START_MS);
           return {} satisfies ActionTrace;
         }
 
@@ -1665,8 +1720,8 @@ const pageOperations = (
           () => chooser.setFiles([...files], { timeout: remaining }),
           (error) => `The files could not be chosen for ${what}: ${firstLine(error)}`,
         );
-        return traceOf(startedAt, dispatched, true);
-      }).pipe(thenPause),
+        return yield* tracedAfterPause(startedAt, dispatched, true);
+      }),
 
     // The keyboard never waits for navigations.
     press: (key) =>
@@ -1679,8 +1734,8 @@ const pageOperations = (
             (error) => `Could not press ${key}: ${firstLine(error)}`,
           ),
         );
-        return traceOf(began, dispatched, false);
-      }).pipe(thenPause),
+        return yield* tracedAfterPause(began, dispatched, false);
+      }),
 
     linkUrl: (target, wait) => {
       const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
