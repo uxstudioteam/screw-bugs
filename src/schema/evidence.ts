@@ -93,9 +93,12 @@ export const StepAction = Schema.Struct({
    */
   atMs: Schema.optionalKey(Schema.Number),
   /**
-   * Where the mouse pressed, in the viewport: the point of the trusted mouse event the browser
-   * dispatched to the page's main frame for it. Only for actions that pressed the mouse, and only
-   * when that event was seen: not in a child frame, nor one stopped before it reached its element.
+   * Where the mouse pressed, in the viewport as the video shows it (`viewport`, in its CSS pixels):
+   * the point of the trusted mouse event the browser dispatched to the page's main frame for it,
+   * where it was on the screen, so a page laid out wider than the viewport or zoomed in is
+   * accounted for. Only for actions that pressed the mouse, and only when that event was seen
+   * (not in a child frame, nor one stopped before it reached its element) and where it showed was
+   * certain.
    */
   point: Schema.optionalKey(Point),
   /**

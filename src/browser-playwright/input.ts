@@ -31,6 +31,8 @@ interface InputEvent {
   readonly target: unknown;
   readonly clientX?: unknown;
   readonly clientY?: unknown;
+  readonly screenX?: unknown;
+  readonly screenY?: unknown;
 }
 type Listener = (event: InputEvent) => void;
 interface Target {
@@ -39,6 +41,9 @@ interface Target {
 }
 interface World extends Target {
   readonly top: unknown;
+  readonly screenX: unknown;
+  readonly screenY: unknown;
+  readonly visualViewport: { readonly scale: unknown } | null;
   [binding: string]: unknown;
 }
 
@@ -51,13 +56,23 @@ interface World extends Target {
  * on the way (by Playwright itself, when something covers what it would click as it presses; or
  * by the page's own capture listeners) never reached the page's element and is not reported.
  *
+ * Where it pressed is given as the event's `screenX` and `screenY`: on the widget the page is drawn
+ * in, in CSS pixels of the viewport Playwright set, which is what the video shows. `clientX` and
+ * `clientY` are in the page's layout viewport instead, which the video shows scaled and moved
+ * whenever the visual viewport is: a mobile page without a viewport meta tag laid out 980 wide on
+ * a phone, or one zoomed in. Sent along to check the screen point against: `clientX`, `clientY`,
+ * the visual viewport's `scale`, and the window's own `screenX` and `screenY` (where Playwright's
+ * emulation puts the widget on the screen; see `framePoint` in page.ts).
+ *
  * It does nothing a page could notice, not even in timing: it reads only the event's own plain
- * fields (`type`, `isTrusted`, `target`, `clientX`, `clientY`, which the browser fixed when it
- * made the event) and the clock. Nothing that makes the browser bring its style or layout up to
- * date mid-dispatch, which starts and cancels CSS transitions the page's own listeners set off:
- * no element boxes, no `offsetX` or `layerX`, no computed style, no `innerWidth`. It writes
- * nothing to the DOM. Everything is caught: nothing it does can throw into the page, and the
- * binding answers nothing, so there is no promise to reject.
+ * fields (`type`, `isTrusted`, `target`, `clientX`, `clientY`, `screenX`, `screenY`, which the
+ * browser fixed when it made the event), the window's `screenX` and `screenY`, the visual
+ * viewport's `scale`, and the clock. None of these makes the browser bring its style or layout up
+ * to date mid-dispatch, which starts and cancels CSS transitions the page's own listeners set off
+ * (tested: the visual viewport's offsets and size, and CDP's `Page.getLayoutMetrics`, all do). So
+ * no element boxes, no `offsetX` or `layerX`, no computed style, no `visualViewport.offsetLeft`.
+ * It writes nothing to the DOM. Everything is caught: nothing it does can throw into the page, and
+ * the binding answers nothing, so there is no promise to reject.
  */
 export const observeInput = (binding: string, types: ReadonlyArray<string>): void => {
   const world = globalThis as unknown as World;
@@ -86,10 +101,16 @@ export const observeInput = (binding: string, types: ReadonlyArray<string>): voi
       // the page's, so it runs first. Not the event's `timeStamp`, which is when the input was
       // made, possibly long before, while the page was busy. On a clock the page cannot change.
       const at = Date.now();
-      const point =
-        typeof event.clientX === 'number' && typeof event.clientY === 'number'
-          ? { x: event.clientX, y: event.clientY }
-          : {};
+      const numbers = {
+        x: event.screenX,
+        y: event.screenY,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        scale: world.visualViewport?.scale,
+        windowX: world.screenX,
+        windowY: world.screenY,
+      };
+      const point = Object.values(numbers).every((n) => typeof n === 'number') ? numbers : {};
       const listener: Listener = (reached) => {
         if (reached !== event) return;
         try {
