@@ -582,14 +582,23 @@ const FRAME_SLACK_PX = 1;
  * Checked against the layout point: the visual viewport is never left of or above the layout one,
  * so `clientX - x / scale`, its offset, is at least 0, and so is `clientY - y / scale`. A screen
  * point that is not on the widget (a window at the origin with the browser's toolbar above the
- * page) fails that. Device pixels play no part: `screenX` is in CSS pixels at any device scale.
+ * page) fails that when the page is not moved. Device pixels play no part: `screenX` is in CSS
+ * pixels at any device scale.
+ *
+ * Never in a `headed` browser: its window, at the screen's origin too, has the browser's own
+ * toolbars above the page, so `screenY` is that much below the frame's point, and a page whose
+ * visual viewport is moved down passes the check all the same (tested: zoomed in twice and moved
+ * to 30,100, a press shows 87 px above where `screenY` has it). Nothing on the event tells the
+ * two apart, so a headed browser records no point.
  */
 export const framePoint = (
   dispatched: Dispatched,
   viewport: { readonly width: number; readonly height: number },
+  browser: { readonly headed: boolean },
 ): Point | undefined => {
   const { x, y, clientX, clientY, scale, windowX, windowY } = dispatched;
   if (
+    browser.headed ||
     x === undefined ||
     y === undefined ||
     clientX === undefined ||
@@ -1175,6 +1184,8 @@ const pageOperations = (
   page: Page,
   watch: ReturnType<typeof watchContext>,
   input: InputWatch,
+  /** Whether the browser shows a window of its own (see `framePoint`). */
+  launched: { readonly headed: boolean },
 ): BrowserPage => {
   const { settle, refused } = watch;
 
@@ -1228,7 +1239,8 @@ const pageOperations = (
   ): ActionTrace => {
     if (dispatched === undefined) return {};
     const viewport = viewportNow();
-    const point = pointer && viewport !== undefined ? framePoint(dispatched, viewport) : undefined;
+    const point =
+      pointer && viewport !== undefined ? framePoint(dispatched, viewport, launched) : undefined;
     return {
       afterMs: Math.max(0, dispatched.at - began),
       ...(point !== undefined ? { point } : {}),
@@ -2531,6 +2543,8 @@ export const newSession = (
   browser: PlaywrightBrowser,
   device: Device,
   video: { readonly dir: string; readonly path: string } | undefined,
+  /** How `browser` was launched: whether it shows a window of its own (see `framePoint`). */
+  launched: { readonly headed: boolean },
   /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
   observed = true,
 ) =>
@@ -2629,7 +2643,7 @@ export const newSession = (
     // Let go of before the context closes: finalizers run last added first.
     const input = observed ? yield* watchInput(page) : unobserved;
     return {
-      page: pageOperations(page, watch, input),
+      page: pageOperations(page, watch, input, launched),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
           for (const other of context.pages()) if (other !== page) await other.close();
