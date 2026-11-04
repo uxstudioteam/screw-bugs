@@ -58,6 +58,7 @@ import {
   NODES_MAX,
   type PageFacts,
   PageNode,
+  type Point,
   type ShotFrame,
   type Target,
   Truncated,
@@ -543,11 +544,66 @@ export const Dispatched = Schema.Struct({
   type: Schema.Literals(INPUT_EVENTS),
   /** When the browser dispatched it to the page, in ms since the epoch. */
   at: PageNumber,
+  /** A mouse press's `screenX` and `screenY`: where it pressed on the widget (see `framePoint`). */
   x: Schema.optionalKey(PageNumber),
   y: Schema.optionalKey(PageNumber),
+  /** Its `clientX` and `clientY`: the same point in the page's layout viewport. */
+  clientX: Schema.optionalKey(PageNumber),
+  clientY: Schema.optionalKey(PageNumber),
+  /** The visual viewport's `scale` then: screen pixels per layout pixel. */
+  scale: Schema.optionalKey(PageNumber),
+  /** The window's `screenX` and `screenY` then: where the widget is on the screen. */
+  windowX: Schema.optionalKey(PageNumber),
+  windowY: Schema.optionalKey(PageNumber),
 });
 export type Dispatched = typeof Dispatched.Type;
 const dispatchedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Dispatched));
+
+/** How far, in CSS pixels, a press may be outside where `framePoint` can place it. */
+const FRAME_SLACK_PX = 1;
+
+/**
+ * Where a mouse press shows in the video, in CSS pixels of `viewport` (the size Playwright set,
+ * which the video shows whole); undefined unless that is certain.
+ *
+ * Not `clientX` and `clientY`: those are in the page's layout viewport, while the video shows the
+ * visual viewport, scaled to fill the frame and moved by pinch zoom. On a phone a page without a
+ * viewport meta tag is laid out 980 wide and shown at 0.41, so a press at `clientX` 250 is 25%
+ * across the video, not 62%. Measuring the visual viewport (`visualViewport.offsetLeft`, CDP's
+ * `Page.getLayoutMetrics`) brings the page's style and layout up to date, which a page can notice
+ * (see `observeInput`), so it is not measured. The event's `screenX` and `screenY` are the
+ * point on the widget the page is drawn in, which is the frame, in its CSS pixels: the browser
+ * fixed them when it made the event from Playwright's input. They are the point when the widget is
+ * at the screen's origin, as Playwright's emulation puts it whenever it sets a viewport (the
+ * window's own `screenX` and `screenY` are 0), and the press is inside the frame.
+ *
+ * Checked against the layout point: the visual viewport is never left of or above the layout one,
+ * so `clientX - x / scale`, its offset, is at least 0, and so is `clientY - y / scale`. A screen
+ * point that is not on the widget (a window at the origin with the browser's toolbar above the
+ * page) fails that. Device pixels play no part: `screenX` is in CSS pixels at any device scale.
+ */
+export const framePoint = (
+  dispatched: Dispatched,
+  viewport: { readonly width: number; readonly height: number },
+): Point | undefined => {
+  const { x, y, clientX, clientY, scale, windowX, windowY } = dispatched;
+  if (
+    x === undefined ||
+    y === undefined ||
+    clientX === undefined ||
+    clientY === undefined ||
+    scale === undefined ||
+    scale <= 0 ||
+    windowX !== 0 ||
+    windowY !== 0
+  )
+    return undefined;
+  const inside = (n: number, size: number) => n >= -FRAME_SLACK_PX && n <= size + FRAME_SLACK_PX;
+  if (!inside(x, viewport.width) || !inside(y, viewport.height)) return undefined;
+  if (clientX - x / scale < -FRAME_SLACK_PX || clientY - y / scale < -FRAME_SLACK_PX)
+    return undefined;
+  return { x, y };
+};
 
 /**
  * How much earlier than the action's start an event may be dispatched and still be the action's:
@@ -1116,9 +1172,9 @@ const pageOperations = (
   /**
    * The trace of an action that began at `began`, from the trusted event it reached the page with
    * (`InputWatch.during`): when the browser dispatched it and, for a mouse press (`pointer`),
-   * where it pressed, in the viewport Playwright set. Recording never touches the action itself.
-   * Nothing when no event of it was seen: then the step has no time or point rather than a
-   * guessed one.
+   * where it shows in the video, in the viewport Playwright set (`framePoint`). Recording never
+   * touches the action itself. Nothing when no event of it was seen, and no point unless where it
+   * shows is certain: then the step has no time or point rather than a guessed one.
    */
   const traceOf = (
     began: number,
@@ -1127,11 +1183,10 @@ const pageOperations = (
   ): ActionTrace => {
     if (dispatched === undefined) return {};
     const viewport = viewportNow();
+    const point = pointer && viewport !== undefined ? framePoint(dispatched, viewport) : undefined;
     return {
       afterMs: Math.max(0, dispatched.at - began),
-      ...(pointer && dispatched.x !== undefined && dispatched.y !== undefined
-        ? { point: { x: dispatched.x, y: dispatched.y } }
-        : {}),
+      ...(point !== undefined ? { point } : {}),
       ...(viewport !== undefined ? { viewport } : {}),
     };
   };

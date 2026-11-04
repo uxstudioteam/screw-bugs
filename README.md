@@ -702,7 +702,10 @@ a ripple where it pressed, a ring around a field typed into (the step's box, whe
 video's time, so seeking or pausing anywhere shows the state at that moment. Where and when the
 mouse pressed or a key went down is the trusted `pointerdown`, `mousedown` or `keydown` the browser
 actually dispatched to the page, watched (in Chromium) from an isolated world that page scripts
-cannot see, reading nothing from the page as it does; recording it never changes the run. Only
+cannot see, reading nothing from the page as it does; recording it never changes the run. The
+point is where the press was on the screen, so it lands on the right spot of the video also on a
+phone, where a page without a viewport meta tag is laid out wider than the screen and shown
+smaller, or a page is zoomed in; when that cannot be told for sure, the step has no point. Only
 those count, because a page cannot make them trusted itself. It can make trusted edits
 (`document.execCommand`), so typing into a field, and files set on a file input directly, have no
 time or point of their own: their label shows while the step plays. A step whose input was not

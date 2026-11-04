@@ -18,6 +18,7 @@ import {
   ContentBox,
   FrameInfo,
   ELSEWHERE_TIMEOUT_MS,
+  framePoint,
   NearText,
   newSession,
   REVEAL,
@@ -544,6 +545,49 @@ const serve = () =>
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
+
+describe('where a press shows in the video', () => {
+  const view = { width: 402, height: 681 };
+  const press = {
+    type: 'pointerdown' as const,
+    at: 0,
+    x: 101.7,
+    y: 91.5,
+    clientX: 250,
+    clientY: 225,
+    scale: 0.4069,
+    windowX: 0,
+    windowY: 0,
+  };
+
+  it('is the press on the widget, which is the frame, when it checks out', () => {
+    // A page laid out 980 wide on a phone, shown at 0.41: 25% across, not 62%.
+    expect(framePoint(press, view)).toEqual({ x: 101.7, y: 91.5 });
+    // Zoomed in twice and moved 30 and 20 along: (216 - 30) × 2.
+    expect(
+      framePoint({ ...press, x: 372, y: 380, clientX: 216, clientY: 210, scale: 2 }, view),
+    ).toEqual({ x: 372, y: 380 });
+  });
+
+  it('is nothing when it is not certain', () => {
+    const { x: _x, ...noScreen } = press;
+    const { scale: _scale, ...noScale } = press;
+    // A key, or an observer that could not read every number.
+    expect(framePoint(noScreen, view)).toBeUndefined();
+    expect(framePoint(noScale, view)).toBeUndefined();
+    expect(framePoint({ ...press, scale: 0 }, view)).toBeUndefined();
+    // A widget not at the screen's origin: a window Playwright did not emulate.
+    expect(framePoint({ ...press, windowX: 300 }, view)).toBeUndefined();
+    expect(framePoint({ ...press, windowY: 200 }, view)).toBeUndefined();
+    // A toolbar above the page: the screen point is below where the layout point allows.
+    expect(
+      framePoint({ ...press, x: 250, y: 305, clientX: 250, clientY: 225, scale: 1 }, view),
+    ).toBeUndefined();
+    // Outside the frame.
+    expect(framePoint({ ...press, x: 403.5 }, view)).toBeUndefined();
+    expect(framePoint({ ...press, y: -2 }, view)).toBeUndefined();
+  });
+});
 
 describe('mobile device profile', () => {
   it('is an iPhone Playwright knows', () => {
@@ -3720,10 +3764,15 @@ describe.skipIf(!found)('a real run in a real browser', () => {
    * A session on a real browser, on a served page made of `html`, with Playwright's own handle on
    * it to read what the page got. Without `observed`, the input it gets is not watched.
    */
-  const sessionOn = (html: string, observed = true, given?: Chromium) =>
+  const sessionOn = (
+    html: string,
+    observed = true,
+    given?: Chromium,
+    device: 'desktop' | 'mobile' = 'desktop',
+  ) =>
     Effect.gen(function* () {
       const browser = given ?? (yield* launched);
-      const session = yield* newSession(browser, 'desktop', undefined, observed);
+      const session = yield* newSession(browser, device, undefined, observed);
       yield* session.page.goto(servedPage(html));
       const pw = browser.contexts().at(-1)!.pages()[0]!;
       const read = <A>(expression: string) => Effect.tryPromise(() => pw.evaluate<A>(expression));
@@ -4182,6 +4231,145 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(traces.press.afterMs).toBeGreaterThanOrEqual(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
+  );
+
+  /**
+   * Where the pure magenta in a screenshot of the viewport is, at its middle, in CSS pixels of the
+   * viewport Playwright set (what the video shows). Read by drawing the image in a page of its own.
+   */
+  const magentaIn = (browser: Chromium, png: Buffer) =>
+    Effect.acquireUseRelease(
+      Effect.tryPromise(() => browser.newPage()),
+      (reader) =>
+        Effect.tryPromise(() =>
+          reader.evaluate<{ x: number; y: number } | null>(
+            `(async (src) => {
+              const image = new Image();
+              image.src = src;
+              await image.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = image.width;
+              canvas.height = image.height;
+              const context = canvas.getContext('2d');
+              context.drawImage(image, 0, 0);
+              const { data } = context.getImageData(0, 0, image.width, image.height);
+              let sx = 0, sy = 0, n = 0;
+              for (let i = 0; i < data.length; i += 4)
+                if (data[i] > 230 && data[i + 1] < 25 && data[i + 2] > 230) {
+                  const p = i / 4;
+                  sx += p % image.width;
+                  sy += Math.floor(p / image.width);
+                  n++;
+                }
+              return n === 0 ? null : { x: sx / n + 0.5, y: sy / n + 0.5 };
+            })(${JSON.stringify(`data:image/png;base64,${png.toString('base64')}`)})`,
+          ),
+        ),
+      (reader) => Effect.tryPromise(() => reader.close()).pipe(Effect.ignore),
+    );
+
+  it.live(
+    'puts a press on a phone where the video shows it, whatever the page is laid out and zoomed to',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        const frame = devices[MOBILE_DEVICE]!.viewport;
+        const button = (style: string) =>
+          `<style>body { margin: 0 }</style><button id="b" style="position: absolute; ${style}; border: 0; outline: none; background: #f0f; color: #f0f">Go</button>`;
+        // The visual viewport each page ends up with: offset, width and scale, as CDP gives it.
+        const layout = (on: On) =>
+          Effect.tryPromise(async () => {
+            const cdp = await on.pw.context().newCDPSession(on.pw);
+            const { cssVisualViewport: v } = await cdp.send('Page.getLayoutMetrics');
+            await cdp.detach();
+            return v;
+          });
+        const cases = [
+          {
+            name: 'no viewport meta tag: laid out 980 wide',
+            html: `<div style="width: 980px; height: 2000px"></div>${button('left: 210px; top: 205px; width: 80px; height: 40px')}`,
+            width: 980,
+            scale: 402 / 980,
+          },
+          {
+            name: 'a viewport meta tag at scale 1',
+            html: `<meta name="viewport" content="width=device-width, initial-scale=1"><div style="height: 2000px"></div>${button('left: 210px; top: 205px; width: 80px; height: 40px')}`,
+            width: 402,
+            scale: 1,
+          },
+          {
+            name: 'zoomed in twice by the page',
+            html: `<meta name="viewport" content="width=device-width, initial-scale=2"><div style="height: 2000px"></div>${button('left: 60px; top: 60px; width: 80px; height: 40px')}`,
+            width: 201,
+            scale: 2,
+          },
+          {
+            name: 'zoomed in twice by the browser',
+            html: `<meta name="viewport" content="width=device-width, initial-scale=1"><div style="height: 2000px"></div>${button('left: 60px; top: 60px; width: 80px; height: 40px')}`,
+            zoom: true,
+            width: 201,
+            scale: 2,
+          },
+        ];
+        for (const c of cases) {
+          const on = yield* sessionOn(c.html, true, browser, 'mobile');
+          if (c.zoom === true)
+            yield* Effect.tryPromise(async () => {
+              const cdp = await on.pw.context().newCDPSession(on.pw);
+              await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+              await cdp.detach();
+            });
+          const click = yield* on.session.page.click({ css: '#b' });
+          const visual = yield* layout(on);
+          expect(visual.clientWidth, c.name).toBeCloseTo(c.width, 0);
+          expect(visual.scale, c.name).toBeCloseTo(c.scale, 2);
+          // The point is in the frame the video shows: the viewport Playwright set.
+          expect(click.viewport, c.name).toEqual(frame);
+          const shot = yield* Effect.tryPromise(() => on.pw.screenshot({ scale: 'css' }));
+          const shown = yield* magentaIn(browser, shot);
+          expect(shown, c.name).not.toBeNull();
+          expect(click.point, c.name).toBeDefined();
+          expect(Math.abs(click.point!.x - shown!.x), c.name).toBeLessThanOrEqual(2);
+          expect(Math.abs(click.point!.y - shown!.y), c.name).toBeLessThanOrEqual(2);
+        }
+
+        // Zoomed in twice and the visual viewport moved: the page marks where it got the press,
+        // at the point in the document, and that is where the press shows. (Playwright itself
+        // presses off the middle of what it clicks once the visual viewport has moved, and
+        // cannot click a smaller element at all: its own point is not where the press shows.)
+        const on = yield* sessionOn(
+          `<meta name="viewport" content="width=device-width, initial-scale=2"><style>body { margin: 0 }</style>` +
+            `<button id="b" style="display: block; width: 402px; height: 400px; border: 0; outline: none; background: #ddd">Go</button>` +
+            `<div style="height: 2000px"></div>` +
+            `<script>addEventListener('pointerdown', (e) => { const m = document.createElement('i');` +
+            ` m.style.cssText = 'position: absolute; width: 6px; height: 6px; background: #f0f; pointer-events: none; left: ' + (e.pageX - 3) + 'px; top: ' + (e.pageY - 3) + 'px';` +
+            ` document.body.append(m) })</script>`,
+          true,
+          browser,
+          'mobile',
+        );
+        yield* Effect.tryPromise(async () => {
+          await on.pw.mouse.move(100, 100);
+          await on.pw.mouse.wheel(60, 40);
+        });
+        yield* Effect.sleep('300 millis');
+        const moved = yield* layout(on);
+        expect(moved.offsetX).toBeGreaterThan(0);
+        expect(moved.offsetY).toBeGreaterThan(0);
+        const click = yield* on.session.page.click({ css: '#b' });
+        const visual = yield* layout(on);
+        expect(visual.offsetX).toBeGreaterThan(0);
+        expect(visual.scale).toBeCloseTo(2, 2);
+        const shown = yield* magentaIn(
+          browser,
+          yield* Effect.tryPromise(() => on.pw.screenshot({ scale: 'css' })),
+        );
+        expect(shown).not.toBeNull();
+        expect(click.point).toBeDefined();
+        expect(Math.abs(click.point!.x - shown!.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(click.point!.y - shown!.y)).toBeLessThanOrEqual(2);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    90_000,
   );
 
   it.live(

@@ -164,7 +164,10 @@ export interface ActionTrace {
    * fill or files set on a file input directly (a page can make their edits itself).
    */
   readonly afterMs?: number | undefined;
-  /** Where the mouse pressed, in the viewport in CSS pixels, when it did. */
+  /**
+   * Where the mouse pressed, in the viewport in CSS pixels, as the video shows it (not in the
+   * page's layout, which a phone may show scaled or zoomed), when it did and that is certain.
+   */
   readonly point?: Point | undefined;
   /** The element acted on, in the viewport in CSS pixels, when it could be measured. */
   readonly target?: Box | undefined;
