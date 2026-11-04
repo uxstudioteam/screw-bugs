@@ -146,16 +146,26 @@ All code must:
   last check that got an answer is 24 hours old, and in a running MCP server daily, or an hour
   after a check that got none (never sooner than a minute; the loop does not start when the check
   is off or has no cache folder). A 404 is an answer (nothing known). A CLI command that started a
-  due check waits for it after writing all its output, at most 3 s from the check's start, and
-  exits with the same code; with no check due it exits at once. It is cached outside the project
-  (`<user cache folder>/screw-bugs/update-check.json`, written atomically; a broken file is
-  empty). Off with `CI=true` or `SCREW_BUGS_UPDATE_CHECK=0`.
+  due check waits for it after writing all its output, and exits with the same code; with no
+  check due it exits at once. The line before a command and the wait after it hold the command
+  back at most 3 s together, whatever the registry or filesystem does: all cache file work is
+  interruptible (never `Effect.uninterruptible`), so neither that cap, the MCP server's shutdown
+  nor the process's exit ever waits on a stalled filesystem. It is cached outside the project
+  (`<user cache folder>/screw-bugs/update-check.json`, written through a temporary file of its own
+  and an atomic rename; a write cut short may leave its temporary file, which nothing reads and
+  the next write removes after an hour; a broken cache file is empty). Off with `CI=true` or
+  `SCREW_BUGS_UPDATE_CHECK=0`.
   The CLI says a newer version in one stderr line at most once a day, only to a terminal, never
   with `--json` and never for `mcp`. screw-bugs never installs an update.
 - `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's `update`
   check (a warning) says, first that applies: restart the MCP server (it runs an older build or
   version than is installed now), `cd <checkout> && pnpm build` (a git checkout whose `dist/` was
   built from another commit; skipped without a stamp), or the update command.
+- A command for a folder (a project dependency's or a checkout's update, the rebuild) is
+  `cd <folder> && <command>` only for a POSIX path, single-quoted when needed. For a Windows path
+  (drive letter or UNC) it is never `cd …&&`: in cmd that does not change the drive, and `cd /d`
+  is not PowerShell's or Git Bash's. The command is given alone, with `in the folder <path>` in
+  the text (doctor's action, the MCP instructions' sentence, the CLI line).
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (Playwright's
   ffmpeg, without which runs have no video) never fails doctor or changes its exit code.
 

@@ -139,48 +139,34 @@ const PLAIN_WORD = /^[A-Za-z0-9_./:@+,=-]+$/;
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 /**
- * What is not literal inside double quotes in every shell a Windows user's agent may run: `"`
- * (cmd, PowerShell, Git Bash), `$` and `` ` `` (PowerShell, Git Bash), `%` and `!` (cmd), the
- * typographic quotes PowerShell also takes as quotes, `\\` and a `\` before the closing quote (Git
- * Bash takes them as escapes), and control characters.
+ * A POSIX path as one shell word, quoted only when it needs to be: single quotes (`'` as `'\''`),
+ * inside which a POSIX shell expands nothing, so `$()`, backticks and `$VAR` stay text.
  */
-// oxlint-disable-next-line no-control-regex -- control characters are what it looks for.
-const UNSAFE_IN_DOUBLE_QUOTES = /["$`%!\u2018-\u201f\x00-\x1f\x7f]|\\\\|\\$/;
+export const shellWord = (word: string): string =>
+  PLAIN_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 
 /**
- * A path as one shell word, quoted only when it needs to be; none when no quoting is safe.
+ * `command` to run in `folder`: `cd <folder> && command` for a POSIX path; for a Windows path, the
+ * command alone with the folder to run it in.
  *
- * A POSIX path is single-quoted (`'` as `'\''`): a POSIX shell expands nothing inside, so `$()`,
- * backticks and `$VAR` stay text. A Windows path cannot be: cmd does not take single quotes as
- * quotes, and PowerShell reads `'\''` differently (it would run a `$(…)` after it). It is
- * double-quoted, which cmd, PowerShell and Git Bash all take literally unless the path holds one
- * of `UNSAFE_IN_DOUBLE_QUOTES`; then no form is safe in all three, so there is no word, and the
- * caller names the folder instead of putting it in a command.
- */
-export const shellWord = (word: string): string | undefined => {
-  if (PLAIN_WORD.test(word)) return word;
-  if (!WINDOWS_PATH.test(word)) return `'${word.replaceAll("'", "'\\''")}'`;
-  return UNSAFE_IN_DOUBLE_QUOTES.test(word) ? undefined : `"${word}"`;
-};
-
-/**
- * `command` to run in `folder`: `cd <folder> && command`, or, when the folder's path cannot be
- * quoted safely (see `shellWord`), the command alone with the folder to run it in.
+ * A Windows path never gets a `cd`: in cmd, `cd "D:\app"` from a prompt on C: only changes D:'s
+ * folder and stays on C:, so the command would run in the wrong project; `cd /d` is not understood
+ * by PowerShell or Git Bash; and no quoting of a path is literal in all three.
  */
 export const inFolder = (
   folder: string,
   command: string,
-): { readonly command: string; readonly cwd?: string } => {
-  const word = shellWord(folder);
-  return word === undefined ? { command, cwd: folder } : { command: `cd ${word} && ${command}` };
-};
+): { readonly command: string; readonly cwd?: string } =>
+  WINDOWS_PATH.test(folder)
+    ? { command, cwd: folder }
+    : { command: `cd ${shellWord(folder)} && ${command}` };
 
 /** The command that brings this copy up to date, and where it goes. */
 export interface UpdateCommand {
   readonly command: string;
   /** `config`: the command goes in the MCP config instead of being run. */
   readonly runs: 'shell' | 'config';
-  /** The folder to run it in, when its path could not be put in the command (see `inFolder`). */
+  /** The folder to run it in, when it is not in the command (see `inFolder`). */
   readonly cwd?: string;
 }
 
