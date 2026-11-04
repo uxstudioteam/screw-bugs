@@ -1036,15 +1036,12 @@ export const CdpCalled = Schema.Struct({
   exceptionDetails: Schema.optionalKey(Schema.Unknown),
 });
 
-/** The isolated world `visualScaleNow` reads the visual viewport's scale in. */
+/** The isolated world `visualScaleNow` and `visualOriginNow` read the visual viewport in. */
 const MEASURE_WORLD = 'screw-bugs-measure';
 const FrameTreeRead = Schema.Struct({
   frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }),
 });
 const IsolatedWorldMade = Schema.Struct({ executionContextId: Schema.Int });
-const ScaleRead = Schema.Struct({
-  result: Schema.Struct({ value: PageScale }),
-});
 
 /**
  * What `captureState` gives, decoded as it comes back from the page: its candidates and nodes are
@@ -1291,43 +1288,62 @@ const pageOperations = (
     );
 
   /**
-   * The main frame's visual viewport `scale` now (see `VisualViewport`), read from an isolated
-   * world of the page that no page script can see, through the page's own CDP session. Reading it
-   * brings no style or layout up to date (tested: unlike its offsets and size), so a page cannot
-   * tell it was read, however often. Undefined without CDP or when it cannot be read.
+   * Evaluates `expression` in the main frame's isolated world (see `MEASURE_WORLD`), through the
+   * page's own CDP session, decoding its value with `schema`. Undefined without CDP or when it
+   * cannot be read.
    */
   let measureWorld: number | undefined;
-  const visualScaleNow = Effect.gen(function* () {
-    const session = yield* sessionOfPage;
-    if (session === null) return undefined;
-    const read = (contextId: number) =>
-      cdp(
-        session,
-        'Runtime.evaluate',
-        { expression: 'visualViewport.scale', contextId, returnByValue: true },
-        ScaleRead,
-      ).pipe(Effect.map((answer) => answer.result.value));
-    const world = Effect.gen(function* () {
-      const { frameTree } = yield* cdp(session, 'Page.getFrameTree', {}, FrameTreeRead);
-      const { executionContextId } = yield* cdp(
-        session,
-        'Page.createIsolatedWorld',
-        { frameId: frameTree.frame.id, worldName: MEASURE_WORLD },
-        IsolatedWorldMade,
+  const measured = <A, I>(expression: string, schema: Schema.Codec<A, I, never, never>) =>
+    Effect.gen(function* () {
+      const session = yield* sessionOfPage;
+      if (session === null) return undefined;
+      const read = (contextId: number) =>
+        cdp(
+          session,
+          'Runtime.evaluate',
+          { expression, contextId, returnByValue: true },
+          Schema.Struct({ result: Schema.Struct({ value: schema }) }),
+        ).pipe(Effect.map((answer) => answer.result.value));
+      const world = Effect.gen(function* () {
+        const { frameTree } = yield* cdp(session, 'Page.getFrameTree', {}, FrameTreeRead);
+        const { executionContextId } = yield* cdp(
+          session,
+          'Page.createIsolatedWorld',
+          { frameId: frameTree.frame.id, worldName: MEASURE_WORLD },
+          IsolatedWorldMade,
+        );
+        measureWorld = executionContextId;
+        return executionContextId;
+      });
+      // The world made earlier is gone once the page loads another document: then a new one.
+      return yield* (measureWorld === undefined ? world : Effect.succeed(measureWorld)).pipe(
+        Effect.flatMap(read),
+        Effect.catch(() => Effect.flatMap(world, read)),
+        Effect.timeoutOption(MEASURE_TIMEOUT_MS),
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
       );
-      measureWorld = executionContextId;
-      return executionContextId;
     });
-    // The world made earlier is gone once the page loads another document: then a new one.
-    const scale = yield* (measureWorld === undefined ? world : Effect.succeed(measureWorld)).pipe(
-      Effect.flatMap(read),
-      Effect.catch(() => Effect.flatMap(world, read)),
-      Effect.timeoutOption(MEASURE_TIMEOUT_MS),
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    );
-    return scale;
-  });
+
+  /**
+   * The main frame's visual viewport `scale` now (see `VisualViewport`), read from an isolated
+   * world of the page that no page script can see. Reading it brings no style or layout up to
+   * date (tested: unlike its offsets and size), so a page cannot tell it was read, however often.
+   * Undefined without CDP or when it cannot be read.
+   */
+  const visualScaleNow = measured('visualViewport.scale', PageScale);
+
+  /**
+   * Where the main frame's visual viewport is in its layout viewport now (`offsetLeft`,
+   * `offsetTop`), read like `visualScaleNow`. Reading the offsets brings style and layout up to
+   * date, which a page can notice: only for where they already are (`watchText` reads after
+   * measuring the page's own boxes, which does that). Undefined without CDP or when it cannot be
+   * read.
+   */
+  const visualOriginNow = measured(
+    '[visualViewport.offsetLeft, visualViewport.offsetTop]',
+    Schema.Tuple([PageNumber, PageNumber]),
+  ).pipe(Effect.map((read) => (read === undefined ? undefined : { x: read[0], y: read[1] })));
 
   /**
    * Reads what the closed shadow roots in `docs` show, which no page script can reach: CDP lists
@@ -1791,28 +1807,49 @@ const pageOperations = (
               );
               if (rootFrame === null)
                 return { _tag: 'incomplete', reason: `the frames in the page ${outOfTime}` };
+              const whereItLooks =
+                target === undefined && frames.length === 0 ? 'the page' : 'where it looks';
+              // Frame boxes are measured from the visual viewport's top left, and what clips a
+              // frame in the page from the layout's: on a phone zoomed in and moved, they differ by
+              // where the visual viewport is. Read before and after the frames are measured (both
+              // right after their own boxes, so the page's layout is already up to date and the
+              // reads change nothing it can notice); when it cannot be read or moved meanwhile,
+              // which frames show cannot be told. Without frames it plays no part.
+              const framed = page.mainFrame().childFrames().length > 0;
+              const origin = framed ? yield* visualOriginNow : { x: 0, y: 0 };
+              const unplaced = {
+                _tag: 'incomplete',
+                reason: `where the frames in ${whereItLooks} show on the screen ${outOfTime}`,
+              } as const;
+              if (origin === undefined) return unplaced;
               // Only the frames inside where it looks are measured, counted and read.
               const visible = yield* within(
                 FRAMES_TIMEOUT_MS,
-                visibleFrames(page, EVERYWHERE, FRAMES_LISTED_MAX, {
-                  root: rootFrame,
-                  holds: (child) =>
-                    within(
-                      MEASURE_TIMEOUT_MS,
-                      attempt(async () => {
-                        const el = await child.frameElement();
-                        try {
-                          // Not a boolean: whether it holds the frame is unknown, so it is unread.
-                          return Schema.decodeUnknownSync(Schema.Boolean)(await holds(handle, el));
-                        } finally {
-                          await el.dispose();
-                        }
-                      }, firstLine),
-                    ),
-                }),
+                visibleFrames(
+                  page,
+                  EVERYWHERE,
+                  FRAMES_LISTED_MAX,
+                  {
+                    root: rootFrame,
+                    holds: (child) =>
+                      within(
+                        MEASURE_TIMEOUT_MS,
+                        attempt(async () => {
+                          const el = await child.frameElement();
+                          try {
+                            // Not a boolean: whether it holds the frame is unknown, so it is unread.
+                            return Schema.decodeUnknownSync(Schema.Boolean)(
+                              await holds(handle, el),
+                            );
+                          } finally {
+                            await el.dispose();
+                          }
+                        }, firstLine),
+                      ),
+                  },
+                  origin,
+                ),
               );
-              const whereItLooks =
-                target === undefined && frames.length === 0 ? 'the page' : 'where it looks';
               if (visible === undefined)
                 return { _tag: 'incomplete', reason: `the frames in ${whereItLooks} ${outOfTime}` };
               // A frame whose element could not be read: whether it is there to see is unknown.
@@ -1823,6 +1860,12 @@ const pageOperations = (
                   _tag: 'incomplete',
                   reason: `${whereItLooks} shows more than ${FRAMES_LISTED_MAX} frames, more than are read`,
                 };
+              // Frames that came meanwhile were measured without it; it moved, or it went.
+              if (framed || page.mainFrame().childFrames().length > 0) {
+                const after = framed ? yield* visualOriginNow : undefined;
+                if (after === undefined || after.x !== origin.x || after.y !== origin.y)
+                  return unplaced;
+              }
               const where = visible.listed.flatMap((frame, index) =>
                 frame.inScope && frame.opacity >= SEEN_OPACITY ? [index] : [],
               );

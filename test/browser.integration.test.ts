@@ -4659,6 +4659,60 @@ describe.skipIf(!found)('a real run in a real browser', () => {
   );
 
   it.live(
+    'sees text in a clipped frame on a phone zoomed in and moved, and none where it is cut away',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        /**
+         * A frame saying FORBIDDEN in a 150×150 box that clips it, at 300,100 in the layout; with
+         * `away`, the frame sits past the box's right edge, so the box cuts all of it away.
+         */
+        const page = (scale: number | undefined, away: boolean) =>
+          (scale === undefined
+            ? ''
+            : `<meta name="viewport" content="width=device-width, initial-scale=${scale}">`) +
+          `<style>html, body { margin: 0; overflow-x: hidden }</style><p>Welcome</p><div style="height: 2000px"></div>` +
+          `<div style="position: absolute; left: 300px; top: 100px; width: 150px; height: 150px; overflow: hidden">` +
+          `<iframe style="${away ? 'margin-left: 200px; ' : ''}width: 150px; height: 150px; border: 0" srcdoc="<p style='margin: 0'>FORBIDDEN</p>"></iframe></div>`;
+        const watch = (on: On) =>
+          on.session.page.watchText('FORBIDDEN', { frames: [] }, 400, { timeoutMs: 2_000 });
+        /** Moves the phone's visual viewport 150 along, by a wheel, as a person's swipe would. */
+        const panned = (on: On) =>
+          Effect.gen(function* () {
+            yield* Effect.tryPromise(async () => {
+              await on.pw.mouse.move(100, 100);
+              await on.pw.mouse.wheel(300, 0);
+            });
+            yield* Effect.sleep('300 millis');
+            const at = yield* on.read<[number, number, number]>(
+              '[visualViewport.scale, visualViewport.offsetLeft, scrollX]',
+            );
+            // The visual viewport moved in the layout, which itself did not.
+            expect(at).toEqual([2, 150, 0]);
+          });
+
+        // On a phone zoomed in twice and moved 150 along, the frame shows: never absent.
+        const zoomed = yield* sessionOn(page(2, false), true, browser, 'mobile');
+        yield* panned(zoomed);
+        const seen = yield* watch(zoomed);
+        expect(seen).toEqual({
+          _tag: 'shown',
+          seen: { as: 'text', value: 'FORBIDDEN', frames: [{ css: 'iframe' }] },
+        });
+        // Cut away by the box, it is absent there too.
+        const cut = yield* sessionOn(page(2, true), true, browser, 'mobile');
+        yield* panned(cut);
+        expect(yield* watch(cut)).toEqual({ _tag: 'absent' });
+        // Not zoomed, as before: shown where it shows, absent where it is cut away.
+        const plain = yield* sessionOn(page(undefined, false), true, browser);
+        expect((yield* watch(plain))._tag).toBe('shown');
+        const plainCut = yield* sessionOn(page(undefined, true), true, browser);
+        expect(yield* watch(plainCut)).toEqual({ _tag: 'absent' });
+      }).pipe(Effect.scoped),
+    60_000,
+  );
+
+  it.live(
     'leaves a page that follows its selection where it would be without recording',
     () =>
       Effect.gen(function* () {
