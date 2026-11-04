@@ -527,8 +527,8 @@ A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` opti
 [Frames](#frames)). When several elements match, the first visible one is used.
 
 Cases run one after another, in job order, in one browser session (one test user in one browser),
-recorded as one continuous video (`video/session-1.webm`, at most 1280×720). Cookies and storage
-carry over from one case to the next, so a case can rely on what an earlier one did (signing in)
+recorded as one continuous video (`video/session-1.webm`, at the viewport's own size: 1280×800 on a
+desktop, 402×680 on a phone). Cookies and storage carry over from one case to the next, so a case can rely on what an earlier one did (signing in)
 and can be affected by it. A failed or blocked case does not stop the session; only a browser that
 crashes does, and the cases after it are then `not_verified`. A case whose first step is not `goto`
 starts at the job URL, unless it continues (see below). A job without cases gets one "page loads" case: it opens the URL, passes when there is no HTTP
