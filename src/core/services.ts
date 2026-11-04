@@ -16,6 +16,7 @@ import type {
   ShotFrame,
   Target,
   Truncated,
+  VisualViewport,
   WaitState,
 } from '../schema/index.js';
 import type {
@@ -76,6 +77,11 @@ export interface ShotCapture {
   readonly targetAfterMs?: number | undefined;
   /** Why `target` has no box although it was measured, such as it being off the image. */
   readonly targetProblem?: string | undefined;
+  /**
+   * The visual viewport `target` and the boxes below were measured in, which they account for (see
+   * `Shot.visual`); undefined when that could not be told for sure, with boxes as older runs had.
+   */
+  readonly visual?: VisualViewport | undefined;
   /** Elements on the page a highlight may name (see `ShotPage`), at most `CANDIDATES_MAX`. */
   readonly candidates: ReadonlyArray<Candidate>;
   /** Set when the page held more elements than `candidates` (see `Truncated`). */
@@ -169,8 +175,13 @@ export interface ActionTrace {
    * page's layout, which a phone may show scaled or zoomed), when it did and that is certain.
    */
   readonly point?: Point | undefined;
-  /** The element acted on, in the viewport in CSS pixels, when it could be measured. */
+  /**
+   * The element acted on, in the viewport in CSS pixels, where it showed (not in the page's layout,
+   * which a phone may show scaled or zoomed), when it could be measured and that is certain.
+   */
   readonly target?: Box | undefined;
+  /** The visual viewport's scale `target` was measured at, which it accounts for. */
+  readonly scale?: number | undefined;
   /** The viewport's size in CSS pixels, which `point` and `target` are measured against. */
   readonly viewport?: { readonly width: number; readonly height: number } | undefined;
 }
