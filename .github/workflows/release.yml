@@ -1,0 +1,65 @@
+name: Release
+
+# Publishes screw-bugs to npm and creates its GitHub Release. Never runs automatically: start it by
+# hand, on the version's tag, with
+# `gh workflow run Release -R uxstudioteam/screw-bugs --ref v<version>`.
+# It publishes through npm trusted publishing (OIDC, no stored token); see RELEASING.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Check, build, publish to npm, GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Add required reviewers to this environment in the repo settings to approve each release.
+    environment: npm
+    permissions:
+      contents: write # create the GitHub Release
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0 (version from packageManager)
+      # Node 24 ships npm 11, which trusted publishing needs (npm 11.5.1 or newer).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag, CHANGELOG.md and npm
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Start this on the tag v$version (package.json's version), not on $GITHUB_REF_TYPE $GITHUB_REF_NAME."
+            exit 1
+          fi
+          awk -v v="$version" '
+            /^## / { if (found) exit; if (index($0, "## [" v "]") == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no section '## [$version]'."
+            exit 1
+          fi
+          npm_version=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$npm_version" | sort -V | head -n1)" != 11.5.1 ]; then
+            echo "::error::Trusted publishing needs npm 11.5.1 or newer; this is npm $npm_version."
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      # The browser tests record session videos, which needs Playwright's ffmpeg.
+      - run: pnpm exec playwright-core install ffmpeg
+      - run: pnpm check
+      - run: pnpm build
+      # prepack builds again from a clean dist/.
+      - run: npm publish --provenance --access public
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

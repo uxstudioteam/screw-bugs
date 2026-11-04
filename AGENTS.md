@@ -141,6 +141,9 @@ All code must:
 
 - CI never runs automatically; it is started by hand only, because it is expensive.
 - Don't push or open PRs unless asked.
+- Releases go to npm only through `.github/workflows/release.yml`, started by hand on a version
+  tag (see `RELEASING.md`), never on push or tag. Never publish, bump the version, tag or start
+  that workflow unless asked.
 - Ask before adding a dependency.
 
 ## Commands

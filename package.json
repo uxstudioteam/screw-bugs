@@ -2,6 +2,21 @@
   "name": "screw-bugs",
   "version": "0.0.0",
   "description": "Local browser QA for coding agents (MCP), people and CI.",
+  "keywords": [
+    "browser",
+    "coding-agent",
+    "e2e",
+    "mcp",
+    "playwright",
+    "qa",
+    "screenshots",
+    "testing",
+    "video"
+  ],
+  "homepage": "https://github.com/uxstudioteam/screw-bugs#readme",
+  "bugs": {
+    "url": "https://github.com/uxstudioteam/screw-bugs/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -25,6 +40,9 @@
     "./cli": "./dist/cli/index.js",
     "./package.json": "./package.json"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -34,7 +52,7 @@
     "test": "vitest run",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "e2e": "tsc -p e2e && node e2e/run.ts",
-    "prepack": "pnpm build"
+    "prepack": "node -e \"process.getBuiltinModule('fs').rmSync('dist',{recursive:true,force:true})\" && pnpm build"
   },
   "dependencies": {
     "@effect/platform-node": "^4.1.0",
