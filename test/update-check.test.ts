@@ -1,14 +1,17 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
 import {
+  Clock,
   ConfigProvider,
   Console,
   Duration,
   Effect,
+  Exit,
   Fiber,
   FileSystem,
   Layer,
   Path,
+  Scope,
   Stdio,
 } from 'effect';
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
@@ -25,6 +28,7 @@ import { updateCheckEnabled } from '../src/cli/environment.js';
 import {
   classifyInstallPath,
   detectInstall,
+  inFolder,
   shellWord,
   updateCommandFor,
 } from '../src/cli/install-method.js';
@@ -137,6 +141,17 @@ const withCheck = <A, E>(
       body(check, { requests: fake.requests, file, root }),
     ).pipe(Effect.provide(updateCheckIn(root, cache, fake.layer, options)));
   });
+
+/** The real filesystem, except that writing a file or renaming one never ends. */
+const stalledWrites = Layer.effect(
+  FileSystem.FileSystem,
+  FileSystem.FileSystem.useSync((real) => ({
+    ...real,
+    writeFile: () => Effect.never,
+    writeFileString: () => Effect.never,
+    rename: () => Effect.never,
+  })),
+);
 
 /** Waits (in real time: the cache is on the real disk) until `done` holds, for at most 2 s. */
 const until = (done: Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path>) =>
@@ -485,12 +500,14 @@ layer(NodeServices.layer)('update check', (it) => {
         }),
       );
 
-      // No check due (the last success is under a day old): no check, no wait.
+      // No check due (the last success is under a day old): no check, and the wait ends as soon
+      // as the cache is read, without the clock moving.
       yield* withCheck({}, (check, { requests, file }) =>
         Effect.gen(function* () {
           yield* TestClock.setTime(10 * DAY);
           yield* writeCache(file, { lastSuccessMs: 10 * DAY - HOUR, latest: '0.4.0' });
-          expect(yield* check.startCliCheck).toBe(Effect.void);
+          const wait = yield* check.startCliCheck;
+          yield* Effect.forkChild(wait).pipe(Effect.flatMap(ended));
           expect(requests).toHaveLength(0);
         }),
       );
@@ -504,6 +521,102 @@ layer(NodeServices.layer)('update check', (it) => {
           }),
         );
       }
+    }),
+  );
+
+  it.effect('a filesystem that stalls on writes never holds up the CLI past 3 s', () =>
+    withCheck({}, (check, { requests }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(10 * DAY);
+        const wait = yield* check.startCliCheck;
+        yield* until(Effect.sync(() => requests.length === 1));
+        const waiting = yield* Effect.forkChild(wait);
+        // The registry has answered; the cache write never ends.
+        yield* TestClock.withLive(Effect.sleep(Duration.millis(50)));
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust(CLI_WAIT);
+        yield* until(Effect.sync(() => waiting.pollUnsafe() !== undefined));
+      }),
+    ).pipe(Effect.provide(stalledWrites)),
+  );
+
+  it.effect('the CLI line gives up after 3 s when the filesystem stalls on writes', () =>
+    Effect.gen(function* () {
+      const real = yield* FileSystem.FileSystem;
+      yield* withCheck({}, (check, { file }) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(DAY);
+          // The cache knows a newer version (written past the stalled filesystem).
+          yield* writeCache(file, { lastSuccessMs: DAY, latest: '0.4.0' }).pipe(
+            Effect.provideService(FileSystem.FileSystem, real),
+          );
+          const notice = yield* Effect.forkChild(check.cliNotice(['runs']));
+          yield* TestClock.withLive(Effect.sleep(Duration.millis(50)));
+          expect(notice.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust(CLI_WAIT);
+          yield* until(Effect.sync(() => notice.pollUnsafe() !== undefined));
+        }),
+      ).pipe(Effect.provide(stalledWrites));
+    }),
+  );
+
+  it.effect('an MCP server stops at once while its cache write stalls', () =>
+    withCheck({}, (check, { requests }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(10 * DAY);
+        const scope = yield* Scope.make();
+        yield* Effect.forkIn(check.serverLoop, scope);
+        yield* until(Effect.sync(() => requests.length === 1));
+        yield* TestClock.withLive(Effect.sleep(Duration.millis(50)));
+        // Shutting down interrupts the loop mid-write; it must not wait for the write.
+        const closed = yield* Scope.close(scope, Exit.void).pipe(
+          Effect.timeoutOption(Duration.seconds(2)),
+          TestClock.withLive,
+        );
+        expect(closed._tag).toBe('Some');
+      }),
+    ).pipe(Effect.provide(stalledWrites)),
+  );
+
+  it.effect('a cache write cut short leaves no file a later check reads, and is cleaned up', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempRoot;
+      const file = path.join(dir, CACHE_FILE);
+      // Cut short after its temporary file was written, before the rename.
+      const cut = yield* Effect.forkChild(
+        writeCache(file, { lastSuccessMs: 1 }).pipe(
+          Effect.provide(
+            Layer.effect(
+              FileSystem.FileSystem,
+              FileSystem.FileSystem.useSync((real) => ({
+                ...real,
+                rename: () => Effect.never,
+              })),
+            ),
+          ),
+        ),
+      );
+      const temporaries = fs
+        .readDirectory(dir)
+        .pipe(Effect.map((names) => names.filter((name) => name.endsWith('.tmp'))));
+      yield* until(
+        temporaries.pipe(
+          Effect.map((names) => names.length === 1),
+          Effect.orDie,
+        ),
+      );
+      yield* Fiber.interrupt(cut);
+      expect(yield* readCache(file)).toEqual({});
+      // A fresh one is kept (it may be another process's write in progress); an old one goes.
+      yield* TestClock.setTime(yield* TestClock.withLive(Clock.currentTimeMillis));
+      yield* writeCache(file, { lastSuccessMs: 2 });
+      expect(yield* temporaries).toHaveLength(1);
+      yield* TestClock.adjust(Duration.hours(2));
+      yield* writeCache(file, { lastSuccessMs: 3 });
+      expect(yield* temporaries).toHaveLength(0);
+      expect(yield* readCache(file)).toEqual({ lastSuccessMs: 3 });
     }),
   );
 
@@ -628,29 +741,29 @@ describe('shell words', () => {
     expect(shellWord('/work/a\\b')).toBe("'/work/a\\b'");
   });
 
-  it('double-quotes a Windows path, and gives none when no quoting is safe in every shell', () => {
-    expect(shellWord('C:/work/app')).toBe('C:/work/app');
-    expect(shellWord('C:\\work\\my app')).toBe('"C:\\work\\my app"');
-    expect(shellWord("C:\\work\\it's & (more)")).toBe(`"C:\\work\\it's & (more)"`);
-    for (const unsafe of [
-      'C:\\work\\$(calc)',
-      'C:\\work\\`calc`',
-      'C:\\work\\%PATH%',
-      'C:\\work\\hi!',
-      "C:\\work\\it's $(calc)",
-      'C:\\work\\\u201ccalc\u201d',
-      '\\\\server\\share',
-    ]) {
-      expect(shellWord(unsafe)).toBeUndefined();
-    }
-  });
-
-  it('runs the command in the folder with cd, or names the folder when it cannot be quoted', () => {
+  it('runs the command in a POSIX folder with cd', () => {
     expect(updateCommandFor({ kind: 'git', root: '/src/$(touch pwned)' }, 'screw-bugs')).toEqual({
       command: "cd '/src/$(touch pwned)' && git pull && pnpm build",
       runs: 'shell',
     });
-    const project = 'C:\\work\\$(calc)';
+    expect(inFolder('/work/app', 'pnpm build')).toEqual({ command: 'cd /work/app && pnpm build' });
+  });
+
+  // In cmd, `cd "D:\app" && …` from a prompt on C: stays on C: and runs in the wrong project.
+  it('never puts a Windows folder in the command: it names the folder to run it in', () => {
+    for (const folder of [
+      'D:\\work\\app',
+      'D:\\work\\my app',
+      'D:/work/app',
+      "C:\\work\\it's & (more)",
+      'C:\\work\\$(calc)',
+      'C:\\work\\%PATH%',
+      '\\\\server\\share\\app',
+    ]) {
+      expect(inFolder(folder, 'pnpm build')).toEqual({ command: 'pnpm build', cwd: folder });
+    }
+
+    const project = 'D:\\work\\my app';
     const method = { kind: 'project', manager: 'npm', project } as const;
     const update = updateCommandFor(method, 'screw-bugs');
     expect(update).toEqual({
@@ -658,11 +771,13 @@ describe('shell words', () => {
       cwd: project,
       runs: 'shell',
     });
+    // The MCP server's instructions and the CLI's line.
     expect(updateSentence('0.4.0', '0.3.2', update)).toBe(
       'screw-bugs 0.4.0 is available (you have 0.3.2). To update, run ' +
         `\`npm add -D screw-bugs@latest\` in the folder ${project} (ask the user first), then ` +
         'restart the MCP server.',
     );
+    // Doctor's fixes.
     const doctor = checkVersion('0.3.2', { latest: '0.4.0' }, method, { enabled: true });
     expect(doctor.fix?.command).toBe('npm add -D screw-bugs@latest');
     expect(doctor.fix?.action).toContain(`in the folder ${project}`);
@@ -674,6 +789,12 @@ describe('shell words', () => {
     });
     expect(rebuild.fix?.command).toBe('pnpm build');
     expect(rebuild.fix?.action).toContain(`in the folder ${project}`);
+    // A git checkout.
+    expect(updateCommandFor({ kind: 'git', root: project }, 'screw-bugs')).toEqual({
+      command: 'git pull && pnpm build',
+      cwd: project,
+      runs: 'shell',
+    });
   });
 
   it('keeps the section of package.json the project lists screw-bugs in', () => {

@@ -1,5 +1,5 @@
 import { NodeHttpClient } from '@effect/platform-node';
-import { Effect, Layer, Option } from 'effect';
+import { Duration, Effect, Layer, Option } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
@@ -11,7 +11,7 @@ import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { RunningBuild } from './build-info.js';
 import { ReportServer } from './report-server.js';
-import { UpdateCheck } from './update-check.js';
+import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
@@ -63,8 +63,8 @@ export const appLayer = (projectRoot: string) =>
 /**
  * Before a command: the line about a newer version (when one is known and due), and, when a check
  * is due, a check of the registry in the background. Returns the wait for that check, which the
- * command does after its output (see `UpdateCheck.startCliCheck`). `mcp` runs its own (see
- * `serveMcp`).
+ * command does after its output (see `UpdateCheck.startCliCheck`). Both together hold the command
+ * back at most `CLI_WAIT`. `mcp` runs its own (see `serveMcp`).
  */
 const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Effect<void>> =>
   Effect.serviceOption(UpdateCheck).pipe(
@@ -74,7 +74,18 @@ const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Eff
         onSome: (check) =>
           args[0] === 'mcp'
             ? Effect.succeed(Effect.void)
-            : check.cliNotice(args).pipe(Effect.andThen(check.startCliCheck)),
+            : Effect.gen(function* () {
+                // One cap for all the check adds to a command, the line before it and the wait
+                // after it: `CLI_WAIT` from here, whatever the filesystem or registry does.
+                const now = Effect.clockWith((clock) => clock.currentTimeMillis);
+                const deadline = (yield* now) + Duration.toMillis(CLI_WAIT);
+                yield* check.cliNotice(args);
+                const wait = yield* check.startCliCheck;
+                return Effect.gen(function* () {
+                  const left = Duration.millis(Math.max(0, deadline - (yield* now)));
+                  yield* wait.pipe(Effect.timeoutOption(left));
+                });
+              }),
       }),
     ),
   );

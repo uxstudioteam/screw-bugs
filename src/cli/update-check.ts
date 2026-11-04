@@ -126,24 +126,52 @@ export const readCache = (file: string) =>
     Effect.orElseSucceed((): UpdateCache => ({})),
   );
 
+/** A temporary file of the cache this old is left from a write that was cut short: removed. */
+export const STALE_TEMPORARY = Duration.hours(1);
+
 /**
  * Saves the cache through a temporary file and a rename, so a process reading it never sees half
- * a file. Several processes may write at once; the last one wins. Never fails: a cache that cannot
- * be written only means the next start checks again.
+ * a file. Several processes may write at once (each with its own temporary file); the last one
+ * wins. Never fails: a cache that cannot be written only means the next start checks again.
+ *
+ * Interruptible throughout, so a filesystem that stalls (a network home that went away) never
+ * holds up the CLI's capped wait, the MCP server's shutdown or the process's exit. A write cut
+ * short may leave its temporary file; nothing reads those, and the next write removes any older
+ * than `STALE_TEMPORARY`.
  */
 export const writeCache = (file: string, cache: UpdateCache) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const dir = path.dirname(file);
+    yield* fs.makeDirectory(dir, { recursive: true });
     const suffix = (yield* Random.nextIntBetween(0, 2 ** 32 - 1)).toString(16);
     const temporary = `${file}.${suffix}.tmp`;
     yield* fs.writeFileString(temporary, `${JSON.stringify(cache)}\n`);
     yield* fs
       .rename(temporary, file)
       .pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)));
-    // A check cut short (the CLI's wait) never leaves a temporary file behind.
-  }).pipe(Effect.ignore, Effect.uninterruptible);
+    yield* removeStaleTemporaries(file);
+  }).pipe(Effect.ignore);
+
+/** Removes the temporary files of `file` older than `STALE_TEMPORARY`. Never fails. */
+const removeStaleTemporaries = (file: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = path.dirname(file);
+    const prefix = `${path.basename(file)}.`;
+    const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+    for (const name of yield* fs.readDirectory(dir)) {
+      if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+      const temporary = path.join(dir, name);
+      const info = yield* fs.stat(temporary).pipe(Effect.option);
+      const modified = Option.flatMap(info, (found) => found.mtime);
+      if (Option.isNone(modified)) continue;
+      if (now - modified.value.getTime() < ms(STALE_TEMPORARY)) continue;
+      yield* fs.remove(temporary).pipe(Effect.ignore);
+    }
+  }).pipe(Effect.ignore);
 
 const Latest = Schema.Struct({ version: Schema.String });
 
@@ -298,9 +326,10 @@ export class UpdateCheck extends Context.Service<
      */
     readonly serverLoop: Effect.Effect<void>;
     /**
-     * For a CLI command, before it runs: when a check is due (`isDue`), starts it in the
-     * background and returns the wait for it, which ends when the check does or `CLI_WAIT` after
-     * it started, whichever is first. When none is due (or not `active`), the wait is nothing.
+     * For a CLI command, before it runs: starts, in the background, a check if one is due
+     * (`isDue`), and returns the wait for it, which ends when the check does (at once when none is
+     * due) or `CLI_WAIT` after it started, whichever is first, whatever the filesystem does. When
+     * not `active`, the wait is nothing.
      */
     readonly startCliCheck: Effect.Effect<Effect.Effect<void>>;
     /** The sentence about a newer version known from the cache, if there is one. */
@@ -309,7 +338,8 @@ export class UpdateCheck extends Context.Service<
     readonly doctorCheck: Effect.Effect<DoctorCheck>;
     /**
      * The CLI's line about a newer version, on stderr: at most once a day, only to a terminal,
-     * never with `--json` (or for `mcp`, whose stderr is the client's log).
+     * never with `--json` (or for `mcp`, whose stderr is the client's log). Gives up after
+     * `CLI_WAIT` when the filesystem stalls.
      */
     readonly cliNotice: (args: ReadonlyArray<string>) => Effect.Effect<void>;
   }
@@ -367,13 +397,16 @@ export class UpdateCheck extends Context.Service<
                 }
               });
 
+        // Nothing here touches the filesystem before the fork: a stalled one cannot hold up the
+        // command, and the wait is capped however it behaves (all of it is interruptible).
         const startCliCheck = Effect.gen(function* () {
           if (file === undefined) return Effect.void;
-          const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-          if (!isDue(yield* readCache(file), now)) return Effect.void;
           // The cap counts from here, so the wait after the command is what is left of it.
           const check = yield* Effect.forkChild(
-            checkIfDue('start').pipe(Effect.timeout(CLI_WAIT), Effect.ignore),
+            Effect.gen(function* () {
+              const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+              if (isDue(yield* readCache(file), now)) yield* checkIfDue('start');
+            }).pipe(Effect.timeout(CLI_WAIT), Effect.ignore),
           );
           return Fiber.await(check).pipe(Effect.asVoid);
         }).pipe(provide);
@@ -403,14 +436,19 @@ export class UpdateCheck extends Context.Service<
             const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
             if (latest === undefined) return;
             if (cache.notifiedMs !== undefined && now - cache.notifiedMs < ms(NOTICE_EVERY)) return;
-            yield* writeCache(file, { ...cache, notifiedMs: now });
             yield* Console.error(
               updateSentence(latest, version, updateCommandFor(install, name), {
                 name,
                 restart: 'any running MCP server',
               }),
             );
-          }).pipe(provide);
+            yield* writeCache(file, { ...cache, notifiedMs: now });
+          }).pipe(
+            // A stalled filesystem only costs the line (or, once printed, its once-a-day mark).
+            Effect.timeout(CLI_WAIT),
+            Effect.ignore,
+            provide,
+          );
 
         return UpdateCheck.of({
           enabled,

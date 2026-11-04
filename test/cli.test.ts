@@ -200,6 +200,43 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('the line before a command and the wait after it hold it back 3 s at most', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      // A filesystem that stalls: the line takes 2 s, and the check never ends.
+      const update: UpdateCheck['Service'] = {
+        enabled: true,
+        active: true,
+        install: { kind: 'unknown' },
+        read: Effect.succeed({}),
+        checkIfDue: () => Effect.never,
+        serverLoop: Effect.never,
+        startCliCheck: Effect.succeed(Effect.never),
+        notice: Effect.succeed(undefined),
+        doctorCheck: Effect.succeed({ id: 'update', ok: true, detail: 'screw-bugs 0.3.2' }),
+        cliNotice: () => Effect.sleep(Duration.seconds(2)),
+      };
+      const { run } = capturing();
+      const stub = yield* Effect.forkChild(
+        run(
+          runCli(['accounts', '--json']).pipe(
+            Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromEnv({ env: {} }),
+            ),
+          ),
+        ),
+      );
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
+      expect(stub.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(yield* Fiber.join(stub)).toBe(ExitCode.NotImplemented);
+    }),
+  );
+
   it.effect('doctor exits 0 when ready', () =>
     Effect.gen(function* () {
       expect(yield* exitCodeOf(['doctor', '--json'])).toBe(ExitCode.Ok);

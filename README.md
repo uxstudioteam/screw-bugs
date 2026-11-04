@@ -824,7 +824,8 @@ error, not a prompt. Exit codes:
 
 Once a day screw-bugs asks the npm registry whether a newer version exists, in the background: it
 never delays the MCP server or a command's output. When a check is due, a CLI command waits for it
-after its output, at most 3 seconds, so that CLI-only use gets checked too; the exit code does not
+after its output, so that CLI-only use gets checked too (the update check never holds a command
+back more than 3 seconds in all, even when the cache folder's disk hangs); the exit code does not
 change, and when no check is due the command exits at once. A check that gets no answer (offline, a
 timeout) is tried again on the next start, or after an hour in a running MCP server. The result is
 cached in your cache folder (`~/.cache/screw-bugs/update-check.json`, or under `$XDG_CACHE_HOME`,
@@ -832,7 +833,9 @@ cached in your cache folder (`~/.cache/screw-bugs/update-check.json`, or under `
 updates itself; when a newer version is known it says so, with the exact command for how you
 installed it (`npm i -g`, `pnpm add -g`, `<pm> add` in your project, keeping the `package.json`
 section it is in, `-D` when none, `npx -y screw-bugs@latest mcp` in the MCP config, or `git pull &&
-pnpm build` in a checkout):
+pnpm build` in a checkout). On macOS and Linux a project's or checkout's command starts with
+`cd <folder> &&`; on Windows it names the folder to run it in instead, because `cd` in cmd does
+not change the drive:
 
 - `doctor` (CLI and MCP tool) shows it as an `update` warning; the exit code does not change.
 - The MCP server adds one sentence to its instructions when a session connects, such as
