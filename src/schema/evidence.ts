@@ -98,8 +98,8 @@ export const StepAction = Schema.Struct({
    */
   point: Schema.optionalKey(Point),
   /**
-   * The element acted on, in the viewport in CSS pixels: for a click, a fill or a key, the target
-   * of that event, measured as the event reached it; for a scroll, measured after it.
+   * The element acted on, in the viewport in CSS pixels: for a scroll, measured after it. Older
+   * runs may have one for a click, a fill or a key too.
    */
   target: Schema.optionalKey(Box),
   /** The viewport's size in CSS pixels then, which `point` and `target` are measured against. */

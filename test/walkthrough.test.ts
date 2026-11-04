@@ -283,6 +283,13 @@ describe('walkthrough', () => {
           ],
         }),
       );
+      // A fill records no time or element: its ring is the step's own box, when that shows.
+      const fill = row(untimed, 'note-2');
+      expect(fill).toContain('data-act="fill"');
+      expect(fill).toContain('data-tb="0.1 0.1 0.5 0.05"');
+      expect(fill).toContain('data-box="0.1 0.1 0.5 0.05"');
+      expect(fill).not.toContain('data-at');
+      expect(WALKTHROUGH_SCRIPT).toContain("a.k==='fill'&&a.b&&t>=a.b0&&t<=a.b1");
       const click = row(untimed, 'note-3');
       expect(click).toContain('data-act="click"');
       expect(click).toContain('data-al="Click &quot;Save&quot;"');

@@ -3812,18 +3812,17 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         // The point the page got its press at, scrolled into view by Playwright, in its button.
         const pressed = first(got, 'pointerdown');
         expectPressedAt(click.point, pressed);
-        const box = click.target!;
-        expect(box.y).toBeGreaterThanOrEqual(0);
-        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-        expect(click.point!.x).toBeCloseTo(box.x + box.width / 2, 0);
-        expect(click.point!.y).toBeCloseTo(box.y + box.height / 2, 0);
-        expect(Math.abs(clickCalled + click.afterMs! - pressed.at)).toBeLessThan(50);
-        // Typing has its field, as the edit reached it, but no mouse point.
-        const field = yield* read<ReadonlyArray<number>>(
-          `(() => { const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()`,
+        // In the middle of the button, scrolled into view; no box of its own.
+        const box = yield* read<ReadonlyArray<number>>(
+          `(() => { const r = document.querySelector('button').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()`,
         );
+        expect(click.point!.x).toBeCloseTo(box[0]! + box[2]! / 2, 0);
+        expect(click.point!.y).toBeCloseTo(box[1]! + box[3]! / 2, 0);
+        expect(click.target).toBeUndefined();
+        expect(Math.abs(clickCalled + click.afterMs! - pressed.at)).toBeLessThan(50);
+        // Typing has its time, as the edit reached its field, but no mouse point or box.
         expect(fill.point).toBeUndefined();
-        expect(fill.target?.width).toBeCloseTo(field[2]!, 0);
+        expect(fill.target).toBeUndefined();
         expect(Math.abs(fillCalled + fill.afterMs! - first(got, 'input').at)).toBeLessThan(50);
         // Files set on an input directly, which the page gets as an input event.
         const upload = yield* session.page.upload({ css: '#f' }, [import.meta.filename]);
@@ -4001,7 +4000,6 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         const pressed = first(got, 'pointerdown');
         expect(pressed.x).toBeCloseTo(480, 0);
         expectPressedAt(trace.point, pressed);
-        expect(trace.target!.x).toBeCloseTo(420, 0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
@@ -4156,6 +4154,36 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         );
         expect(trace.point).toBeDefined();
         expect(yield* on.read<ReadonlyArray<unknown>>('window.answer')).toEqual([undefined, false]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'reads nothing from the page while it dispatches input, so no transition the page set off and undid starts',
+    () =>
+      Effect.gen(function* () {
+        // A width the page's own capture listener on the element sets and its bubble listener
+        // undoes, in one task: unless something makes the browser bring its style up to date
+        // between them, there is no transition, and no transition event.
+        const grow = (node: string, type: string) =>
+          `${node}.addEventListener('${type}', () => { b.style.width = '200px' }, true);` +
+          `${node}.addEventListener('${type}', () => { b.style.width = '100px' });`;
+        const { traces, got } = yield* unchanged(
+          `<button id="b" style="width: 100px; height: 40px; transition: width 1s">Grow</button>` +
+            `<script>${grow('b', 'pointerdown')}${grow('b', 'mousedown')}${grow('document.body', 'keydown')}</script>`,
+          (on) =>
+            Effect.gen(function* () {
+              const click = yield* on.session.page.click({ role: 'button', name: 'Grow' });
+              yield* Effect.tryPromise(() => on.pw.evaluate('document.activeElement.blur()'));
+              const press = yield* on.session.page.press('a');
+              // Long enough for a transition that started to be seen.
+              yield* Effect.sleep('300 millis');
+              return { error: undefined, traces: { click, press } };
+            }),
+        );
+        expect(got.filter((e) => String(e[0]).startsWith('transition'))).toEqual([]);
+        expectPressedAt(traces.click.point, first(got, 'pointerdown'));
+        expect(traces.press.afterMs).toBeGreaterThanOrEqual(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
@@ -4424,15 +4452,26 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                   index: 3,
                   startMs: 2100,
                   endMs: 2800,
-                  action: {
-                    kind: 'fill',
-                    atMs: 2300,
-                    target: { x: 32, y: 20, width: 160, height: 20 },
-                    viewport,
-                  },
+                  // A fill records no time or element: its ring is the step's box.
+                  action: { kind: 'fill' },
                 },
               ],
-              evidence: [],
+              evidence: ['evidence/01/01-step3-fill.png'],
+              shots: [
+                {
+                  id: '01-01',
+                  path: 'evidence/01/01-step3-fill.png',
+                  name: 'step3-fill',
+                  kind: 'step',
+                  step: 3,
+                  fullPage: false,
+                  width: 320,
+                  height: 200,
+                  target: { x: 32, y: 20, width: 160, height: 20 },
+                  targetAtMs: 2400,
+                  atMs: 2600,
+                },
+              ],
             },
           ],
         };
