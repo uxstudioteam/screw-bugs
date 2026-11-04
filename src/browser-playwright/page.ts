@@ -546,7 +546,7 @@ export const Dispatched = Schema.Struct({
   type: Schema.Literals(INPUT_EVENTS),
   /** When the browser dispatched it to the page, in ms since the epoch. */
   at: PageNumber,
-  /** A mouse press's `screenX` and `screenY`: where it pressed on the widget (see `framePoint`). */
+  /** A mouse press's `screenX` and `screenY`: where it pressed on the screen (see `framePoint`). */
   x: Schema.optionalKey(PageNumber),
   y: Schema.optionalKey(PageNumber),
   /** Its `clientX` and `clientY`: the same point in the page's layout viewport. */
@@ -564,57 +564,105 @@ const dispatchedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Dispatched
 /** How far, in CSS pixels, a press may be outside where `framePoint` can place it. */
 const FRAME_SLACK_PX = 1;
 
+/** How the page under test is drawn, for placing a press in the video (see `framePoint`). */
+export interface Drawn {
+  /** Whether the session emulates a phone, whose visual viewport can be scaled and moved. */
+  readonly mobile: boolean;
+  /**
+   * Whether the browser draws the page on a widget at the screen's origin with nothing above it:
+   * Chromium's headless shell, which has no windows (see `widgetAtOrigin`).
+   */
+  readonly atOrigin: boolean;
+}
+
 /**
  * Where a mouse press shows in the video, in CSS pixels of `viewport` (the size Playwright set,
  * which the video shows whole); undefined unless that is certain.
  *
- * Not `clientX` and `clientY`: those are in the page's layout viewport, while the video shows the
- * visual viewport, scaled to fill the frame and moved by pinch zoom. On a phone a page without a
- * viewport meta tag is laid out 980 wide and shown at 0.41, so a press at `clientX` 250 is 25%
- * across the video, not 62%. Measuring the visual viewport (`visualViewport.offsetLeft`, CDP's
- * `Page.getLayoutMetrics`) brings the page's style and layout up to date, which a page can notice
- * (see `observeInput`), so it is not measured. The event's `screenX` and `screenY` are the
- * point on the widget the page is drawn in, which is the frame, in its CSS pixels: the browser
- * fixed them when it made the event from Playwright's input. They are the point when the widget is
- * at the screen's origin, as Playwright's emulation puts it whenever it sets a viewport (the
- * window's own `screenX` and `screenY` are 0), and the press is inside the frame.
+ * On a desktop, where nothing but pinch zoom scales the page, the visual viewport is the layout
+ * one whenever its `scale` is 1: they are the same size, so it cannot be moved inside it. Then
+ * the press is at its `clientX` and `clientY`, the point in the layout viewport, when that is
+ * inside the frame. Zoomed (by CDP's `Emulation.setPageScaleFactor`, say), it is not certain.
+ *
+ * On a phone, not `clientX` and `clientY`: those are in the page's layout viewport, while the
+ * video shows the visual viewport, scaled to fill the frame and moved by pinch zoom. A page
+ * without a viewport meta tag is laid out 980 wide and shown at 0.41, so a press at `clientX` 250
+ * is 25% across the video, not 62%. Measuring the visual viewport (`visualViewport.offsetLeft`,
+ * CDP's `Page.getLayoutMetrics`) brings the page's style and layout up to date, which a page can
+ * notice (see `observeInput`), so it is not measured. The event's `screenX` and `screenY` are the
+ * point on the screen, in CSS pixels: the browser fixed them when it made the event from
+ * Playwright's input. They are the point on the frame when the browser draws the page on a widget
+ * at the screen's origin with nothing above it (`atOrigin`; the window's own `screenX` and
+ * `screenY` are 0 then), and the press is inside the frame.
  *
  * Checked against the layout point: the visual viewport is never left of or above the layout one,
  * so `clientX - x / scale`, its offset, is at least 0, and so is `clientY - y / scale`. A screen
- * point that is not on the widget (a window at the origin with the browser's toolbar above the
- * page) fails that when the page is not moved. Device pixels play no part: `screenX` is in CSS
- * pixels at any device scale.
+ * point that is not on the widget (a window with the browser's toolbar above the page) fails that
+ * when the page is not moved. Device pixels play no part: `screenX` is in CSS pixels at any device
+ * scale.
  *
- * Never in a `headed` browser: its window, at the screen's origin too, has the browser's own
- * toolbars above the page, so `screenY` is that much below the frame's point, and a page whose
- * visual viewport is moved down passes the check all the same (tested: zoomed in twice and moved
- * to 30,100, a press shows 87 px above where `screenY` has it). Nothing on the event tells the
- * two apart, so a headed browser records no point.
+ * Never on a phone in a browser with windows of its own: headed, or Chrome's and Edge's headless
+ * mode, which lays its windows out as headed. A window has the browser's toolbars above the page,
+ * so `screenY` is that much below the frame's point, and a page whose visual viewport is moved
+ * down passes the check all the same (tested: zoomed in twice and moved to 30,100, a press shows
+ * 87 px above where `screenY` has it). In Chrome's headless mode the window is also moved (tested
+ * on Linux: to 10,10), while a phone's emulation still says 0,0. Nothing on the event tells these apart, so a phone in
+ * such a browser records no point.
  */
 export const framePoint = (
   dispatched: Dispatched,
   viewport: { readonly width: number; readonly height: number },
-  browser: { readonly headed: boolean },
+  drawn: Drawn,
 ): Point | undefined => {
   const { x, y, clientX, clientY, scale, windowX, windowY } = dispatched;
-  if (
-    browser.headed ||
-    x === undefined ||
-    y === undefined ||
-    clientX === undefined ||
-    clientY === undefined ||
-    scale === undefined ||
-    scale <= 0 ||
-    windowX !== 0 ||
-    windowY !== 0
-  )
+  if (clientX === undefined || clientY === undefined || scale === undefined || scale <= 0)
     return undefined;
   const inside = (n: number, size: number) => n >= -FRAME_SLACK_PX && n <= size + FRAME_SLACK_PX;
-  if (!inside(x, viewport.width) || !inside(y, viewport.height)) return undefined;
-  if (clientX - x / scale < -FRAME_SLACK_PX || clientY - y / scale < -FRAME_SLACK_PX)
+  const onFrame = (px: number, py: number): Point | undefined =>
+    inside(px, viewport.width) && inside(py, viewport.height) ? { x: px, y: py } : undefined;
+  if (!drawn.mobile) return scale === 1 ? onFrame(clientX, clientY) : undefined;
+  if (
+    !drawn.atOrigin ||
+    x === undefined ||
+    y === undefined ||
+    windowX !== 0 ||
+    windowY !== 0 ||
+    clientX - x / scale < -FRAME_SLACK_PX ||
+    clientY - y / scale < -FRAME_SLACK_PX
+  )
     return undefined;
-  return { x, y };
+  return onFrame(x, y);
 };
+
+const BrowserVersion = Schema.Struct({ product: Schema.String });
+
+/**
+ * Whether `browser` draws its pages on a widget at the screen's origin with nothing above it:
+ * Chromium's headless shell, which Playwright runs headless when no channel is given, and which
+ * names itself `HeadlessChrome` in CDP's `Browser.getVersion`. Any other browser has windows:
+ * Chrome and Chromium, headed or in their headless mode, name themselves `Chrome`. False when it
+ * cannot be told.
+ */
+export const widgetAtOrigin = (browser: PlaywrightBrowser): Effect.Effect<boolean> =>
+  within(
+    INPUT_SETUP_TIMEOUT_MS,
+    // Boundary: Playwright's CDP session is promises.
+    attempt(async () => {
+      const cdp = await browser.newBrowserCDPSession();
+      try {
+        return await cdp.send('Browser.getVersion');
+      } finally {
+        await cdp.detach().catch(() => undefined);
+      }
+    }, firstLine),
+  ).pipe(
+    Effect.map((version) =>
+      Option.match(Schema.decodeUnknownOption(BrowserVersion)(version), {
+        onNone: () => false,
+        onSome: ({ product }) => product.startsWith('HeadlessChrome/'),
+      }),
+    ),
+  );
 
 /**
  * The visual viewport a screenshot's boxes can be placed with (see `VisualViewport`): the one
@@ -1224,8 +1272,8 @@ const pageOperations = (
   page: Page,
   watch: ReturnType<typeof watchContext>,
   input: InputWatch,
-  /** Whether the browser shows a window of its own (see `framePoint`). */
-  launched: { readonly headed: boolean },
+  /** How the page is drawn, for placing a press in the video (see `framePoint`). */
+  drawn: Drawn,
 ): BrowserPage => {
   const { settle, refused } = watch;
 
@@ -1280,7 +1328,7 @@ const pageOperations = (
     if (dispatched === undefined) return {};
     const viewport = viewportNow();
     const point =
-      pointer && viewport !== undefined ? framePoint(dispatched, viewport, launched) : undefined;
+      pointer && viewport !== undefined ? framePoint(dispatched, viewport, drawn) : undefined;
     return {
       afterMs: Math.max(0, dispatched.at - began),
       ...(point !== undefined ? { point } : {}),
@@ -2598,8 +2646,6 @@ export const newSession = (
   browser: PlaywrightBrowser,
   device: Device,
   video: { readonly dir: string; readonly path: string } | undefined,
-  /** How `browser` was launched: whether it shows a window of its own (see `framePoint`). */
-  launched: { readonly headed: boolean },
   /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
   observed = true,
 ) =>
@@ -2697,8 +2743,12 @@ export const newSession = (
     const watch = watchContext(context, page, clock);
     // Let go of before the context closes: finalizers run last added first.
     const input = observed ? yield* watchInput(page) : unobserved;
+    const drawn: Drawn = {
+      mobile: device === 'mobile',
+      atOrigin: device === 'mobile' && observed ? yield* widgetAtOrigin(browser) : false,
+    };
     return {
-      page: pageOperations(page, watch, input, launched),
+      page: pageOperations(page, watch, input, drawn),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
           for (const other of context.pages()) if (other !== page) await other.close();

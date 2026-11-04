@@ -63,7 +63,7 @@ const open = (options: { readonly headed: boolean }) =>
       newSession: (session: {
         readonly device: Device;
         readonly video: { readonly dir: string; readonly path: string } | undefined;
-      }) => newSession(browser, session.device, session.video, { headed: options.headed }),
+      }) => newSession(browser, session.device, session.video),
     })),
   );
 

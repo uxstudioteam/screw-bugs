@@ -19,6 +19,7 @@ import {
   FrameInfo,
   ELSEWHERE_TIMEOUT_MS,
   framePoint,
+  widgetAtOrigin,
   visualOf,
   NearText,
   newSession,
@@ -549,8 +550,10 @@ const serve = () =>
 
 describe('where a press shows in the video', () => {
   const view = { width: 402, height: 681 };
-  /** A browser without a window of its own, whose page Playwright's emulation sets. */
-  const emulated = { headed: false };
+  /** A phone in a browser that draws it at the screen's origin: Chromium's headless shell. */
+  const shell = { mobile: true, atOrigin: true };
+  /** A phone in a browser with windows of its own: Chrome's headless mode, or headed. */
+  const windowed = { mobile: true, atOrigin: false };
   const press = {
     type: 'pointerdown' as const,
     at: 0,
@@ -565,14 +568,10 @@ describe('where a press shows in the video', () => {
 
   it('is the press on the widget, which is the frame, when it checks out', () => {
     // A page laid out 980 wide on a phone, shown at 0.41: 25% across, not 62%.
-    expect(framePoint(press, view, emulated)).toEqual({ x: 101.7, y: 91.5 });
+    expect(framePoint(press, view, shell)).toEqual({ x: 101.7, y: 91.5 });
     // Zoomed in twice and moved 30 and 20 along: (216 - 30) × 2.
     expect(
-      framePoint(
-        { ...press, x: 372, y: 380, clientX: 216, clientY: 210, scale: 2 },
-        view,
-        emulated,
-      ),
+      framePoint({ ...press, x: 372, y: 380, clientX: 216, clientY: 210, scale: 2 }, view, shell),
     ).toEqual({ x: 372, y: 380 });
   });
 
@@ -580,34 +579,60 @@ describe('where a press shows in the video', () => {
     const { x: _x, ...noScreen } = press;
     const { scale: _scale, ...noScale } = press;
     // A key, or an observer that could not read every number.
-    expect(framePoint(noScreen, view, emulated)).toBeUndefined();
-    expect(framePoint(noScale, view, emulated)).toBeUndefined();
-    expect(framePoint({ ...press, scale: 0 }, view, emulated)).toBeUndefined();
+    expect(framePoint(noScreen, view, shell)).toBeUndefined();
+    expect(framePoint(noScale, view, shell)).toBeUndefined();
+    expect(framePoint({ ...press, scale: 0 }, view, shell)).toBeUndefined();
     // A widget not at the screen's origin: a window Playwright did not emulate.
-    expect(framePoint({ ...press, windowX: 300 }, view, emulated)).toBeUndefined();
-    expect(framePoint({ ...press, windowY: 200 }, view, emulated)).toBeUndefined();
+    expect(framePoint({ ...press, windowX: 300 }, view, shell)).toBeUndefined();
+    expect(framePoint({ ...press, windowY: 200 }, view, shell)).toBeUndefined();
     // A toolbar above the page: the screen point is below where the layout point allows.
     expect(
-      framePoint(
-        { ...press, x: 250, y: 305, clientX: 250, clientY: 225, scale: 1 },
-        view,
-        emulated,
-      ),
+      framePoint({ ...press, x: 250, y: 305, clientX: 250, clientY: 225, scale: 1 }, view, shell),
     ).toBeUndefined();
     // Outside the frame.
-    expect(framePoint({ ...press, x: 403.5 }, view, emulated)).toBeUndefined();
-    expect(framePoint({ ...press, y: -2 }, view, emulated)).toBeUndefined();
+    expect(framePoint({ ...press, x: 403.5 }, view, shell)).toBeUndefined();
+    expect(framePoint({ ...press, y: -2 }, view, shell)).toBeUndefined();
   });
 
-  it('is nothing in a browser with a window of its own', () => {
+  it('is nothing on a phone in a browser with windows of its own', () => {
     // Zoomed in twice and moved to 30,100: the frame shows the press at (216 - 30) × 2 and
     // (300 - 100) × 2. A headed window, at the screen's origin too, has the browser's toolbar
     // above the page, 87 px here: the screen point is below the frame's, and still passes every
     // check, since the visual viewport moved down could account for it.
     const headedPress = { ...press, x: 372, y: 487, clientX: 216, clientY: 300, scale: 2 };
-    expect(framePoint(headedPress, view, emulated)).toEqual({ x: 372, y: 487 });
-    expect(framePoint(headedPress, view, { headed: true })).toBeUndefined();
-    expect(framePoint(press, view, { headed: true })).toBeUndefined();
+    expect(framePoint(headedPress, view, shell)).toEqual({ x: 372, y: 487 });
+    expect(framePoint(headedPress, view, windowed)).toBeUndefined();
+    expect(framePoint(press, view, windowed)).toBeUndefined();
+    // Chrome's headless mode: its window at 10,10 and its toolbar 87 px high, while a phone's
+    // emulation says the window is at 0,0.
+    expect(
+      framePoint(
+        { ...press, x: 60.9, y: 146.8, clientX: 121.2, clientY: 118.5, scale: 0.4204 },
+        view,
+        windowed,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('is the layout point on a desktop shown at scale 1, in any browser', () => {
+    // Chrome's headless mode: the screen point is off by the window and its toolbar.
+    const chrome = { ...press, x: 131.2, y: 215.5, clientX: 121.2, clientY: 118.5, scale: 1 };
+    const desktop = { width: 1280, height: 800 };
+    for (const atOrigin of [true, false])
+      expect(framePoint(chrome, desktop, { mobile: false, atOrigin })).toEqual({
+        x: 121.2,
+        y: 118.5,
+      });
+    // Zoomed: where the visual viewport is cannot be told.
+    expect(
+      framePoint({ ...chrome, scale: 2 }, desktop, { mobile: false, atOrigin: true }),
+    ).toBeUndefined();
+    // Outside the frame, or no layout point read.
+    expect(
+      framePoint({ ...chrome, clientX: 1282 }, desktop, { mobile: false, atOrigin: true }),
+    ).toBeUndefined();
+    const { clientY: _clientY, ...noLayout } = chrome;
+    expect(framePoint(noLayout, desktop, { mobile: false, atOrigin: true })).toBeUndefined();
   });
 });
 
@@ -3480,7 +3505,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ),
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
-        const session = yield* newSession(browser, 'desktop', undefined, { headed: false });
+        const session = yield* newSession(browser, 'desktop', undefined);
         yield* session.page.goto(`${url}oop`);
         // The frame really is in a process of its own: it has a CDP session of its own.
         const own = yield* Effect.tryPromise(async () => {
@@ -3572,7 +3597,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         });
         const image = path.join(root, 'shot.png');
         const shot = yield* Effect.gen(function* () {
-          const session = yield* newSession(browser, 'desktop', undefined, { headed: false });
+          const session = yield* newSession(browser, 'desktop', undefined);
           yield* session.page.goto(url);
           const shot = yield* session.page.screenshot(image, { fullPage: false });
           // Closing says nothing went wrong with a video it never had.
@@ -3607,7 +3632,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ),
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
-        const session = yield* newSession(browser, 'desktop', undefined, { headed: false });
+        const session = yield* newSession(browser, 'desktop', undefined);
         yield* session.page.goto(url);
         const [pw] = browser.contexts()[0]!.pages();
         // Boxes as strings of digits: the page function still runs, but what it gives does not fit.
@@ -3653,7 +3678,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ),
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
-        const session = yield* newSession(browser, 'desktop', undefined, { headed: false });
+        const session = yield* newSession(browser, 'desktop', undefined);
         yield* session.page.goto(url);
         const [pw] = browser.contexts()[0]!.pages();
         // The frame shows, but says it is visible with a string: its description does not fit.
@@ -3823,11 +3848,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     observed = true,
     given?: Chromium,
     device: 'desktop' | 'mobile' = 'desktop',
-    headed = false,
   ) =>
     Effect.gen(function* () {
       const browser = given ?? (yield* launched);
-      const session = yield* newSession(browser, device, undefined, { headed }, observed);
+      const session = yield* newSession(browser, device, undefined, observed);
       yield* session.page.goto(servedPage(html));
       const pw = browser.contexts().at(-1)!.pages()[0]!;
       const read = <A>(expression: string) => Effect.tryPromise(() => pw.evaluate<A>(expression));
@@ -4404,6 +4428,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     () =>
       Effect.gen(function* () {
         const browser = yield* launched;
+        // Chrome's and Edge's headless mode put a phone's press on the screen where it cannot be
+        // placed (see `framePoint`): there, every press records no point.
+        const atOrigin = yield* widgetAtOrigin(browser);
         const frame = devices[MOBILE_DEVICE]!.viewport;
         const button = (style: string) =>
           `<style>body { margin: 0 }</style><button id="b" style="position: absolute; ${style}; border: 0; outline: none; background: #f0f; color: #f0f">Go</button>`;
@@ -4459,6 +4486,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           const shot = yield* Effect.tryPromise(() => on.pw.screenshot({ scale: 'css' }));
           const shown = yield* magentaIn(browser, shot);
           expect(shown, c.name).not.toBeNull();
+          if (!atOrigin) {
+            expect(click.point, c.name).toBeUndefined();
+            continue;
+          }
           expect(click.point, c.name).toBeDefined();
           expect(Math.abs(click.point!.x - shown!.x), c.name).toBeLessThanOrEqual(2);
           expect(Math.abs(click.point!.y - shown!.y), c.name).toBeLessThanOrEqual(2);
@@ -4496,6 +4527,10 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           yield* Effect.tryPromise(() => on.pw.screenshot({ scale: 'css' })),
         );
         expect(shown).not.toBeNull();
+        if (!atOrigin) {
+          expect(click.point).toBeUndefined();
+          return;
+        }
         expect(click.point).toBeDefined();
         expect(Math.abs(click.point!.x - shown!.x)).toBeLessThanOrEqual(2);
         expect(Math.abs(click.point!.y - shown!.y)).toBeLessThanOrEqual(2);
@@ -4741,23 +4776,45 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     60_000,
   );
 
-  it.live('records no point in a browser with a window of its own, only the time', () =>
-    Effect.gen(function* () {
-      const html = `<button style="width: 120px; height: 40px">Save</button>${GOT}`;
-      // The session is told its browser is headed: what it records follows that, not the window.
-      const headed = yield* sessionOn(html, true, undefined, 'desktop', true);
-      const click = yield* headed.session.page.click({ role: 'button', name: 'Save' });
-      const got = yield* headed.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
-      expect(first(got, 'pointerdown')).toBeDefined();
-      expect(click.point).toBeUndefined();
-      expect(click.afterMs).toBeGreaterThanOrEqual(0);
-      expect(click.viewport).toEqual(headed.viewport);
-      // The same page in a session told it is not: the point.
-      const plain = yield* sessionOn(html);
-      expect(
-        (yield* plain.session.page.click({ role: 'button', name: 'Save' })).point,
-      ).toBeDefined();
-    }).pipe(Effect.scoped),
+  it.live(
+    'records a desktop press in a browser with windows of its own, and no phone press there',
+    () =>
+      Effect.gen(function* () {
+        // Boundary: Playwright's API is promises. Chrome's headless mode, else Chromium's: both
+        // lay their windows out as headed, with the browser's toolbar above the page.
+        const windowed = yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            chromium
+              .launch({ channel: 'chrome' })
+              .catch(() => chromium.launch({ channel: 'chromium' })),
+          ),
+          (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+        );
+        expect(yield* widgetAtOrigin(windowed)).toBe(false);
+        const html = `<button style="width: 120px; height: 40px; margin: 300px 0 0 200px">Save</button>${GOT}`;
+        const desktop = yield* sessionOn(html, true, windowed);
+        const click = yield* desktop.session.page.click({ role: 'button', name: 'Save' });
+        const got = yield* desktop.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
+        expectPressedAt(click.point, first(got, 'pointerdown'));
+        expect(click.viewport).toEqual(desktop.viewport);
+        // A phone: its time, and no point.
+        const phone = yield* sessionOn(html, true, windowed, 'mobile');
+        const tap = yield* phone.session.page.click({ role: 'button', name: 'Save' });
+        const tapped = yield* phone.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
+        expect(first(tapped, 'pointerdown')).toBeDefined();
+        expect(tap.point).toBeUndefined();
+        expect(tap.afterMs).toBeGreaterThanOrEqual(0);
+        expect(tap.viewport).toEqual(phone.viewport);
+        // Chromium's headless shell, where it is installed, draws at the screen's origin.
+        const shell = yield* Effect.option(
+          Effect.acquireRelease(
+            Effect.tryPromise(() => chromium.launch()),
+            (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+          ),
+        );
+        if (Option.isSome(shell)) expect(yield* widgetAtOrigin(shell.value)).toBe(true);
+      }).pipe(Effect.scoped),
+    60_000,
   );
 
   it.live.skipIf(display === undefined)(
@@ -4780,7 +4837,6 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           true,
           browser,
           'mobile',
-          true,
         );
         yield* Effect.tryPromise(async () => {
           await on.pw.mouse.move(100, 100);
@@ -4899,7 +4955,7 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           ),
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
-        const session = yield* newSession(browser, 'desktop', undefined, { headed: false });
+        const session = yield* newSession(browser, 'desktop', undefined);
         yield* session.page.goto(url);
         const [pw] = browser.contexts()[0]!.pages();
         // A frame whose element says it is Infinity wide: left out of the shot, and counted.
