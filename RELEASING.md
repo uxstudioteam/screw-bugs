@@ -36,7 +36,11 @@ set up for a package that exists.
    gh release create v0.1.0 -R uxstudioteam/screw-bugs --title v0.1.0 --notes "$(awk '/^## /{if(f)exit;if(index($0,"## [0.1.0]")==1){f=1;next}}f' CHANGELOG.md)" --verify-tag
    ```
 
-## Set up trusted publishing (once)
+## Set up trusted publishing (once, right before the second release)
+
+A new trusted publisher must publish successfully within 2 days, or it expires and can no longer
+be used or edited. So set it up only when the next release is ready, then do the steps under
+"Every later release" straight away.
 
 1. On npmjs.com, open the package's **Settings → Trusted publishing**:
    https://www.npmjs.com/package/screw-bugs/access. Choose **GitHub Actions** and enter:
@@ -44,12 +48,17 @@ set up for a package that exists.
    - Repository: `screw-bugs`
    - Workflow filename: `release.yml`
    - Environment name: `npm`
+   - **Allowed actions**: also allow direct publishing with `npm publish`. Only
+     `npm stage publish` is allowed otherwise, and the workflow runs `npm publish`.
 2. On the same page, set **Publishing access** to "Require two-factor authentication and disallow
    tokens", so only the workflow (and you, with 2FA) can publish.
 3. Optional: require an approval before each publish. In GitHub, open **Settings → Environments →
    npm** (https://github.com/uxstudioteam/screw-bugs/settings/environments; the environment
    appears after the workflow first runs, or create it there) and add yourself under **Required
    reviewers**.
+
+If the configuration expired before its first publish, delete it on the same page, create it again
+with the values above, and release within 2 days.
 
 ## Every later release
 
