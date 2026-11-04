@@ -827,7 +827,7 @@ export const runCase = (
         const trace = yield* act;
         acted = {
           kind,
-          atMs: Math.round(askedAt + trace.afterMs),
+          ...(trace.afterMs !== undefined ? { atMs: Math.round(askedAt + trace.afterMs) } : {}),
           ...(trace.point !== undefined ? { point: trace.point } : {}),
           ...(trace.target !== undefined ? { target: trace.target } : {}),
           ...(trace.viewport !== undefined ? { viewport: trace.viewport } : {}),

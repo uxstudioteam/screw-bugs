@@ -158,8 +158,11 @@ export interface TextScope {
  * (`StepAction`). Times are relative, so the caller puts them on the video's clock.
  */
 export interface ActionTrace {
-  /** How long after the operation was called it acted, in ms: the click, the key, the load. */
-  readonly afterMs: number;
+  /**
+   * How long after the operation was called it acted, in ms: when the browser dispatched the
+   * click, the key or the edit to the page, or the load started. Missing when that was not seen.
+   */
+  readonly afterMs?: number | undefined;
   /** Where the mouse pressed, in the viewport in CSS pixels, when it did. */
   readonly point?: Point | undefined;
   /** The element acted on, in the viewport in CSS pixels, when it could be measured. */

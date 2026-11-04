@@ -54,10 +54,15 @@ describe('schema', () => {
         action,
         { kind: 'press', atMs: 950 },
       ]);
-      // An action of a kind it does not know, or without its time, does not fit.
+      // One whose input was not seen has no time.
+      const unseen = yield* decode(
+        ledger([{ index: 1, startMs: 0, endMs: 1, action: { kind: 'click' } }]),
+      );
+      expect(unseen.cases[0]?.steps?.[0]?.action).toEqual({ kind: 'click' });
+      // An action of a kind it does not know, or with a time that is not a number, does not fit.
       for (const bad of [
         { kind: 'hover', atMs: 1 },
-        { kind: 'click', point: { x: 1, y: 1 } },
+        { kind: 'click', atMs: 'soon' },
       ])
         expect(
           Exit.isFailure(

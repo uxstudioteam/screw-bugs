@@ -85,19 +85,21 @@ export type Point = typeof Point.Type;
 export const StepAction = Schema.Struct({
   kind: ActionKind,
   /**
-   * When it happened, in ms from the start of the session's video (as `StepTiming`): when the
-   * mouse pressed, the key went down or the field was filled, not when the page's handlers for
-   * it were done.
+   * When it happened, in ms from the start of the session's video (as `StepTiming`): for a click,
+   * a fill or a key, when the browser dispatched its input event to the page (the mouse press,
+   * the edit, the key going down), not when the page's handlers for it were done.
+   * Missing when that event was not seen (see `point`).
    */
-  atMs: Schema.Number,
+  atMs: Schema.optionalKey(Schema.Number),
   /**
-   * Where the mouse pressed, in the viewport: the visible center of `target`, which is where
-   * Playwright clicks. Only for actions that pressed the mouse.
+   * Where the mouse pressed, in the viewport: the point of the trusted mouse event the browser
+   * dispatched to the page's main frame for it. Only for actions that pressed the mouse, and only
+   * when that event was seen: not in a child frame, nor one stopped before it reached its element.
    */
   point: Schema.optionalKey(Point),
   /**
-   * The element acted on, in the viewport in CSS pixels, where it was as the action happened:
-   * measured on both sides of it and kept only when they agree. Without it, no `point` either.
+   * The element acted on, in the viewport in CSS pixels: for a click, a fill or a key, the target
+   * of that event, measured as the event reached it; for a scroll, measured after it.
    */
   target: Schema.optionalKey(Box),
   /** The viewport's size in CSS pixels then, which `point` and `target` are measured against. */
