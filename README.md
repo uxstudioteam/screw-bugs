@@ -694,18 +694,19 @@ While a step that acted on an element is playing, a box over the video shows tha
 from the step's screenshot of the viewport, measured as the step ran, and drawn only around the
 moment it was measured. Steps with no such measurement get no box.
 
-Over the video it also shows what the mouse and keyboard did, drawn by the page from where and
-when each action happened as the run recorded it (`steps[].action` in `ledger.json`), never
-painted into the video or the screenshots: a cursor that glides to each point the mouse pressed
-(the middle of the element in view, which is where Playwright clicks) and rests there, a ripple
-where it pressed, a ring around a field while it is typed into, and a short label such as
-`Click "Save"`, `Type "this is a new line"` or `Press Enter`, in the step's words. It follows
-the video's time, so seeking or pausing anywhere shows the state at that moment. Recording it
-never changes the run: it only reads the page, so a step whose element moved while Playwright
-waited for it gets no cursor point rather than a wrong one. With reduced
+Over the video it also shows what the mouse and keyboard did, drawn by the page from where and when
+each action happened as the run recorded it (`steps[].action` in `ledger.json`), never painted into
+the video or the screenshots: a cursor that glides to each point the mouse pressed and rests there,
+a ripple where it pressed, a ring around a field while it is typed into, and a short label such as
+`Click "Save"`, `Type "this is a new line"` or `Press Enter`, in the step's words. It follows the
+video's time, so seeking or pausing anywhere shows the state at that moment. Where and when the
+mouse pressed or a key went down is the input event the browser actually dispatched to the page,
+watched (in Chromium) from an isolated world that page scripts cannot see; recording it never
+changes the run. A step whose input was not seen, such as a click inside an iframe, gets no cursor
+point and no ripple, never a guessed one, and its label shows while the step plays. With reduced
 motion the cursor jumps instead of gliding and there is no ripple. **Show cursor** under the video
-turns it off; the choice is remembered like the theme. Runs from before actions were recorded
-have none of it.
+turns it off; the choice is remembered like the theme. Runs from before actions were recorded have
+none of it.
 
 Like the report it is self-contained, loads nothing from the network, links the video by relative
 path, follows the light and dark theme, and works from disk and over the report server. A run with
