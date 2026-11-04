@@ -34,12 +34,9 @@ type Listener = (event: InputEvent) => void;
 interface Target {
   readonly addEventListener: (type: string, listener: Listener, capture: boolean) => void;
   readonly removeEventListener: (type: string, listener: Listener, capture: boolean) => void;
-  readonly getBoundingClientRect?: () => { x: number; y: number; width: number; height: number };
 }
 interface World extends Target {
   readonly top: unknown;
-  readonly innerWidth: number;
-  readonly innerHeight: number;
   [binding: string]: unknown;
 }
 
@@ -50,10 +47,15 @@ interface World extends Target {
  * It listens on `window` in the capture phase, where an event arrives first, and there only arms
  * a one-time listener on the event's target; the event is reported from there. An event stopped
  * on the way (by Playwright itself, when something covers what it would click as it presses; or
- * by the page's own capture listeners) never reached the page's element and is not reported. The
- * point, viewport size and time are read at `window`, the target's box when the event reaches
- * it. Everything is caught: nothing it does can throw into the page, and the binding answers
- * nothing, so there is no promise to reject.
+ * by the page's own capture listeners) never reached the page's element and is not reported.
+ *
+ * It does nothing a page could notice, not even in timing: it reads only the event's own plain
+ * fields (`type`, `isTrusted`, `target`, `clientX`, `clientY`, which the browser fixed when it
+ * made the event) and the clock. Nothing that makes the browser bring its style or layout up to
+ * date mid-dispatch, which starts and cancels CSS transitions the page's own listeners set off:
+ * no element boxes, no `offsetX` or `layerX`, no computed style, no `innerWidth`. It writes
+ * nothing to the DOM. Everything is caught: nothing it does can throw into the page, and the
+ * binding answers nothing, so there is no promise to reject.
  */
 export const observeInput = (binding: string, types: ReadonlyArray<string>): void => {
   const world = globalThis as unknown as World;
@@ -82,7 +84,6 @@ export const observeInput = (binding: string, types: ReadonlyArray<string>): voi
       // the page's, so it runs first. Not the event's `timeStamp`, which is when the input was
       // made, possibly long before, while the page was busy. On a clock the page cannot change.
       const at = Date.now();
-      const viewport = { width: world.innerWidth, height: world.innerHeight };
       const point =
         typeof event.clientX === 'number' && typeof event.clientY === 'number'
           ? { x: event.clientX, y: event.clientY }
@@ -91,15 +92,7 @@ export const observeInput = (binding: string, types: ReadonlyArray<string>): voi
         if (reached !== event) return;
         try {
           disarm(event.type);
-          const rect =
-            typeof node.getBoundingClientRect === 'function'
-              ? node.getBoundingClientRect()
-              : undefined;
-          const box =
-            rect === undefined
-              ? {}
-              : { box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } };
-          report(JSON.stringify({ type: event.type, at, ...point, viewport, ...box }));
+          report(JSON.stringify({ type: event.type, at, ...point }));
         } catch {
           // Nothing reported.
         }

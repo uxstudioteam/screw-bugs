@@ -545,8 +545,6 @@ export const Dispatched = Schema.Struct({
   at: PageNumber,
   x: Schema.optionalKey(PageNumber),
   y: Schema.optionalKey(PageNumber),
-  viewport: Schema.Struct({ width: PageSize, height: PageSize }),
-  box: Schema.optionalKey(PageBox),
 });
 export type Dispatched = typeof Dispatched.Type;
 const dispatchedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Dispatched));
@@ -1112,25 +1110,26 @@ const pageOperations = (
 
   /**
    * The trace of an action that began at `began`, from the trusted event it reached the page with
-   * (`InputWatch.during`): when the browser dispatched it, the event's target and, for a mouse press
-   * (`pointer`), where it pressed. Recording never touches the action itself. Nothing when no
-   * event of it was seen: then the step has no time or point rather than a guessed one.
+   * (`InputWatch.during`): when the browser dispatched it and, for a mouse press (`pointer`),
+   * where it pressed, in the viewport Playwright set. Recording never touches the action itself.
+   * Nothing when no event of it was seen: then the step has no time or point rather than a
+   * guessed one.
    */
   const traceOf = (
     began: number,
     dispatched: Dispatched | undefined,
     pointer: boolean,
-  ): ActionTrace =>
-    dispatched === undefined
-      ? {}
-      : {
-          afterMs: Math.max(0, dispatched.at - began),
-          ...(dispatched.box !== undefined ? { target: dispatched.box } : {}),
-          ...(pointer && dispatched.x !== undefined && dispatched.y !== undefined
-            ? { point: { x: dispatched.x, y: dispatched.y } }
-            : {}),
-          viewport: dispatched.viewport,
-        };
+  ): ActionTrace => {
+    if (dispatched === undefined) return {};
+    const viewport = viewportNow();
+    return {
+      afterMs: Math.max(0, dispatched.at - began),
+      ...(pointer && dispatched.x !== undefined && dispatched.y !== undefined
+        ? { point: { x: dispatched.x, y: dispatched.y } }
+        : {}),
+      ...(viewport !== undefined ? { viewport } : {}),
+    };
+  };
 
   /**
    * The trace of an action that sends no input, such as scrolling: when it returned, and the
