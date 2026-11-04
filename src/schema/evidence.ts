@@ -85,10 +85,11 @@ export type Point = typeof Point.Type;
 export const StepAction = Schema.Struct({
   kind: ActionKind,
   /**
-   * When it happened, in ms from the start of the session's video (as `StepTiming`): for a click,
-   * a fill or a key, when the browser dispatched its input event to the page (the mouse press,
-   * the edit, the key going down), not when the page's handlers for it were done.
-   * Missing when that event was not seen (see `point`).
+   * When it happened, in ms from the start of the session's video (as `StepTiming`): for a click
+   * or a key, when the browser dispatched its input event to the page (the mouse press, the key
+   * going down), not when the page's handlers for it were done. Missing when that event was not
+   * seen (see `point`), and always for a fill and for files set on a file input directly: a page
+   * can make their edits itself, so an edit is no proof of when they acted.
    */
   atMs: Schema.optionalKey(Schema.Number),
   /**

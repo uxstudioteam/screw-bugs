@@ -160,7 +160,8 @@ export interface TextScope {
 export interface ActionTrace {
   /**
    * How long after the operation was called it acted, in ms: when the browser dispatched the
-   * click, the key or the edit to the page, or the load started. Missing when that was not seen.
+   * click or the key to the page, or the load started. Missing when that was not seen, and for a
+   * fill or files set on a file input directly (a page can make their edits itself).
    */
   readonly afterMs?: number | undefined;
   /** Where the mouse pressed, in the viewport in CSS pixels, when it did. */
