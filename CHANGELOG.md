@@ -26,5 +26,9 @@ First public release.
   https.
 - Clean stops on Ctrl+C or SIGTERM, a heartbeat for runs whose process died, and
   `report-interrupted.html` for those.
+- A daily check for a newer version (off with `CI=true` or `SCREW_BUGS_UPDATE_CHECK=0`), shown in
+  `doctor`, the MCP server's instructions and once a day in the CLI, with the exact update command
+  for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
+  server needs a restart.
 
 [Unreleased]: https://github.com/uxstudioteam/screw-bugs/commits/main
