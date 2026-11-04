@@ -19,6 +19,7 @@ import {
   FrameInfo,
   ELSEWHERE_TIMEOUT_MS,
   framePoint,
+  visualOf,
   NearText,
   newSession,
   REVEAL,
@@ -586,6 +587,31 @@ describe('where a press shows in the video', () => {
     // Outside the frame.
     expect(framePoint({ ...press, x: 403.5 }, view)).toBeUndefined();
     expect(framePoint({ ...press, y: -2 }, view)).toBeUndefined();
+  });
+});
+
+describe('the visual viewport a screenshot is placed with', () => {
+  const phone = { scale: 402 / 980, x: 0, y: 0 };
+  const zoomed = { scale: 2, x: 30, y: 20 };
+
+  it('is the one measured with the boxes, while the page shows at its scale', () => {
+    expect(visualOf(phone, phone.scale, false)).toEqual(phone);
+    expect(visualOf(zoomed, 2, false)).toEqual(zoomed);
+    // A full-page screenshot shows the layout: placed while all of it shows at once.
+    expect(visualOf(phone, phone.scale, true)).toEqual(phone);
+    expect(visualOf({ scale: 1, x: 0, y: 0 }, 1, true)).toEqual({ scale: 1, x: 0, y: 0 });
+  });
+
+  it('is nothing when where the boxes show cannot be told for sure', () => {
+    // Not measured, or the scale not read again.
+    expect(visualOf(undefined, 1, false)).toBeUndefined();
+    expect(visualOf(phone, undefined, false)).toBeUndefined();
+    // Zoomed while the boxes were measured.
+    expect(visualOf(phone, 1, false)).toBeUndefined();
+    // A full-page screenshot of a page zoomed in, or moved.
+    expect(visualOf(zoomed, 2, true)).toBeUndefined();
+    expect(visualOf({ scale: 2, x: 0, y: 0 }, 2, true)).toBeUndefined();
+    expect(visualOf({ scale: 1, x: 0, y: 5 }, 1, true)).toBeUndefined();
   });
 });
 
@@ -4446,6 +4472,190 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(Math.abs(click.point!.y - shown!.y)).toBeLessThanOrEqual(2);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     90_000,
+  );
+
+  /** Where the pure magenta in an image is, as a box in its pixels; null when there is none. */
+  const magentaBoxIn = (browser: Chromium, png: Uint8Array) =>
+    Effect.acquireUseRelease(
+      Effect.tryPromise(() => browser.newPage()),
+      (reader) =>
+        Effect.tryPromise(() =>
+          reader.evaluate<{ x: number; y: number; width: number; height: number } | null>(
+            `(async (src) => {
+              const image = new Image();
+              image.src = src;
+              await image.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = image.width;
+              canvas.height = image.height;
+              const context = canvas.getContext('2d');
+              context.drawImage(image, 0, 0);
+              const { data } = context.getImageData(0, 0, image.width, image.height);
+              let [left, top, right, bottom] = [Infinity, Infinity, -1, -1];
+              for (let i = 0; i < data.length; i += 4)
+                if (data[i] > 230 && data[i + 1] < 25 && data[i + 2] > 230) {
+                  const p = i / 4, x = p % image.width, y = Math.floor(p / image.width);
+                  left = Math.min(left, x); top = Math.min(top, y);
+                  right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
+                }
+              return right < 0 ? null : { x: left, y: top, width: right - left, height: bottom - top };
+            })(${JSON.stringify(`data:image/png;base64,${Buffer.from(png).toString('base64')}`)})`,
+          ),
+        ),
+      (reader) => Effect.tryPromise(() => reader.close()).pipe(Effect.ignore),
+    );
+
+  /** Each side of `box` within `px` of `shown`'s, both scaled down by `scale` first. */
+  const near = (
+    box: { x: number; y: number; width: number; height: number } | undefined,
+    shown: { x: number; y: number; width: number; height: number } | null,
+    scale: number,
+    what: string,
+    px = 2,
+  ) => {
+    expect(shown, what).not.toBeNull();
+    expect(box, what).toBeDefined();
+    const sides = (b: { x: number; y: number; width: number; height: number }) =>
+      [b.x, b.y, b.x + b.width, b.y + b.height].map((n) => n / scale);
+    const [got, want] = [sides(box!), sides(shown!)];
+    for (const [i, n] of got.entries())
+      expect(Math.abs(n - want[i]!), `${what}: ${got} against ${want}`).toBeLessThanOrEqual(px);
+  };
+
+  it.live(
+    'puts boxes on a phone where the screenshot shows their element, whatever the page is laid out and zoomed to',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* tempRoot;
+        const browser = yield* launched;
+        const button = (style: string) =>
+          `<style>body { margin: 0 }</style><button id="b" style="position: absolute; ${style}; border: 0; outline: none; background: #f0f; color: #f0f">Go</button>`;
+        const meta = (scale: number) =>
+          `<meta name="viewport" content="width=device-width, initial-scale=${scale}">`;
+        const cases: ReadonlyArray<{
+          name: string;
+          html: string;
+          zoom?: boolean;
+          wheel?: boolean;
+          scrolled?: boolean;
+          frame?: boolean;
+        }> = [
+          {
+            name: 'no viewport meta tag: laid out 980 wide',
+            html: `<div style="width: 980px; height: 2000px"></div>${button('left: 210px; top: 205px; width: 80px; height: 40px')}`,
+          },
+          {
+            name: 'no viewport meta tag, scrolled to an element far down',
+            html: `<div style="width: 980px; height: 4000px"></div>${button('left: 610px; top: 2605px; width: 80px; height: 40px')}`,
+            scrolled: true,
+          },
+          {
+            name: 'a viewport meta tag at scale 1',
+            html: `${meta(1)}<div style="height: 2000px"></div>${button('left: 210px; top: 205px; width: 80px; height: 40px')}`,
+          },
+          {
+            name: 'zoomed in twice by the page',
+            html: `${meta(2)}<div style="height: 2000px"></div>${button('left: 60px; top: 60px; width: 80px; height: 40px')}`,
+          },
+          {
+            name: 'zoomed in twice by the browser',
+            html: `${meta(1)}<div style="height: 2000px"></div>${button('left: 60px; top: 60px; width: 80px; height: 40px')}`,
+            zoom: true,
+          },
+          {
+            name: 'zoomed in twice, the visual viewport moved',
+            html: `${meta(2)}<div style="width: 600px; height: 2000px"></div>${button('left: 100px; top: 100px; width: 80px; height: 40px')}`,
+            wheel: true,
+          },
+          {
+            name: 'in a frame, on a page laid out 980 wide',
+            html:
+              `<style>body { margin: 0 }</style><div style="width: 980px; height: 2000px"></div>` +
+              `<iframe style="position: absolute; left: 300px; top: 300px; width: 400px; height: 300px; border: 0" srcdoc="${button(
+                'left: 50px; top: 60px; width: 80px; height: 40px',
+              ).replace(/"/g, '&quot;')}"></iframe>`,
+            frame: true,
+          },
+        ];
+        for (const [n, c] of cases.entries()) {
+          const on = yield* sessionOn(c.html, true, browser, 'mobile');
+          if (c.zoom === true)
+            yield* Effect.tryPromise(async () => {
+              const cdp = await on.pw.context().newCDPSession(on.pw);
+              await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+              await cdp.detach();
+            });
+          if (c.wheel === true) {
+            yield* Effect.tryPromise(async () => {
+              await on.pw.mouse.move(100, 100);
+              await on.pw.mouse.wheel(60, 40);
+            });
+            yield* Effect.sleep('300 millis');
+            const moved = yield* on.read<[number, number]>(
+              '[visualViewport.offsetLeft, visualViewport.offsetTop]',
+            );
+            expect(moved[0], c.name).toBeGreaterThan(0);
+            expect(moved[1], c.name).toBeGreaterThan(0);
+          }
+          const target = c.frame === true ? { css: '#b', frame: { css: 'iframe' } } : { css: '#b' };
+          if (c.scrolled === true) {
+            // The scroll step's own box: where the element showed once scrolled to.
+            const scrolled = yield* on.session.page.scroll({ _tag: 'target', target });
+            const shown = yield* magentaBoxIn(
+              browser,
+              yield* Effect.tryPromise(() => on.pw.screenshot({ scale: 'css' })),
+            );
+            near(scrolled.target, shown, 1, `${c.name}: the scroll's box`);
+            expect(scrolled.scale, c.name).toBeCloseTo(402 / 980, 3);
+          }
+          const file = path.join(root, `${n}.png`);
+          const shot = yield* on.session.page.screenshot(file, { fullPage: false, target });
+          const shown = yield* magentaBoxIn(browser, yield* fs.readFile(file));
+          expect(shot.visual, c.name).toBeDefined();
+          // The step's box, and the element as a highlight finds it, where the image shows it.
+          near(shot.target, shown, shot.scale, `${c.name}: the step's box`);
+          const named = shot.candidates.find(
+            (candidate) =>
+              candidate.id === 'b' && (candidate.frame !== undefined) === (c.frame === true),
+          );
+          near(named?.box, shown, shot.scale, `${c.name}: the element's saved box`);
+        }
+
+        // A full-page screenshot shows the layout itself: boxes as they are in it.
+        const wide = yield* sessionOn(
+          `<div style="width: 980px; height: 2000px"></div>${button('left: 210px; top: 1205px; width: 80px; height: 40px')}`,
+          true,
+          browser,
+          'mobile',
+        );
+        const whole = path.join(root, 'whole.png');
+        const full = yield* wide.session.page.screenshot(whole, {
+          fullPage: true,
+          target: { css: '#b' },
+        });
+        expect(full.visual).toBeDefined();
+        near(
+          full.target,
+          yield* magentaBoxIn(browser, yield* fs.readFile(whole)),
+          full.scale,
+          'full page',
+        );
+        // Zoomed in, a full-page screenshot's boxes cannot be told for sure: none is placed.
+        const zoomed = yield* sessionOn(
+          `${meta(2)}<div style="height: 2000px"></div>${button('left: 60px; top: 1060px; width: 80px; height: 40px')}`,
+          true,
+          browser,
+          'mobile',
+        );
+        const unsure = yield* zoomed.session.page.screenshot(path.join(root, 'zoomed.png'), {
+          fullPage: true,
+          target: { css: '#b' },
+        });
+        expect(unsure.visual).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    120_000,
   );
 
   it.live(

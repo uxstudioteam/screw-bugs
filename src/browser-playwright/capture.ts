@@ -61,7 +61,8 @@ export interface CapturedTruncation {
  * full-page screenshot, of the viewport otherwise. Also the device pixel ratio and scroll offsets.
  * When it found more than it kept, or the page was too big to look at whole, `truncated` says so,
  * with how many elements not kept share each key (as `candidateKeys` makes them) of a kept one.
- * Each element's `content` is where its visible text and images are, as in `contentOf`. An
+ * Also the visual viewport (`visual`: its scale and offset in the layout), as `VisualViewport`
+ * says, which boxes in the layout show through. Each element's `content` is where its visible text and images are, as in `contentOf`. An
  * element that is there but not seen (see `seen`) is kept with `visible: false`. In a frame,
  * `opacity` is that of its `<iframe>` with what is around it (see `frameElementInfo`), so an
  * element is seen through it. Images get their alternative text and source, links their absolute
@@ -543,6 +544,14 @@ export const captureState = (options: {
       nested: [...nested].sort((a, b) => a - b),
     };
   }
+  /*
+   * The visual viewport the boxes above show in: on a phone, what of the layout the screen shows,
+   * and at what scale. Read last, in this same call, so it is of the same moment as they are.
+   * Measuring it brings style and layout up to date, as measuring the boxes does: the screenshot
+   * this is read for does that anyway (the boxes here, the frames' elements, and taking the image
+   * itself), so it changes nothing a page could notice that the screenshot does not.
+   */
+  const view = g.visualViewport;
   return {
     scale: Number(g.devicePixelRatio) || 1,
     scrollX: Number(g.scrollX) || 0,
@@ -550,6 +559,7 @@ export const captureState = (options: {
     candidates,
     nodes,
     ...(truncated !== undefined ? { truncated } : {}),
+    ...(view ? { visual: { scale: view.scale, x: view.offsetLeft, y: view.offsetTop } } : {}),
   };
 };
 

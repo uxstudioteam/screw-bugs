@@ -21,6 +21,7 @@ import {
   describeFrames,
   describeTarget,
   type Elsewhere,
+  layoutToScreen,
   type Frames,
   type LoadProblem,
   PageActionFailed,
@@ -63,6 +64,7 @@ import {
   type Target,
   Truncated,
   URL_MAX,
+  type VisualViewport,
 } from '../schema/index.js';
 import {
   captureState,
@@ -606,6 +608,25 @@ export const framePoint = (
 };
 
 /**
+ * The visual viewport a screenshot's boxes can be placed with (see `VisualViewport`): the one
+ * `captureState` measured with the page's own boxes (`seen`), when the page still showed at its
+ * scale once every box was measured (`scaleNow`), so the page was not zoomed meanwhile. A
+ * full-page screenshot shows the layout itself, where boxes measured from the visual viewport's
+ * top left (`boundingBox`'s) are where they are only when it is at the layout's: so only when it
+ * shows all of the layout's width and height at once, at a scale of at most 1. Else undefined:
+ * where the boxes show cannot be told for sure.
+ */
+export const visualOf = (
+  seen: VisualViewport | undefined,
+  scaleNow: number | undefined,
+  fullPage: boolean,
+): VisualViewport | undefined => {
+  if (seen === undefined || scaleNow === undefined || scaleNow !== seen.scale) return undefined;
+  if (fullPage && (seen.scale > 1 || seen.x !== 0 || seen.y !== 0)) return undefined;
+  return seen;
+};
+
+/**
  * How much earlier than the action's start an event may be dispatched and still be the action's:
  * the page's clock and this process's are the same system clock, read in whole milliseconds.
  */
@@ -748,8 +769,19 @@ export const FrameInfo = Schema.Struct({
  * shown at least partly inside `view` (CSS pixels of the main viewport) and the frames around
  * it; with how many there were in all. A frame whose element cannot be read, or whose description
  * does not decode, is left out, and counted in `unread`.
+ *
+ * Boxes are as Playwright's `boundingBox` gives them: from the top left of the visual viewport, in
+ * CSS pixels of the page's layout. `origin` is where the visual viewport is in the layout viewport
+ * (see `VisualViewport`), which what clips a frame in the page itself is measured from; on a
+ * desktop, and on a phone that shows the whole layout, it is at the layout's top left.
  */
-const visibleFrames = (page: Page, view: Box, max: number, scope?: FrameScope) =>
+const visibleFrames = (
+  page: Page,
+  view: Box,
+  max: number,
+  scope?: FrameScope,
+  origin: { readonly x: number; readonly y: number } = { x: 0, y: 0 },
+) =>
   Effect.gen(function* () {
     const listed: Array<VisibleFrame> = [];
     let found = 0;
@@ -823,7 +855,7 @@ const visibleFrames = (page: Page, view: Box, max: number, scope?: FrameScope) =
             info.clip === undefined
               ? undefined
               : outer === undefined
-                ? info.clip
+                ? { ...info.clip, x: info.clip.x - origin.x, y: info.clip.y - origin.y }
                 : {
                     x: outer.content.x + info.clip.x * outer.sx,
                     y: outer.content.y + info.clip.y * outer.sy,
@@ -1004,6 +1036,16 @@ export const CdpCalled = Schema.Struct({
   exceptionDetails: Schema.optionalKey(Schema.Unknown),
 });
 
+/** The isolated world `visualScaleNow` reads the visual viewport's scale in. */
+const MEASURE_WORLD = 'screw-bugs-measure';
+const FrameTreeRead = Schema.Struct({
+  frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }),
+});
+const IsolatedWorldMade = Schema.Struct({ executionContextId: Schema.Int });
+const ScaleRead = Schema.Struct({
+  result: Schema.Struct({ value: PageScale }),
+});
+
 /**
  * What `captureState` gives, decoded as it comes back from the page: its candidates and nodes are
  * those of a screenshot's page state, in CSS pixels and without a frame.
@@ -1015,7 +1057,13 @@ export const CapturedState = Schema.Struct({
   candidates: Schema.Array(PageCandidate),
   nodes: Schema.Array(PageNode),
   truncated: Schema.optionalKey(Truncated),
+  /** Decoded on its own (`seenOf`): one that does not fit leaves the rest as it is. */
+  visual: Schema.optionalKey(Schema.Unknown),
 });
+/** The visual viewport `captureState` gives, held to finite numbers and a positive scale. */
+const seenOf = Schema.decodeUnknownOption(
+  Schema.Struct({ scale: PageScale, x: PageNumber, y: PageNumber }),
+);
 /** What `contentOf` gives. */
 export const ContentBox = Schema.UndefinedOr(PageBox);
 /** What `nearText` gives. */
@@ -1193,13 +1241,22 @@ const pageOperations = (
 
   /**
    * The trace of an action that sends no input, such as scrolling: when it returned, and the
-   * element measured after it, where it acted.
+   * element measured after it, where it acted: `box` as `boundingBox` gives it, shown at the
+   * visual viewport's `scale` then (see `visibleFrames`), so where it shows in the viewport.
+   * Without the scale, no element: it could be anywhere on a phone.
    */
-  const traceAt = (began: number, acted: number, box: Box | undefined): ActionTrace => {
+  const traceAt = (
+    began: number,
+    acted: number,
+    box: Box | undefined,
+    scale: number | undefined,
+  ): ActionTrace => {
     const viewport = viewportNow();
     return {
       afterMs: acted - began,
-      ...(box !== undefined ? { target: box } : {}),
+      ...(box !== undefined && scale !== undefined
+        ? { target: layoutToScreen(box, { scale, x: 0, y: 0 }), scale }
+        : {}),
       ...(viewport !== undefined ? { viewport } : {}),
     };
   };
@@ -1232,6 +1289,45 @@ const pageOperations = (
           }),
       ),
     );
+
+  /**
+   * The main frame's visual viewport `scale` now (see `VisualViewport`), read from an isolated
+   * world of the page that no page script can see, through the page's own CDP session. Reading it
+   * brings no style or layout up to date (tested: unlike its offsets and size), so a page cannot
+   * tell it was read, however often. Undefined without CDP or when it cannot be read.
+   */
+  let measureWorld: number | undefined;
+  const visualScaleNow = Effect.gen(function* () {
+    const session = yield* sessionOfPage;
+    if (session === null) return undefined;
+    const read = (contextId: number) =>
+      cdp(
+        session,
+        'Runtime.evaluate',
+        { expression: 'visualViewport.scale', contextId, returnByValue: true },
+        ScaleRead,
+      ).pipe(Effect.map((answer) => answer.result.value));
+    const world = Effect.gen(function* () {
+      const { frameTree } = yield* cdp(session, 'Page.getFrameTree', {}, FrameTreeRead);
+      const { executionContextId } = yield* cdp(
+        session,
+        'Page.createIsolatedWorld',
+        { frameId: frameTree.frame.id, worldName: MEASURE_WORLD },
+        IsolatedWorldMade,
+      );
+      measureWorld = executionContextId;
+      return executionContextId;
+    });
+    // The world made earlier is gone once the page loads another document: then a new one.
+    const scale = yield* (measureWorld === undefined ? world : Effect.succeed(measureWorld)).pipe(
+      Effect.flatMap(read),
+      Effect.catch(() => Effect.flatMap(world, read)),
+      Effect.timeoutOption(MEASURE_TIMEOUT_MS),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return scale;
+  });
 
   /**
    * Reads what the closed shadow roots in `docs` show, which no page script can reach: CDP lists
@@ -1928,14 +2024,15 @@ const pageOperations = (
                 : firstLine(error),
           );
           const acted = yield* Clock.currentTimeMillis;
-          // Where it was scrolled to, measured just after.
+          // Where it was scrolled to, measured just after, and the scale it showed at then.
           const box = yield* within(
             MEASURE_TIMEOUT_MS + 250,
             attempt(() => locator.boundingBox({ timeout: MEASURE_TIMEOUT_MS }), firstLine).pipe(
               decodedAs(Schema.NullOr(PageBox)),
             ),
           );
-          return traceAt(began, acted, box ?? undefined);
+          const scale = box ? yield* visualScaleNow : undefined;
+          return traceAt(began, acted, box ?? undefined, scale);
         }).pipe(thenPause);
       return Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis;
@@ -1961,7 +2058,7 @@ const pageOperations = (
               }),
           (error) => `Could not scroll: ${firstLine(error)}`,
         ).pipe(decodedAs(PageNumber));
-        return traceAt(began, yield* Clock.currentTimeMillis, undefined);
+        return traceAt(began, yield* Clock.currentTimeMillis, undefined, undefined);
       }).pipe(thenPause);
     },
 
@@ -2053,18 +2150,26 @@ const pageOperations = (
                   firstLine,
                 ).pipe(decodedAs(ContentBox)),
               );
-        // The frames on the image, and their elements, read right before it too.
+        // The frames on the image, and their elements, read right before it too. A viewport
+        // screenshot shows the visual viewport: on a phone, as much of the layout as it shows.
         const viewport = page.viewportSize();
+        const seen = Option.getOrUndefined(seenOf(state?.visual));
         const view = {
           x: fullPage ? -(state?.scrollX ?? 0) : 0,
           y: fullPage ? -(state?.scrollY ?? 0) : 0,
-          width: fullPage ? Infinity : (viewport?.width ?? Infinity),
-          height: fullPage ? Infinity : (viewport?.height ?? Infinity),
+          width: fullPage ? Infinity : (viewport?.width ?? Infinity) / (seen?.scale ?? 1),
+          height: fullPage ? Infinity : (viewport?.height ?? Infinity) / (seen?.scale ?? 1),
         };
         const framed = yield* within(
           FRAMES_TIMEOUT_MS,
           Effect.gen(function* () {
-            const { listed, found, unread } = yield* visibleFrames(page, view, FRAMES_MAX);
+            const { listed, found, unread } = yield* visibleFrames(
+              page,
+              view,
+              FRAMES_MAX,
+              undefined,
+              seen,
+            );
             let budget = FRAME_CANDIDATES_TOTAL;
             const read = [];
             for (const frame of listed) {
@@ -2114,6 +2219,10 @@ const pageOperations = (
             return { read, found, unreadIn };
           }),
         );
+        // The scale the page shows at now, after every box was measured: the same as when the
+        // page's own were (`seen`), or the page was zoomed meanwhile and the boxes cannot be placed.
+        const scaleNow = seen === undefined ? undefined : yield* visualScaleNow;
+        const visual = visualOf(seen, scaleNow, fullPage);
         const bytes = yield* attempt(
           () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
           (error) => `Could not take a screenshot: ${firstLine(error)}`,
@@ -2121,23 +2230,36 @@ const pageOperations = (
         const { width, height } = pngSize(bytes);
         const scale = state?.scale ?? (viewport ? width / viewport.width : 1);
         const [dx, dy] = fullPage && state ? [state.scrollX, state.scrollY] : [0, 0];
+        // Boxes measured in the layout (`captureState`'s) and from the visual viewport's top left
+        // (`boundingBox`'s, see `visibleFrames`), as the viewport shows them. A full-page
+        // screenshot shows the layout itself; one whose visual viewport is not known, as before.
+        const fromLayout = (b: Box): Box =>
+          visual === undefined || fullPage ? b : layoutToScreen(b, visual);
+        const fromVisual = (b: Box): Box =>
+          visual === undefined || fullPage
+            ? b
+            : layoutToScreen(b, { scale: visual.scale, x: 0, y: 0 });
         const box =
           measured === undefined || measured === null
             ? undefined
-            : scaled({ ...measured, x: measured.x + dx, y: measured.y + dy }, scale);
+            : scaled(fromVisual({ ...measured, x: measured.x + dx, y: measured.y + dy }), scale);
         const content =
           measured === undefined || measured === null || inside === undefined
             ? undefined
             : scaled(
-                { ...inside, x: measured.x + dx + inside.x, y: measured.y + dy + inside.y },
+                fromVisual({
+                  ...inside,
+                  x: measured.x + dx + inside.x,
+                  y: measured.y + dy + inside.y,
+                }),
                 scale,
               );
         // A box off the image would point at nothing; say so instead of drawing it.
         const onImage = box !== undefined && clampBox(box, width, height) !== undefined;
         const own = (state?.candidates ?? []).map((c): Candidate => ({
           ...c,
-          box: scaled(c.box, scale),
-          ...(c.content !== undefined ? { content: scaled(c.content, scale) } : {}),
+          box: scaled(fromLayout(c.box), scale),
+          ...(c.content !== undefined ? { content: scaled(fromLayout(c.content), scale) } : {}),
         }));
         // Elements of a frame: from its viewport into the image, after the page's own, with
         // `parent` counted among all candidates. One wholly in a part of the frame that an
@@ -2152,12 +2274,12 @@ const pageOperations = (
           const { content, shown, cut, sx, sy } = frame;
           const onPage = (b: Box): Box =>
             scaled(
-              {
+              fromVisual({
                 x: content.x + b.x * sx + dx,
                 y: content.y + b.y * sy + dy,
                 width: b.width * sx,
                 height: b.height * sy,
-              },
+              }),
               scale,
             );
           const offset = own.length + inFrames.length;
@@ -2169,7 +2291,7 @@ const pageOperations = (
           frames.push({
             ...frame.element,
             ...(frame.parent !== undefined ? { parent: frame.parent } : {}),
-            box: scaled({ ...shown, x: shown.x + dx, y: shown.y + dy }, scale),
+            box: scaled(fromVisual({ ...shown, x: shown.x + dx, y: shown.y + dy }), scale),
             url: frame.frame.url().slice(0, 300),
             ...(inner?.truncated !== undefined ? { truncated: inner.truncated } : {}),
             ...(unread !== undefined ? { unread } : {}),
@@ -2178,7 +2300,9 @@ const pageOperations = (
               : {}),
           });
           const cutOnImage =
-            cut === undefined ? undefined : scaled({ ...cut, x: cut.x + dx, y: cut.y + dy }, scale);
+            cut === undefined
+              ? undefined
+              : scaled(fromVisual({ ...cut, x: cut.x + dx, y: cut.y + dy }), scale);
           for (const c of inner?.candidates ?? []) {
             const on = onPage(c.box);
             const cutAway = cutOnImage !== undefined && intersect(on, cutOnImage) === undefined;
@@ -2212,6 +2336,7 @@ const pageOperations = (
             : {}),
           ...(framed?.unreadIn.has(-1) === true ? { framesUnread: framed.unreadIn.get(-1)! } : {}),
           ...(nodes.length > 0 ? { nodes } : {}),
+          ...(visual !== undefined ? { visual } : {}),
         } satisfies ShotCapture;
       }),
 

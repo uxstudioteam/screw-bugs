@@ -702,6 +702,7 @@ export const runCase = (
             ...(captured.nodes !== undefined && captured.nodes.length > 0
               ? { nodes: captured.nodes }
               : {}),
+            ...(captured.visual !== undefined ? { visual: captured.visual } : {}),
           })
           .pipe(
             Effect.as(true),
@@ -728,6 +729,7 @@ export const runCase = (
           ...(captured.target !== undefined && captured.targetAfterMs !== undefined
             ? { targetAtMs: Math.round(askedAt + captured.targetAfterMs) }
             : {}),
+          ...(captured.visual !== undefined ? { visual: captured.visual } : {}),
         });
       });
 
@@ -830,6 +832,9 @@ export const runCase = (
           ...(trace.afterMs !== undefined ? { atMs: Math.round(askedAt + trace.afterMs) } : {}),
           ...(trace.point !== undefined ? { point: trace.point } : {}),
           ...(trace.target !== undefined ? { target: trace.target } : {}),
+          ...(trace.target !== undefined && trace.scale !== undefined
+            ? { scale: trace.scale }
+            : {}),
           ...(trace.viewport !== undefined ? { viewport: trace.viewport } : {}),
         };
         return trace;
