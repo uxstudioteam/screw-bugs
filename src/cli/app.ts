@@ -61,31 +61,39 @@ export const appLayer = (projectRoot: string) =>
   );
 
 /**
- * Before a command: the line about a newer version (when one is known and due), and a check of
- * the registry in the background, which ends with the command; `mcp` runs its own (see
+ * Before a command: the line about a newer version (when one is known and due), and, when a check
+ * is due, a check of the registry in the background. Returns the wait for that check, which the
+ * command does after its output (see `UpdateCheck.startCliCheck`). `mcp` runs its own (see
  * `serveMcp`).
  */
-const updateCheckFor = (args: ReadonlyArray<string>) =>
+const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Effect<void>> =>
   Effect.serviceOption(UpdateCheck).pipe(
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.void,
+        onNone: () => Effect.succeed(Effect.void),
         onSome: (check) =>
           args[0] === 'mcp'
-            ? Effect.void
-            : check
-                .cliNotice(args)
-                .pipe(Effect.andThen(Effect.forkChild(check.checkIfDue('start'))), Effect.asVoid),
+            ? Effect.succeed(Effect.void)
+            : check.cliNotice(args).pipe(Effect.andThen(check.startCliCheck)),
       }),
     ),
   );
 
-/** Runs the CLI and resolves to the process exit code. */
+/**
+ * Runs the CLI and resolves to the process exit code. A due update check started with it gets
+ * the rest of its time after the command has written everything; it never changes the code.
+ */
 export const runCli = (args: ReadonlyArray<string>) =>
-  updateCheckFor(args).pipe(
-    Effect.andThen(PackageInfo.use(({ version }) => Command.runWith(root, { version })(args))),
-    Effect.as<ExitCode>(ExitCode.Ok),
-    Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
-    // Effect CLI has already printed the problem and the relevant help.
-    Effect.catchIf(CliError.isCliError, () => Effect.succeed(ExitCode.Usage)),
-  );
+  Effect.gen(function* () {
+    const waitForCheck = yield* startUpdateCheck(args);
+    const code = yield* PackageInfo.use(({ version }) =>
+      Command.runWith(root, { version })(args),
+    ).pipe(
+      Effect.as<ExitCode>(ExitCode.Ok),
+      Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
+      // Effect CLI has already printed the problem and the relevant help.
+      Effect.catchIf(CliError.isCliError, () => Effect.succeed(ExitCode.Usage)),
+    );
+    yield* waitForCheck;
+    return code;
+  });

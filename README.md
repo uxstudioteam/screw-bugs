@@ -823,13 +823,16 @@ error, not a prompt. Exit codes:
 ### Updates
 
 Once a day screw-bugs asks the npm registry whether a newer version exists, in the background: it
-never delays a command or the MCP server. A check that gets no answer (offline, a timeout) is tried
-again on the next start, or after an hour in a running MCP server. The result is cached in your
-cache folder (`~/.cache/screw-bugs/update-check.json`, or under `$XDG_CACHE_HOME`,
+never delays the MCP server or a command's output. When a check is due, a CLI command waits for it
+after its output, at most 3 seconds, so that CLI-only use gets checked too; the exit code does not
+change, and when no check is due the command exits at once. A check that gets no answer (offline, a
+timeout) is tried again on the next start, or after an hour in a running MCP server. The result is
+cached in your cache folder (`~/.cache/screw-bugs/update-check.json`, or under `$XDG_CACHE_HOME`,
 `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), not in the project. screw-bugs never
 updates itself; when a newer version is known it says so, with the exact command for how you
-installed it (`npm i -g`, `pnpm add -g`, `<pm> add -D` in your project, `npx -y screw-bugs@latest
-mcp` in the MCP config, or `git pull && pnpm build` in a checkout):
+installed it (`npm i -g`, `pnpm add -g`, `<pm> add` in your project, keeping the `package.json`
+section it is in, `-D` when none, `npx -y screw-bugs@latest mcp` in the MCP config, or `git pull &&
+pnpm build` in a checkout):
 
 - `doctor` (CLI and MCP tool) shows it as an `update` warning; the exit code does not change.
 - The MCP server adds one sentence to its instructions when a session connects, such as

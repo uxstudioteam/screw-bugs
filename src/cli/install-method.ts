@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path } from 'effect';
+import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
@@ -9,10 +9,54 @@ export type InstallMethod =
   /** npx's cache (`~/.npm/_npx/…`): the MCP config runs `npx screw-bugs …`. */
   | { readonly kind: 'npx' }
   | { readonly kind: 'global'; readonly manager: 'npm' | 'pnpm' }
-  /** A dependency of the project in `project`, installed with `manager`. */
-  | { readonly kind: 'project'; readonly manager: PackageManager; readonly project: string }
+  /**
+   * A dependency of the project in `project`, installed with `manager`, listed in the project's
+   * package.json under `section` (missing when it is not listed there).
+   */
+  | {
+      readonly kind: 'project';
+      readonly manager: PackageManager;
+      readonly project: string;
+      readonly section?: DependencySection;
+    }
   /** Somewhere else: the npm command is the best guess. */
   | { readonly kind: 'unknown' };
+
+/** Where a project's package.json lists a dependency. */
+export type DependencySection = 'dependencies' | 'devDependencies' | 'optionalDependencies';
+
+/** The sections in the order they decide: npm lets `optionalDependencies` win over `dependencies`. */
+const SECTIONS: ReadonlyArray<DependencySection> = [
+  'optionalDependencies',
+  'dependencies',
+  'devDependencies',
+];
+
+const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown));
+
+/** The parts of a project's package.json that say where a dependency is listed. */
+const ProjectManifest = Schema.Struct({
+  dependencies: Dependencies,
+  devDependencies: Dependencies,
+  optionalDependencies: Dependencies,
+});
+
+/** Where the project's package.json lists `name`; none when it does not, or cannot be read. */
+export const dependencySection = (project: string, name: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const manifest = yield* fs
+      .readFileString(path.join(project, 'package.json'))
+      .pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ProjectManifest))),
+        Effect.option,
+      );
+    return Option.match(manifest, {
+      onNone: () => undefined,
+      onSome: (found) => SECTIONS.find((section) => Object.hasOwn(found[section] ?? {}, name)),
+    });
+  });
 
 /** Lock files, in the order they decide a project's package manager. */
 const LOCK_FILES: ReadonlyArray<readonly [string, PackageManager]> = [
@@ -50,11 +94,16 @@ export const classifyInstallPath = (
   if (modulesAt === 0) return { kind: 'unknown' };
   // The project is the folder that holds the outermost node_modules.
   const separator = packageRoot.includes('/') ? '/' : '\\';
-  return { kind: 'project', project: parts.slice(0, modulesAt).join(separator) };
+  return {
+    kind: 'project',
+    project: parts.slice(0, modulesAt).join(separator),
+  };
 };
 
-/** How the copy in `packageRoot` (the folder of its package.json) was installed. */
-export const detectInstall = (packageRoot: string) =>
+/**
+ * How the copy of `name` in `packageRoot` (the folder of its package.json) was installed.
+ */
+export const detectInstall = (packageRoot: string, name: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -67,31 +116,90 @@ export const detectInstall = (packageRoot: string) =>
     // `node_modules/.pnpm/…`: its outermost node_modules is still the project's.
     const where = classifyInstallPath(packageRoot);
     if (where.kind !== 'project') return where satisfies InstallMethod;
-    for (const [file, manager] of LOCK_FILES) {
+    let manager: PackageManager = 'npm';
+    for (const [file, locked] of LOCK_FILES) {
       if (yield* exists(path.join(where.project, file))) {
-        return { kind: 'project', manager, project: where.project } satisfies InstallMethod;
+        manager = locked;
+        break;
       }
     }
-    return { kind: 'project', manager: 'npm', project: where.project } satisfies InstallMethod;
+    const section = yield* dependencySection(where.project, name);
+    return {
+      kind: 'project',
+      manager,
+      project: where.project,
+      ...(section ? { section } : {}),
+    } satisfies InstallMethod;
   });
 
-/** A path as one shell word: quoted only when it needs to be. */
-export const shellWord = (word: string): string =>
-  /^[A-Za-z0-9_./:\\@~+-]+$/.test(word) ? word : `"${word.replaceAll('"', '\\"')}"`;
+/** What every shell takes literally without quotes. No `~` (a home folder at the start), no `\`. */
+const PLAIN_WORD = /^[A-Za-z0-9_./:@+,=-]+$/;
+
+/** A path with a drive letter (`C:\…`, `C:/…`) or a UNC path (`\\server\…`). */
+const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+
+/**
+ * What is not literal inside double quotes in every shell a Windows user's agent may run: `"`
+ * (cmd, PowerShell, Git Bash), `$` and `` ` `` (PowerShell, Git Bash), `%` and `!` (cmd), the
+ * typographic quotes PowerShell also takes as quotes, `\\` and a `\` before the closing quote (Git
+ * Bash takes them as escapes), and control characters.
+ */
+// oxlint-disable-next-line no-control-regex -- control characters are what it looks for.
+const UNSAFE_IN_DOUBLE_QUOTES = /["$`%!\u2018-\u201f\x00-\x1f\x7f]|\\\\|\\$/;
+
+/**
+ * A path as one shell word, quoted only when it needs to be; none when no quoting is safe.
+ *
+ * A POSIX path is single-quoted (`'` as `'\''`): a POSIX shell expands nothing inside, so `$()`,
+ * backticks and `$VAR` stay text. A Windows path cannot be: cmd does not take single quotes as
+ * quotes, and PowerShell reads `'\''` differently (it would run a `$(…)` after it). It is
+ * double-quoted, which cmd, PowerShell and Git Bash all take literally unless the path holds one
+ * of `UNSAFE_IN_DOUBLE_QUOTES`; then no form is safe in all three, so there is no word, and the
+ * caller names the folder instead of putting it in a command.
+ */
+export const shellWord = (word: string): string | undefined => {
+  if (PLAIN_WORD.test(word)) return word;
+  if (!WINDOWS_PATH.test(word)) return `'${word.replaceAll("'", "'\\''")}'`;
+  return UNSAFE_IN_DOUBLE_QUOTES.test(word) ? undefined : `"${word}"`;
+};
+
+/**
+ * `command` to run in `folder`: `cd <folder> && command`, or, when the folder's path cannot be
+ * quoted safely (see `shellWord`), the command alone with the folder to run it in.
+ */
+export const inFolder = (
+  folder: string,
+  command: string,
+): { readonly command: string; readonly cwd?: string } => {
+  const word = shellWord(folder);
+  return word === undefined ? { command, cwd: folder } : { command: `cd ${word} && ${command}` };
+};
 
 /** The command that brings this copy up to date, and where it goes. */
 export interface UpdateCommand {
   readonly command: string;
   /** `config`: the command goes in the MCP config instead of being run. */
   readonly runs: 'shell' | 'config';
+  /** The folder to run it in, when its path could not be put in the command (see `inFolder`). */
+  readonly cwd?: string;
 }
+
+/** The flag that adds a dependency to `section` again (`-D` when it is not listed). */
+const addFlag = (manager: PackageManager, section: DependencySection | undefined): string => {
+  if (section === 'dependencies') return '';
+  if (section === 'optionalDependencies') return manager === 'bun' ? ' --optional' : ' -O';
+  return ' -D';
+};
 
 /** The exact command that updates `name` installed this way. screw-bugs never runs it. */
 export const updateCommandFor = (method: InstallMethod, name: string): UpdateCommand => {
   const latest = `${name}@latest`;
   switch (method.kind) {
     case 'git':
-      return { command: `cd ${shellWord(method.root)} && git pull && pnpm build`, runs: 'shell' };
+      return {
+        ...inFolder(method.root, 'git pull && pnpm build'),
+        runs: 'shell',
+      };
     case 'npx':
       return { command: `npx -y ${latest} mcp`, runs: 'config' };
     case 'global':
@@ -101,7 +209,10 @@ export const updateCommandFor = (method: InstallMethod, name: string): UpdateCom
       };
     case 'project':
       return {
-        command: `cd ${shellWord(method.project)} && ${method.manager} add -D ${latest}`,
+        ...inFolder(
+          method.project,
+          `${method.manager} add${addFlag(method.manager, method.section)} ${latest}`,
+        ),
         runs: 'shell',
       };
     case 'unknown':
