@@ -431,8 +431,11 @@ export const makeMcpServer = Effect.gen(function* () {
 export const serveMcp = Effect.gen(function* () {
   const server = yield* makeMcpServer;
   // In the background for as long as the server runs: a check now if one is due, then daily.
+  // Not started at all when the check is off or has no cache folder.
   const updateCheck = yield* Effect.serviceOption(UpdateCheck);
-  if (Option.isSome(updateCheck)) yield* Effect.forkChild(updateCheck.value.serverLoop);
+  if (Option.isSome(updateCheck) && updateCheck.value.active) {
+    yield* Effect.forkChild(updateCheck.value.serverLoop);
+  }
   // Boundary: the SDK's connect and close are promises; this waits for the client to hang up,
   // and closes the server when interrupted (Ctrl+C, SIGTERM).
   yield* Effect.callback<void>((resume) => {

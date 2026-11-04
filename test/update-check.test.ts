@@ -22,11 +22,17 @@ import {
   stampBuild,
 } from '../src/cli/build-info.js';
 import { updateCheckEnabled } from '../src/cli/environment.js';
-import { classifyInstallPath, detectInstall, updateCommandFor } from '../src/cli/install-method.js';
+import {
+  classifyInstallPath,
+  detectInstall,
+  shellWord,
+  updateCommandFor,
+} from '../src/cli/install-method.js';
 import { formatDoctor } from '../src/cli/mcp.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import {
   CACHE_FILE,
+  CLI_WAIT,
   cacheDirFor,
   checkBuild,
   checkVersion,
@@ -46,12 +52,13 @@ const DAY = 24 * HOUR;
 
 /** A registry that answers every request with `status` and `body`, and counts the requests. */
 const registry = (
-  answer: () => { readonly status: number; readonly body?: unknown } | 'offline',
+  answer: () => { readonly status: number; readonly body?: unknown } | 'offline' | 'hang',
 ) => {
   const requests: Array<string> = [];
   const client = HttpClient.make((request) => {
     requests.push(request.url);
     const reply = answer();
+    if (reply === 'hang') return Effect.never;
     if (reply === 'offline') {
       return Effect.fail(
         new HttpClientError.HttpClientError({
@@ -155,7 +162,12 @@ describe('update check timing', () => {
     expect(isDueInServer(failed, 2 * DAY + HOUR)).toBe(true);
     expect(Duration.toMillis(nextCheckIn(failed, 2 * DAY + 10))).toBe(HOUR - 10);
     expect(Duration.toMillis(nextCheckIn({ lastSuccessMs: 5, lastAttemptMs: 5 }, 5))).toBe(DAY);
-    expect(Duration.toMillis(nextCheckIn({}, 0))).toBe(0);
+    // Never less than a minute, whatever the cache says: a server cannot check in a busy loop.
+    const MINUTE = 60_000;
+    expect(Duration.toMillis(nextCheckIn({}, 0))).toBe(MINUTE);
+    expect(Duration.toMillis(nextCheckIn({ lastAttemptMs: 0 }, 5 * HOUR))).toBe(MINUTE);
+    expect(Duration.toMillis(nextCheckIn({ lastSuccessMs: 0 }, 5 * DAY))).toBe(MINUTE);
+    expect(Duration.toMillis(nextCheckIn({ lastAttemptMs: 2 ** 60 }, 0))).toBeGreaterThan(DAY);
   });
 });
 
@@ -388,6 +400,113 @@ layer(NodeServices.layer)('update check', (it) => {
     }),
   );
 
+  it.effect('the server loop never runs when the check is off or has no cache folder', () =>
+    Effect.gen(function* () {
+      const offs: ReadonlyArray<Record<string, string>> = [
+        { CI: 'true' },
+        { SCREW_BUGS_UPDATE_CHECK: '0' },
+        // No cache folder: no XDG_CACHE_HOME and no home.
+        { XDG_CACHE_HOME: '', HOME: '', USERPROFILE: '' },
+      ];
+      for (const vars of offs) {
+        yield* withCheck({ vars }, (check, { requests }) =>
+          Effect.gen(function* () {
+            expect(check.active).toBe(false);
+            const loop = yield* Effect.forkChild(check.serverLoop);
+            // It ends at once, without the clock moving (a busy loop would never end).
+            const ended = yield* Fiber.await(loop).pipe(
+              Effect.timeoutOption(Duration.seconds(2)),
+              TestClock.withLive,
+            );
+            expect(ended._tag).toBe('Some');
+            expect(requests).toHaveLength(0);
+            expect(yield* check.startCliCheck).toBe(Effect.void);
+          }),
+        );
+      }
+    }),
+  );
+
+  it.effect('a server whose cache cannot be written still waits between checks', () =>
+    withCheck({ answer: () => 'offline' }, (check, { requests, file }) =>
+      Effect.gen(function* () {
+        // A file takes the cache folder's place: nothing can be saved.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(path.dirname(path.dirname(file)), { recursive: true });
+        yield* fs.writeFileString(path.dirname(file), '');
+        yield* TestClock.setTime(10 * DAY);
+        const loop = yield* Effect.forkChild(check.serverLoop);
+        yield* until(Effect.sync(() => requests.length === 1));
+        yield* TestClock.withLive(Effect.sleep(Duration.millis(50)));
+        expect(requests).toHaveLength(1);
+        yield* TestClock.adjust(Duration.hours(1));
+        yield* until(Effect.sync(() => requests.length === 2));
+        yield* Fiber.interrupt(loop);
+      }),
+    ),
+  );
+
+  it.effect('a CLI command waits for a due check until it ends, at most 3 s from its start', () =>
+    Effect.gen(function* () {
+      const ended = <A>(fiber: Fiber.Fiber<A>) =>
+        until(Effect.sync(() => fiber.pollUnsafe() !== undefined));
+      const stillWaiting = <A>(fiber: Fiber.Fiber<A>) =>
+        Effect.gen(function* () {
+          yield* TestClock.withLive(Effect.sleep(Duration.millis(50)));
+          expect(fiber.pollUnsafe()).toBeUndefined();
+        });
+
+      // The registry answers at once: the wait ends with the check, without the clock moving.
+      yield* withCheck({}, (check, { requests, file }) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(10 * DAY);
+          const wait = yield* check.startCliCheck;
+          yield* Effect.forkChild(wait).pipe(Effect.flatMap(ended));
+          expect(requests).toHaveLength(1);
+          expect(yield* readCache(file)).toMatchObject({ lastSuccessMs: 10 * DAY });
+        }),
+      );
+
+      // The registry never answers: the wait ends 3 s after the check started.
+      yield* withCheck({ answer: () => 'hang' }, (check, { requests }) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(10 * DAY);
+          const wait = yield* check.startCliCheck;
+          yield* until(Effect.sync(() => requests.length === 1));
+          // The command took 2 s: 1 s of the wait is left.
+          yield* TestClock.adjust(Duration.seconds(2));
+          const waiting = yield* Effect.forkChild(wait);
+          yield* stillWaiting(waiting);
+          yield* TestClock.adjust(Duration.millis(Duration.toMillis(CLI_WAIT) - 2001));
+          yield* stillWaiting(waiting);
+          yield* TestClock.adjust(Duration.millis(1));
+          yield* ended(waiting);
+        }),
+      );
+
+      // No check due (the last success is under a day old): no check, no wait.
+      yield* withCheck({}, (check, { requests, file }) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(10 * DAY);
+          yield* writeCache(file, { lastSuccessMs: 10 * DAY - HOUR, latest: '0.4.0' });
+          expect(yield* check.startCliCheck).toBe(Effect.void);
+          expect(requests).toHaveLength(0);
+        }),
+      );
+
+      // Off: nothing starts.
+      for (const vars of [{ CI: 'true' }, { SCREW_BUGS_UPDATE_CHECK: '0' }]) {
+        yield* withCheck({ vars }, (check, { requests }) =>
+          Effect.gen(function* () {
+            expect(yield* check.startCliCheck).toBe(Effect.void);
+            expect(requests).toHaveLength(0);
+          }),
+        );
+      }
+    }),
+  );
+
   it.effect('finds the user cache folder for each system', () =>
     Effect.gen(function* () {
       const dir = (platform: string, vars: Record<string, string>) =>
@@ -461,7 +580,7 @@ describe('install method', () => {
       'pnpm add -g screw-bugs@latest',
     );
     expect(command({ kind: 'project', manager: 'pnpm', project: '/work/my app' }).command).toBe(
-      'cd "/work/my app" && pnpm add -D screw-bugs@latest',
+      "cd '/work/my app' && pnpm add -D screw-bugs@latest",
     );
     expect(command({ kind: 'npx' })).toEqual({
       command: 'npx -y screw-bugs@latest mcp',
@@ -496,6 +615,90 @@ describe('install method', () => {
   });
 });
 
+describe('shell words', () => {
+  it('quotes a POSIX path in single quotes, so nothing in it runs or expands', () => {
+    expect(shellWord('/work/app')).toBe('/work/app');
+    expect(shellWord('/work/my app')).toBe("'/work/my app'");
+    expect(shellWord('/work/$(touch pwned)')).toBe("'/work/$(touch pwned)'");
+    expect(shellWord('/work/`touch pwned`')).toBe("'/work/`touch pwned`'");
+    expect(shellWord('/work/$HOME')).toBe("'/work/$HOME'");
+    expect(shellWord("/work/it's")).toBe("'/work/it'\\''s'");
+    expect(shellWord('/work/say "hi"')).toBe(`'/work/say "hi"'`);
+    expect(shellWord('~/app')).toBe("'~/app'");
+    expect(shellWord('/work/a\\b')).toBe("'/work/a\\b'");
+  });
+
+  it('double-quotes a Windows path, and gives none when no quoting is safe in every shell', () => {
+    expect(shellWord('C:/work/app')).toBe('C:/work/app');
+    expect(shellWord('C:\\work\\my app')).toBe('"C:\\work\\my app"');
+    expect(shellWord("C:\\work\\it's & (more)")).toBe(`"C:\\work\\it's & (more)"`);
+    for (const unsafe of [
+      'C:\\work\\$(calc)',
+      'C:\\work\\`calc`',
+      'C:\\work\\%PATH%',
+      'C:\\work\\hi!',
+      "C:\\work\\it's $(calc)",
+      'C:\\work\\\u201ccalc\u201d',
+      '\\\\server\\share',
+    ]) {
+      expect(shellWord(unsafe)).toBeUndefined();
+    }
+  });
+
+  it('runs the command in the folder with cd, or names the folder when it cannot be quoted', () => {
+    expect(updateCommandFor({ kind: 'git', root: '/src/$(touch pwned)' }, 'screw-bugs')).toEqual({
+      command: "cd '/src/$(touch pwned)' && git pull && pnpm build",
+      runs: 'shell',
+    });
+    const project = 'C:\\work\\$(calc)';
+    const method = { kind: 'project', manager: 'npm', project } as const;
+    const update = updateCommandFor(method, 'screw-bugs');
+    expect(update).toEqual({
+      command: 'npm add -D screw-bugs@latest',
+      cwd: project,
+      runs: 'shell',
+    });
+    expect(updateSentence('0.4.0', '0.3.2', update)).toBe(
+      'screw-bugs 0.4.0 is available (you have 0.3.2). To update, run ' +
+        `\`npm add -D screw-bugs@latest\` in the folder ${project} (ask the user first), then ` +
+        'restart the MCP server.',
+    );
+    const doctor = checkVersion('0.3.2', { latest: '0.4.0' }, method, { enabled: true });
+    expect(doctor.fix?.command).toBe('npm add -D screw-bugs@latest');
+    expect(doctor.fix?.action).toContain(`in the folder ${project}`);
+    const rebuild = checkBuild({
+      kind: 'rebuild',
+      root: project,
+      built: 'aaaaaaa',
+      head: 'bbbbbbb',
+    });
+    expect(rebuild.fix?.command).toBe('pnpm build');
+    expect(rebuild.fix?.action).toContain(`in the folder ${project}`);
+  });
+
+  it('keeps the section of package.json the project lists screw-bugs in', () => {
+    const add = (
+      manager: 'npm' | 'pnpm' | 'yarn' | 'bun',
+      section?: 'dependencies' | 'devDependencies' | 'optionalDependencies',
+    ) =>
+      updateCommandFor(
+        { kind: 'project', manager, project: '/work/app', ...(section ? { section } : {}) },
+        'screw-bugs',
+      ).command;
+    expect(add('pnpm', 'dependencies')).toBe('cd /work/app && pnpm add screw-bugs@latest');
+    expect(add('pnpm', 'devDependencies')).toBe('cd /work/app && pnpm add -D screw-bugs@latest');
+    expect(add('npm', 'optionalDependencies')).toBe('cd /work/app && npm add -O screw-bugs@latest');
+    expect(add('yarn', 'optionalDependencies')).toBe(
+      'cd /work/app && yarn add -O screw-bugs@latest',
+    );
+    expect(add('bun', 'optionalDependencies')).toBe(
+      'cd /work/app && bun add --optional screw-bugs@latest',
+    );
+    // Not listed (installed by hand, or listed only by a workspace's root): a dev dependency.
+    expect(add('npm')).toBe('cd /work/app && npm add -D screw-bugs@latest');
+  });
+});
+
 layer(NodeServices.layer)('install detection', (it) => {
   it.effect('finds a checkout, and a project dependency with its package manager', () =>
     Effect.gen(function* () {
@@ -503,18 +706,43 @@ layer(NodeServices.layer)('install detection', (it) => {
       const path = yield* Path.Path;
       const root = yield* tempRoot;
       yield* fs.makeDirectory(path.join(root, '.git'));
-      expect(yield* detectInstall(root)).toEqual({ kind: 'git', root });
+      expect(yield* detectInstall(root, 'screw-bugs')).toEqual({ kind: 'git', root });
 
       const project = yield* tempRoot;
       const installed = path.join(project, 'node_modules', 'screw-bugs');
       yield* fs.makeDirectory(installed, { recursive: true });
-      expect(yield* detectInstall(installed)).toEqual({
+      expect(yield* detectInstall(installed, 'screw-bugs')).toEqual({
         kind: 'project',
         manager: 'npm',
         project,
       });
       yield* fs.writeFileString(path.join(project, 'pnpm-lock.yaml'), '');
-      expect(yield* detectInstall(installed)).toEqual({
+      expect(yield* detectInstall(installed, 'screw-bugs')).toEqual({
+        kind: 'project',
+        manager: 'pnpm',
+        project,
+      });
+      const manifest = path.join(project, 'package.json');
+      const sectionOf = (json: unknown) =>
+        fs.writeFileString(manifest, JSON.stringify(json)).pipe(
+          Effect.andThen(detectInstall(installed, 'screw-bugs')),
+          Effect.map((method) => (method.kind === 'project' ? method.section : 'not a project')),
+        );
+      expect(yield* sectionOf({ dependencies: { 'screw-bugs': '^0.3.0' } })).toBe('dependencies');
+      expect(yield* sectionOf({ devDependencies: { 'screw-bugs': '^0.3.0' } })).toBe(
+        'devDependencies',
+      );
+      expect(
+        yield* sectionOf({
+          dependencies: { 'screw-bugs': '^0.3.0' },
+          optionalDependencies: { 'screw-bugs': '^0.3.0' },
+        }),
+      ).toBe('optionalDependencies');
+      expect(yield* sectionOf({ dependencies: { other: '1.0.0' } })).toBeUndefined();
+      // A package.json that is not what it should be: as if screw-bugs were not listed.
+      expect(yield* sectionOf({ dependencies: ['screw-bugs'] })).toBeUndefined();
+      yield* fs.writeFileString(manifest, '{');
+      expect(yield* detectInstall(installed, 'screw-bugs')).toEqual({
         kind: 'project',
         manager: 'pnpm',
         project,

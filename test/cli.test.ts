@@ -6,6 +6,7 @@ import {
   Console,
   DateTime,
   Deferred,
+  Duration,
   Effect,
   Fiber,
   FileSystem,
@@ -110,6 +111,15 @@ const readJson = (file: string) =>
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))),
   );
 
+/** Waits (in real time) until `done` holds, for at most 2 s. */
+const waitUntil = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 200 && !done(); i++) {
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(10)));
+    }
+    expect(done()).toBe(true);
+  });
+
 /** Captures what a command prints with `Console.log`; the last line is what it printed last. */
 const capturing = () => {
   const printed: Array<string> = [];
@@ -128,10 +138,19 @@ layer(NodeServices.layer)('cli', (it) => {
       const calls: Array<string> = [];
       const update: UpdateCheck['Service'] = {
         enabled: true,
+        active: true,
         install: { kind: 'unknown' },
         read: Effect.succeed({}),
         checkIfDue: (rule) => Effect.sync(() => calls.push(`check ${rule}`)).pipe(Effect.as({})),
         serverLoop: Effect.never,
+        // A due check whose registry has not answered: the wait runs out after 3 s.
+        startCliCheck: Effect.sync(() => calls.push('check started')).pipe(
+          Effect.as(
+            Effect.sleep(Duration.seconds(3)).pipe(
+              Effect.andThen(Effect.sync(() => calls.push('waited'))),
+            ),
+          ),
+        ),
         notice: Effect.succeed(undefined),
         doctorCheck: Effect.succeed({
           id: 'update',
@@ -147,17 +166,37 @@ layer(NodeServices.layer)('cli', (it) => {
         cliNotice: (args) => Effect.sync(() => calls.push(`notice ${args.join(' ')}`)),
       };
       const { printed, run } = capturing();
-      const code = yield* run(
-        runCli(['doctor', '--json']).pipe(
-          Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
-          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
-        ),
-      );
-      // Only a warning: doctor still passes.
-      expect(code).toBe(ExitCode.Ok);
+      const cli = (args: ReadonlyArray<string>) =>
+        run(
+          runCli(args).pipe(
+            Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromEnv({ env: {} }),
+            ),
+          ),
+        );
+      const doctor = yield* Effect.forkChild(cli(['doctor', '--json']));
+      // The whole output is written before the wait, which then holds the exit back.
+      yield* waitUntil(() => calls.includes('check started') && printed.length > 0);
       const report = JSON.parse(printed.join('\n'));
       expect(report.checks.at(-1)).toMatchObject({ id: 'update', severity: 'warning' });
-      expect(calls[0]).toBe('notice doctor --json');
+      expect(calls).toEqual(['notice doctor --json', 'check started']);
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
+      expect(doctor.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(Duration.seconds(3));
+      // Only a warning: doctor still passes, with the same code after the wait.
+      expect(yield* Fiber.join(doctor)).toBe(ExitCode.Ok);
+      expect(calls.at(-1)).toBe('waited');
+
+      // A command that fails keeps its exit code too.
+      calls.length = 0;
+      const stub = yield* Effect.forkChild(cli(['accounts', '--json']));
+      yield* waitUntil(() => calls.includes('check started'));
+      yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
+      yield* TestClock.adjust(Duration.seconds(3));
+      expect(yield* Fiber.join(stub)).toBe(ExitCode.NotImplemented);
+      expect(calls.at(-1)).toBe('waited');
     }),
   );
 

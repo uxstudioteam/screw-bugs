@@ -4,6 +4,7 @@ import {
   Context,
   Duration,
   Effect,
+  Fiber,
   FileSystem,
   Layer,
   Option,
@@ -21,8 +22,8 @@ import { type BuildProblem, buildProblem, RunningBuild } from './build-info.js';
 import { updateCheckEnabled } from './environment.js';
 import {
   detectInstall,
+  inFolder,
   type InstallMethod,
-  shellWord,
   type UpdateCommand,
   updateCommandFor,
 } from './install-method.js';
@@ -34,6 +35,13 @@ export const CHECK_EVERY = Duration.hours(24);
 export const RETRY_AFTER = Duration.hours(1);
 /** How long a check waits for the registry. */
 export const CHECK_TIMEOUT = Duration.seconds(3);
+/**
+ * How long a CLI command waits, after its output, for a check it started because one was due,
+ * counted from when the check started.
+ */
+export const CLI_WAIT = Duration.seconds(3);
+/** A running MCP server never waits less than this between checks, whatever the cache says. */
+export const MIN_WAIT = Duration.minutes(1);
 /** The CLI's line about a newer version is printed at most this often. */
 export const NOTICE_EVERY = Duration.hours(24);
 
@@ -64,12 +72,16 @@ export const isDueInServer = (cache: UpdateCache, now: number): boolean =>
   isDue(cache, now) &&
   (cache.lastAttemptMs === undefined || now - cache.lastAttemptMs >= ms(RETRY_AFTER));
 
-/** How long a running server waits before it checks again (0: now). */
+/**
+ * How long a running server waits before it checks again: at least `MIN_WAIT`, so that no cache
+ * (one that was never written, or holds odd times) can make the server check in a busy loop.
+ */
 export const nextCheckIn = (cache: UpdateCache, now: number): Duration.Duration => {
   const at = isDue(cache, now)
     ? (cache.lastAttemptMs ?? -Infinity) + ms(RETRY_AFTER)
     : (cache.lastSuccessMs ?? 0) + ms(CHECK_EVERY);
-  return Duration.millis(Math.max(0, at - now));
+  const wait = at - now;
+  return Duration.millis(Number.isFinite(wait) ? Math.max(ms(MIN_WAIT), wait) : ms(MIN_WAIT));
 };
 
 /**
@@ -130,7 +142,8 @@ export const writeCache = (file: string, cache: UpdateCache) =>
     yield* fs
       .rename(temporary, file)
       .pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)));
-  }).pipe(Effect.ignore);
+    // A check cut short (the CLI's wait) never leaves a temporary file behind.
+  }).pipe(Effect.ignore, Effect.uninterruptible);
 
 const Latest = Schema.Struct({ version: Schema.String });
 
@@ -175,39 +188,44 @@ export const updateSentence = (
 ): string => {
   const name = options.name ?? 'screw-bugs';
   const restart = options.restart ?? 'the MCP server';
+  const where = update.cwd === undefined ? '' : ` in the folder ${update.cwd}`;
   const how =
     update.runs === 'config'
       ? `make the ${name} MCP server's command \`${update.command}\` in your MCP config (ask the user first)`
-      : `run \`${update.command}\` (ask the user first)`;
+      : `run \`${update.command}\`${where} (ask the user first)`;
   return `${name} ${latest} is available (you have ${current}). To update, ${how}, then restart ${restart}.`;
 };
 
 const RESTART_HOW = 'in Claude Code: run /mcp, pick screw-bugs, then Reconnect';
 
 /** The doctor check for a build problem (see `buildProblem`). */
-export const checkBuild = (problem: BuildProblem, name = 'screw-bugs'): DoctorCheck =>
-  problem.kind === 'restart'
-    ? {
-        id: 'update',
-        ok: false,
-        severity: 'warning',
-        detail: `This ${name} process runs an older build (${problem.loaded}) than the one installed now (${problem.installed}).`,
-        fix: {
-          action: `Restart the ${name} MCP server (${RESTART_HOW}).`,
-          why: 'It keeps running the code it started with until it restarts.',
-        },
-      }
-    : {
-        id: 'update',
-        ok: false,
-        severity: 'warning',
-        detail: `dist/ was built from commit ${problem.built}, but the checkout in ${problem.root} is at ${problem.head}.`,
-        fix: {
-          action: 'Rebuild screw-bugs (ask the user first), then restart the MCP server.',
-          command: `cd ${shellWord(problem.root)} && pnpm build`,
-          why: 'The CLI and the MCP server run dist/, not the source; ask the user first, then restart the MCP server',
-        },
-      };
+export const checkBuild = (problem: BuildProblem, name = 'screw-bugs'): DoctorCheck => {
+  if (problem.kind === 'rebuild') {
+    const rebuild = inFolder(problem.root, 'pnpm build');
+    const where = rebuild.cwd === undefined ? '' : ` in the folder ${rebuild.cwd}`;
+    return {
+      id: 'update',
+      ok: false,
+      severity: 'warning',
+      detail: `dist/ was built from commit ${problem.built}, but the checkout in ${problem.root} is at ${problem.head}.`,
+      fix: {
+        action: `Rebuild screw-bugs${where} (ask the user first), then restart the MCP server.`,
+        command: rebuild.command,
+        why: 'The CLI and the MCP server run dist/, not the source; ask the user first, then restart the MCP server',
+      },
+    };
+  }
+  return {
+    id: 'update',
+    ok: false,
+    severity: 'warning',
+    detail: `This ${name} process runs an older build (${problem.loaded}) than the one installed now (${problem.installed}).`,
+    fix: {
+      action: `Restart the ${name} MCP server (${RESTART_HOW}).`,
+      why: 'It keeps running the code it started with until it restarts.',
+    },
+  };
+};
 
 /** The doctor check for a newer version, from what the cache knows. */
 export const checkVersion = (
@@ -239,7 +257,7 @@ export const checkVersion = (
             why: 'npx keeps running the version it cached until the command asks for the latest.',
           }
         : {
-            action: 'Update with the command (ask the user first), then restart the MCP server.',
+            action: `Update with the command${update.cwd === undefined ? '' : ` in the folder ${update.cwd}`} (ask the user first), then restart the MCP server.`,
             command: update.command,
             why: 'Ask the user first, then restart the MCP server, which runs the old version until then',
           },
@@ -264,6 +282,8 @@ export class UpdateCheck extends Context.Service<
   {
     /** Off in CI and with `SCREW_BUGS_UPDATE_CHECK=0`: nothing is fetched, read or said. */
     readonly enabled: boolean;
+    /** On and with a cache folder to keep its results in: only then does anything check. */
+    readonly active: boolean;
     readonly install: InstallMethod;
     /** The cache as saved (empty when off or unreadable). */
     readonly read: Effect.Effect<UpdateCache>;
@@ -272,8 +292,17 @@ export class UpdateCheck extends Context.Service<
      * saves what it found. Returns the cache as it now stands. Never fails.
      */
     readonly checkIfDue: (rule: 'start' | 'server') => Effect.Effect<UpdateCache>;
-    /** A start check, then one whenever the next is due, for as long as the server runs. */
+    /**
+     * A start check, then one whenever the next is due, for as long as the server runs. Ends at
+     * once when not `active`.
+     */
     readonly serverLoop: Effect.Effect<void>;
+    /**
+     * For a CLI command, before it runs: when a check is due (`isDue`), starts it in the
+     * background and returns the wait for it, which ends when the check does or `CLI_WAIT` after
+     * it started, whichever is first. When none is due (or not `active`), the wait is nothing.
+     */
+    readonly startCliCheck: Effect.Effect<Effect.Effect<void>>;
     /** The sentence about a newer version known from the cache, if there is one. */
     readonly notice: Effect.Effect<string | undefined>;
     /** Doctor's `update` check: a build to restart or rebuild, else a newer version. */
@@ -294,7 +323,7 @@ export class UpdateCheck extends Context.Service<
         const { name, version, root } = yield* PackageInfo;
         const enabled = yield* updateCheckEnabled;
         const file = enabled ? yield* cacheFileFor(platform) : undefined;
-        const install = yield* detectInstall(root);
+        const install = yield* detectInstall(root, name);
         const provide = <A>(effect: Effect.Effect<A, never, Needs>) =>
           Effect.provide(effect, context);
 
@@ -326,14 +355,28 @@ export class UpdateCheck extends Context.Service<
             return next;
           }).pipe(provide);
 
-        const serverLoop = Effect.gen(function* () {
-          let cache = yield* checkIfDue('start');
-          while (true) {
-            const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-            yield* Effect.sleep(nextCheckIn(cache, now));
-            cache = yield* checkIfDue('server');
-          }
-        });
+        const serverLoop =
+          file === undefined
+            ? Effect.void
+            : Effect.gen(function* () {
+                let cache = yield* checkIfDue('start');
+                while (true) {
+                  const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+                  yield* Effect.sleep(nextCheckIn(cache, now));
+                  cache = yield* checkIfDue('server');
+                }
+              });
+
+        const startCliCheck = Effect.gen(function* () {
+          if (file === undefined) return Effect.void;
+          const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+          if (!isDue(yield* readCache(file), now)) return Effect.void;
+          // The cap counts from here, so the wait after the command is what is left of it.
+          const check = yield* Effect.forkChild(
+            checkIfDue('start').pipe(Effect.timeout(CLI_WAIT), Effect.ignore),
+          );
+          return Fiber.await(check).pipe(Effect.asVoid);
+        }).pipe(provide);
 
         const newer = read.pipe(Effect.map((cache) => newerThan(cache.latest, version)));
 
@@ -371,10 +414,12 @@ export class UpdateCheck extends Context.Service<
 
         return UpdateCheck.of({
           enabled,
+          active: file !== undefined,
           install,
           read,
           checkIfDue,
           serverLoop,
+          startCliCheck,
           notice,
           doctorCheck,
           cliNotice,

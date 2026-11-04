@@ -142,11 +142,14 @@ All code must:
 - `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites the walkthrough with the report;
   `--serve` shares `report --serve`'s code and port.
 - The update check asks `https://registry.npmjs.org/<name>/latest` (3 s timeout) in the
-  background, never delaying a command or the MCP server's start: on every start when the last
-  check that got an answer is 24 hours old, and in a running MCP server daily, or an hour after a
-  check that got none. A 404 is an answer (nothing known). A CLI command's check ends with the
-  command. It is cached outside the project (`<user cache folder>/screw-bugs/update-check.json`,
-  written atomically; a broken file is empty). Off with `CI=true` or `SCREW_BUGS_UPDATE_CHECK=0`.
+  background, never delaying the MCP server's start or a command's output: on every start when the
+  last check that got an answer is 24 hours old, and in a running MCP server daily, or an hour
+  after a check that got none (never sooner than a minute; the loop does not start when the check
+  is off or has no cache folder). A 404 is an answer (nothing known). A CLI command that started a
+  due check waits for it after writing all its output, at most 3 s from the check's start, and
+  exits with the same code; with no check due it exits at once. It is cached outside the project
+  (`<user cache folder>/screw-bugs/update-check.json`, written atomically; a broken file is
+  empty). Off with `CI=true` or `SCREW_BUGS_UPDATE_CHECK=0`.
   The CLI says a newer version in one stderr line at most once a day, only to a terminal, never
   with `--json` and never for `mcp`. screw-bugs never installs an update.
 - `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's `update`

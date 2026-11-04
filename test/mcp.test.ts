@@ -191,10 +191,12 @@ const platform = PackageInfo.layer.pipe(Layer.provideMerge(NodeServices.layer));
 /** An update check that knows `notice` and never fetches anything. */
 const updateCheckKnowing = (notice: string | undefined): UpdateCheck['Service'] => ({
   enabled: true,
+  active: true,
   install: { kind: 'unknown' },
   read: Effect.succeed({}),
   checkIfDue: () => Effect.succeed({}),
   serverLoop: Effect.never,
+  startCliCheck: Effect.succeed(Effect.void),
   notice: Effect.succeed(notice),
   doctorCheck: Effect.succeed({ id: 'update', ok: true, detail: 'screw-bugs 0.3.2' }),
   cliNotice: () => Effect.void,
