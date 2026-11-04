@@ -67,6 +67,8 @@ export interface FakeSite {
   readonly crashes?: ReadonlyArray<string>;
   /** What every screenshot saves as its page state. */
   readonly candidates?: ReadonlyArray<Candidate>;
+  /** The visual viewport every screenshot's boxes were measured in; none, as older runs had. */
+  readonly visual?: { readonly scale: number; readonly x: number; readonly y: number };
   /** Elements that take uploads, and whether they take more than one file. */
   readonly uploads?: Record<string, { readonly multiple: boolean }>;
   /** The HTTP status a reload gets; the page's own status when not set. */
@@ -287,6 +289,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           url,
           target: options.target === undefined ? undefined : FAKE_TARGET_BOX,
           candidates: site.candidates ?? [],
+          ...(site.visual !== undefined ? { visual: site.visual } : {}),
         };
       }),
     facts: ({ text }) =>

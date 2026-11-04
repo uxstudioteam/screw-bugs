@@ -37,6 +37,7 @@ import {
 } from './liveness.js';
 import { elementBoxes } from './labels.js';
 import { placeMarks } from './marks.js';
+import { pageUnplaced } from './viewport.js';
 import {
   AccountBook,
   type AnnotateJob,
@@ -194,17 +195,26 @@ export class Engine extends Context.Service<
         }).pipe(Effect.orElseSucceed(() => undefined));
 
       /** Places the highlights of `findings`, reading the page state of the screenshots they use. */
-      const marksOf = (jobId: JobId, ledger: CaseLedger, findings: Findings) =>
+      const marksOf = (job: JobRecord, ledger: CaseLedger, findings: Findings) =>
         Effect.gen(function* () {
           const shots = shotsOf(ledger);
           const used = new Set(
             findings.cases.flatMap((c) => (c.highlights ?? []).map((h) => h.shot)),
           );
-          const withPages = new Map<string, { shot: Shot; page: ShotPage | undefined }>();
+          const withPages = new Map<
+            string,
+            { shot: Shot; page: ShotPage | undefined; unplaced: string | undefined }
+          >();
+          const device = job.spec.device ?? 'desktop';
           for (const id of used) {
             const shot = shots.get(id);
             if (shot === undefined) continue;
-            withPages.set(id, { shot, page: yield* pageOf(jobId, shot) });
+            const page = yield* pageOf(job.jobId, shot);
+            withPages.set(id, {
+              shot,
+              page,
+              unplaced: page === undefined ? undefined : pageUnplaced(page, device),
+            });
           }
           return placeMarks(findings, withPages);
         });
@@ -214,17 +224,20 @@ export class Engine extends Context.Service<
        * step acted on, or a placed highlight), by screenshot ID: labels keep off them.
        */
       const elementsOf = (
-        jobId: JobId,
+        job: JobRecord,
         ledger: CaseLedger,
         marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>,
       ) =>
         Effect.gen(function* () {
           const elements: Record<string, ReadonlyArray<Box>> = {};
+          const device = job.spec.device ?? 'desktop';
           for (const shot of shotsOf(ledger).values()) {
             const boxed = (marks[shot.id] ?? []).some((m) => m.box !== undefined);
             if (shot.target === undefined && !boxed) continue;
-            const page = yield* pageOf(jobId, shot);
-            if (page !== undefined) elements[shot.id] = elementBoxes(page);
+            const page = yield* pageOf(job.jobId, shot);
+            // Boxes that may not be where the image shows them are no use to keep labels off.
+            if (page !== undefined && pageUnplaced(page, device) === undefined)
+              elements[shot.id] = elementBoxes(page);
           }
           return elements;
         });
@@ -238,12 +251,12 @@ export class Engine extends Context.Service<
         Effect.gen(function* () {
           const saved = yield* findingsOf(job.jobId);
           if (saved === undefined) {
-            const elements = yield* elementsOf(job.jobId, ledger, {});
+            const elements = yield* elementsOf(job, ledger, {});
             return { bundle: reportBundleOf(job, ledger, { elements }), inputs: '' };
           }
           const { findings, revision } = saved;
-          const marks = yield* marksOf(job.jobId, ledger, findings);
-          const elements = yield* elementsOf(job.jobId, ledger, marks);
+          const marks = yield* marksOf(job, ledger, findings);
+          const elements = yield* elementsOf(job, ledger, marks);
           const annotated: Record<string, string> = {};
           for (const [id, placed] of Object.entries(marks)) {
             if (!placed.some((m) => m.box !== undefined)) continue;
@@ -661,7 +674,7 @@ export class Engine extends Context.Service<
             if (problems.length > 0) return yield* new FindingsRejected({ problems });
             const text = `${JSON.stringify(findings, null, 2)}\n`;
             yield* bounded(runFiles.findings, storage.writeFile(jobId, runFiles.findings, text));
-            const marks = yield* marksOf(jobId, ledger, findings);
+            const marks = yield* marksOf(job, ledger, findings);
             const annotated = yield* bake(jobId, ledger, marks, findingsRevision(text));
             return { path: storage.filePath(jobId, runFiles.findings), marks, annotated };
           }),

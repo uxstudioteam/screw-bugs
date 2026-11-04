@@ -3,6 +3,7 @@ import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
 import { actionLabel, stepAction, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
 import { sha256, base64 } from '../src/report/sha256.js';
+import { TARGET_UNPLACED } from '../src/core/index.js';
 import {
   type CaseLedger,
   type JobRecord,
@@ -404,6 +405,73 @@ describe('walkthrough', () => {
     );
     expect(nasty).not.toContain('<img src=x');
     expect(nasty).toContain('&lt;img src=x onerror=alert(1)&gt;');
+  });
+});
+
+describe('boxes on a phone', () => {
+  const phone: JobRecord = { ...job, spec: { ...job.spec, device: 'mobile' } };
+  const [note, saved] = ledger.cases;
+  const scroll = {
+    kind: 'scroll' as const,
+    atMs: 1620,
+    target: { x: 40, y: 80, width: 80, height: 40 },
+    viewport: { width: 402, height: 681 },
+  };
+  /** The phone run's walkthrough and report, with each shot's and the scroll's record given. */
+  const render = (visual: object, scale: object) => {
+    const run = reportBundleOf(phone, {
+      ...ledger,
+      cases: [
+        {
+          ...note!,
+          shots: (note!.shots ?? []).map((shot) => ({ ...shot, ...visual })),
+          steps: [
+            note!.steps![0]!,
+            { index: 2, startMs: 1500, endMs: 3000, action: { ...scroll, ...scale } },
+            note!.steps![2]!,
+          ],
+        },
+        saved!,
+      ],
+    });
+    return { walkthrough: renderWalkthrough(run), report: renderHtmlReport(run) };
+  };
+
+  it('are drawn when the run measured them where the phone showed them', () => {
+    const { walkthrough, report } = render(
+      { visual: { scale: 402 / 980, x: 0, y: 0 } },
+      { scale: 402 / 980 },
+    );
+    expect(row(walkthrough, 'note-2')).toContain('data-box="0.1 0.1 0.5 0.05"');
+    expect(row(walkthrough, 'note-2')).toContain('data-tb="0.0995 0.1175 0.199 0.0587"');
+    expect(report).not.toContain(TARGET_UNPLACED);
+  });
+
+  it('are not drawn from an older run, which measured them in the page’s layout', () => {
+    const { walkthrough, report } = render({}, {});
+    expect(row(walkthrough, 'note-2')).not.toContain('data-box');
+    expect(row(walkthrough, 'note-2')).not.toContain('data-tb');
+    // Said in words instead, on the screenshot it would have been drawn on.
+    expect(report).toContain(TARGET_UNPLACED);
+    // On a desktop, where the layout is what shows, they are drawn as they always were.
+    const desktop = renderWalkthrough(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: [
+          {
+            ...note!,
+            steps: [
+              note!.steps![0]!,
+              { index: 2, startMs: 1500, endMs: 3000, action: scroll },
+              note!.steps![2]!,
+            ],
+          },
+          saved!,
+        ],
+      }),
+    );
+    expect(row(desktop, 'note-2')).toContain('data-box="0.1 0.1 0.5 0.05"');
+    expect(row(desktop, 'note-2')).toContain('data-tb=');
   });
 });
 

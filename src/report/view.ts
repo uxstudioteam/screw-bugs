@@ -1,5 +1,11 @@
 import { DateTime, Duration, Option } from 'effect';
-import { clipBox, MISMATCH_ALLOWED, withStartPage } from '../core/index.js';
+import {
+  clipBox,
+  drawableAction,
+  drawableShot,
+  MISMATCH_ALLOWED,
+  withStartPage,
+} from '../core/index.js';
 import {
   type Box,
   type CaseEntry,
@@ -7,6 +13,7 @@ import {
   type CaseSpec,
   type CaseStatus,
   casesOf,
+  type Device,
   type PlacedMark,
   type ReportBundle,
   type Session,
@@ -285,10 +292,31 @@ export const videoOf = (bundle: ReportBundle, entry: CaseEntry): VideoView | und
   };
 };
 
+/**
+ * A case's record with only the boxes that can be drawn where they show on a run on `device`:
+ * older runs on a phone measured them in the page's layout (see `boxesDrawable`).
+ */
+const drawableEntry = (entry: CaseEntry, device: Device): CaseEntry => ({
+  ...entry,
+  ...(entry.shots !== undefined
+    ? { shots: entry.shots.map((shot) => drawableShot(shot, device)) }
+    : {}),
+  ...(entry.steps !== undefined
+    ? {
+        steps: entry.steps.map((timing) =>
+          timing.action === undefined
+            ? timing
+            : { ...timing, action: drawableAction(timing.action, device) },
+        ),
+      }
+    : {}),
+});
+
 export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const specs = new Map(casesOf(bundle.spec).map((spec) => [spec.id, spec]));
   const written = new Map((bundle.findings?.cases ?? []).map((c) => [c.id, c]));
-  return bundle.ledger.cases.map((entry) => {
+  return bundle.ledger.cases.map((recorded) => {
+    const entry = drawableEntry(recorded, bundle.device.kind);
     const spec = specs.get(entry.id);
     const steps = spec ? withStartPage(spec, bundle.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;

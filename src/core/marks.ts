@@ -491,12 +491,20 @@ export const resolveHighlight = (target: Target, page: ShotPage): Resolution => 
 
 /**
  * Places every highlight of `findings` on its screenshot. `shots` has every screenshot of the run
- * by ID, with its saved page state when it has one. Highlights on unknown screenshots are left
- * out: `checkFindings` rejects them before findings are saved.
+ * by ID, with its saved page state when it has one, and why its boxes cannot be placed on the
+ * image when they cannot (`unplaced`, see `pageUnplaced`). Highlights on unknown screenshots are
+ * left out: `checkFindings` rejects them before findings are saved.
  */
 export const placeMarks = (
   findings: Findings,
-  shots: ReadonlyMap<string, { readonly shot: Shot; readonly page: ShotPage | undefined }>,
+  shots: ReadonlyMap<
+    string,
+    {
+      readonly shot: Shot;
+      readonly page: ShotPage | undefined;
+      readonly unplaced?: string | undefined;
+    }
+  >,
 ): Record<string, ReadonlyArray<PlacedMark>> => {
   const placed: Record<string, Array<PlacedMark>> = {};
   for (const entry of findings.cases)
@@ -511,7 +519,9 @@ export const placeMarks = (
       const resolution: Resolution =
         found.page === undefined
           ? { _tag: 'missing', reason: 'this screenshot has no saved page state to look in' }
-          : resolveHighlight(highlight.target, found.page);
+          : found.unplaced !== undefined
+            ? { _tag: 'missing', reason: found.unplaced }
+            : resolveHighlight(highlight.target, found.page);
       (placed[highlight.shot] ??= []).push(
         resolution._tag === 'found'
           ? {

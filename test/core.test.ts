@@ -1670,6 +1670,72 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('places highlights on a phone only where it knows the screen showed them', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const sign = {
+        tag: 'button',
+        role: 'button',
+        name: 'Sign in',
+        box: { x: 1, y: 2, width: 3, height: 4 },
+      };
+      /** Findings with one highlight on a run on a phone whose screenshots saved `visual`. */
+      const placed = (visual: { scale: number; x: number; y: number } | undefined) =>
+        Effect.gen(function* () {
+          const log: Array<string> = [];
+          return yield* Effect.gen(function* () {
+            const engine = yield* Engine;
+            const jobId = yield* engine.startRun({
+              version: 1,
+              url: jobUrl,
+              device: 'mobile',
+              cases,
+            });
+            const ledger = yield* engine.awaitRun(jobId);
+            const shot = ledger.cases[0]!.shots![1]!;
+            const saved = yield* engine.submitFindings(jobId, {
+              headline: 'Login works.',
+              fixes: [],
+              cases: [
+                {
+                  id: 'login',
+                  highlights: [
+                    { shot: shot.id, target: { role: 'button', name: 'Sign in' }, mark: 'green' },
+                  ],
+                },
+              ],
+            });
+            return { shot, mark: saved.marks[shot.id]![0], annotated: saved.annotated, log };
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                engineWith(
+                  root,
+                  browserWith({ ...site, candidates: [sign], ...(visual ? { visual } : {}) }, log),
+                ),
+                storageAt(root),
+              ),
+            ),
+          );
+        });
+      // Measured where the phone showed it: placed, and drawn onto a copy.
+      const known = yield* placed({ scale: 402 / 980, x: 0, y: 0 });
+      expect(known.shot.visual).toEqual({ scale: 402 / 980, x: 0, y: 0 });
+      expect(known.mark).toMatchObject({ box: sign.box });
+      expect(known.annotated).toHaveLength(1);
+      // Measured in the page's layout, as older runs were: said in words, and nothing drawn.
+      const older = yield* placed(undefined);
+      expect(older.shot.visual).toBeUndefined();
+      expect(older.mark).toEqual({
+        mark: 'green',
+        target: 'button "Sign in"',
+        problem:
+          'the elements of this screenshot were measured in the layout of the page, which the phone may have shown scaled or moved',
+      });
+      expect(older.annotated).toEqual([]);
+    }),
+  );
+
   it.effect('takes findings only for an ended run, and only when they fit it', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
