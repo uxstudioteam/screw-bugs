@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema } from 'effect';
+import { Clock, Effect, Option, Schema, type Scope } from 'effect';
 import {
   type BrowserContext,
   devices,
@@ -74,6 +74,7 @@ import {
   revealPage,
 } from './capture.js';
 import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
+import { INPUT_BINDING, INPUT_EVENTS, INPUT_WORLD, inputObserverSource } from './input.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
 export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
@@ -121,46 +122,8 @@ export const videoSize = (viewport: { readonly width: number; readonly height: n
 export const CLOSE_TIMEOUT_MS = 30_000;
 /** How long measuring an element for a screenshot or reading page facts may take. */
 export const MEASURE_TIMEOUT_MS = 1_000;
-/**
- * Recording where an action happened only reads the page, and bounds each read to this long, so
- * it never makes a step wait noticeably longer (a click's own pause after it is as long).
- */
-export const PLACE_TIMEOUT_MS = 250;
-/** How far an element may move during an action, in CSS pixels, and still be where it acted. */
-export const MOVED_PX = 2;
-/**
- * While an action runs, the page's main thread is asked for the document's title every
- * `PROBE_GAP_MS`. An answer that takes `STALL_MS` or longer means scripts held the thread, such
- * as the page's own click handler; see `actedAt`.
- */
-export const PROBE_GAP_MS = 25;
-export const STALL_MS = 100;
-/** How close to the action's end a stall must last for it to be the action's own handlers. */
-export const SETTLE_MS = 50;
-
-/** One probe of the page's main thread: when it was sent and, once it was, answered. */
-export interface Probe {
-  readonly sent: number;
-  back: number | undefined;
-}
-
-/**
- * When an action that returned at `ended` acted, from the probes sent while it ran. Playwright
- * returns from a click or a fill only once the page's handlers for it have run, so a run of
- * stalled probes lasting until the end means those handlers held the page from where it began:
- * that is when the action acted. Otherwise the handlers were quick and `ended` is close enough.
- */
-export const actedAt = (probes: ReadonlyArray<Probe>, ended: number): number => {
-  const back = (probe: Probe) => Math.min(probe.back ?? ended, ended);
-  const stalled = (probe: Probe) => back(probe) - probe.sent >= STALL_MS;
-  let last = probes.length - 1;
-  // Probes sent after the handlers were done, as the action returned.
-  while (last >= 0 && !stalled(probes[last]!) && probes[last]!.sent >= ended - SETTLE_MS) last--;
-  if (last < 0 || !stalled(probes[last]!) || back(probes[last]!) < ended - SETTLE_MS) return ended;
-  let first = last;
-  while (first > 0 && stalled(probes[first - 1]!)) first--;
-  return probes[first]!.sent;
-};
+/** How long setting up the input observer (`watchInput`) or taking it down may take. */
+export const INPUT_SETUP_TIMEOUT_MS = 2_000;
 
 /** How long saving what a screenshot needs besides the image may take. */
 export const CAPTURE_TIMEOUT_MS = 3_000;
@@ -574,12 +537,128 @@ export const PageBox = Schema.Struct({
   width: PageSize,
   height: PageSize,
 });
-type PageBoxType = typeof PageBox.Type;
-/** Where an element is: its box, and the page's root box (see `placeOf`). */
-interface Place {
-  readonly box: PageBoxType;
-  readonly root: PageBoxType | undefined;
+
+/** A trusted input event the main frame's page got, as `observeInput` reports it. */
+export const Dispatched = Schema.Struct({
+  type: Schema.Literals(INPUT_EVENTS),
+  /** When the browser dispatched it to the page, in ms since the epoch. */
+  at: PageNumber,
+  x: Schema.optionalKey(PageNumber),
+  y: Schema.optionalKey(PageNumber),
+  viewport: Schema.Struct({ width: PageSize, height: PageSize }),
+  box: Schema.optionalKey(PageBox),
+});
+export type Dispatched = typeof Dispatched.Type;
+const dispatchedOf = Schema.decodeUnknownOption(Schema.fromJsonString(Dispatched));
+
+/**
+ * How much earlier than the action's start an event may be dispatched and still be the action's:
+ * the page's clock and this process's are the same system clock, read in whole milliseconds.
+ */
+const STAMP_SLACK_MS = 1;
+
+/** The trusted input the page under test got, while an action ran (see `watchInput`). */
+export interface InputWatch {
+  /**
+   * Runs `act` untouched, and gives with its result the first event of `types` that reached the
+   * page while it ran and was dispatched no earlier than when it began; undefined when none did.
+   */
+  readonly during: <A, E>(
+    types: ReadonlySet<Dispatched['type']>,
+    act: Effect.Effect<A, E>,
+  ) => Effect.Effect<{ readonly value: A; readonly dispatched: Dispatched | undefined }, E>;
 }
+
+/** An `InputWatch` that sees nothing: every action is recorded without a time or a point. */
+const unobserved: InputWatch = {
+  during: (_types, act) => Effect.map(act, (value) => ({ value, dispatched: undefined })),
+};
+
+/**
+ * Watches the trusted input events the browser dispatches to `page`'s main frame, from where no
+ * page script can see it: `observeInput`, set up by CDP in an isolated world of every document
+ * the page loads (and the one it has now), reporting through a binding only that world has. So
+ * where and when an action happened is the event the browser actually dispatched for it, not a
+ * guess from measuring the page around it. Child frames, a document a page rewrites with
+ * `document.open` (which removes every listener of its window) and browsers without CDP report
+ * nothing, and so do actions there.
+ *
+ * Setting up never fails the session: without it, every action reports nothing. The CDP session
+ * is let go of when the scope closes, before the session's context is.
+ */
+const watchInput = (page: Page): Effect.Effect<InputWatch, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    interface Watcher {
+      readonly types: ReadonlySet<string>;
+      readonly since: number;
+      first: Dispatched | undefined;
+    }
+    const watchers = new Set<Watcher>();
+    // Boundary: CDP reports binding calls through an event callback. It only reads and records.
+    const heard = (event: { readonly name: string; readonly payload: string }) => {
+      if (event.name !== INPUT_BINDING || watchers.size === 0) return;
+      const dispatched = Option.getOrUndefined(dispatchedOf(event.payload));
+      if (dispatched === undefined) return;
+      for (const watcher of watchers)
+        if (
+          watcher.first === undefined &&
+          watcher.types.has(dispatched.type) &&
+          dispatched.at >= watcher.since - STAMP_SLACK_MS
+        )
+          watcher.first = dispatched;
+    };
+    yield* Effect.gen(function* () {
+      const session = yield* Effect.acquireRelease(
+        attempt(() => page.context().newCDPSession(page), firstLine),
+        (session) =>
+          within(
+            INPUT_SETUP_TIMEOUT_MS,
+            Effect.sync(() => session.off('Runtime.bindingCalled', heard)).pipe(
+              Effect.andThen(attempt(() => session.detach(), firstLine)),
+            ),
+          ),
+      );
+      session.on('Runtime.bindingCalled', heard);
+      // The binding first, so the world has it from the start. Its calls are reported only
+      // with `Runtime.enable`, and this session's scripts run in new documents only with
+      // `Page.enable`; Playwright's own session has both on already.
+      yield* attempt(() => session.send('Runtime.enable'), firstLine);
+      yield* attempt(
+        () =>
+          session.send('Runtime.addBinding', {
+            name: INPUT_BINDING,
+            executionContextName: INPUT_WORLD,
+          }),
+        firstLine,
+      );
+      yield* attempt(() => session.send('Page.enable'), firstLine);
+      yield* attempt(
+        () =>
+          session.send('Page.addScriptToEvaluateOnNewDocument', {
+            source: inputObserverSource,
+            worldName: INPUT_WORLD,
+            runImmediately: true,
+          }),
+        firstLine,
+      );
+    }).pipe(Effect.timeoutOption(INPUT_SETUP_TIMEOUT_MS), Effect.ignore);
+    return {
+      during: (types, act) =>
+        Effect.gen(function* () {
+          const watcher: Watcher = {
+            types,
+            since: yield* Clock.currentTimeMillis,
+            first: undefined,
+          };
+          const value = yield* Effect.acquireUseRelease(
+            Effect.sync(() => watchers.add(watcher)),
+            () => act,
+            () => Effect.sync(() => watchers.delete(watcher)),
+          );
+          return { value, dispatched: watcher.first };
+        }),
+    } satisfies InputWatch;
+  });
 /** A candidate as `captureState` gives it: its boxes are `PageBox`es. */
 const PageCandidate = Schema.Struct({
   ...Candidate.fields,
@@ -990,7 +1069,11 @@ interface FileInputElement {
 
 const FILE_INPUT = 'input[type=file]';
 
-const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): BrowserPage => {
+const pageOperations = (
+  page: Page,
+  watch: ReturnType<typeof watchContext>,
+  input: InputWatch,
+): BrowserPage => {
   const { settle, refused } = watch;
 
   /** Finds the first visible match, or fails with a plain "not found". */
@@ -1021,136 +1104,43 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
     return size === null ? undefined : { width: size.width, height: size.height };
   };
 
-  /**
-   * Recording an action never changes it: everything below only reads the page, never scrolls
-   * it, moves the mouse or adds anything to it, and gives up quietly (see `PLACE_TIMEOUT_MS`).
-   * Playwright does its own waiting and scrolling as it acts, out of sight, so where an element
-   * was is measured on both sides of the action and kept only when they agree.
-   */
-  const measured = (locator: Locator) =>
-    attempt(() => locator.boundingBox({ timeout: PLACE_TIMEOUT_MS }), firstLine).pipe(
-      decodedAs(Schema.NullOr(PageBox)),
-    );
+  /** The events a mouse press, a key and an edit of a field reach the page with. */
+  const PRESSED = new Set(['pointerdown', 'mousedown', 'click'] as const);
+  const KEYED = new Set(['keydown'] as const);
+  const CHANGED = new Set(['input'] as const);
+  const TYPED = new Set(['keydown', 'beforeinput', 'input'] as const);
 
   /**
-   * Where `locator`'s element is now, if it is there: its box, and the page's root box, which
-   * moves by as much as the page is scrolled. Waits for nothing, so a gone element costs nothing.
-   */
-  const placeOf = (locator: Locator) =>
-    within(
-      PLACE_TIMEOUT_MS,
-      Effect.gen(function* () {
-        if ((yield* attempt(() => locator.count(), firstLine)) === 0) return undefined;
-        const [box, root] = yield* Effect.all(
-          [measured(locator), measured(page.locator(':root'))],
-          { concurrency: 'unbounded' },
-        );
-        return box === null ? undefined : ({ box, root: root ?? undefined } satisfies Place);
-      }),
-    );
-
-  /**
-   * Where `locator`'s element is right before acting on it, and whether that is surely where the
-   * action will be even if it cannot be measured afterwards (when the action removes it): it is
-   * enabled, still and wholly in the viewport, so Playwright neither waits nor scrolls for it.
-   */
-  const placeBefore = (locator: Locator, inFrame: boolean) =>
-    Effect.gen(function* () {
-      const place = yield* placeOf(locator);
-      if (place === undefined) return undefined;
-      const enabled = yield* within(
-        PLACE_TIMEOUT_MS,
-        attempt(() => locator.isEnabled({ timeout: PLACE_TIMEOUT_MS }), firstLine),
-      );
-      const again = yield* placeOf(locator);
-      const viewport = viewportNow();
-      const sure =
-        !inFrame &&
-        enabled === true &&
-        again !== undefined &&
-        samePlace(place, again) &&
-        viewport !== undefined &&
-        place.box.x >= 0 &&
-        place.box.y >= 0 &&
-        place.box.x + place.box.width <= viewport.width &&
-        place.box.y + place.box.height <= viewport.height;
-      return { ...place, sure };
-    });
-
-  /** True when two places are the same box in the document, however far it was scrolled. */
-  const samePlace = (a: Place, b: Place) => {
-    const [ax, ay, bx, by] =
-      a.root !== undefined && b.root !== undefined
-        ? [a.box.x - a.root.x, a.box.y - a.root.y, b.box.x - b.root.x, b.box.y - b.root.y]
-        : [a.box.x, a.box.y, b.box.x, b.box.y];
-    return (
-      Math.abs(ax - bx) <= MOVED_PX &&
-      Math.abs(ay - by) <= MOVED_PX &&
-      Math.abs(a.box.width - b.box.width) <= MOVED_PX &&
-      Math.abs(a.box.height - b.box.height) <= MOVED_PX
-    );
-  };
-
-  /**
-   * The element's box where the action happened: measured after it, when it is where it was
-   * before (moved only by scrolling); else, when it is gone, before it if that was sure. Never a
-   * box it may have moved from or to on the way, while Playwright waited for it.
-   */
-  const actedOn = (
-    before: (Place & { readonly sure: boolean }) | undefined,
-    after: Place | undefined,
-  ) =>
-    after !== undefined
-      ? before !== undefined && samePlace(before, after)
-        ? after.box
-        : undefined
-      : before?.sure === true
-        ? before.box
-        : undefined;
-
-  /**
-   * Runs `act` while probing the page's main thread, and says when it acted (see `actedAt`).
-   * The probe only reads the document's title, in Playwright's own isolated world.
-   */
-  const watched = <A>(act: Effect.Effect<A, PageActionFailed>) =>
-    Effect.gen(function* () {
-      const probes: Array<Probe> = [];
-      const probe = Effect.gen(function* () {
-        const sent: Probe = { sent: yield* Clock.currentTimeMillis, back: undefined };
-        probes.push(sent);
-        yield* attempt(() => page.title(), firstLine).pipe(Effect.ignore);
-        sent.back = yield* Clock.currentTimeMillis;
-        yield* Effect.sleep(PROBE_GAP_MS);
-      });
-      // The action's own result or failure, untouched; the probing stops with it.
-      const value = yield* Effect.raceFirst(act, Effect.forever(probe));
-      return { value, at: actedAt(probes, yield* Clock.currentTimeMillis) };
-    });
-
-  /**
-   * The trace of an action on an element at `box`: where Playwright presses the mouse when
-   * given no position (with `pointer`), which is the middle of the part of the element in the
-   * viewport, and the element itself.
+   * The trace of an action that began at `began`, from the trusted event it reached the page with
+   * (`InputWatch.during`): when the browser dispatched it, the event's target and, for a mouse press
+   * (`pointer`), where it pressed. Recording never touches the action itself. Nothing when no
+   * event of it was seen: then the step has no time or point rather than a guessed one.
    */
   const traceOf = (
     began: number,
-    acted: number,
-    box: PageBoxType | undefined,
+    dispatched: Dispatched | undefined,
     pointer: boolean,
-  ): ActionTrace => {
+  ): ActionTrace =>
+    dispatched === undefined
+      ? {}
+      : {
+          afterMs: Math.max(0, dispatched.at - began),
+          ...(dispatched.box !== undefined ? { target: dispatched.box } : {}),
+          ...(pointer && dispatched.x !== undefined && dispatched.y !== undefined
+            ? { point: { x: dispatched.x, y: dispatched.y } }
+            : {}),
+          viewport: dispatched.viewport,
+        };
+
+  /**
+   * The trace of an action that sends no input, such as scrolling: when it returned, and the
+   * element measured after it, where it acted.
+   */
+  const traceAt = (began: number, acted: number, box: Box | undefined): ActionTrace => {
     const viewport = viewportNow();
-    const shown =
-      box === undefined
-        ? undefined
-        : viewport === undefined
-          ? box
-          : intersect(box, { x: 0, y: 0, ...viewport });
     return {
       afterMs: acted - began,
       ...(box !== undefined ? { target: box } : {}),
-      ...(pointer && shown !== undefined
-        ? { point: { x: shown.x + shown.width / 2, y: shown.y + shown.height / 2 } }
-        : {}),
       ...(viewport !== undefined ? { viewport } : {}),
     };
   };
@@ -1394,8 +1384,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const began = yield* Clock.currentTimeMillis;
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
-        const before = yield* placeBefore(locator, target.frame !== undefined);
-        const { at } = yield* watched(
+        const { dispatched } = yield* input.during(
+          PRESSED,
           attempt(
             // `noWaitAfter`: return once the click is dispatched rather than wait for a
             // navigation it starts, so a timeout here always means the click did not happen.
@@ -1407,11 +1397,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 : firstLine(error),
           ),
         );
-        // Measured during the pause that follows a click anyway, so it adds no time.
-        const [after] = yield* Effect.all([placeOf(locator), Effect.sleep(NAVIGATION_START_MS)], {
-          concurrency: 'unbounded',
-        });
-        return traceOf(began, at, actedOn(before, after), true);
+        yield* Effect.sleep(NAVIGATION_START_MS);
+        return traceOf(began, dispatched, true);
       }),
 
     fill: (target, value, wait) =>
@@ -1419,8 +1406,8 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const began = yield* Clock.currentTimeMillis;
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
-        const before = yield* placeBefore(locator, target.frame !== undefined);
-        const { at } = yield* watched(
+        const { dispatched } = yield* input.during(
+          TYPED,
           attempt(
             () => locator.fill(value, { timeout }),
             (error) =>
@@ -1429,7 +1416,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
                 : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
           ),
         );
-        return traceOf(began, at, actedOn(before, yield* placeOf(locator)), false);
+        return traceOf(began, dispatched, false);
       }),
 
     /*
@@ -1447,10 +1434,10 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
         const startedAt = yield* Clock.currentTimeMillis;
         const scope = scopeOf(page, framesOf(target.frame));
         const all = matchesIn(scope, elementOf(target));
-        const input = all.and(scope.locator(FILE_INPUT)).or(all.locator(FILE_INPUT)).first();
+        const fileInput = all.and(scope.locator(FILE_INPUT)).or(all.locator(FILE_INPUT)).first();
         const visible = all.visible().first();
         const found = yield* attempt(
-          () => input.or(visible).first().waitFor({ state: 'attached', timeout }),
+          () => fileInput.or(visible).first().waitFor({ state: 'attached', timeout }),
           firstLine,
         ).pipe(untilTimeout);
         if (!found)
@@ -1460,28 +1447,32 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
           timeout - ((yield* Clock.currentTimeMillis) - startedAt),
         );
 
-        if ((yield* attempt(() => input.count(), firstLine)) > 0) {
+        if ((yield* attempt(() => fileInput.count(), firstLine)) > 0) {
           const multiple = yield* attempt(
             () =>
-              input.evaluate((el) => (el as unknown as FileInputElement).multiple, undefined, {
+              fileInput.evaluate((el) => (el as unknown as FileInputElement).multiple, undefined, {
                 timeout: remaining,
               }),
             firstLine,
           ).pipe(decodedAs(Schema.Boolean));
           if (!multiple && files.length > 1)
             return yield* fail(tooMany(`The file input for ${what}`));
-          yield* attempt(
-            () => input.setInputFiles([...files], { timeout: remaining }),
-            (error) =>
-              `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
+          // No mouse: the files are set on the input directly, hidden or not, which the page
+          // gets as an `input` event.
+          const { dispatched } = yield* input.during(
+            CHANGED,
+            attempt(
+              () => fileInput.setInputFiles([...files], { timeout: remaining }),
+              (error) =>
+                `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
+            ),
           );
-          // No mouse: the files were set on the input directly, hidden or not.
-          return traceOf(startedAt, yield* Clock.currentTimeMillis, undefined, false);
+          return traceOf(startedAt, dispatched, false);
         }
 
-        const before = yield* placeBefore(visible, target.frame !== undefined);
         // Both promises are subscribed at once: the chooser may open before the click returns.
-        const { value: chooser, at: clicked } = yield* watched(
+        const { value: chooser, dispatched } = yield* input.during(
+          PRESSED,
           attempt(
             () =>
               Promise.all([
@@ -1491,23 +1482,28 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
             (error) => (isTimeout(error) ? none : firstLine(error)),
           ),
         );
-        const box = actedOn(before, yield* placeOf(visible));
         if (!chooser.isMultiple() && files.length > 1)
           return yield* fail(tooMany(`The file chooser that ${what} opens`));
         yield* attempt(
           () => chooser.setFiles([...files], { timeout: remaining }),
           (error) => `The files could not be chosen for ${what}: ${firstLine(error)}`,
         );
-        return traceOf(startedAt, clicked, box, true);
+        return traceOf(startedAt, dispatched, true);
       }).pipe(thenPause),
 
-    // The keyboard never waits for navigations. The key goes down as soon as it is called, so
-    // that is when it acted, though it returns only once the page's handlers for it have run.
+    // The keyboard never waits for navigations.
     press: (key) =>
-      attempt(
-        () => page.keyboard.press(key),
-        (error) => `Could not press ${key}: ${firstLine(error)}`,
-      ).pipe(Effect.as<ActionTrace>({ afterMs: 0, viewport: viewportNow() }), thenPause),
+      Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
+        const { dispatched } = yield* input.during(
+          KEYED,
+          attempt(
+            () => page.keyboard.press(key),
+            (error) => `Could not press ${key}: ${firstLine(error)}`,
+          ),
+        );
+        return traceOf(began, dispatched, false);
+      }).pipe(thenPause),
 
     linkUrl: (target, wait) => {
       const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
@@ -1886,7 +1882,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               decodedAs(Schema.NullOr(PageBox)),
             ),
           );
-          return traceOf(began, acted, box ?? undefined, false);
+          return traceAt(began, acted, box ?? undefined);
         }).pipe(thenPause);
       return Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis;
@@ -1912,7 +1908,7 @@ const pageOperations = (page: Page, watch: ReturnType<typeof watchContext>): Bro
               }),
           (error) => `Could not scroll: ${firstLine(error)}`,
         ).pipe(decodedAs(PageNumber));
-        return traceOf(began, yield* Clock.currentTimeMillis, undefined, false);
+        return traceAt(began, yield* Clock.currentTimeMillis, undefined);
       }).pipe(thenPause);
     },
 
@@ -2314,6 +2310,8 @@ export const newSession = (
   browser: PlaywrightBrowser,
   device: Device,
   video: { readonly dir: string; readonly path: string } | undefined,
+  /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
+  observed = true,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
@@ -2407,8 +2405,10 @@ export const newSession = (
     yield* Effect.addFinalizer(() => close);
 
     const watch = watchContext(context, page, clock);
+    // Let go of before the context closes: finalizers run last added first.
+    const input = observed ? yield* watchInput(page) : unobserved;
     return {
-      page: pageOperations(page, watch),
+      page: pageOperations(page, watch, input),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
           for (const other of context.pages()) if (other !== page) await other.close();
