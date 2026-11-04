@@ -697,13 +697,17 @@ moment it was measured. Steps with no such measurement get no box.
 Over the video it also shows what the mouse and keyboard did, drawn by the page from where and when
 each action happened as the run recorded it (`steps[].action` in `ledger.json`), never painted into
 the video or the screenshots: a cursor that glides to each point the mouse pressed and rests there,
-a ripple where it pressed, a ring around a field while it is typed into, and a short label such as
+a ripple where it pressed, a ring around a field typed into (the step's box, when that shows), and a short label such as
 `Click "Save"`, `Type "this is a new line"` or `Press Enter`, in the step's words. It follows the
 video's time, so seeking or pausing anywhere shows the state at that moment. Where and when the
-mouse pressed or a key went down is the input event the browser actually dispatched to the page,
-watched (in Chromium) from an isolated world that page scripts cannot see; recording it never
-changes the run. A step whose input was not seen, such as a click inside an iframe, gets no cursor
-point and no ripple, never a guessed one, and its label shows while the step plays. With reduced
+mouse pressed or a key went down is the trusted `pointerdown`, `mousedown` or `keydown` the browser
+actually dispatched to the page, watched (in Chromium) from an isolated world that page scripts
+cannot see, reading nothing from the page as it does; recording it never changes the run. Only
+those count, because a page cannot make them trusted itself. It can make trusted edits
+(`document.execCommand`), so typing into a field, and files set on a file input directly, have no
+time or point of their own: their label shows while the step plays. A step whose input was not
+seen, such as a click inside an iframe, gets no cursor point and no ripple, never a guessed one,
+and its label shows while the step plays. With reduced
 motion the cursor jumps instead of gliding and there is no ripple. **Show cursor** under the video
 turns it off; the choice is remembered like the theme. Runs from before actions were recorded have
 none of it.

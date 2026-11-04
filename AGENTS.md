@@ -87,17 +87,25 @@ All code must:
   a step's viewport screenshot that measured the acted-on element, drawn only around that moment.
   Its cursor, click ripples, typing rings and action labels are an overlay drawn by its script
   from each step's recorded action (`StepTiming.action`: kind, time on the video's clock, the
-  mouse point and element box in viewport CSS pixels, the viewport size; never typed text),
-  following the player's time. The video and screenshots are never altered for it. A click's,
-  fill's or key's point, time and element are taken from the trusted input event the browser
-  actually dispatched to the page for it, seen by listeners in a CDP isolated world (Chromium
-  only): page scripts cannot see them, their globals or their binding, the page's own listeners
-  run as before, and nothing is added to the DOM. Only an event that reached its target counts
-  (not one Playwright stopped because something covered the element), only the first one while
-  the action runs, and only in the main frame. When none was seen (a child frame, a document
-  rewritten with `document.open`, no CDP), the step gets no point and no time, never a guessed
-  one; its label still shows while it plays. Recording never changes how an action behaves,
-  whether it passes, its error or its timing: it never scrolls, measures around or sends input.
+  mouse point in viewport CSS pixels, the viewport size; never typed text), following the
+  player's time. The video and screenshots are never altered for it. A click's (and a
+  file-chooser upload's) point and time, and a key's time, are taken from the trusted
+  `pointerdown`/`mousedown` or `keydown` the browser actually dispatched to the page for it, seen
+  by listeners in a CDP isolated world (Chromium only): page scripts cannot see them, their
+  globals or their binding, the page's own listeners run as before, and nothing is added to the
+  DOM. The listeners read only the event's plain fields and the clock: nothing that makes the
+  browser update style or layout mid-dispatch (no element boxes, `offsetX`, computed style or
+  `innerWidth`), which a page could notice. Only those three event types count, because a page
+  cannot make them trusted itself; it can make a trusted `click` (key activation, labels, form
+  submission) and trusted `beforeinput`/`input` (`document.execCommand`), so a fill, and files set
+  on an input directly, record no point or time at all; the typing ring is the step's own
+  screenshot box, drawn when that is. Only an event that reached its target counts (not one
+  Playwright stopped because something covered the element), only the first one while the action
+  runs, and only in the main frame. When none was seen (a child frame, a document rewritten with
+  `document.open`, no CDP), the step gets no point and no time, never a guessed one; its label
+  still shows while it plays. Recording never changes how an action behaves, whether it passes,
+  its error or its timing, nor anything the page can observe: it never scrolls, measures or sends
+  input.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
@@ -107,8 +115,8 @@ All code must:
   elements, and a highlight gets a box only when its element provably is the only match, also on
   a page with more elements than the sidecar saved. Step boxes (the report's dashed boxes, the
   walkthrough's box, cursor and action overlay) are exempt: they mark the element the step itself
-  acted on, measured as it ran (the cursor and its element: from the input event the browser
-  dispatched for it), so nothing is matched; none is drawn where it was not measured or seen.
+  acted on, measured as it ran (the cursor: from the input event the browser dispatched for it),
+  so nothing is matched; none is drawn where it was not measured or seen.
 - A report is written without locks: after writing, the writer reads what it was made from again
   and renders again while that changed (`REPORT_ATTEMPTS`), so the write that lands last is current.
 
