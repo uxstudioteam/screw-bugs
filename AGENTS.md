@@ -21,7 +21,8 @@ All code must:
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
-  (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`) are plain browser code.
+  (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`, and the input
+  observer in an isolated world of it, `src/browser-playwright/input.ts`) are plain browser code.
 
 ## Module boundaries
 
@@ -87,12 +88,16 @@ All code must:
   Its cursor, click ripples, typing rings and action labels are an overlay drawn by its script
   from each step's recorded action (`StepTiming.action`: kind, time on the video's clock, the
   mouse point and element box in viewport CSS pixels, the viewport size; never typed text),
-  following the player's time. Nothing is injected into the page under test, and the video and
-  screenshots are never altered for it. Recording an action never changes how it behaves or
-  whether it passes: it only reads the page (never scrolls it or sends input; not even
-  Playwright's `trial` actions, which send real mouse events), within `PLACE_TIMEOUT_MS`. An
-  element's box and point are kept only when measured the same before and after the action (as
-  far as scrolling goes), so a step gets no point rather than a wrong one.
+  following the player's time. The video and screenshots are never altered for it. A click's,
+  fill's or key's point, time and element are taken from the trusted input event the browser
+  actually dispatched to the page for it, seen by listeners in a CDP isolated world (Chromium
+  only): page scripts cannot see them, their globals or their binding, the page's own listeners
+  run as before, and nothing is added to the DOM. Only an event that reached its target counts
+  (not one Playwright stopped because something covered the element), only the first one while
+  the action runs, and only in the main frame. When none was seen (a child frame, a document
+  rewritten with `document.open`, no CDP), the step gets no point and no time, never a guessed
+  one; its label still shows while it plays. Recording never changes how an action behaves,
+  whether it passes, its error or its timing: it never scrolls, measures around or sends input.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
@@ -102,7 +107,8 @@ All code must:
   elements, and a highlight gets a box only when its element provably is the only match, also on
   a page with more elements than the sidecar saved. Step boxes (the report's dashed boxes, the
   walkthrough's box, cursor and action overlay) are exempt: they mark the element the step itself
-  acted on, measured as it ran, so nothing is matched; none is drawn where it was not measured.
+  acted on, measured as it ran (the cursor and its element: from the input event the browser
+  dispatched for it), so nothing is matched; none is drawn where it was not measured or seen.
 - A report is written without locks: after writing, the writer reads what it was made from again
   and renders again while that changed (`REPORT_ATTEMPTS`), so the write that lands last is current.
 
