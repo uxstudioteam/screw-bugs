@@ -3793,9 +3793,32 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     );
 
   /**
+   * Where the page's selection and focus ended up: the selection's ends (each node as a path of
+   * child indexes from the document) and type, the focused element, and every field's value and
+   * selection.
+   */
+  const SELECTION = `(() => {
+    const path = (n) => { const at = []; for (; n && n.parentNode; n = n.parentNode) at.unshift([...n.parentNode.childNodes].indexOf(n)); return n === document ? at.join('/') : null };
+    const s = getSelection();
+    return {
+      anchor: [path(s.anchorNode), s.anchorOffset],
+      focus: [path(s.focusNode), s.focusOffset],
+      type: s.type,
+      text: s.toString(),
+      active: path(document.activeElement),
+      fields: [...document.querySelectorAll('input, textarea')].map((e) => {
+        let range = null;
+        try { range = [e.selectionStart, e.selectionEnd, e.selectionDirection] } catch {}
+        return [path(e), e.value, range];
+      }),
+    };
+  })()`;
+
+  /**
    * Runs `act` on a page made of `html` with the input watched, then again without, and checks
-   * that the page got the same events at the same points and the step came out the same, so that
-   * recording changed nothing. Gives what it gave with the input watched.
+   * that the page got the same events at the same points, ended up with the same selection and
+   * focus, and the step came out the same, so that recording changed nothing. Gives what it gave
+   * with the input watched.
    */
   const unchanged = <A extends { readonly error: string | undefined }>(
     html: string,
@@ -3809,24 +3832,30 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         const result = yield* act(on);
         const got = yield* on.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
         const seen = yield* on.read<Record<string, ReadonlyArray<unknown>>>('seen');
-        runs.push({ result, got, seen, on });
+        const selection = yield* on.read<unknown>(SELECTION);
+        runs.push({ result, got, seen, selection, on });
       }
       const [watched, plain] = runs as [(typeof runs)[0], (typeof runs)[0]];
       expect(watched.result.error).toEqual(plain.result.error);
       // Every event, in order, on the same element at the same point; when is the page's own
-      // business. `selectionchange` is queued and merged by the browser on its own schedule, so
-      // how many come and where they fall varies from run to run: only where they went is
-      // compared. Every observer record and logged error, the same.
+      // business. Every observer record and logged error, the same.
       const selection = 'selectionchange';
       const events = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
         got
           .filter((e) => e[0] !== selection)
           .map(([type, x, y, , ...rest]) => [type, x, y, ...rest]);
+      expect(events(watched.got)).toEqual(events(plain.got));
+      expect(watched.seen).toEqual(plain.seen);
+      // The selection and focus they ended with, exactly.
+      expect(watched.selection).toEqual(plain.selection);
+      // Which elements got a `selectionchange`, but not how many or when: the browser queues it
+      // and merges those that come before it is sent, so their count varies between two runs
+      // that are both unwatched (a fill gives its field two or three, by how its tasks fall).
+      // What a page does with them is checked by what it shows (see the test of a page that
+      // follows its selection).
       const selected = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
         [...new Set(got.filter((e) => e[0] === selection).map((e) => e[4]))].sort();
-      expect(events(watched.got)).toEqual(events(plain.got));
       expect(selected(watched.got)).toEqual(selected(plain.got));
-      expect(watched.seen).toEqual(plain.seen);
       return { ...watched.result, got: watched.got, on: watched.on, plain: plain.on };
     });
 
@@ -4417,6 +4446,42 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(Math.abs(click.point!.y - shown!.y)).toBeLessThanOrEqual(2);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     90_000,
+  );
+
+  it.live(
+    'leaves a page that follows its selection where it would be without recording',
+    () =>
+      Effect.gen(function* () {
+        // The page shows where the selection is as it changes, and enables Save only while some
+        // of the name is selected; Save says what was selected then.
+        const { traces, on, plain } = yield* unchanged(
+          `<label>Name <input id="n"></label><button id="s" disabled>Save</button>` +
+            `<output id="o"></output><p id="d"></p>` +
+            `<script>document.addEventListener('selectionchange', () => {` +
+            ` const f = document.activeElement;` +
+            ` o.textContent = f.id + ' ' + (f === n ? n.selectionStart + '-' + n.selectionEnd : '');` +
+            ` if (f === n) s.disabled = n.selectionStart === n.selectionEnd });` +
+            `s.addEventListener('click', () => { d.textContent = 'Saved ' + n.value.slice(n.selectionStart, n.selectionEnd) })</script>`,
+          (on) =>
+            Effect.gen(function* () {
+              const into = yield* on.session.page.click({ css: '#n' });
+              yield* on.session.page.fill({ label: 'Name' }, 'Ada');
+              const select = yield* on.session.page.press('Shift+ArrowLeft');
+              const save = yield* on.session.page.click({ role: 'button', name: 'Save' });
+              return { error: undefined, traces: { into, select, save } };
+            }),
+        );
+        const shown = (of: On) =>
+          of.read<ReadonlyArray<unknown>>(`[o.textContent, d.textContent, s.disabled]`);
+        const watched = yield* shown(on);
+        // Focus going to Save moves no selection, so the field's shows last.
+        expect(watched).toEqual(['n 2-3', 'Saved a', false]);
+        expect(watched).toEqual(yield* shown(plain));
+        expect(traces.into.point).toBeDefined();
+        expect(traces.select.afterMs).toBeGreaterThanOrEqual(0);
+        expect(traces.save.point).toBeDefined();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
   );
 
   it.live(
