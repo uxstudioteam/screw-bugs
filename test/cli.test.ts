@@ -24,6 +24,7 @@ import { ExitCode } from '../src/cli/exit-codes.js';
 import { folderOf, stablePortOf } from '../src/cli/report-server.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
+import { UpdateCheck } from '../src/cli/update-check.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
 import {
   type Browser,
@@ -52,9 +53,13 @@ const testApp = (
   options: {
     readonly storage?: Layer.Layer<Storage>;
     readonly renderer?: Layer.Layer<ReportRenderer>;
+    readonly updateCheck?: UpdateCheck['Service'];
   } = {},
 ) =>
   Operations.layer(root).pipe(
+    options.updateCheck
+      ? Layer.provideMerge(Layer.succeed(UpdateCheck, options.updateCheck))
+      : (self) => self,
     Layer.provide(Engine.layer),
     Layer.provide(
       Layer.mergeAll(
@@ -117,6 +122,45 @@ const capturing = () => {
 };
 
 layer(NodeServices.layer)('cli', (it) => {
+  it.effect('doctor shows a newer version as a warning; commands check in the background', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const calls: Array<string> = [];
+      const update: UpdateCheck['Service'] = {
+        enabled: true,
+        install: { kind: 'unknown' },
+        read: Effect.succeed({}),
+        checkIfDue: (rule) => Effect.sync(() => calls.push(`check ${rule}`)).pipe(Effect.as({})),
+        serverLoop: Effect.never,
+        notice: Effect.succeed(undefined),
+        doctorCheck: Effect.succeed({
+          id: 'update',
+          ok: false,
+          severity: 'warning',
+          detail: 'screw-bugs 0.4.0 is available (you have 0.3.2).',
+          fix: {
+            action: 'Update with the command (ask the user first), then restart the MCP server.',
+            command: 'npm i -g screw-bugs@latest',
+            why: 'Ask the user first.',
+          },
+        }),
+        cliNotice: (args) => Effect.sync(() => calls.push(`notice ${args.join(' ')}`)),
+      };
+      const { printed, run } = capturing();
+      const code = yield* run(
+        runCli(['doctor', '--json']).pipe(
+          Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
+        ),
+      );
+      // Only a warning: doctor still passes.
+      expect(code).toBe(ExitCode.Ok);
+      const report = JSON.parse(printed.join('\n'));
+      expect(report.checks.at(-1)).toMatchObject({ id: 'update', severity: 'warning' });
+      expect(calls[0]).toBe('notice doctor --json');
+    }),
+  );
+
   it.effect('doctor exits 0 when ready', () =>
     Effect.gen(function* () {
       expect(yield* exitCodeOf(['doctor', '--json'])).toBe(ExitCode.Ok);

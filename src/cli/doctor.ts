@@ -110,20 +110,23 @@ const passes = (check: DoctorCheck) => check.ok || check.severity === 'warning';
 
 /**
  * Checks the machine without changing it: nothing is installed or downloaded. `lookupFfmpeg` is
- * replaceable so tests need not depend on this machine's Playwright cache.
+ * replaceable so tests need not depend on this machine's Playwright cache. `update` is the check
+ * for a newer or stale screw-bugs (see `UpdateCheck`), last when given; a warning at most.
  */
 export const runDoctor = (
   projectRoot: string,
   lookupFfmpeg: Effect.Effect<FfmpegLookup, never, FileSystem.FileSystem> = findFfmpeg,
+  update?: Effect.Effect<DoctorCheck>,
 ): Effect.Effect<DoctorReport, never, Browser | PackageInfo | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const browser = yield* Browser;
     const { engines } = yield* PackageInfo;
-    const [found, ffmpeg, free] = yield* Effect.all(
+    const [found, ffmpeg, free, updateCheck] = yield* Effect.all(
       [
         browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
         lookupFfmpeg,
         freeBytes(projectRoot),
+        update ?? Effect.succeed(undefined),
       ],
       { concurrency: 'unbounded' },
     );
@@ -135,6 +138,7 @@ export const runDoctor = (
       checkBrowser(found, installCommand),
       checkVideo(ffmpeg, ffmpegCommand),
       checkDisk(projectRoot, free),
+      ...(updateCheck ? [updateCheck] : []),
     ];
     return { ok: checks.every(passes), checks };
   });

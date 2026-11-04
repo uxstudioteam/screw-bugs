@@ -19,7 +19,8 @@ All code must:
   launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
-  (`src/cli/signals.ts`, the process ID layer), and `node:http`'s `createServer` for the report
+  (`src/cli/signals.ts`, the process ID layer, and `process.platform` for the user's cache folder
+  in `src/cli/app.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`, and the input
   observer in an isolated world of it, `src/browser-playwright/input.ts`) are plain browser code.
@@ -69,6 +70,12 @@ All code must:
   The Node server holds requests that arrive before its handler is attached, and hands them over.
 - Wherever a reply gives the report's path and URL, the run's `walkthrough.html` and its URL follow
   (each on its own line), when the run has one.
+- The server's `instructions` (sent once, when a session connects) are empty, except for one
+  sentence when the update-check cache already knows a newer version: `screw-bugs <latest> is
+  available (you have <current>). To update, run \`<command>\` (ask the user first), then restart
+  the MCP server.`The command is the exact one for how this copy was installed (global npm or
+  pnpm, a project dependency with its package manager, a git checkout; for npx, the MCP config's
+  command`npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates.
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.
@@ -134,6 +141,18 @@ All code must:
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
 - `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites the walkthrough with the report;
   `--serve` shares `report --serve`'s code and port.
+- The update check asks `https://registry.npmjs.org/<name>/latest` (3 s timeout) in the
+  background, never delaying a command or the MCP server's start: on every start when the last
+  check that got an answer is 24 hours old, and in a running MCP server daily, or an hour after a
+  check that got none. A 404 is an answer (nothing known). A CLI command's check ends with the
+  command. It is cached outside the project (`<user cache folder>/screw-bugs/update-check.json`,
+  written atomically; a broken file is empty). Off with `CI=true` or `SCREW_BUGS_UPDATE_CHECK=0`.
+  The CLI says a newer version in one stderr line at most once a day, only to a terminal, never
+  with `--json` and never for `mcp`. screw-bugs never installs an update.
+- `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's `update`
+  check (a warning) says, first that applies: restart the MCP server (it runs an older build or
+  version than is installed now), `cd <checkout> && pnpm build` (a git checkout whose `dist/` was
+  built from another commit; skipped without a stamp), or the update command.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (Playwright's
   ffmpeg, without which runs have no video) never fails doctor or changes its exit code.
 

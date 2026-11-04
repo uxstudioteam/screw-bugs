@@ -18,6 +18,7 @@ import type { Failure } from './failure.js';
 import { type FindingsResult, MAX_WAIT_SECONDS, Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { ReportServer } from './report-server.js';
+import { UpdateCheck } from './update-check.js';
 
 /*
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
@@ -312,6 +313,9 @@ export const makeMcpServer = Effect.gen(function* () {
   const path = yield* Path.Path;
   const { name, version } = yield* PackageInfo;
   const reportServer = yield* Effect.serviceOption(ReportServer);
+  const updateCheck = yield* Effect.serviceOption(UpdateCheck);
+  // Sent once, when a session connects: only a newer version already known from the cache.
+  const instructions = Option.isSome(updateCheck) ? yield* updateCheck.value.notice : undefined;
   /** A page's path, then its URL on the local report server (for in-tool browsers). */
   const pageLinks = (file: string | undefined): Effect.Effect<ReadonlyArray<string>> =>
     file === undefined
@@ -335,11 +339,14 @@ export const makeMcpServer = Effect.gen(function* () {
   const run = <A>(effect: Effect.Effect<A, Failure>, onSuccess: (a: A) => CallToolResult) =>
     runPromise(effect.pipe(Effect.match({ onFailure: replyFailure, onSuccess })));
 
-  const server = new McpServer({ name, version });
+  const server = new McpServer({ name, version }, instructions ? { instructions } : undefined);
 
   server.registerTool(
     'doctor',
-    { description: 'Check this machine can run screw-bugs: Node, a browser and disk space.' },
+    {
+      description:
+        'Check this machine can run screw-bugs: Node, a browser, disk space and updates.',
+    },
     () => run(ops.doctor, (report) => reply(formatDoctor(report))),
   );
 
@@ -423,6 +430,9 @@ export const makeMcpServer = Effect.gen(function* () {
 /** Serves MCP over stdio until the client disconnects. Nothing else may write to stdout. */
 export const serveMcp = Effect.gen(function* () {
   const server = yield* makeMcpServer;
+  // In the background for as long as the server runs: a check now if one is due, then daily.
+  const updateCheck = yield* Effect.serviceOption(UpdateCheck);
+  if (Option.isSome(updateCheck)) yield* Effect.forkChild(updateCheck.value.serverLoop);
   // Boundary: the SDK's connect and close are promises; this waits for the client to hang up,
   // and closes the server when interrupted (Ctrl+C, SIGTERM).
   yield* Effect.callback<void>((resume) => {

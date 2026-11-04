@@ -4,11 +4,15 @@ import { Config, Effect, Stdio } from 'effect';
 export const isTruthy = (value: string | undefined): boolean =>
   value !== undefined && ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
 
-/** An on/off environment variable, read through `Config`; unset is off. */
-const flag = (name: string): Effect.Effect<boolean> =>
+/** How an on/off environment variable reads as off: `0`, `false`, `no` or `off`, in any case. */
+export const isFalsy = (value: string | undefined): boolean =>
+  value !== undefined && ['0', 'false', 'no', 'off'].includes(value.trim().toLowerCase());
+
+/** An on/off environment variable, read through `Config`; unset is `unset` (off by default). */
+const flag = (name: string, unset = false): Effect.Effect<boolean> =>
   Config.String(name).pipe(
-    Config.map(isTruthy),
-    Config.withDefault(false),
+    Config.map((value) => (unset ? !isFalsy(value) : isTruthy(value))),
+    Config.withDefault(unset),
     // A plain string with a default cannot fail to read.
     Effect.orDie,
   );
@@ -31,3 +35,12 @@ export const analyticsEnabled = Effect.all([
   flag('SCREW_BUGS_ANALYTICS'),
   flag('DO_NOT_TRACK'),
 ]).pipe(Effect.map(([optedIn, doNotTrack]) => optedIn && !doNotTrack));
+
+/**
+ * The daily check for a newer screw-bugs is on unless `SCREW_BUGS_UPDATE_CHECK=0` (or `false`,
+ * `no`, `off`), and always off in CI.
+ */
+export const updateCheckEnabled = Effect.all([
+  flag('CI'),
+  flag('SCREW_BUGS_UPDATE_CHECK', true),
+]).pipe(Effect.map(([ci, enabled]) => enabled && !ci));

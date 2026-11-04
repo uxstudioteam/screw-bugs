@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-export const DoctorCheckId = Schema.Literals(['node', 'browser', 'video', 'disk']);
+export const DoctorCheckId = Schema.Literals(['node', 'browser', 'video', 'disk', 'update']);
 export type DoctorCheckId = typeof DoctorCheckId.Type;
 
 /** How to fix a failed check. Doctor only suggests; it never runs the command itself. */
