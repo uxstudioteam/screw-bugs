@@ -3678,10 +3678,37 @@ describe.skipIf(!found)('a real run in a real browser', () => {
     pages[path] = `<!doctype html><title>Acted</title>${html}`;
     return `${url}${path.slice(1)}`;
   };
-  /** What the page got: each input event as its own capture listener on window saw it. */
-  const GOT =
-    `<script>window.got = []; for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown', 'beforeinput', 'input'])` +
-    `addEventListener(type, (e) => got.push([type, e.clientX ?? null, e.clientY ?? null, Date.now()]), true)</script>`;
+  /**
+   * Everything the page could notice, as its own code sees it. `got`: each event a capture
+   * listener on window saw (input, focus, scrolling, selection, transitions and animations, page
+   * errors), as `[type, clientX, clientY, when, target, detail]`. `seen`: what its observers gave
+   * (mutations, resizes, intersections) and what it logged as an error, each in its own order.
+   */
+  const GOT = `<script>(() => {
+    const got = (window.got = []);
+    const seen = (window.seen = { mutation: [], resize: [], intersection: [], console: [] });
+    const name = (n) => n === window ? 'window' : n === document ? 'document'
+      : n && n.nodeType === 1 ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') : n ? n.nodeName : null;
+    const detail = (e) => e.key ?? e.inputType ?? e.propertyName ?? e.animationName ?? (e.message || null);
+    for (const type of [
+      'pointerover', 'pointerenter', 'pointermove', 'pointerdown', 'pointerup', 'pointerout',
+      'pointerleave', 'pointercancel', 'gotpointercapture', 'lostpointercapture', 'mouseover',
+      'mouseenter', 'mousemove', 'mousedown', 'mouseup', 'mouseout', 'mouseleave', 'click',
+      'dblclick', 'auxclick', 'contextmenu', 'wheel', 'dragstart', 'keydown', 'keypress', 'keyup',
+      'beforeinput', 'input', 'change', 'select', 'submit', 'compositionstart', 'compositionend',
+      'focus', 'blur', 'focusin', 'focusout', 'scroll', 'scrollend', 'resize', 'selectionchange',
+      'transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart',
+      'animationiteration', 'animationend', 'animationcancel', 'error', 'unhandledrejection',
+    ])
+      addEventListener(type, (e) => got.push([type, e.clientX ?? null, e.clientY ?? null, Date.now(), name(e.target), detail(e)]), true);
+    const error = console.error;
+    console.error = (...args) => { seen.console.push(args.map(String).join(' ')); return error.apply(console, args) };
+    new MutationObserver((records) => { for (const r of records) seen.mutation.push([r.type, name(r.target), r.attributeName, r.addedNodes.length, r.removedNodes.length]) })
+      .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    const resize = new ResizeObserver((entries) => { for (const e of entries) seen.resize.push([name(e.target), Math.round(e.contentRect.width), Math.round(e.contentRect.height)]) });
+    const intersection = new IntersectionObserver((entries) => { for (const e of entries) seen.intersection.push([name(e.target), e.isIntersecting]) });
+    for (const e of document.querySelectorAll('*')) { resize.observe(e); intersection.observe(e) }
+  })()</script>`;
 
   /** A real browser: the installed Chrome, else Playwright's own. Boundary: Playwright promises. */
   const launched = Effect.acquireRelease(
@@ -3732,13 +3759,25 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         const on = yield* sessionOn(html + GOT, observed, browser);
         const result = yield* act(on);
         const got = yield* on.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
-        runs.push({ result, got, on });
+        const seen = yield* on.read<Record<string, ReadonlyArray<unknown>>>('seen');
+        runs.push({ result, got, seen, on });
       }
       const [watched, plain] = runs as [(typeof runs)[0], (typeof runs)[0]];
       expect(watched.result.error).toEqual(plain.result.error);
-      // Every event, in order, at the same point; when is the page's own business.
-      const events = (got: ReadonlyArray<ReadonlyArray<unknown>>) => got.map((e) => e.slice(0, 3));
+      // Every event, in order, on the same element at the same point; when is the page's own
+      // business. `selectionchange` is queued and merged by the browser on its own schedule, so
+      // how many come and where they fall varies from run to run: only where they went is
+      // compared. Every observer record and logged error, the same.
+      const selection = 'selectionchange';
+      const events = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
+        got
+          .filter((e) => e[0] !== selection)
+          .map(([type, x, y, , ...rest]) => [type, x, y, ...rest]);
+      const selected = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
+        [...new Set(got.filter((e) => e[0] === selection).map((e) => e[4]))].sort();
       expect(events(watched.got)).toEqual(events(plain.got));
+      expect(selected(watched.got)).toEqual(selected(plain.got));
+      expect(watched.seen).toEqual(plain.seen);
       return { ...watched.result, got: watched.got, on: watched.on, plain: plain.on };
     });
 
@@ -4022,8 +4061,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
               return { error: undefined, traces };
             }),
         );
-        // One press and release each, and nothing else.
-        expect(got.map((e) => e[0])).toEqual(
+        // One press and release each, and no other press or click.
+        const pressing = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+        expect(got.map((e) => e[0]).filter((type) => pressing.includes(type as string))).toEqual(
           Array.from({ length: 3 }, () => [
             'pointerdown',
             'mousedown',
