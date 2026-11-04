@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
-import { actionLabel, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
+import { actionLabel, stepAction, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
 import { sha256, base64 } from '../src/report/sha256.js';
 import {
   type CaseLedger,
@@ -255,6 +255,40 @@ describe('walkthrough', () => {
       const goto = row(acted, 'note-1');
       expect(goto).toContain('data-act="goto"');
       expect(goto).not.toContain('data-tb');
+    });
+
+    it('gives an action whose input was not seen no time and no point, only its label', () => {
+      const viewport = { width: 1280, height: 800 };
+      expect(stepAction({ kind: 'click' })).toEqual({});
+      // A point without a time is never drawn.
+      expect(stepAction({ kind: 'click', point: { x: 640, y: 400 }, viewport })).toEqual({});
+      expect(
+        stepAction({ kind: 'fill', target: { x: 128, y: 80, width: 640, height: 40 }, viewport }),
+      ).toEqual({ tb: '0.1 0.1 0.5 0.05' });
+      // Its row says what it was and its label, with no time; the script labels it while its
+      // step plays.
+      const [note] = ledger.cases;
+      const untimed = renderWalkthrough(
+        reportBundleOf(job, {
+          ...ledger,
+          cases: [
+            {
+              ...note!,
+              steps: [
+                { index: 1, startMs: 100, endMs: 1500, action: { kind: 'goto', atMs: 100 } },
+                { index: 2, startMs: 1500, endMs: 3000, action: { kind: 'fill' } },
+                { index: 3, startMs: 3000, endMs: 4000, action: { kind: 'click' } },
+              ],
+            },
+          ],
+        }),
+      );
+      const click = row(untimed, 'note-3');
+      expect(click).toContain('data-act="click"');
+      expect(click).toContain('data-al="Click &quot;Save&quot;"');
+      expect(click).not.toContain('data-at');
+      expect(click).not.toContain('data-pt');
+      expect(WALKTHROUGH_SCRIPT).toContain("a.k==='fill'||!(a.at>=0)?t>=a.t0&&t<=a.t1");
     });
 
     it('draws nothing without its script: the cursor and the switch start hidden', () => {

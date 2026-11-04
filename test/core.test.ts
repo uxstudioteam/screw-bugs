@@ -30,6 +30,7 @@ import {
   type JobId,
   REASON_MAX,
   type Step,
+  type Target,
 } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import {
@@ -285,10 +286,27 @@ describe('step executor', () => {
       for (const step of [click, fill, press]) {
         expect(step!.action!.atMs).toBeGreaterThanOrEqual(step!.startMs);
         expect(step!.action!.atMs).toBeLessThanOrEqual(step!.endMs);
-        expect(step!.action!.atMs % 100).toBe(5);
+        expect(step!.action!.atMs! % 100).toBe(5);
       }
       // Never what was typed.
       expect(JSON.stringify(entry.steps)).not.toContain('ada@example.com');
+    }),
+  );
+
+  it.effect('records an action whose input was not seen with no time and no point', () =>
+    Effect.gen(function* () {
+      const page = fakePage(site);
+      const unseen = { ...page, click: (target: Target) => Effect.as(page.click(target), {}) };
+      const entry = yield* runCase(
+        unseen,
+        {
+          id: 'c',
+          title: 'C',
+          steps: [{ action: 'click', target: { role: 'link', name: 'Top' } }],
+        },
+        caseOptions(),
+      );
+      expect(entry.steps?.[1]?.action).toEqual({ kind: 'click' });
     }),
   );
 
