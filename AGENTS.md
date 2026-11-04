@@ -103,9 +103,13 @@ All code must:
   Playwright stopped because something covered the element), only the first one while the action
   runs, and only in the main frame. When none was seen (a child frame, a document rewritten with
   `document.open`, no CDP), the step gets no point and no time, never a guessed one; its label
-  still shows while it plays. In a headed browser (launched with `headed`, a window of its own) no
-  step gets a point, only its time: the window's toolbar shifts `screenY` by an amount nothing on
-  the event tells apart from a visual viewport moved down (`framePoint`). Recording never changes how an action behaves, whether it passes,
+  still shows while it plays. On a desktop the point is the event's `clientX`/`clientY` while the
+  visual viewport's `scale` is 1 (then it is the layout viewport), in any browser. On a phone it is
+  `screenX`/`screenY`, and only in Chromium's headless shell (`widgetAtOrigin`: CDP's product is
+  `HeadlessChrome/`): Chrome's and Edge's headless mode and a headed browser have windows of their
+  own, whose position and toolbar shift `screenY` by an amount nothing on the event tells apart
+  from a visual viewport moved down, so there a phone step gets no point, only its time
+  (`framePoint`). Recording never changes how an action behaves, whether it passes,
   its error or its timing, nor anything the page can observe: it never scrolls, measures or sends
   input.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
