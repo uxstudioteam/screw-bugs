@@ -111,8 +111,13 @@ export const deviceLabel = (device: Device): string =>
 const contextOptions = (device: Device) =>
   device === 'mobile' ? devices[MOBILE_DEVICE]! : { viewport: { width: 1280, height: 800 } };
 
-/** Session videos fit in this box, keeping the viewport's shape, so files stay small. */
-export const VIDEO_MAX = { width: 1280, height: 720 } as const;
+/**
+ * Session videos fit in this box, keeping the viewport's shape. It is larger than every viewport
+ * we set (desktop 1280x800), so videos are recorded 1:1: scaling frames down (as a 1280x720 box
+ * once did, to 1152x720) resamples every glyph and blurs text. Chromium's screencast sends frames
+ * in CSS pixels, so a box larger than the viewport would only pad the frame, not sharpen it.
+ */
+export const VIDEO_MAX = { width: 1920, height: 1080 } as const;
 
 /** The size of a session's video for a viewport: the viewport, scaled down into `VIDEO_MAX`. */
 export const videoSize = (viewport: { readonly width: number; readonly height: number }) => {
