@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
 import { Clock, Effect, FileSystem, Layer, Path, Schema } from 'effect';
-import { type Browser as Chromium, chromium, devices } from 'playwright-core';
+import { type Browser as Chromium, type CDPSession, chromium, devices } from 'playwright-core';
 import { BrowserPlaywright, deviceLabel, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
 import {
   captureState,
@@ -4229,6 +4229,53 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(got.filter((e) => String(e[0]).startsWith('transition'))).toEqual([]);
         expectPressedAt(traces.click.point, first(got, 'pointerdown'));
         expect(traces.press.afterMs).toBeGreaterThanOrEqual(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'measures no visual viewport, which would start a transition the page set off and undid',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        // Right after each frame the page sets a width, and 4 ms later undoes it: no frame comes
+        // between, so there is no transition unless something brings the style up to date then.
+        const html =
+          `<button id="b" style="width: 100px; height: 40px; transition: width 1s">Grow</button>` +
+          `<script>window.runs = 0; window.started = 0; addEventListener('transitionrun', () => started++);` +
+          `const until = Date.now() + 1500; const go = () => { if (Date.now() > until) return;` +
+          ` requestAnimationFrame(() => setTimeout(() => { b.style.width = '200px'; runs++;` +
+          ` setTimeout(() => { b.style.width = '100px'; go() }, 4) }, 0)) }; go()</script>`;
+        // Each probe, called over and over from a CDP session of its own while the page runs.
+        const probe = (call: (cdp: CDPSession, world: number) => Promise<unknown>) =>
+          Effect.gen(function* () {
+            const on = yield* sessionOn(html, false, browser);
+            return yield* Effect.tryPromise(async () => {
+              const cdp = await on.pw.context().newCDPSession(on.pw);
+              const { frameTree } = await cdp.send('Page.getFrameTree');
+              const { executionContextId: world } = await cdp.send('Page.createIsolatedWorld', {
+                frameId: frameTree.frame.id,
+                worldName: 'probe',
+              });
+              const end = Date.now() + 1400;
+              while (Date.now() < end) await call(cdp, world);
+              await cdp.detach();
+              await on.pw.waitForTimeout(300);
+              return on.pw.evaluate<[number, number]>('[runs, started]');
+            });
+          });
+        const read = (expression: string) => (cdp: CDPSession, world: number) =>
+          cdp.send('Runtime.evaluate', { expression, contextId: world });
+        const metrics = yield* probe((cdp) => cdp.send('Page.getLayoutMetrics'));
+        const offsets = yield* probe(read('visualViewport.offsetLeft + visualViewport.width'));
+        // What `observeInput` reads besides the event's own fields.
+        const observer = yield* probe(read('screenX + screenY + visualViewport.scale'));
+        for (const [runs] of [metrics, offsets, observer]) expect(runs).toBeGreaterThan(30);
+        // Most rounds start a transition when measured; when only the observer's reads run,
+        // hardly any (a frame that comes late on a busy machine can start one on its own).
+        expect(metrics[1]).toBeGreaterThan(metrics[0] / 2);
+        expect(offsets[1]).toBeGreaterThan(offsets[0] / 2);
+        expect(observer[1]).toBeLessThan(observer[0] / 10);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
