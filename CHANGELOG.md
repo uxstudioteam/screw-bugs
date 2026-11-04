@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-04
+
 First public release.
 
 ### Added
