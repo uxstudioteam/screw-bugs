@@ -3803,7 +3803,6 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             `<button style="width: 120px; height: 40px; margin-left: 200px">Save</button>` +
             `<input type="file" id="f" hidden>${GOT}`,
         );
-        const fillCalled = yield* Clock.currentTimeMillis;
         const fill = yield* session.page.fill({ label: 'Name' }, 'Ada');
         const clickCalled = yield* Clock.currentTimeMillis;
         const click = yield* session.page.click({ role: 'button', name: 'Save' });
@@ -3820,14 +3819,11 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(click.point!.y).toBeCloseTo(box[1]! + box[3]! / 2, 0);
         expect(click.target).toBeUndefined();
         expect(Math.abs(clickCalled + click.afterMs! - pressed.at)).toBeLessThan(50);
-        // Typing has its time, as the edit reached its field, but no mouse point or box.
-        expect(fill.point).toBeUndefined();
-        expect(fill.target).toBeUndefined();
-        expect(Math.abs(fillCalled + fill.afterMs! - first(got, 'input').at)).toBeLessThan(50);
-        // Files set on an input directly, which the page gets as an input event.
+        // Typing, and files set on an input directly, reach the page as edits, which a page can
+        // make trusted itself: nothing recorded.
+        expect(fill).toEqual({});
         const upload = yield* session.page.upload({ css: '#f' }, [import.meta.filename]);
-        expect(upload.point).toBeUndefined();
-        expect(upload.afterMs).toBeGreaterThanOrEqual(0);
+        expect(upload).toEqual({});
         const scrolled = yield* session.page.scroll({ _tag: 'end', to: 'top', frames: [] });
         expect(scrolled.point).toBeUndefined();
         expect(scrolled.afterMs).toBeGreaterThanOrEqual(0);
@@ -4030,9 +4026,9 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(
           Math.abs(called.click + traces.click.afterMs! - first(got, 'pointerdown').at),
         ).toBeLessThan(50);
-        expect(
-          Math.abs(called.fill + traces.fill.afterMs! - first(got, 'beforeinput').at),
-        ).toBeLessThan(50);
+        // A fill is not timed at all (its edit is no proof it was the fill's).
+        expect(traces.fill).toEqual({});
+        expect(first(got, 'beforeinput').at - called.fill).toBeGreaterThanOrEqual(0);
         expect(
           Math.abs(called.press + traces.press.afterMs! - first(got, 'keydown').at),
         ).toBeLessThan(50);
@@ -4184,6 +4180,62 @@ describe.skipIf(!found)('a real run in a real browser', () => {
         expect(got.filter((e) => String(e[0]).startsWith('transition'))).toEqual([]);
         expectPressedAt(traces.click.point, first(got, 'pointerdown'));
         expect(traces.press.afterMs).toBeGreaterThanOrEqual(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'records nothing for a fill, rather than an edit the page made itself while the fill waited',
+    () =>
+      Effect.gen(function* () {
+        // The field is disabled until 700 ms; at 150 ms the page types into another one itself,
+        // which Chromium sends as trusted `beforeinput` and `input` events.
+        const { trace, got, on } = yield* unchanged(
+          `<label>Name <input id="n" disabled></label><label>Other <input id="o"></label>` +
+            `<script>setTimeout(() => { o.focus(); document.execCommand('insertText', false, 'unrelated') }, 150);` +
+            `setTimeout(() => { n.disabled = false }, 700)</script>`,
+          (on) => outcome(on.session.page.fill({ label: 'Name' }, 'Ada')),
+        );
+        // The page's own edit came, and the fill worked, but nothing is recorded for it.
+        expect(got.some((e) => e[0] === 'input' && e[4] === 'input#o')).toBe(true);
+        expect(yield* on.read<ReadonlyArray<string>>('[n.value, o.value]')).toEqual([
+          'Ada',
+          'unrelated',
+        ]);
+        expect(trace).toEqual({});
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'takes a click only from its own press, not from what the page did meanwhile',
+    () =>
+      Effect.gen(function* () {
+        // While the button is disabled, the page clicks, submits, activates a label, types and
+        // dispatches a press of its own; none of it is a trusted mouse press.
+        const { trace, got, called } = yield* unchanged(
+          `<form id="f" onsubmit="event.preventDefault()"><button id="s">Send</button></form>` +
+            `<label for="c">Check</label><input type="checkbox" id="c"><input id="o">` +
+            `<button id="b" disabled style="position: absolute; left: 300px; top: 200px; width: 120px; height: 40px">Late</button>` +
+            `<script>setTimeout(() => { s.click(); f.requestSubmit(); document.querySelector('label').click();` +
+            `o.focus(); document.execCommand('insertText', false, 'x');` +
+            `o.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 }));` +
+            `o.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' })) }, 150);` +
+            `setTimeout(() => { b.disabled = false }, 700)</script>`,
+          (on) =>
+            Effect.gen(function* () {
+              const called = yield* Clock.currentTimeMillis;
+              const result = yield* outcome(
+                on.session.page.click({ role: 'button', name: 'Late' }),
+              );
+              return { ...result, called };
+            }),
+        );
+        const pressed = got.find((e) => e[0] === 'pointerdown' && e[4] === 'button#b')!;
+        expect(got.some((e) => e[0] === 'click' && e[4] === 'button#s')).toBe(true);
+        expect(trace.afterMs).toBeGreaterThanOrEqual(600);
+        expect(Math.abs(called + trace.afterMs! - (pressed[3] as number))).toBeLessThan(50);
+        expectPressedAt(trace.point, { x: pressed[1] as number, y: pressed[2] as number });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

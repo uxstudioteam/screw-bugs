@@ -13,15 +13,17 @@
 export const INPUT_WORLD = 'screw-bugs-input';
 export const INPUT_BINDING = '__screwBugsInput';
 
-/** The input events the observer reports: a mouse press, and a key or an edit of a field. */
-export const INPUT_EVENTS = [
-  'pointerdown',
-  'mousedown',
-  'click',
-  'keydown',
-  'beforeinput',
-  'input',
-] as const;
+/**
+ * The input events the observer reports: a mouse press and a key going down. Only these, because
+ * a page cannot make a trusted one of them itself; in a session only Playwright's real input
+ * (CDP `Input.dispatch*`) does. A page's `dispatchEvent` and `element.click()` make untrusted
+ * events; activating a button with a key, clicking a label and submitting a form send a trusted
+ * `click` but no press before it; `focus()` sends focus events; `document.execCommand` sends
+ * trusted `beforeinput` and `input`, and so does setting a file input's files. So `click`,
+ * `beforeinput` and `input` could come from the page while an action runs and are not taken: a
+ * fill, and files set on an input directly, record no time or point at all.
+ */
+export const INPUT_EVENTS = ['pointerdown', 'mousedown', 'keydown'] as const;
 
 interface InputEvent {
   readonly type: string;

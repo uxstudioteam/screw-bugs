@@ -577,7 +577,10 @@ const unobserved: InputWatch = {
  * page script can see it: `observeInput`, set up by CDP in an isolated world of every document
  * the page loads (and the one it has now), reporting through a binding only that world has. So
  * where and when an action happened is the event the browser actually dispatched for it, not a
- * guess from measuring the page around it. Child frames, a document a page rewrites with
+ * guess from measuring the page around it. An action takes the first event of its types that
+ * came while it ran: only a mouse press or a key going down, which nothing but Playwright's real
+ * input makes trusted (see `INPUT_EVENTS`), so whatever the page's own timers do meanwhile cannot
+ * be taken for it. Child frames, a document a page rewrites with
  * `document.open` (which removes every listener of its window) and browsers without CDP report
  * nothing, and so do actions there.
  *
@@ -1102,11 +1105,13 @@ const pageOperations = (
     return size === null ? undefined : { width: size.width, height: size.height };
   };
 
-  /** The events a mouse press, a key and an edit of a field reach the page with. */
-  const PRESSED = new Set(['pointerdown', 'mousedown', 'click'] as const);
+  /**
+   * The events a mouse press and a key reach the page with: only those a page cannot make trusted
+   * itself (see `INPUT_EVENTS`). A fill, and files set on an input directly, reach the page as
+   * edits, which it can make trusted too (`document.execCommand`), so they are not watched.
+   */
+  const PRESSED = new Set(['pointerdown', 'mousedown'] as const);
   const KEYED = new Set(['keydown'] as const);
-  const CHANGED = new Set(['input'] as const);
-  const TYPED = new Set(['keydown', 'beforeinput', 'input'] as const);
 
   /**
    * The trace of an action that began at `began`, from the trusted event it reached the page with
@@ -1402,20 +1407,17 @@ const pageOperations = (
 
     fill: (target, value, wait) =>
       Effect.gen(function* () {
-        const began = yield* Clock.currentTimeMillis;
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
         const locator = yield* element(target, timeout);
-        const { dispatched } = yield* input.during(
-          TYPED,
-          attempt(
-            () => locator.fill(value, { timeout }),
-            (error) =>
-              isTimeout(error)
-                ? `The element was found but could not be filled within ${seconds(timeout)}.`
-                : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
-          ),
+        // Not watched (see `PRESSED`): a fill records no time or point.
+        yield* attempt(
+          () => locator.fill(value, { timeout }),
+          (error) =>
+            isTimeout(error)
+              ? `The element was found but could not be filled within ${seconds(timeout)}.`
+              : `The element could not be filled; it may not be an input. ${firstLine(error)}`,
         );
-        return traceOf(began, dispatched, false);
+        return {} satisfies ActionTrace;
       }),
 
     /*
@@ -1457,16 +1459,13 @@ const pageOperations = (
           if (!multiple && files.length > 1)
             return yield* fail(tooMany(`The file input for ${what}`));
           // No mouse: the files are set on the input directly, hidden or not, which the page
-          // gets as an `input` event.
-          const { dispatched } = yield* input.during(
-            CHANGED,
-            attempt(
-              () => fileInput.setInputFiles([...files], { timeout: remaining }),
-              (error) =>
-                `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
-            ),
+          // gets as an edit. Not watched (see `PRESSED`): no time or point.
+          yield* attempt(
+            () => fileInput.setInputFiles([...files], { timeout: remaining }),
+            (error) =>
+              `The files could not be set on the file input for ${what}: ${firstLine(error)}`,
           );
-          return traceOf(startedAt, dispatched, false);
+          return {} satisfies ActionTrace;
         }
 
         // Both promises are subscribed at once: the chooser may open before the click returns.
