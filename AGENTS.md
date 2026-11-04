@@ -100,7 +100,9 @@ All code must:
   (copies with the highlights drawn in, for pull requests, named for the `findings.json` they were
   drawn for; copies for older findings are never shown). Only code draws boxes; agents name
   elements, and a highlight gets a box only when its element provably is the only match, also on
-  a page with more elements than the sidecar saved.
+  a page with more elements than the sidecar saved. Step boxes (the report's dashed boxes, the
+  walkthrough's box, cursor and action overlay) are exempt: they mark the element the step itself
+  acted on, measured as it ran, so nothing is matched; none is drawn where it was not measured.
 - A report is written without locks: after writing, the writer reads what it was made from again
   and renders again while that changed (`REPORT_ATTEMPTS`), so the write that lands last is current.
 
