@@ -710,7 +710,10 @@ actually dispatched to the page, watched (in Chromium) from an isolated world th
 cannot see, reading nothing from the page as it does; recording it never changes the run. The
 point is where the press was on the screen, so it lands on the right spot of the video also on a
 phone, where a page without a viewport meta tag is laid out wider than the screen and shown
-smaller, or a page is zoomed in; when that cannot be told for sure, the step has no point. Only
+smaller, or a page is zoomed in; when that cannot be told for sure, the step has no point. In a
+headed browser (a window of its own, as for logins) no click has a point: the browser's toolbar
+above the page moves where the press was on the screen in a way nothing on the event tells apart
+from a page zoomed in and moved, so only its time and label are recorded. Only
 those count, because a page cannot make them trusted itself. It can make trusted edits
 (`document.execCommand`), so typing into a field, and files set on a file input directly, have no
 time or point of their own: their label shows while the step plays. A step whose input was not
