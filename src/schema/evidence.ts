@@ -18,6 +18,21 @@ export const Box = Schema.Struct({
 export type Box = typeof Box.Type;
 
 /**
+ * The page's visual viewport when boxes were measured: what of the page's layout a phone's screen
+ * (and so a screenshot of the viewport, and the video) shows. `scale` is how many CSS pixels of
+ * the viewport Playwright set one CSS pixel of the layout is shown as (0.41 for a page without a
+ * viewport meta tag laid out 980 wide on a 402 wide phone, 2 for one zoomed in twice), and `x` and
+ * `y` are where its top left is in the layout viewport, in layout CSS pixels (moved by pinch zoom).
+ * Boxes saved with it already account for it; on a desktop it is `{ scale: 1, x: 0, y: 0 }`.
+ */
+export const VisualViewport = Schema.Struct({
+  scale: Schema.Number,
+  x: Schema.Number,
+  y: Schema.Number,
+});
+export type VisualViewport = typeof VisualViewport.Type;
+
+/**
  * Why a screenshot was taken: `step` at a step that acts on or finds an element (click, fill,
  * expectText), `named` by a screenshot step, `failure` when the case stopped.
  */
@@ -55,6 +70,13 @@ export const Shot = Schema.Struct({
    * shows the box at, before the image was taken. Missing in older ledgers.
    */
   targetAtMs: Schema.optionalKey(Schema.Number),
+  /**
+   * The visual viewport `target` and the saved page state were measured in, which their boxes
+   * account for (see `VisualViewport`). Missing in older ledgers, whose boxes are in the page's
+   * layout: right on a desktop, but possibly scaled or moved on a phone (see `boxesDrawable`); and
+   * when it could not be told for sure, with the boxes as older runs measured them.
+   */
+  visual: Schema.optionalKey(VisualViewport),
 });
 export type Shot = typeof Shot.Type;
 
@@ -106,6 +128,12 @@ export const StepAction = Schema.Struct({
    * runs may have one for a click, a fill or a key too.
    */
   target: Schema.optionalKey(Box),
+  /**
+   * The visual viewport's scale when `target` was measured, which it accounts for: it is where the
+   * element showed in the viewport, not where it was in the page's layout. Missing in older runs,
+   * whose `target` is in the layout (see `boxesDrawable`).
+   */
+  scale: Schema.optionalKey(Schema.Number),
   /** The viewport's size in CSS pixels then, which `point` and `target` are measured against. */
   viewport: Schema.optionalKey(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
 });
@@ -453,6 +481,11 @@ export const ShotPage = Schema.Struct({
    * `up` point into. Missing in older sidecars.
    */
   nodes: Schema.optionalKey(Schema.Array(PageNode)),
+  /**
+   * The visual viewport the boxes were measured in, which they account for (see `Shot.visual`).
+   * Missing in older sidecars, and when it could not be told for sure.
+   */
+  visual: Schema.optionalKey(VisualViewport),
 });
 export type ShotPage = typeof ShotPage.Type;
 
