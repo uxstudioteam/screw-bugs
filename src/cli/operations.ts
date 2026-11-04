@@ -42,6 +42,7 @@ import { runDoctor } from './doctor.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, fromNotImplemented } from './failure.js';
 import { PackageInfo } from './package-info.js';
+import { UpdateCheck } from './update-check.js';
 import { checkUploads, filesNeeded } from './uploads.js';
 
 /** How often a status call that waits rereads the ledger. */
@@ -187,6 +188,7 @@ export class Operations extends Context.Service<
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const packageInfo = yield* PackageInfo;
+        const updateCheck = yield* Effect.serviceOption(UpdateCheck);
         /** What the operations below read and write the project with. */
         const platform = <A, E>(
           effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | PackageInfo>,
@@ -384,7 +386,11 @@ export class Operations extends Context.Service<
           });
 
         return Operations.of({
-          doctor: runDoctor(projectRoot).pipe(Effect.provideService(Browser, browser), platform),
+          doctor: runDoctor(
+            projectRoot,
+            undefined,
+            Option.getOrUndefined(Option.map(updateCheck, (check) => check.doctorCheck)),
+          ).pipe(Effect.provideService(Browser, browser), platform),
 
           init: (input) =>
             Effect.gen(function* () {

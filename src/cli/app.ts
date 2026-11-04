@@ -1,4 +1,5 @@
-import { Effect, Layer } from 'effect';
+import { NodeHttpClient } from '@effect/platform-node';
+import { Effect, Layer, Option } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
@@ -8,7 +9,9 @@ import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
+import { RunningBuild } from './build-info.js';
 import { ReportServer } from './report-server.js';
+import { UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
@@ -20,6 +23,15 @@ const ProcessIdLive = Layer.sync(ProcessId, () => process.pid);
 const AppVersionLive = Layer.effect(
   AppVersion,
   PackageInfo.use(({ version }) => Effect.succeed(version)),
+);
+
+/**
+ * The daily check for a newer screw-bugs. Boundary: the operating system's name, which decides
+ * where the user's cache folder is; there is no Effect service for it.
+ */
+const UpdateCheckLive = UpdateCheck.layer(process.platform).pipe(
+  Layer.provide(NodeHttpClient.layerNodeHttp),
+  Layer.provideMerge(RunningBuild.layer),
 );
 
 /**
@@ -41,14 +53,37 @@ export const appLayer = (projectRoot: string) =>
         AppVersionLive,
       ),
     ),
+    // Built first, so `RunningBuild` records the build this process started with.
+    Layer.provideMerge(UpdateCheckLive),
     Layer.provideMerge(PackageInfo.layer),
     // Starts nothing until the MCP server first gives a report URL.
     Layer.merge(ReportServer.layer(projectRoot)),
   );
 
+/**
+ * Before a command: the line about a newer version (when one is known and due), and a check of
+ * the registry in the background, which ends with the command; `mcp` runs its own (see
+ * `serveMcp`).
+ */
+const updateCheckFor = (args: ReadonlyArray<string>) =>
+  Effect.serviceOption(UpdateCheck).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (check) =>
+          args[0] === 'mcp'
+            ? Effect.void
+            : check
+                .cliNotice(args)
+                .pipe(Effect.andThen(Effect.forkChild(check.checkIfDue('start'))), Effect.asVoid),
+      }),
+    ),
+  );
+
 /** Runs the CLI and resolves to the process exit code. */
 export const runCli = (args: ReadonlyArray<string>) =>
-  PackageInfo.use(({ version }) => Command.runWith(root, { version })(args)).pipe(
+  updateCheckFor(args).pipe(
+    Effect.andThen(PackageInfo.use(({ version }) => Command.runWith(root, { version })(args))),
     Effect.as<ExitCode>(ExitCode.Ok),
     Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
     // Effect CLI has already printed the problem and the relevant help.

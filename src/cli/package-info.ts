@@ -6,10 +6,14 @@ const PackageJson = Schema.Struct({
   engines: Schema.Struct({ node: Schema.String }),
 });
 
-/** Our own package.json: the name and version we report, and the Node versions we support. */
-export class PackageInfo extends Context.Service<PackageInfo, typeof PackageJson.Type>()(
-  'screw-bugs/PackageInfo',
-) {
+/**
+ * Our own package.json: the name and version we report, and the Node versions we support, and
+ * `root`, the folder it is in (where screw-bugs is installed or checked out).
+ */
+export class PackageInfo extends Context.Service<
+  PackageInfo,
+  typeof PackageJson.Type & { readonly root: string }
+>()('screw-bugs/PackageInfo') {
   /**
    * Read at runtime so `engines.node` stays the single source of the minimum Node version. A
    * missing or broken package.json is a broken install, so it is a defect.
@@ -22,7 +26,8 @@ export class PackageInfo extends Context.Service<PackageInfo, typeof PackageJson
       // `src/cli/` in development and `dist/cli/` when installed: package.json is two levels up.
       const file = yield* path.fromFileUrl(new URL('../../package.json', import.meta.url));
       const text = yield* fs.readFileString(file);
-      return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PackageJson))(text);
+      const json = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PackageJson))(text);
+      return { ...json, root: path.dirname(file) };
     }).pipe(Effect.orDie),
   );
 }

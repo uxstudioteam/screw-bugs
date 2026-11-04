@@ -9,6 +9,7 @@ import { formatDoctor, formatStatus, LISTED_CASES, makeMcpServer } from '../src/
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { ReportServer } from '../src/cli/report-server.js';
+import { UpdateCheck } from '../src/cli/update-check.js';
 import {
   Engine,
   HEARTBEAT_INTERVAL_MS,
@@ -142,11 +143,22 @@ const ops: Operations['Service'] = {
 };
 
 /** Speaks raw JSON-RPC to the server, so the test needs no MCP client package. */
-const connect = (with_: Operations['Service'] = ops, reportServer?: ReportServer['Service']) =>
+const connect = (
+  with_: Operations['Service'] = ops,
+  reportServer?: ReportServer['Service'],
+  options: {
+    readonly updateCheck?: UpdateCheck['Service'];
+    /** Gets the reply to `initialize`. */
+    readonly onInitialize?: (response: any) => void;
+  } = {},
+) =>
   Effect.gen(function* () {
     const server = yield* makeMcpServer.pipe(
       Effect.provideService(Operations, with_),
       reportServer ? Effect.provideService(ReportServer, reportServer) : (self) => self,
+      options.updateCheck
+        ? Effect.provideService(UpdateCheck, options.updateCheck)
+        : (self) => self,
     );
     const [client, serverSide] = InMemoryTransport.createLinkedPair();
     yield* Effect.promise(() => server.connect(serverSide));
@@ -160,11 +172,12 @@ const connect = (with_: Operations['Service'] = ops, reportServer?: ReportServer
         pending.set(current, (message) => resume(Effect.succeed(message)));
         void client.send({ jsonrpc: '2.0', id: current, method, params } as JSONRPCMessage);
       });
-    yield* request('initialize', {
+    const initialized = yield* request('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
       clientInfo: { name: 'test', version: '0' },
     });
+    options.onInitialize?.(initialized);
     yield* Effect.promise(() =>
       client.send({ jsonrpc: '2.0', method: 'notifications/initialized' } as JSONRPCMessage),
     );
@@ -175,7 +188,47 @@ const text = (response: any): string => response.result.content[0].text;
 
 const platform = PackageInfo.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
+/** An update check that knows `notice` and never fetches anything. */
+const updateCheckKnowing = (notice: string | undefined): UpdateCheck['Service'] => ({
+  enabled: true,
+  install: { kind: 'unknown' },
+  read: Effect.succeed({}),
+  checkIfDue: () => Effect.succeed({}),
+  serverLoop: Effect.never,
+  notice: Effect.succeed(notice),
+  doctorCheck: Effect.succeed({ id: 'update', ok: true, detail: 'screw-bugs 0.3.2' }),
+  cliNotice: () => Effect.void,
+});
+
 layer(platform)('MCP server', (it) => {
+  it.effect('says a newer version is known in its instructions, and nowhere else', () =>
+    Effect.gen(function* () {
+      const sentence =
+        'screw-bugs 0.4.0 is available (you have 0.3.2). To update, run ' +
+        '`npm i -g screw-bugs@latest` (ask the user first), then restart the MCP server.';
+      let initialized: any;
+      const request = yield* connect(ops, undefined, {
+        updateCheck: updateCheckKnowing(sentence),
+        onInitialize: (response) => (initialized = response),
+      });
+      expect(initialized.result.instructions).toBe(sentence);
+      const response = yield* request('tools/call', {
+        name: 'start_run',
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+      });
+      expect(text(response)).toBe(
+        'Started job job-1; check it with run_status.\n/p/.screw-bugs/runs/job-1',
+      );
+
+      let plain: any;
+      yield* connect(ops, undefined, {
+        updateCheck: updateCheckKnowing(undefined),
+        onInitialize: (response) => (plain = response),
+      });
+      expect(plain.result.instructions).toBeUndefined();
+    }),
+  );
+
   it.effect('exposes exactly five tools with one-line descriptions', () =>
     Effect.gen(function* () {
       const request = yield* connect();
