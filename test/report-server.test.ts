@@ -4,6 +4,7 @@ import {
   ConfigProvider,
   Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -892,6 +893,36 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         });
         expect(yield* Fiber.join(early!)).toBe(200);
         expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    'closes promptly when setup fails while a request is held, and the port is free again',
+    () =>
+      Effect.gen(function* () {
+        const { runs } = yield* project;
+        const client = yield* HttpClient.HttpClient;
+        let held: Fiber.Fiber<unknown, unknown> | undefined;
+        let boundPort = 0;
+        const attempt = yield* Scope.make();
+        const exit = yield* listen(runs, 0, undefined, {
+          beforeServe: ({ port, held: count }) =>
+            Effect.gen(function* () {
+              boundPort = port;
+              held = yield* Effect.forkDetach(
+                client.get(`http://127.0.0.1:${port}/job-1/report.html`),
+              );
+              // Real I/O: let the event loop run until the server has the request.
+              while (count() === 0) yield* Effect.yieldNow;
+              return yield* Effect.die('setup failed');
+            }),
+        }).pipe(Scope.provide(attempt), Effect.exit);
+        expect(exit._tag).toBe('Failure');
+        // Without dropping the held request, Node's close would wait on it for good.
+        yield* Scope.close(attempt, exit).pipe(Effect.timeout(Duration.seconds(5)));
+        expect((yield* Fiber.await(held!))._tag).toBe('Failure');
+        const again = yield* listen(runs, boundPort);
+        expect((yield* client.get(`${again}/job-1/report.html`)).status).toBe(200);
       }).pipe(Effect.scoped),
   );
 
