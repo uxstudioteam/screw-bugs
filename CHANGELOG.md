@@ -17,6 +17,10 @@ All notable changes to screw-bugs are listed here. The format follows
 - Report links from the MCP server no longer stop working when the MCP server that served them
   ends while another one of the same project is still running: an MCP server that gave out
   another one's report URL takes the project's port over in the background as soon as it is free.
+- A case blocked because a page load never finished now stops that load once it is judged, so its
+  failure screenshot and page facts are taken at once from the page as it was before the load,
+  instead of each timing out in turn for about 23 more seconds. A case that continues from it
+  starts on that page.
 
 ## [0.1.0] - 2026-11-04
 
