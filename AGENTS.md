@@ -88,8 +88,9 @@ All code must:
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
 - `walkthrough.html` (the video with every step as a clickable script) is written with
-  `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`, and
-  `screw-bugs walkthrough`), just before it; the report links it only when it was written. Never
+  `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just
+  before it; the report links it only when it was written. `screw-bugs walkthrough` writes only
+  the walkthrough, never the report, and only for a run that may have its own `report.html`. Never
   by read paths, and never with `report-interrupted.html`. Its boxes over the video come only from
   a step's viewport screenshot that measured the acted-on element, drawn only around that moment.
   Its cursor, click ripples, typing rings and action labels are an overlay drawn by its script
@@ -139,7 +140,7 @@ All code must:
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
-- `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites the walkthrough with the report;
+- `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites only the walkthrough, not the report;
   `--serve` shares `report --serve`'s code and port.
 - The update check asks `https://registry.npmjs.org/<name>/latest` (3 s timeout) in the
   background, never delaying the MCP server's start or a command's output: on every start when the

@@ -730,13 +730,13 @@ path, follows the light and dark theme, and works from disk and over the report 
 no video, or an older run with no step times, still lists every step and error, and says why the
 times cannot be played.
 
-It is written under the same rules as `report.html`: by the run when it ends, and again by
-`report`, `findings`/`submit_findings` and `walkthrough`; never by status reads, and never for an
-interrupted run (`report-interrupted.html` has no walkthrough). The report links it near the top
-when it exists.
+It is written with `report.html`: by the run when it ends, and again by `report` and
+`findings`/`submit_findings`; never by status reads, and never for an interrupted run
+(`report-interrupted.html` has no walkthrough). `walkthrough` rewrites only the walkthrough and
+leaves the report as it is. The report links it near the top when it exists.
 
 ```sh
-screw-bugs walkthrough <job-id>                # (re)write it with the report and print its path
+screw-bugs walkthrough <job-id>                # (re)write it (not the report) and print its path
 screw-bugs walkthrough <job-id> --serve        # serve it at a http://127.0.0.1 URL, as report --serve
 ```
 
