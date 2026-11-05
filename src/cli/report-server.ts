@@ -328,10 +328,12 @@ export const listen = (
 ) =>
   Effect.gen(function* () {
     let bound = port;
-    const app = yield* makeReportApp(root, () => bound, secret);
+    // Binds first, so an attempt on a taken port costs no file reads (see `TAKEOVER_INTERVAL`);
+    // requests that arrive before the handler is attached are held.
     const holding = holdingServer();
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host: REPORT_HOST });
     if ('port' in server.address) bound = server.address.port;
+    const app = yield* makeReportApp(root, () => bound, secret);
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(app);
     yield* Effect.sync(holding.release);
@@ -491,14 +493,24 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
 );
 
 /**
+ * How often a process that gave out another process's report server URL tries to take the stable
+ * port over (see `ReportServer`). A try on a taken port only fails to bind: no file is read and no
+ * request is sent.
+ */
+export const TAKEOVER_INTERVAL = Duration.seconds(2);
+
+/**
  * Report URLs for a long-lived process (the MCP server). The server starts on first need, on the
  * project's stable port, and lives as long as the process. While this folder's server in another
- * process holds that port, its URL is given instead; while anything else holds it, this process
- * serves on a free port. Either way each later call tries the stable port again, and once it is
- * free this process serves there too and gives that URL from then on; a fallback server stays up,
- * so links already given keep working. Without a server, or when none can start, there is no URL
- * and callers give the file path alone. On Windows it never uses another process's server (see
- * `noProofs`). `preferredPort` and `windows` are for tests.
+ * process holds that port, its URL is given instead, and from then on this process tries to take
+ * the port over in the background (every `TAKEOVER_INTERVAL`), so when that process ends, this one
+ * serves there and the links given keep working: the server lives as long as any of the project's
+ * MCP servers that gave links to it. While anything else holds the port, this process serves on a
+ * free port. Either way each later call tries the stable port again, and once it is free this
+ * process serves there too and gives that URL from then on; a fallback server stays up, so links
+ * already given keep working. Without a server, or when none can start, there is no URL and callers
+ * give the file path alone. On Windows it never uses another process's server (see `noProofs`), so
+ * it never takes one over either. `preferredPort` and `windows` are for tests.
  */
 export class ReportServer extends Context.Service<
   ReportServer,
@@ -541,6 +553,37 @@ export class ReportServer extends Context.Service<
               ),
         );
 
+        /** Whether the takeover loop runs; it starts once, when another process's URL is given. */
+        let takingOver = false;
+
+        /**
+         * Tries once to serve on `port`, in a scope of its own kept only if it binds. Under the
+         * lock, so it never starts a server while a call to `urlOf` does.
+         */
+        const bindPreferred = (port: number, secret: Uint8Array | undefined) =>
+          Effect.gen(function* () {
+            if (preferred !== undefined) return;
+            const attempt = yield* Scope.fork(scope);
+            const bound = yield* listen(root, port, secret).pipe(
+              Scope.provide(attempt),
+              Effect.option,
+            );
+            if (Option.isSome(bound)) preferred = bound.value;
+            else yield* Scope.close(attempt, Exit.void);
+          }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
+
+        /**
+         * Takes `port` over from the other process once it lets go, so the links given to its
+         * server keep working; ends when this process serves there, or with the layer's scope.
+         */
+        const takeOver = (port: number, secret: Uint8Array | undefined) =>
+          Effect.gen(function* () {
+            while (preferred === undefined) {
+              yield* Effect.sleep(TAKEOVER_INTERVAL);
+              yield* bindPreferred(port, secret);
+            }
+          }).pipe(Effect.forkIn(scope));
+
         /** Starts or finds a server; one attempt at a time, so calls at once start one. */
         const base = Effect.gen(function* () {
           if (preferred !== undefined) return Option.some(preferred);
@@ -549,12 +592,15 @@ export class ReportServer extends Context.Service<
           const served = yield* Effect.gen(function* () {
             yield* fs.makeDirectory(root, { recursive: true });
             const folder = yield* folderOf(root, options);
-            return yield* serveOnPreferredPort(
-              root,
-              options.preferredPort ?? stablePortOf(folder.rootId),
-              folder,
-              { fallback: fallbackServer },
-            );
+            const port = options.preferredPort ?? stablePortOf(folder.rootId);
+            const served = yield* serveOnPreferredPort(root, port, folder, {
+              fallback: fallbackServer,
+            });
+            if (served.on === 'reused' && !takingOver) {
+              takingOver = true;
+              yield* takeOver(port, Option.getOrUndefined(folder.secret));
+            }
+            return served;
           }).pipe(Scope.provide(attempt), Effect.option);
           if (Option.isSome(served) && served.value.on === 'preferred') {
             preferred = served.value.base;

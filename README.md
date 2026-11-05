@@ -773,6 +773,10 @@ processes, sessions and `report --serve`, as long as one of them serves the proj
 - An MCP server that is not on the project's port tries it again each time it gives a URL. Once it
   is free, it serves there too and gives that URL from then on; a free-port server it started
   keeps running, so links it gave before still work.
+- An MCP server that gave out another MCP server's URL also tries the port every 2 seconds in the
+  background, and serves there as soon as that one ends. So the project's report server lives as
+  long as any of its MCP servers that gave links to it, even when the one that started it (say, a
+  subagent's) is gone.
 - `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
   free one).
 
