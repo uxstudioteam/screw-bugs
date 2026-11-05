@@ -233,7 +233,8 @@ Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from
 (three minutes): how long to wait for its element, text, URL, state or frame (default 5000), or
 for the page it loads (`goto`, `reload`, `press`; default 15000). A page that a `click`, `fill`, `upload` or an
 expectation starts loading gets at least the default 15 seconds, or the step's `timeoutMs` when
-that is longer. Use it for slow work, such as generation that takes a minute:
+that is longer. A page load that has not finished by then blocks the case and is stopped, so the
+case's screenshot and page facts show the page as it was before that load. Use it for slow work, such as generation that takes a minute:
 `{ "action": "expectText", "text": "Your portfolio is ready", "timeoutMs": 120000 }`. A failed
 expectation says how long it waited (`did not appear within 5 s`), and the report shows a timeout
 that is not the default next to its step (`waited up to 120 s`).
@@ -501,7 +502,8 @@ That way each check of what a case made is a case of its own, and one failure hi
 
 A continuing case runs whatever the case before it came to, failed or blocked; only a browser that
 crashed stops the run, as always. Tabs and windows the case before it opened are closed, and its
-page loads are not judged again, but a way off the web it took (such as a `data:` frame) still
+page loads are not judged again (one that did not finish was stopped, so the continuing case
+starts on the page as it was before that load), but a way off the web it took (such as a `data:` frame) still
 blocks the continuing case. The first case of a job cannot continue: that job is rejected
 (`The first case, "generate", cannot continue: there is no case before it to continue from. …`).
 The ledger and the evidence pack record `continuedFrom` (the ID of the case before it), and the

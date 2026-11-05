@@ -152,6 +152,15 @@ describe.skipIf(!found)('page loads in a real browser', () => {
               'Step 2 (click link "Hang"): The page it opened did not finish loading within 15 s.',
             ],
           ]);
+
+          // The load is stopped once judged, so the evidence is gathered from the page the click
+          // left, at once, instead of every read waiting on the load.
+          const hang = ledger.cases[0]!;
+          expect(hang.shots?.some((shot) => shot.kind === 'failure')).toBe(true);
+          expect(hang.facts).toMatchObject({ url: `${url}late`, text: 'Late Hang' });
+          // Evidence comes right after the 15 s wait for the load, not some 20 s later.
+          const clicked = hang.steps!.find((step) => step.index === 2)!;
+          expect(hang.endMs! - clicked.endMs).toBeLessThan(20_000);
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,

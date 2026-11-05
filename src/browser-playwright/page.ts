@@ -132,6 +132,8 @@ export const CLOSE_TIMEOUT_MS = 30_000;
 export const MEASURE_TIMEOUT_MS = 1_000;
 /** How long setting up the input observer (`watchInput`) or taking it down may take. */
 export const INPUT_SETUP_TIMEOUT_MS = 2_000;
+/** How long stopping a load judged unfinished may take (see `watchContext`'s `settle`). */
+export const STOP_LOADING_TIMEOUT_MS = 2_000;
 
 /** How long saving what a screenshot needs besides the image may take. */
 export const CAPTURE_TIMEOUT_MS = 3_000;
@@ -250,6 +252,11 @@ interface Load {
   /** The step during which it started (see `BrowserPage.settle`). */
   readonly step: number;
   readonly inNewTab: boolean;
+  /**
+   * The page it loads in, when known. A new tab's first document is requested before Playwright
+   * hands over its page (it does so once a document commits), so such a load has none.
+   */
+  readonly page: Page | undefined;
   readonly startedAt: number;
   /** How long it may take from its start, as its step gives (see `loadTimeoutOf`). */
   readonly timeoutMs: number;
@@ -269,7 +276,10 @@ interface Load {
  * a load. `settle` waits for loads and judges them:
  * - A load is in flight from its request until its final response or its failure. It is waited
  *   for up to its step's load timeout from its start (`NAVIGATION_TIMEOUT_MS` unless the step gives
- *   `timeoutMs`); one still in flight then did not finish.
+ *   `timeoutMs`); one still in flight then did not finish. Once judged, it is stopped (CDP
+ *   `Page.stopLoading` in its page, best effort): while a navigation hangs, every read of the
+ *   page (scripts, screenshots) waits on it too, so the case's evidence would time out one read
+ *   after another. Stopped, the page shows the document it had before.
  * - A final response of 400 or above is an HTTP error; any other response is fine. A failure
  *   reported after the response is ignored: the response already decided. That is how Chromium
  *   ends a download (a response with `content-disposition: attachment`, then `ERR_ABORTED`), so a
@@ -305,6 +315,14 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
     return first;
   };
+  /** The page a document request loads in, if its frame is known yet. */
+  const pageOf = (request: Request): Page | undefined => {
+    try {
+      return request.frame().page();
+    } catch {
+      return undefined;
+    }
+  };
   /** Whether a request loads a document of the case's page, of another page, or neither. */
   const kindOf = (request: Request): 'page' | 'popup' | undefined => {
     if (!request.isNavigationRequest()) return undefined;
@@ -335,6 +353,7 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     loads.set(first, {
       step,
       inNewTab: kind === 'popup',
+      page: kind === 'page' ? page : pageOf(first),
       startedAt: clock.currentTimeMillisUnsafe(),
       timeoutMs: stepTimeoutMs,
       outcome: undefined,
@@ -401,6 +420,29 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
       : undefined;
   };
 
+  /**
+   * Stops the loads still in flight whose page is known, in that page. Best effort, each bounded:
+   * without CDP (not Chromium), or when it fails, the load goes on as before. (A new tab stuck on
+   * its first document has no page yet, and no read of the case waits on it.) Boundary: CDP
+   * sessions are Playwright promises.
+   */
+  const stopLoading = (unfinished: ReadonlyArray<Load>) =>
+    Effect.forEach(
+      new Set(unfinished.flatMap((load) => (load.page?.isClosed() === false ? [load.page] : []))),
+      (target) =>
+        within(
+          STOP_LOADING_TIMEOUT_MS,
+          // All of it interruptible, so the bound holds; a session cut short goes with the
+          // context.
+          Effect.gen(function* () {
+            const session = yield* attempt(() => context.newCDPSession(target), firstLine);
+            yield* attempt(() => session.send('Page.stopLoading'), firstLine).pipe(Effect.ignore);
+            yield* attempt(() => session.detach(), firstLine);
+          }),
+        ),
+      { concurrency: 'unbounded', discard: true },
+    );
+
   return {
     settle: (next: number, loadTimeoutMs: number) =>
       Effect.gen(function* () {
@@ -417,6 +459,9 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
           if (problem !== undefined && (first === undefined || problem.step < first.step))
             first = problem;
         }
+        // Only after the verdict, so it changes nothing judged. A stopped load ends as aborted,
+        // and it is no longer among the loads watched.
+        yield* stopLoading(judged.filter((load) => load.outcome === undefined));
         return first;
       }),
 
