@@ -159,12 +159,13 @@ export class Operations extends Context.Service<
       Failure
     >;
     /**
-     * (Re)writes a run's report as `report` does, and with it its walkthrough; returns the
-     * walkthrough's path. Fails for a run whose report is an interrupted one, which gets none.
+     * (Re)writes only an ended run's walkthrough, never its report; returns the walkthrough's path
+     * and the report's, if it has one. Fails for a run still going, and for an interrupted one,
+     * which gets none.
      */
     readonly walkthrough: (
       jobId: string,
-    ) => Effect.Effect<{ readonly path: string; readonly reportPath: string }, Failure>;
+    ) => Effect.Effect<{ readonly path: string; readonly reportPath: string | undefined }, Failure>;
     readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
     /**
      * Checks an agent's findings (parsed JSON) against an ended run and saves them, draws their
@@ -542,22 +543,32 @@ export class Operations extends Context.Service<
           walkthrough: (raw) =>
             Effect.gen(function* () {
               const jobId = yield* decodeJobId(raw);
-              const written = yield* rewriteReport(jobId);
-              const walkthrough = yield* walkthroughOf(jobId, written.path);
-              if (walkthrough !== undefined) return { path: walkthrough, reportPath: written.path };
-              return yield* written.path === ownReport(jobId)
-                ? new Failure({
-                    code: ExitCode.Internal,
-                    reason: 'walkthrough_not_written',
-                    message: `The walkthrough of run ${jobId} could not be written; its report is ${written.path}.`,
-                  })
-                : new Failure({
-                    code: ExitCode.Usage,
-                    reason: 'run_interrupted',
-                    message:
-                      `Run ${jobId} was interrupted, so it has no walkthrough; ` +
-                      `its report is ${written.path}.`,
-                  });
+              const ledger = yield* engine.status(jobId).pipe(orRunNotFound(jobId));
+              const { stale, due } = yield* goneFor(ledger);
+              if (stale === undefined && !isOver(ledger))
+                return yield* new Failure({
+                  code: ExitCode.Usage,
+                  reason: 'run_not_ended',
+                  message: `Run ${jobId} has not ended yet; it writes its walkthrough.html when it does.`,
+                });
+              const found = yield* storage.findReport(jobId);
+              // A run whose process is gone gets one only if it ended by itself (its own report).
+              if (stale !== undefined && found !== ownReport(jobId))
+                return yield* due
+                  ? new Failure({
+                      code: ExitCode.Usage,
+                      reason: 'run_interrupted',
+                      message:
+                        `Run ${jobId} was interrupted, so it has no walkthrough` +
+                        (found === undefined ? '.' : `; its report is ${found}.`),
+                    })
+                  : new Failure({
+                      code: ExitCode.Usage,
+                      reason: 'run_not_responding',
+                      message: `Run ${jobId} stopped responding ${Math.round(stale / 1000)} s ago, so it has no walkthrough yet.`,
+                    });
+              const path = yield* engine.writeWalkthrough(jobId).pipe(orRunNotFound(jobId));
+              return { path, reportPath: found };
             }),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),

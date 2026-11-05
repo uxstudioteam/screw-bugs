@@ -10,6 +10,7 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - Desktop session videos are recorded at the viewport's own size (1280x800) instead of being
   scaled down to 1152x720, so text in them is sharp.
+- `screw-bugs walkthrough` rewrites only `walkthrough.html` and leaves `report.html` as it is.
 
 ## [0.1.0] - 2026-11-04
 

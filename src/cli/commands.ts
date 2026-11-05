@@ -339,7 +339,7 @@ const walkthrough = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Write an ended run's walkthrough (its video with every step as a clickable script) with its report and print its path, or serve it over http with --serve",
+    "Write an ended run's walkthrough (its video with every step as a clickable script) and print its path, or serve it over http with --serve; leaves the report as it is",
   ),
 );
 

@@ -116,6 +116,12 @@ export class Engine extends Context.Service<
       { readonly path: string; readonly bundle: ReportBundle },
       RunNotFound | StorageFailed
     >;
+    /**
+     * (Re)writes only a run's `walkthrough.html` from its current ledger, as `writeReport` would
+     * with its report, and returns its path; the report is left as it is. The caller decides
+     * whether the run may get one (never an interrupted run).
+     */
+    readonly writeWalkthrough: (jobId: JobId) => Effect.Effect<string, RunNotFound | StorageFailed>;
     /** The report bundle of a run as it is now, with the agent's write-up if it gave one. */
     readonly bundle: (jobId: JobId) => Effect.Effect<ReportBundle, RunNotFound | StorageFailed>;
     /**
@@ -282,13 +288,7 @@ export class Engine extends Context.Service<
             // The walkthrough goes first, so the report links it only once it is there; a
             // walkthrough that could not be written leaves the report without the link.
             if (!interrupted)
-              return Effect.sync(() => renderer.walkthrough(own)).pipe(
-                Effect.flatMap((page) =>
-                  bounded(
-                    runFiles.walkthrough,
-                    storage.writeFile(job.jobId, runFiles.walkthrough, page),
-                  ),
-                ),
+              return writeWalkthroughOf(job, own).pipe(
                 Effect.as<ReportBundle>({
                   ...own,
                   files: { ...own.files, walkthrough: runFiles.walkthrough },
@@ -309,6 +309,29 @@ export class Engine extends Context.Service<
               storage.writeInterruptedReport(job.jobId, renderer.html(bundle)),
             ).pipe(Effect.map((path) => ({ path, bundle })));
           };
+          return yield* untilCurrent(job, ledger, write);
+        });
+
+      /** Writes `walkthrough.html` from a bundle; returns its path. */
+      const writeWalkthroughOf = (job: JobRecord, bundle: ReportBundle) =>
+        Effect.sync(() => renderer.walkthrough(bundle)).pipe(
+          Effect.flatMap((page) =>
+            bounded(runFiles.walkthrough, storage.writeFile(job.jobId, runFiles.walkthrough, page)),
+          ),
+          Effect.as(storage.filePath(job.jobId, runFiles.walkthrough)),
+        );
+
+      /**
+       * Writes with `write` what is made from the run's bundle, then reads what that is made from
+       * again, and writes again while it changed (at most `REPORT_ATTEMPTS` times), so the write
+       * that lands last is current. No lock: nothing is left to clean up.
+       */
+      const untilCurrent = <A, E>(
+        job: JobRecord,
+        ledger: CaseLedger,
+        write: (bundle: ReportBundle) => Effect.Effect<A, E>,
+      ) =>
+        Effect.gen(function* () {
           let current = yield* assemble(job, ledger);
           for (let attempt = 1; ; attempt++) {
             const written = yield* write(current.bundle);
@@ -656,6 +679,13 @@ export class Engine extends Context.Service<
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
             return yield* renderReport(job, yield* status(jobId), options?.interrupted);
+          }),
+
+        writeWalkthrough: (jobId) =>
+          Effect.gen(function* () {
+            const job = yield* storage.readJob(jobId);
+            const ledger = yield* status(jobId);
+            return yield* untilCurrent(job, ledger, (bundle) => writeWalkthroughOf(job, bundle));
           }),
 
         bundle: (jobId) =>
