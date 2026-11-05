@@ -308,6 +308,18 @@ const holdingServer = () => {
       server.off('request', hold);
       for (const [request, response] of held.splice(0)) server.emit('request', request, response);
     },
+    /**
+     * Drops what it holds and any request still to come, for a server that will never get its
+     * handler (setup failed or was interrupted): Node's `close` waits for every open request, so
+     * one held for good would keep the scope from ever closing.
+     */
+    drop: () => {
+      server.off('request', hold);
+      server.on('request', (_request: IncomingMessage, response: ServerResponse) =>
+        response.destroy(),
+      );
+      for (const [, response] of held.splice(0)) response.destroy();
+    },
   };
 };
 
@@ -328,15 +340,25 @@ export const listen = (
 ) =>
   Effect.gen(function* () {
     let bound = port;
-    // Binds first, so an attempt on a taken port costs no file reads (see `TAKEOVER_INTERVAL`);
-    // requests that arrive before the handler is attached are held.
+    const app = yield* makeReportApp(root, () => bound, secret);
+    // Requests that arrive before the handler is attached are held.
     const holding = holdingServer();
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host: REPORT_HOST });
+    // Runs before the server's own close (finalizers run in reverse): when the handler never got
+    // attached, held requests would keep that close waiting for good.
+    let released = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (!released) holding.drop();
+      }),
+    );
     if ('port' in server.address) bound = server.address.port;
-    const app = yield* makeReportApp(root, () => bound, secret);
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(app);
-    yield* Effect.sync(holding.release);
+    yield* Effect.sync(() => {
+      released = true;
+      holding.release();
+    });
     return `http://${REPORT_HOST}:${bound}`;
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
@@ -494,8 +516,8 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
 
 /**
  * How often a process that gave out another process's report server URL tries to take the stable
- * port over (see `ReportServer`). A try on a taken port only fails to bind: no file is read and no
- * request is sent.
+ * port over (see `ReportServer`). A try on a taken port reads the runs folder's real path and
+ * fails to bind; no request is sent.
  */
 export const TAKEOVER_INTERVAL = Duration.seconds(2);
 
