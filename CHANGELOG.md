@@ -12,6 +12,12 @@ All notable changes to screw-bugs are listed here. The format follows
   scaled down to 1152x720, so text in them is sharp.
 - `screw-bugs walkthrough` rewrites only `walkthrough.html` and leaves `report.html` as it is.
 
+### Fixed
+
+- Report links from the MCP server no longer stop working when the MCP server that served them
+  ends while another one of the same project is still running: an MCP server that gave out
+  another one's report URL takes the project's port over in the background as soon as it is free.
+
 ## [0.1.0] - 2026-11-04
 
 First public release.

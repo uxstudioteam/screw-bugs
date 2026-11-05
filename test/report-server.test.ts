@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-n
 import { expect, layer } from '@effect/vitest';
 import {
   ConfigProvider,
+  Context,
   Deferred,
   Effect,
   Exit,
@@ -40,6 +41,7 @@ import {
   STABLE_PORTS,
   stablePortOf,
   startReportServer,
+  TAKEOVER_INTERVAL,
 } from '../src/cli/report-server.js';
 import { hex, hmacSha256 } from '../src/report/index.js';
 import { tempRoot } from './fakes.js';
@@ -689,6 +691,150 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           }),
         { preferredPort },
       );
+    }).pipe(Effect.scoped),
+  );
+
+  /**
+   * A ReportServer for `projectRoot` that lives as long as `scope`, standing for an MCP process of
+   * the project that ends when the scope closes.
+   */
+  const reportServerIn = (
+    projectRoot: string,
+    preferredPort: number,
+    scope: Scope.Scope,
+    options: { readonly windows?: boolean } = {},
+  ) =>
+    Layer.buildWithScope(
+      ReportServer.layer(projectRoot, { preferredPort, ...options }).pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+      ),
+      scope,
+    ).pipe(Effect.map(Context.get(ReportServer)));
+
+  /** The status `url` answers with, moving the clock on until it answers (undefined if never). */
+  const untilAnswered = (url: string) =>
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      // Real I/O: each try lets the event loop run while the takeover binds.
+      for (let tick = 0; tick < 200; tick++) {
+        yield* TestClock.adjust(TAKEOVER_INTERVAL);
+        const status = yield* client.get(url).pipe(
+          Effect.map((response) => response.status),
+          Effect.option,
+        );
+        if (Option.isSome(status)) return status.value;
+      }
+      return undefined;
+    });
+
+  /** Moves the clock past several takeover tries, letting real I/O run in between. */
+  const severalTakeoverTicks = Effect.gen(function* () {
+    for (let tick = 0; tick < 10; tick++) {
+      yield* TestClock.adjust(TAKEOVER_INTERVAL);
+      yield* TestClock.withLive(Effect.sleep('20 millis'));
+    }
+  });
+
+  it.effect('ReportServer takes over the port in the background once the other process ends', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      const preferredPort = yield* freePort;
+      const first = yield* Scope.make();
+      const second = yield* Scope.make();
+      const a = yield* reportServerIn(projectRoot, preferredPort, first);
+      const b = yield* reportServerIn(projectRoot, preferredPort, second);
+      const url = yield* a.urlOf(report);
+      expect(url).toBe(`http://127.0.0.1:${preferredPort}/job-1/report.html`);
+      // The second process gives the first one's URL and runs no server of its own.
+      expect(yield* b.urlOf(report)).toBe(url);
+      yield* Scope.close(first, Exit.void);
+      expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
+      // With no call to `urlOf`, the second process takes the port: the link works again.
+      expect(yield* untilAnswered(url!)).toBe(200);
+      expect(yield* b.urlOf(report)).toBe(url);
+      yield* Scope.close(second, Exit.void);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer starts one server for calls made while it takes over', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      const preferredPort = yield* freePort;
+      const first = yield* Scope.make();
+      const a = yield* reportServerIn(projectRoot, preferredPort, first);
+      const b = yield* reportServerIn(projectRoot, preferredPort, yield* Effect.scope);
+      const url = yield* a.urlOf(report);
+      expect(yield* b.urlOf(report)).toBe(url);
+      yield* Scope.close(first, Exit.void);
+      // The takeover wakes while calls to `urlOf` start the server too.
+      const [, urls] = yield* Effect.all(
+        [
+          TestClock.adjust(TAKEOVER_INTERVAL),
+          Effect.all(
+            Array.from({ length: 8 }, () => b.urlOf(report)),
+            { concurrency: 'unbounded' },
+          ),
+        ],
+        { concurrency: 'unbounded' },
+      );
+      // All on the preferred port: none of them needed a fallback server.
+      expect(new Set(urls)).toEqual(new Set([url]));
+      expect((yield* client.get(url!)).status).toBe(200);
+      yield* severalTakeoverTicks;
+      expect(yield* b.urlOf(report)).toBe(url);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer stops taking over when its scope closes', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      const preferredPort = yield* freePort;
+      const first = yield* Scope.make();
+      const second = yield* Scope.make();
+      const a = yield* reportServerIn(projectRoot, preferredPort, first);
+      const b = yield* reportServerIn(projectRoot, preferredPort, second);
+      const url = yield* a.urlOf(report);
+      expect(yield* b.urlOf(report)).toBe(url);
+      yield* Scope.close(second, Exit.void);
+      yield* Scope.close(first, Exit.void);
+      yield* severalTakeoverTicks;
+      expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
+      // Nothing holds the port: it can be bound again.
+      yield* Effect.scoped(
+        NodeHttpServer.make(createServer, { port: preferredPort, host: '127.0.0.1' }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('ReportServer on Windows never takes over the port in the background', () =>
+    Effect.gen(function* () {
+      const { projectRoot, run } = yield* project;
+      const path = yield* Path.Path;
+      const client = yield* HttpClient.HttpClient;
+      const report = path.join(run, 'report.html');
+      const preferredPort = yield* freePort;
+      const first = yield* Scope.make();
+      const a = yield* reportServerIn(projectRoot, preferredPort, first);
+      const b = yield* reportServerIn(projectRoot, preferredPort, yield* Effect.scope, {
+        windows: true,
+      });
+      const url = yield* a.urlOf(report);
+      const fallback = yield* b.urlOf(report);
+      expect(portOf(fallback!)).not.toBe(preferredPort);
+      yield* Scope.close(first, Exit.void);
+      yield* severalTakeoverTicks;
+      expect((yield* client.get(url!).pipe(Effect.flip))._tag).toBe('HttpClientError');
+      expect((yield* client.get(fallback!)).status).toBe(200);
     }).pipe(Effect.scoped),
   );
 

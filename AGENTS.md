@@ -65,7 +65,10 @@ All code must:
   HMAC-SHA256 of the nonce, the folder's hash and its port under the project's private secret
   (`.screw-bugs/report-server.secret`, mode 0600); anything else means a free port (after retrying
   the stable one). The MCP server tries the stable port again on later calls and moves there when
-  it is free, keeping any free-port server running so links already given keep working. On
+  it is free, keeping any free-port server running so links already given keep working. One that
+  gave out another process's server URL also keeps trying to take the stable port over in the
+  background (`TAKEOVER_INTERVAL`, ending with its scope), so the server lives as long as any of
+  the project's MCP servers that gave links to it. On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
 - Wherever a reply gives the report's path and URL, the run's `walkthrough.html` and its URL follow
