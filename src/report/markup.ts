@@ -1,6 +1,7 @@
 import type { CaseStatus } from '../schema/index.js';
 import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
 import { iconSvg, type IconName, type IconOptions } from './icons.js';
+import { GITHUB_MARK } from './logos.js';
 import { statusLabel, type TextPart } from './view.js';
 
 /*
@@ -158,7 +159,9 @@ export const topBar = (when: string, links: ReadonlyArray<Markup>) =>
         (link) =>
           html`${link}<span class="sep" data-orientation="vertical" aria-hidden="true"></span>`,
       )}
-      <a href="${REPO_URL}" rel="noopener noreferrer">GitHub</a>
+      <a class="gh" href="${REPO_URL}" rel="noopener noreferrer"
+        >${new Markup(GITHUB_MARK)}GitHub</a
+      >
       ${themeSwitch}
     </nav>
   </header>`;

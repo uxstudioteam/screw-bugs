@@ -9,6 +9,7 @@ import {
   cardShots,
   caseShots,
   caseSpans,
+  browserWords,
   caseViews,
   deviceWords,
   displayUrl,
@@ -155,6 +156,67 @@ describe('the player clock and the meta row', () => {
     );
   });
 
+  it('names the browser the run recorded, with Chrome’s logo only for Chrome and Chromium', () => {
+    const version = '131.0.6778.33';
+    // Chrome, by its channel.
+    expect(browserWords({ type: 'chromium', channel: 'chrome', version })).toEqual({
+      text: 'Chrome 131',
+      chromeLogo: true,
+    });
+    expect(browserWords({ type: 'chromium', channel: 'chrome-beta', version })?.text).toBe(
+      'Chrome 131',
+    );
+    // Playwright's own Chromium, and its headless shell: no channel, or Chromium's.
+    expect(browserWords({ type: 'chromium', version })).toEqual({
+      text: 'Chromium 131',
+      chromeLogo: true,
+    });
+    expect(browserWords({ type: 'chromium', channel: 'chromium', version })?.text).toBe(
+      'Chromium 131',
+    );
+    // Any other browser: its words alone.
+    expect(browserWords({ type: 'chromium', channel: 'msedge', version })).toEqual({
+      text: 'Edge 131',
+      chromeLogo: false,
+    });
+    expect(browserWords({ type: 'firefox', version: '144.0' })).toEqual({
+      text: 'Firefox 144',
+      chromeLogo: false,
+    });
+    expect(browserWords({ type: 'webkit', version: '26.0' })).toEqual({
+      text: 'WebKit 26',
+      chromeLogo: false,
+    });
+    // A run that recorded none shows none.
+    expect(browserWords(undefined)).toBeUndefined();
+  });
+
+  it('shows the browser in the meta row only when the run recorded it', () => {
+    const meta = (page: string) =>
+      page.slice(
+        page.indexOf('<ul class="meta"'),
+        page.indexOf('</ul>', page.indexOf('<ul class="meta"')),
+      );
+    // Runs from before ledgers kept the browser: no browser item at all.
+    expect(bundle.browser).toBeUndefined();
+    expect(meta(renderHtmlReport(bundle))).not.toMatch(/Chrom|Browser/);
+    const chrome = reportBundleOf(job, {
+      ...ledger,
+      browser: { type: 'chromium', channel: 'chrome', version: '131.0.6778.33' },
+    });
+    const withChrome = meta(renderHtmlReport(chrome));
+    expect(withChrome).toMatch(
+      /<svg class="logo"[^>]*aria-hidden="true"[^]*Browser: <\/span\s*>Chrome 131/,
+    );
+    const edge = reportBundleOf(job, {
+      ...ledger,
+      browser: { type: 'chromium', channel: 'msedge', version: '131.0.2903.70' },
+    });
+    const withEdge = meta(renderHtmlReport(edge));
+    expect(withEdge).toContain('Edge 131');
+    expect(withEdge).not.toContain('class="logo"');
+  });
+
   it("takes the recording's shape from what the run measured, and nothing else", () => {
     expect(recordingShape(bundle)).toBe(1.6);
     const unmeasured = reportBundleOf(job, {
@@ -225,6 +287,29 @@ describe('the heading', () => {
 });
 
 describe('icons', () => {
+  it('puts GitHub’s mark, one per theme, left of the GitHub link’s word on both pages', () => {
+    for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
+      const link = page.slice(
+        page.indexOf('<a class="gh"'),
+        page.indexOf('</a', page.indexOf('<a class="gh"')),
+      );
+      expect(link).toMatch(/^<a class="gh" href="https:\/\/github\.com\/uxstudioteam\/screw-bugs"/);
+      // Dark ink for the light theme, white for the dark one; decorative, then the word.
+      expect(link).toMatch(
+        /<svg class="logo gh-light"[^>]*aria-hidden="true"><path fill="#1b1f23"/,
+      );
+      expect(link).toMatch(/<svg class="logo gh-dark"[^>]*aria-hidden="true"><path fill="#fff"/);
+      expect(link).toMatch(/<\/svg>GitHub$/);
+      // Shown by the page's theme, the reader's choice included, as the brand bug is.
+      expect(page).toContain(
+        ':root[data-theme="dark"] :is(.bug-light, .gh-light) { display: none; }',
+      );
+      expect(page).toContain(
+        ':root:not([data-theme="light"]) :is(.bug-dark, .gh-dark) { display: block; }',
+      );
+    }
+  });
+
   const elements = (svg: string) => svg.match(/<[a-z]+ [^>]*\/>/g) ?? [];
   const lucide = new Set(Object.values(ICONS).flatMap(elements));
 

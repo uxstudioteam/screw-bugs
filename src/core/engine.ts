@@ -536,8 +536,10 @@ export class Engine extends Context.Service<
               });
               open = { number: 1, video, startedAt: session.videoStartedAt };
               const startedAt = yield* now;
+              const { type, channel, version } = browserSession.info;
               yield* update((current) => ({
                 ...current,
+                browser: { type, ...(channel !== undefined ? { channel } : {}), version },
                 sessions: [
                   {
                     number: 1,

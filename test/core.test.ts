@@ -1260,6 +1260,23 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('records the browser the run used, as the adapter reports it, for the report', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl });
+        expect((yield* engine.awaitRun(jobId)).browser).toEqual({
+          type: 'chromium',
+          channel: 'chrome',
+          version: '141.0.0.0',
+        });
+        expect(yield* readText(ownReport(storage, jobId))).toContain('Chrome 141');
+      }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), storageAt(root))));
+    }),
+  );
+
   it.effect('keeps the heartbeat and process ID of a running job fresh in its ledger', () =>
     Effect.gen(function* () {
       const memory = yield* storageInMemory;

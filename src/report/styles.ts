@@ -100,10 +100,13 @@ h1, h2, h3, h4 { text-wrap: balance; }
 /* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
 .bug { display: block; flex: none; width: 30px; height: 30px; }
 .bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }
-.bug-dark { display: none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bug-light { display: none; } :root:not([data-theme="light"]) .bug-dark { display: block; } }
-:root[data-theme="dark"] .bug-light { display: none; }
-:root[data-theme="dark"] .bug-dark { display: block; }
+/* Brand logos (logos.ts): in their own colors, left of the words that name them. */
+.logo { display: block; flex: none; }
+.bug-dark, .gh-dark { display: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.bug-light, .gh-light) { display: none; } :root:not([data-theme="light"]) :is(.bug-dark, .gh-dark) { display: block; } }
+:root[data-theme="dark"] :is(.bug-light, .gh-light) { display: none; }
+:root[data-theme="dark"] :is(.bug-dark, .gh-dark) { display: block; }
+.links a.gh { display: inline-flex; align-items: center; gap: 6px; }
 .when { justify-self: center; white-space: nowrap; }
 .links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links a { color: inherit; text-decoration: none; }

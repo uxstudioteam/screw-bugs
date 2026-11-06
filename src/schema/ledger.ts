@@ -52,6 +52,19 @@ export const CaseEntry = Schema.Struct({
 });
 export type CaseEntry = typeof CaseEntry.Type;
 
+/**
+ * The browser a run used, as Playwright reported it when the run's browser started: its type
+ * (`chromium`), the channel it was launched with (`chrome`, `msedge`; none for the Chromium
+ * Playwright downloaded, which runs headless as its headless shell) and its version, such as
+ * `141.0.7390.37`.
+ */
+export const BrowserRecord = Schema.Struct({
+  type: Schema.String,
+  channel: Schema.optionalKey(Schema.String),
+  version: Schema.String,
+});
+export type BrowserRecord = typeof BrowserRecord.Type;
+
 /** The running record of every case in a job; the source of truth for status and reports. */
 export const CaseLedger = Schema.Struct({
   jobId: JobId,
@@ -70,6 +83,8 @@ export const CaseLedger = Schema.Struct({
   pid: Schema.optionalKey(Schema.Int),
   /** The device the browser emulated, as people read it, such as `iPhone 17 (Chromium)`. */
   deviceLabel: Schema.optionalKey(Schema.String),
+  /** The browser the run used, once it started. Missing in older runs. */
+  browser: Schema.optionalKey(BrowserRecord),
   /** The browser sessions of the run, each with its video. Missing in older runs. */
   sessions: Schema.optionalKey(Schema.Array(Session)),
   /** The screw-bugs version that ran the job. */
@@ -119,6 +134,8 @@ export const ReportBundle = Schema.Struct({
    * or a generic one for runs recorded before ledgers kept it.
    */
   device: Schema.Struct({ kind: Device, label: Schema.String }),
+  /** The browser the run used, from the ledger; missing for runs recorded before it kept it. */
+  browser: Schema.optionalKey(BrowserRecord),
   files: Schema.Struct({
     ledger: Schema.String,
     html: Schema.optionalKey(Schema.String),
@@ -214,5 +231,6 @@ export const reportBundleOf = (
   ...(ledger.finishedAt !== undefined ? { finishedAt: ledger.finishedAt } : {}),
   summary: summaryOf(job.spec),
   device: deviceOf(job.spec, ledger),
+  ...(ledger.browser !== undefined ? { browser: ledger.browser } : {}),
   files: { ledger: runFiles.ledger, html: runFiles.html, evidenceDir: runFiles.evidenceDir },
 });

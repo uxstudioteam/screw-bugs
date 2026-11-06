@@ -408,9 +408,9 @@ describe('HTML report', () => {
     expect(bugStill(BUG_LIME)).not.toMatch(/\s/);
     // The dark bug shows in the dark theme, from the system or the reader's choice.
     expect(page).toContain(
-      ':root:not([data-theme="light"]) .bug-light { display: none; } :root:not([data-theme="light"]) .bug-dark { display: block; }',
+      ':root:not([data-theme="light"]) :is(.bug-light, .gh-light) { display: none; } :root:not([data-theme="light"]) :is(.bug-dark, .gh-dark) { display: block; }',
     );
-    expect(page).toContain(':root[data-theme="dark"] .bug-dark { display: block; }');
+    expect(page).toContain(':root[data-theme="dark"] :is(.bug-dark, .gh-dark) { display: block; }');
     expect(page).toContain('image-rendering: pixelated');
   });
 

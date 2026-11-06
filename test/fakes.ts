@@ -31,7 +31,12 @@ import {
 } from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 
-const chrome: BrowserInfo = { kind: 'chrome', version: '141.0.0.0' };
+const chrome: BrowserInfo = {
+  kind: 'chrome',
+  type: 'chromium',
+  channel: 'chrome',
+  version: '141.0.0.0',
+};
 
 /** What a fake site looks like. Elements are named the way `describeTarget` prints them. */
 export interface FakeSite {
