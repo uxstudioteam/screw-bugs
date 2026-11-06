@@ -2,6 +2,7 @@ import { Layer } from 'effect';
 import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
 import { type CaseStatus, isWebUrl, type ReportBundle, runFiles } from '../schema/index.js';
 import {
+  favicon,
   html,
   Markup,
   promptBlock,
@@ -869,6 +870,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         <meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}" />
+        ${favicon}
         <title>
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>

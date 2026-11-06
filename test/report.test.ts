@@ -305,7 +305,11 @@ describe('HTML report', () => {
   it('is self-contained: one inline script allowed by its hash, no external styles or fonts', () => {
     expect(page.match(/<script/g)).toHaveLength(1);
     expect(page).toContain(`<script>${REPORT_SCRIPT}</script>`);
-    expect(page).not.toContain('<link');
+    // The one link is the favicon, inline, so it loads nothing either.
+    expect(page.match(/<link/g)).toHaveLength(1);
+    expect(page).toMatch(
+      /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,/,
+    );
     expect(page).not.toContain('@import');
     expect(page).not.toContain('url(');
     // Links out only to the target and the project's home; nothing loads from either.
@@ -336,7 +340,10 @@ describe('HTML report', () => {
     expect(REPORT_SCRIPT).toContain('try{theme=localStorage.getItem');
     // Both themes define every color the statuses, the accent and the text use.
     const [light, dark] = [
-      page.slice(page.indexOf(':root {'), page.indexOf('@media (prefers-color-scheme')),
+      page.slice(
+        page.indexOf(':root {'),
+        page.indexOf('@media (prefers-color-scheme', page.indexOf(':root {')),
+      ),
       page.slice(page.indexOf(':root[data-theme="dark"]')),
     ];
     for (const token of [
