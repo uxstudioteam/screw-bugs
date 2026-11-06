@@ -1,4 +1,3 @@
-import { fontFaces } from './fonts.js';
 import { CROP_WIDE } from './view.js';
 
 /*
@@ -9,10 +8,9 @@ import { CROP_WIDE } from './view.js';
  * root, set by the page's script). Lime is only ever a fill behind dark text. Recordings,
  * screenshots and the marks drawn over them keep their colors in both themes.
  *
- * Fonts: Geist and Geist Mono, embedded in the page (fonts.ts, generated from the `geist`
- * package), so they show everywhere while nothing is loaded: the pages work offline, from disk and
- * from the local report server. The system's fonts are only a fallback, and no weight or slant is
- * ever faked (`font-synthesis: none`).
+ * Fonts: Geist and Geist Mono, loaded from Google Fonts by each page's head (`webFonts` in
+ * markup.ts). Offline, the system's fonts after them in `--sans` and `--mono` take their place,
+ * and no weight or slant is ever faked (`font-synthesis: none`).
  */
 
 const light = `
@@ -41,8 +39,7 @@ const dark = `
   color-scheme: dark;
 `;
 
-export const styles = /* css */ `${fontFaces}
-:root { ${light}
+export const styles = /* css */ `:root { ${light}
   --video: #111210;
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
   --sans: "Geist", ui-sans-serif, system-ui, sans-serif;

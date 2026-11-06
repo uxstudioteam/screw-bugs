@@ -3,7 +3,7 @@
  * design handover (idle-dark: a lime bug for the dark theme; idle-light: a dark bug for the light
  * theme), 4 frames (450 / 150 / 450 / 150 ms) of a bug on a 15 × 15 cell grid, 4 px per cell, on a
  * transparent background. Embedded as base64 (generated once with `base64 -w0 idle-*.gif`), so
- * each page stays one file that loads nothing; the CSP allows `data:` images.
+ * each page stays one file that loads no image; the CSP allows `data:` images.
  */
 
 /** The bug's color in each GIF, sampled from its palette. */

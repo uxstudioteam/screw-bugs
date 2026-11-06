@@ -15,7 +15,6 @@ import {
   BUG_LIME,
   bugStill,
 } from '../src/report/bug.js';
-import { fontFaces } from '../src/report/fonts.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
@@ -38,6 +37,7 @@ import {
   type ReportBundle,
   reportBundleOf,
 } from '../src/schema/index.js';
+import { GOOGLE_FONTS_LINKS, withoutGoogleFontsLinks } from './web-fonts.js';
 
 const job: JobRecord = {
   jobId: '20261029-104857-3f9a' as never,
@@ -276,7 +276,7 @@ describe('HTML report', () => {
     expect(page).toMatch(/role-actual[^]*?evidence\/02\/01-step3-failed\.png/);
     // Captioned with the name the job gave it, not the file name.
     expect(page).toMatch(/<span class="cap">\s*<span>Dashboard<\/span>/);
-    expect(page).not.toMatch(
+    expect(withoutGoogleFontsLinks(page)).not.toMatch(
       /(src|href)="(\/|[a-z]+:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/))/,
     );
   });
@@ -309,38 +309,39 @@ describe('HTML report', () => {
   });
 
   it('renders exactly the same page for the same run', async () => {
-    // The embedded fonts are checked against their package on their own (report-fonts.test.ts).
-    expect(page).toContain(fontFaces);
-    await expect(page.replace(fontFaces, '/* fontFaces */\n')).toMatchFileSnapshot(
-      '__snapshots__/report.html',
-    );
+    await expect(page).toMatchFileSnapshot('__snapshots__/report.html');
   });
 
-  it('is self-contained: one inline script allowed by its hash, no external styles or fonts', () => {
+  it('is self-contained but for Geist from Google Fonts: one inline script allowed by its hash', () => {
     expect(page.match(/<script/g)).toHaveLength(1);
     expect(page).toContain(`<script>${REPORT_SCRIPT}</script>`);
-    // The one link is the favicon, inline, so it loads nothing either.
-    expect(page.match(/<link/g)).toHaveLength(1);
+    // The links are the favicon, inline, and Google Fonts': two preconnects and one stylesheet.
+    expect(page.match(/<link/g)).toHaveLength(4);
     expect(page).toMatch(
       /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,/,
     );
+    for (const link of GOOGLE_FONTS_LINKS) expect(page.split(link)).toHaveLength(2);
+    const rest = withoutGoogleFontsLinks(page);
+    expect(rest).not.toMatch(/(src|href)="[^"]*fonts\.(googleapis|gstatic)\.com/);
     expect(page).not.toContain('@import');
-    // The only url() are the embedded fonts, inline too.
-    expect(page.match(/url\(/g)).toHaveLength(2);
-    expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+    expect(page).not.toContain('url(');
     // Links out only to the target, the website and the project's home; nothing loads from them.
-    expect(page).not.toMatch(
+    expect(rest).not.toMatch(
       /(src|href)="https?:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
     );
     expect(page).not.toMatch(/src="https?:/);
-    // The policy: nothing from the network; images and video from the run folder; the script by
-    // the SHA-256 of its exact text.
+    // The policy: from the network only Google Fonts' stylesheet and fonts; images and video from
+    // the run folder; the script by the SHA-256 of its exact text.
     const hash = createHash('sha256').update(REPORT_SCRIPT).digest('base64');
-    expect(REPORT_CSP).toContain(`script-src 'sha256-${hash}'`);
-    expect(REPORT_CSP).toContain("default-src 'none'");
-    expect(REPORT_CSP).toContain("media-src 'self' file:");
-    expect(REPORT_CSP).toContain("img-src 'self' file: data:");
-    expect(REPORT_CSP).toContain('font-src data:;');
+    expect(REPORT_CSP).toBe(
+      "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+        "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+        `script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`,
+    );
+    expect(REPORT_CSP.match(/https?:\/\/[^\s;]+/g)).toEqual([
+      'https://fonts.gstatic.com',
+      'https://fonts.googleapis.com',
+    ]);
     expect(page).toContain(`content="${REPORT_CSP.replaceAll("'", '&#39;')}"`);
   });
 
@@ -1602,17 +1603,16 @@ describe('lines that never cover what they mark', () => {
 });
 
 describe('report typography', () => {
-  it('embeds Geist and Geist Mono, with system fonts only as a fallback, and loads no font', () => {
+  it('uses Geist and Geist Mono, with system fonts as their fallback, and embeds no font', () => {
     expect(styles).toContain('--sans: "Geist", ui-sans-serif, system-ui, sans-serif;');
     expect(styles).toContain(
       '--mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;',
     );
-    expect(styles.match(/@font-face \{/g)).toHaveLength(2);
-    expect(styles.match(/url\(/g)).toHaveLength(2);
-    expect(styles.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
-    expect(styles).not.toMatch(/@import|--serif|ui-serif|Georgia|Inter\b/);
-    // Every other family is one of the two stacks; no weight or slant is ever faked.
-    expect(styles.match(/font-family:/g)).toHaveLength(2);
+    // The fonts come from Google Fonts' stylesheet, linked in the head; the styles load none.
+    expect(styles).not.toMatch(/@font-face|@import|url\(/);
+    expect(styles).not.toMatch(/--serif|ui-serif|Georgia|Inter\b/);
+    // Every family is one of the two stacks, through the scale; no weight or slant is ever faked.
+    expect(styles).not.toContain('font-family:');
     expect(styles).toContain('font-synthesis: none;');
   });
 

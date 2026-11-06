@@ -12,6 +12,7 @@ import { candidateKey, ShotPage } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 import { found, fixtureUrl, useFixtureSite } from './browser-fixture.js';
+import { withoutGoogleFonts } from './web-fonts.js';
 
 describe.skipIf(!found)('screenshots in a real browser', () => {
   useFixtureSite();
@@ -231,6 +232,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
               deviceScaleFactor,
             });
             const tab = await context.newPage();
+            await withoutGoogleFonts(tab);
             await tab.goto(`file://${path.join(dir, 'report.html')}`);
             await tab.evaluate(
               `document.querySelectorAll('img').forEach((img) => (img.loading = 'eager'))`,
@@ -373,6 +375,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             deviceScaleFactor: 2,
           });
           const tab = await context.newPage();
+          await withoutGoogleFonts(tab);
           await tab.goto(`file://${path.join(dir, 'report.html')}`);
           const figures = await Promise.all(
             aligns.map(async (align) => {
@@ -472,6 +475,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
         const look = (file: string) =>
           Effect.tryPromise(async () => {
             const page = await browser.newPage();
+            await withoutGoogleFonts(page);
             await page.goto(`file://${file}`);
             // Every image now, not when scrolled to. (Page code as text: the project has no DOM types.)
             await page.evaluate(
@@ -680,6 +684,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
         const loaded = `${images}.filter((img) => img.complete && img.naturalWidth > 0).length`;
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage();
+          await withoutGoogleFonts(page);
           await page.goto(report);
           await page.evaluate(`${images}.forEach((img) => (img.loading = 'eager'))`);
           const total = await page.evaluate<number>(`${images}.length`);

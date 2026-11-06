@@ -662,10 +662,11 @@ the case at the reading line plays, in a loop unless "Loop case" is off, when th
 video instead. Code lays out the page and decides every status; the agent's write-up fills fixed
 slots and is labelled as its own.
 
-It is one self-contained file: inline styles, one inline script allowed by its hash in the Content
-Security Policy, no fonts or network requests (Geist is used when it is installed, else the
-system's fonts). Screenshots and the video load by relative paths, so it opens from disk and still
-works when the run folder is zipped or moved. It has a light and a dark theme: it follows the
+It is one self-contained file: inline styles and one inline script allowed by its hash in the
+Content Security Policy. The only thing it loads from the network is Geist and Geist Mono from
+Google Fonts, when online; offline it falls back to the system's fonts. Screenshots and the video
+load by relative paths, so it opens from disk and still works when the run folder is zipped or
+moved. It has a light and a dark theme: it follows the
 system, and a switch picks one (kept in the browser where it allows). Without script it follows the
 system, the video has the browser's own controls, timecodes are plain links that open the video at
 that time and screenshots open the image. One video loads at a time, so the screenshots load from
@@ -744,8 +745,9 @@ motion the cursor jumps instead of gliding and there is no ripple. **Show cursor
 turns it off; the choice is remembered like the theme. Runs from before actions were recorded have
 none of it.
 
-Like the report it is self-contained, loads nothing from the network, links the video by relative
-path, follows the light and dark theme, and works from disk and over the report server. A run with
+Like the report it is self-contained, loads only Geist and Geist Mono from Google Fonts when
+online (falling back to the system's fonts offline), links the video by relative path, follows the
+light and dark theme, and works from disk and over the report server. A run with
 no video, or an older run with no step times, still lists every step and error, and says why the
 times cannot be played.
 
