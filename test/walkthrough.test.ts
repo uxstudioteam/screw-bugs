@@ -142,6 +142,11 @@ describe('walkthrough', () => {
     expect(page).not.toMatch(/(src|href)="https?:\/\/(?!github\.com\/uxstudioteam\/screw-bugs")/);
     expect(page).not.toMatch(/src="https?:/);
     expect(page.match(/<script/g)).toHaveLength(1);
+    // Its favicon is inline too.
+    expect(page.match(/<link/g)).toHaveLength(1);
+    expect(page).toMatch(
+      /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,/,
+    );
   });
 
   it('plays the first session and lists every session video for the player to move on to', () => {

@@ -56,6 +56,26 @@ export const textParts = (parts: ReadonlyArray<TextPart>) =>
         : html`<code>${part.text}</code>`,
   );
 
+/**
+ * The screw-bugs bug on its 15 × 15 pixel grid, as the design's light and dark favicons draw it:
+ * a dark bug on lime, or lime on dark where the browser is in dark mode (an SVG favicon follows
+ * `prefers-color-scheme`, which is the tab strip's, not the page's theme switch). Inline, so the
+ * page stays one file; the CSP allows `data:` images.
+ */
+const FAVICON_SVG =
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'>" +
+  '<style>rect{fill:#96F011}path{fill:#1D1D1D}' +
+  '@media (prefers-color-scheme:dark){rect{fill:#1D1D1D}path{fill:#96F011}}</style>' +
+  "<rect width='15' height='15'/>" +
+  "<path d='M5 2h5v2H5zM4 4h7v1H4zM4 5h2v2H4zM1 6h2v2H1zM12 6h2v2h-2zM4 7h7v5H4zM2 8h11v1H2zM4 12h3v2H4zM9 12h2v2H9z'/>" +
+  '</svg>';
+
+export const favicon = html`<link
+  rel="icon"
+  type="image/svg+xml"
+  href="${`data:image/svg+xml,${FAVICON_SVG.replaceAll('#', '%23')}`}"
+/>`;
+
 export const themeSwitch = html`<div
   class="theme"
   id="theme"
