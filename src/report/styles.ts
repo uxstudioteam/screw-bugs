@@ -47,6 +47,23 @@ export const styles = /* css */ `${fontFaces}
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
   --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The type scale (the design's typography spec), as \`font\` values: Geist for everything but
+     times, counts, URL-like labels and metadata, which are Geist Mono. Medium is 500, never 600;
+     700 only for the title and the verdict, the only two with letter-spacing (\`--ls-title\`,
+     \`--ls-lead\`). Nothing is uppercase but the "Fix first" label. */
+  --t-title: 700 28px/36px var(--sans); --ls-title: -0.9px;
+  --t-lead: 700 20px/26px var(--sans); --ls-lead: -0.5px;
+  --t-body-lg: 400 16px/22px var(--sans);
+  --t-prompt: 400 16px/21px var(--sans);
+  --t-heading-sm: 500 16px/21px var(--sans);
+  --t-card-title: 500 15px/19px var(--sans);
+  --t-body: 400 14px/20px var(--sans);
+  --t-body-tight: 400 14px/18px var(--sans);
+  --t-control: 400 13px/17px var(--sans);
+  --t-small: 400 12px/16px var(--sans);
+  --t-small-strong: 500 12px/16px var(--sans);
+  --t-mono: 400 12px/16px var(--mono);
+  --t-mono-strong: 500 12px/16px var(--mono);
   --bar: 56px;
   /* shadcn/ui's states, in this palette: the soft 3 px focus ring (its ring color at half), and
      the hover fill of a subtle control. */
@@ -59,7 +76,7 @@ export const styles = /* css */ `${fontFaces}
 :root[data-theme="dark"] { ${dark} }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-padding-top: var(--bar); }
-body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); font-synthesis: none; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body { margin: 0; color: var(--text); font: var(--t-body); font-synthesis: none; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 a { color: var(--link); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid transparent; outline-offset: 2px; border-radius: 4px; box-shadow: var(--focus); }
 button { font: inherit; color: inherit; }
@@ -67,17 +84,18 @@ button { font: inherit; color: inherit; }
    clicks. */
 button, summary, a, label.toggle input, .knob { transition: color var(--ease), background-color var(--ease), border-color var(--ease), box-shadow var(--ease), opacity var(--ease); }
 button:disabled { opacity: .5; pointer-events: none; }
+strong, b { font-weight: 500; }
 code { font: 0.88em var(--mono); }
 q.value { quotes: "\\201C" "\\201D"; }
 [hidden] { display: none !important; }
 .note { color: var(--muted); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.label { margin: 0 0 10px; font: 500 12px/1.4 var(--sans); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.label { margin: 0 0 10px; font: var(--t-small-strong); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1, h2, h3, h4 { text-wrap: balance; }
 
 /* Header: brand, when, links; the theme switch. It stays on top while the page scrolls, \`--bar\`
    high: whatever else sticks goes under it. */
-.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: 12px/1.4 var(--mono); color: var(--header); }
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: var(--t-mono); color: var(--header); }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
 /* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
 .bug { display: block; flex: none; width: 30px; height: 30px; }
@@ -98,10 +116,10 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
-.prompt { margin: 0 auto; max-width: 46em; text-align: center; font-size: 16px; color: var(--text); }
+.prompt { margin: 0 auto; max-width: 46em; text-align: center; font: var(--t-prompt); color: var(--muted); }
 .prompt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .prompt.open .prompt-text { display: block; -webkit-line-clamp: none; line-clamp: none; }
-.prompt-more { margin-top: 2px; font: 12px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 4px; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prompt-more { margin-top: 2px; font: var(--t-small); color: var(--muted); background: none; border: 0; border-radius: 4px; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .prompt-more:hover { color: var(--text); }
 
 /* Status icons: a filled circle with a glyph; never color alone (a label always goes with it). */
@@ -111,7 +129,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .s-failed, .s-blocked, .s-not_verified { --sc: var(--fail); --st: var(--fail-text); }
 .s-not_verified .st { background: transparent; color: var(--fail); box-shadow: inset 0 0 0 2px var(--fail); }
 .tag { display: inline-flex; align-items: center; gap: 6px; }
-.st-label { font-size: 12.5px; font-weight: 500; color: var(--st); white-space: nowrap; }
+.st-label { font: var(--t-small-strong); color: var(--st); white-space: nowrap; }
 /* Lucide icons (icons.ts), sized where they are used. */
 .icon { flex: none; display: block; }
 
@@ -124,7 +142,7 @@ figure { margin: 0; }
 .dots i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
 .dots i:nth-child(2) { background: #febc2e; }
 .dots i:nth-child(3) { background: #28c840; }
-.url { position: absolute; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font: 12px/1 var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.url { position: absolute; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
 .url span { overflow: hidden; text-overflow: ellipsis; }
 .url:empty::before, .url span:empty::before { content: "\\00a0"; }
 .screen { position: relative; aspect-ratio: var(--ar, 16 / 10); background: var(--video); }
@@ -135,13 +153,14 @@ figure { margin: 0; }
 .device-mobile .url { width: 100%; height: 30px; border-radius: 10px; }
 .device-mobile .screen { border-radius: 20px; overflow: hidden; }
 .screen:fullscreen { aspect-ratio: auto; border-radius: 0; }
-.unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font-size: 14px; }
+.unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font: var(--t-body); }
 .player.broken .screen { display: none; }
 .novideo { margin: 0; padding: 18px 20px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--bg-2); color: var(--muted); }
 
 /* Controls: time · scrubber · length; then play, speed, a toggle and fullscreen. */
 .controls { display: grid; gap: 10px; margin: 14px auto 0; }
-.line1 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: 12px/1 var(--mono); color: var(--text); }
+.line1 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: var(--t-mono); color: var(--text); }
+.line1 .total { color: var(--muted); text-align: right; }
 .scrub { position: relative; height: 28px; cursor: pointer; touch-action: none; }
 .scrub:focus-visible { border-radius: 8px; }
 .track { position: absolute; inset: 11px 0; border-radius: 3px; background: var(--subtle); }
@@ -161,10 +180,10 @@ figure { margin: 0; }
 .play .i-pause, .play.playing .i-play { display: none; }
 .play.playing .i-pause { display: block; }
 .speed { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--subtle); }
-.speed button { min-width: 40px; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 13px/1 var(--sans); cursor: pointer; }
+.speed button { min-width: 40px; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: var(--t-control); cursor: pointer; }
 .speed button:hover { color: var(--text); background: var(--subtle-hover); }
 .speed button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 500; }
-.toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 2px; font: 13px/1 var(--sans); color: var(--text); cursor: pointer; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 2px; font: var(--t-control); color: var(--text); cursor: pointer; }
 /* A switch: its track is the focus ring's place, not the whole button with its words. */
 .toggle .knob, label.toggle input { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--input); }
 .toggle:focus-visible { box-shadow: none; }
@@ -175,7 +194,7 @@ figure { margin: 0; }
 label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: 12px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
 .frame { position: relative; display: grid; overflow: hidden; text-decoration: none; container-type: inline-size; background: var(--bg-2); }
@@ -183,8 +202,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 .frame > img, .frame > .unloaded { grid-area: 1 / 1; }
 .frame > img { color: transparent; }
-.frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 10px 12px; font-size: 12px; line-height: 1.4; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
-.unloaded code { font: 11px var(--mono); }
+.frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 10px 12px; font: var(--t-small); text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+.unloaded code { font: var(--t-mono); }
 .broken .frame > img, .broken .mk { display: none; }
 .broken .frame > .unloaded { align-self: center; color: var(--text); }
 .shot, .crop { container: fig / inline-size; }
@@ -204,7 +223,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .mk-step { --mk-c: var(--mark-step); --bw: clamp(1px, 0.3cqi, 2px); }
 .mk-step::before { border-style: dashed; }
 .mk-n { position: absolute; padding: 1px 0.5em; border-radius: 3px; font: 700 clamp(10px, 2cqi, 12px)/1.4 var(--sans); color: #fff; white-space: nowrap; background: var(--mk-c); box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
-.mk-step .mk-n { font-weight: 600; }
+/* The agent's marks are labelled bold, as on their annotated copies; a step's own box, medium. */
+.mk-step .mk-n { font-weight: 500; }
 /* Labels sit outside their box, on the side code picked (see placeLabels), never over the element. */
 .at-above-start, .at-above-end { bottom: calc(100% + var(--ot) + 4px); }
 .at-below-start, .at-below-end { top: calc(100% + var(--ob) + 4px); }
@@ -215,7 +235,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .at-inside { left: 0; top: 0; }
 .mk-toggle { position: absolute; opacity: 0; pointer-events: none; }
 .mk-toggle:not(:checked) ~ .frame .mk { display: none; }
-.mk-switch { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); transition: background-color var(--ease), box-shadow var(--ease); }
+.mk-switch { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font: var(--t-small-strong); color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); transition: background-color var(--ease), box-shadow var(--ease); }
 .mk-switch:hover { background: var(--subtle-hover); color: var(--text); }
 .mk-toggle:checked ~ * .mk-switch .i-off, .mk-toggle:not(:checked) ~ * .mk-switch .i-on { display: none; }
 .mk-toggle:focus-visible ~ * .mk-switch { box-shadow: var(--focus); }
@@ -224,7 +244,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .lg-red .key { border-color: var(--mark-red); background: var(--mark-red); }
 .lg-green .key { border-color: var(--mark-green); background: var(--mark-green); }
 .lg-step .key { border: 2px dashed var(--mark-step); background: transparent; }
-.mk-legend { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.mk-legend { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font: var(--t-control); }
 .mk-legend li { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
 .mk-legend .unplaced .key { opacity: .45; }
 @container fig (width < ${CROP_WIDE.frame}px) { :is(.shot, .crop) .v-wide { display: none; } }

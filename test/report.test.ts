@@ -1585,6 +1585,20 @@ describe('report typography', () => {
     expect(styles).toContain('font-synthesis: none;');
   });
 
+  it('sets type from the scale: medium is 500, never 600; 700 and letter-spacing only where due', () => {
+    const page = renderHtmlReport(bundle);
+    const all = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    expect(all).not.toMatch(/font-weight: 600|font: 600/);
+    expect(all).toContain('--t-title: 700 28px/36px var(--sans); --ls-title: -0.9px;');
+    expect(all).toContain('--t-lead: 700 20px/26px var(--sans); --ls-lead: -0.5px;');
+    expect(all.match(/letter-spacing:/g)).toHaveLength(2);
+    expect(all.match(/text-transform: uppercase/g)).toHaveLength(1);
+    expect(all).toMatch(/\.fix-first \.k \{[^}]*font: var\(--t-small-strong\)[^}]*uppercase/);
+    // The prompt is clamped to two lines; the filter pills keep their weight when selected.
+    expect(all).toMatch(/\.prompt-text \{[^}]*-webkit-line-clamp: 2/);
+    expect(all).not.toMatch(/\.filters button\[aria-pressed="true"\] \{[^}]*font-weight/);
+  });
+
   it('uses the lime accent only as a fill, behind dark text', () => {
     expect(styles).not.toMatch(/[^-]color: var\(--accent\)/);
     expect(styles).toMatch(/--on-accent: #1d211c/);
