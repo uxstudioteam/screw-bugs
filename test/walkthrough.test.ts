@@ -149,9 +149,14 @@ describe('walkthrough', () => {
     );
   });
 
-  it('embeds its fonts, inline, allowed by its policy', () => {
+  it('embeds its fonts and sets type from the same scale as the report, medium never 600', () => {
     expect(WALKTHROUGH_CSP).toContain('font-src data:;');
     expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+    const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    expect(css).not.toMatch(/font-weight: 600|font: 600/);
+    expect(css).toMatch(/\.wt-step \{[^}]*font: var\(--t-body-lg\)/);
+    expect(css).toMatch(/\.wt-pill \{[^}]*font: var\(--t-mono\)/);
+    expect(css).not.toMatch(/text-transform: uppercase/);
   });
 
   it('plays the first session and lists every session video for the player to move on to', () => {
