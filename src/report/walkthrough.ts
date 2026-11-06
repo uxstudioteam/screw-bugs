@@ -33,7 +33,6 @@ import { styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
-  formatDate,
   formatTimecode,
   fragmentSeconds,
   idleStretches,
@@ -641,7 +640,7 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
       <body>
         ${scriptTag}
         <div class="${`wt device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(formatDate(bundle.startedAt), [html`<a class="wt-report" href="${report}">Full report</a>`])}
+          ${topBar(bundle.startedAt, [html`<a class="wt-report" href="${report}">Full report</a>`])}
           ${promptBlock(spec.instructions)}
           ${
             ledger.error

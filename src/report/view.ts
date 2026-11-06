@@ -542,7 +542,10 @@ export const formatClock = (ms: number): string => {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 };
 
-/** `Nov 4, 2026 · 23:50 UTC`: when a run started, the same for every reader. */
+/**
+ * `Nov 4, 2026 · 23:50 UTC`: when a run started, the same for every reader, as the pages say it
+ * without script (with it, their script says it in the reader's own time, in the same form).
+ */
 export const formatDate = (iso: string): string =>
   Option.match(parse(iso), {
     onNone: () => iso,
