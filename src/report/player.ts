@@ -67,6 +67,8 @@ export const playerWindow = (options: {
   readonly initialUrl: string | undefined;
   /** Drawn over the video (the walkthrough's boxes and cursor). */
   readonly overlay?: Value;
+  /** What the player says in the video's place while what is chosen has no video (`none`). */
+  readonly none?: Value;
   readonly extraClass?: string;
 }) => {
   const { prefix, sessions, first, startMs, urls, initialUrl, overlay } = options;
@@ -95,6 +97,11 @@ export const playerWindow = (options: {
         <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this page
         from its run folder in a browser, or open the file directly.
       </p>
+      ${
+        options.none === undefined
+          ? ''
+          : html`<p class="unloaded-video" id="${`${prefix}-none`}" hidden>${options.none}</p>`
+      }
     </div>
     <ul hidden>
       ${sessions.map(
@@ -208,10 +215,12 @@ export const share = (ms: number, of: number | undefined) =>
  * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
- * takes the player's place, naming the file, while other sessions still play). A video that failed
- * before the script ran is handled as one that fails later, once `player` has returned and the
- * page has the handle its hooks use. Plain ES2020; no backslashes, so it reads the same in the
- * TypeScript source.
+ * takes the player's place, naming the file, while other sessions still play). `none` stops the
+ * player for something chosen that has no video: the video pauses and the `-none` note takes its
+ * place until the next `load`. While either note shows, `playing` says whether the video was
+ * playing before, so what is chosen next plays on. A video that failed before the script ran is
+ * handled as one that fails later, once `player` has returned and the page has the handle its
+ * hooks use. Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -242,7 +251,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
-  const dead=new Set();let cur=v.dataset.session,down=null,ask=0,auto=false,rate=1,raf=0,drag=false;
+  const dead=new Set(),empty=d.getElementById(p+'-none');let cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const track=()=>tracks.find(t=>t.dataset.s===cur);
@@ -254,12 +263,14 @@ const player=(p,o)=>{
     now.textContent=clock(t);total.textContent=clock(L);
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
-    if(url){let u='';for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
+    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
-  const show=s=>{down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
-  const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(o.fine)o.fine()};
+  const show=s=>{if(down===null)held=!v.paused;down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(empty)empty.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
+  const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(empty)empty.hidden=true;if(o.fine)o.fine()};
+  const none=()=>{if(down===null)held=!v.paused;++ask;auto=false;down='';v.pause();fig.classList.add('broken');c.hidden=true;if(note)note.hidden=true;if(empty)empty.hidden=false;paint();if(o.broken)o.broken()};
+  const playing=()=>down===null?!v.paused:held;
   const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));
   const load=(s,t,go,a)=>{
     const my=++ask;auto=!!a;if(dead.has(s))return show(s);
@@ -267,7 +278,7 @@ const player=(p,o)=>{
     const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;v.currentTime=t;update();if(go)v.play().catch(()=>{})};
     if(v.readyState>0)done();else v.addEventListener('loadedmetadata',done,{once:true});
   };
-  const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
+  const bad=()=>{if(!v.error)return;dead.add(cur);if(down==='')return;const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
@@ -287,7 +298,7 @@ const player=(p,o)=>{
   const full=c.querySelector('.full'),screen=fig.querySelector('.screen');
   if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
   else full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
-  d.addEventListener('keydown',e=>{if(e.key!==' '||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
-  return {v,load,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+  d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
+  return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
 `;
