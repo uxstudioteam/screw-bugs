@@ -172,6 +172,10 @@ export class Engine extends Context.Service<
 
       const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Findings));
       const decodePage = Schema.decodeUnknownEffect(Schema.fromJsonString(ShotPage));
+      /** Only the URL of a saved page state: the rest is not decoded for it. */
+      const decodePageUrl = Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Struct({ url: ShotPage.fields.url })),
+      );
 
       /**
        * The saved findings of a run and their revision (`findingsRevision`); a damaged file reads
@@ -249,6 +253,23 @@ export class Engine extends Context.Service<
         });
 
       /**
+       * The page's URL when each screenshot was taken, by screenshot ID, from its saved page
+       * state: the address the reports' players show. A missing or damaged file gives none.
+       */
+      const urlsOf = (jobId: JobId, ledger: CaseLedger) =>
+        Effect.gen(function* () {
+          const urls: Record<string, string> = {};
+          for (const shot of shotsOf(ledger).values()) {
+            if (shot.page === undefined) continue;
+            const text = yield* storage.readFile(jobId, shot.page);
+            if (text === undefined) continue;
+            const page = yield* decodePageUrl(text).pipe(Effect.orElseSucceed(() => undefined));
+            if (page !== undefined) urls[shot.id] = page.url;
+          }
+          return urls;
+        }).pipe(Effect.orElseSucceed(() => ({})));
+
+      /**
        * The report bundle: the run, plus the agent's write-up and its placed marks, if any. Only
        * annotated copies drawn for these very findings are in it. `inputs` names what the
        * write-up was made from, to tell whether it is still current.
@@ -256,9 +277,10 @@ export class Engine extends Context.Service<
       const assemble = (job: JobRecord, ledger: CaseLedger) =>
         Effect.gen(function* () {
           const saved = yield* findingsOf(job.jobId);
+          const urls = yield* urlsOf(job.jobId, ledger);
           if (saved === undefined) {
             const elements = yield* elementsOf(job, ledger, {});
-            return { bundle: reportBundleOf(job, ledger, { elements }), inputs: '' };
+            return { bundle: reportBundleOf(job, ledger, { elements, urls }), inputs: '' };
           }
           const { findings, revision } = saved;
           const marks = yield* marksOf(job, ledger, findings);
@@ -270,7 +292,7 @@ export class Engine extends Context.Service<
             if ((yield* storage.probe(job.jobId, file, 0)) !== undefined) annotated[id] = file;
           }
           return {
-            bundle: reportBundleOf(job, ledger, { findings, marks, annotated, elements }),
+            bundle: reportBundleOf(job, ledger, { findings, marks, annotated, elements, urls }),
             inputs: JSON.stringify([revision, annotated]),
           };
         });

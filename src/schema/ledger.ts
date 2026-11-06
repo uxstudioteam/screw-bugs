@@ -137,6 +137,11 @@ export const ReportBundle = Schema.Struct({
    * ID, from their saved page state: labels keep off them where they can.
    */
   elements: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Box))),
+  /**
+   * The page's URL when each screenshot was taken, from its saved page state, by screenshot ID:
+   * what the reports' players show as the address at that moment of the video.
+   */
+  urls: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type ReportBundle = typeof ReportBundle.Type;
 
@@ -198,7 +203,7 @@ const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
 export const reportBundleOf = (
   job: JobRecord,
   ledger: CaseLedger,
-  writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated' | 'elements'> = {},
+  writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated' | 'elements' | 'urls'> = {},
 ): ReportBundle => ({
   ...writeUp,
   formatVersion: 1,
