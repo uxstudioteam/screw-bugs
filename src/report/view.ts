@@ -567,6 +567,34 @@ export const displayUrl = (url: string, max = 80): string => {
   return bare.length <= max ? bare : `${bare.slice(0, max - 1)}…`;
 };
 
+/** The browser for the meta row: its name and major version, and whether Chrome's logo goes with it. */
+export interface BrowserWords {
+  readonly text: string;
+  /** Chrome's logo: for Chrome and Chromium (Playwright's own build and its headless shell). */
+  readonly chromeLogo: boolean;
+}
+
+/**
+ * The browser the run recorded, in words such as `Chrome 131` or `Chromium 131`; undefined for a
+ * run that recorded none, which shows no browser at all.
+ */
+export const browserWords = (browser: ReportBundle['browser']): BrowserWords | undefined => {
+  if (browser === undefined) return undefined;
+  const version = browser.version.trim();
+  const major = /^\d+/.exec(version)?.[0] ?? version;
+  const channel = browser.channel?.toLowerCase() ?? '';
+  const type = browser.type.toLowerCase();
+  const [name, chromeLogo] =
+    type !== 'chromium'
+      ? [type === 'webkit' ? 'WebKit' : `${type.charAt(0).toUpperCase()}${type.slice(1)}`, false]
+      : channel.startsWith('msedge')
+        ? ['Edge', false]
+        : channel.startsWith('chrome') && !channel.startsWith('chromium')
+          ? ['Chrome', true]
+          : ['Chromium', true];
+  return { text: major ? `${name} ${major}` : name, chromeLogo };
+};
+
 /** The device in a word or two for the meta row: its own label when that says more. */
 export const deviceWords = (device: ReportBundle['device']): string => {
   const generic = device.kind === 'mobile' ? 'phone' : 'desktop';

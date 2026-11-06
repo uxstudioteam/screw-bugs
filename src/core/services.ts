@@ -31,6 +31,10 @@ export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium';
 
 export interface BrowserInfo {
   readonly kind: BrowserKind;
+  /** Playwright's browser type, such as `chromium`. */
+  readonly type: string;
+  /** The channel it was launched with, such as `chrome`; undefined for Playwright's own build. */
+  readonly channel: string | undefined;
   readonly version: string;
 }
 

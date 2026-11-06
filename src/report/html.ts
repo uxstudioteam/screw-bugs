@@ -23,6 +23,7 @@ import {
   share,
   toggleButton,
 } from './player.js';
+import { CHROME_LOGO } from './logos.js';
 import { cspHash } from './sha256.js';
 import { cardShot, viewerShot } from './shots.js';
 import { styles } from './styles.js';
@@ -35,6 +36,7 @@ import {
   caseViews,
   countsOf,
   countWords,
+  browserWords,
   deviceWords,
   durationOf,
   evaluationOf,
@@ -518,6 +520,18 @@ const desktopIcon = icon('monitor', { size: 15 });
 const phoneIcon = icon('smartphone', { size: 15 });
 const loopIcon = icon('refresh-cw', { size: 14, strokeWidth: 2.25 });
 
+/** The meta row's browser: Chrome's logo and words for Chrome or Chromium, the words alone for
+ * any other; nothing for a run that recorded no browser. */
+const browserItem = (bundle: ReportBundle) => {
+  const words = browserWords(bundle.browser);
+  return words === undefined
+    ? ''
+    : html`<li>
+        ${words.chromeLogo ? new Markup(CHROME_LOGO) : ''}<span class="sr">Browser: </span
+        >${words.text}
+      </li>`;
+};
+
 /** The time chip of a case: `0:05–0:12`, its playing marker, or nothing without times. */
 const timeChip = (span: CaseSpan | undefined) =>
   span === undefined
@@ -911,6 +925,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
               <li>
                 ${bundle.device.kind === 'mobile' ? phoneIcon : desktopIcon}${deviceWords(bundle.device)}
               </li>
+              ${browserItem(bundle)}
             </ul>
             ${promptBlock(spec.instructions)} ${filterBlock(bundle)}
           </header>

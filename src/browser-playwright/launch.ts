@@ -59,7 +59,12 @@ const launchAny = (headed: boolean) =>
 const open = (options: { readonly headed: boolean }) =>
   launchAny(options.headed).pipe(
     Effect.map(({ candidate, browser }: { candidate: Candidate; browser: PlaywrightBrowser }) => ({
-      info: { kind: candidate.kind, version: browser.version() },
+      info: {
+        kind: candidate.kind,
+        type: browser.browserType().name(),
+        channel: candidate.channel,
+        version: browser.version(),
+      },
       newSession: (session: {
         readonly device: Device;
         readonly video: { readonly dir: string; readonly path: string } | undefined;
