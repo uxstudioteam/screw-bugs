@@ -138,8 +138,10 @@ describe('walkthrough', () => {
     const hash = `'sha256-${base64(sha256(new TextEncoder().encode(WALKTHROUGH_SCRIPT)))}'`;
     expect(WALKTHROUGH_CSP).toContain(`script-src ${hash}`);
     expect(page).toContain(`<script>${WALKTHROUGH_SCRIPT}</script>`);
-    // The only outside link is the project's home; nothing loads from anywhere.
-    expect(page).not.toMatch(/(src|href)="https?:\/\/(?!github\.com\/uxstudioteam\/screw-bugs")/);
+    // The only outside links are the website and the project's home; nothing loads from anywhere.
+    expect(page).not.toMatch(
+      /(src|href)="https?:\/\/(?!screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
+    );
     expect(page).not.toMatch(/src="https?:/);
     expect(page.match(/<script/g)).toHaveLength(1);
     // Its favicon is inline too.

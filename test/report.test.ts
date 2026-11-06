@@ -276,7 +276,9 @@ describe('HTML report', () => {
     expect(page).toMatch(/role-actual[^]*?evidence\/02\/01-step3-failed\.png/);
     // Captioned with the name the job gave it, not the file name.
     expect(page).toMatch(/<span class="cap">\s*<span>Dashboard<\/span>/);
-    expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev|github\.com\/uxstudioteam\/))/);
+    expect(page).not.toMatch(
+      /(src|href)="(\/|[a-z]+:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/))/,
+    );
   });
 
   it('still renders the evidence of runs from before evidence was numbered', () => {
@@ -326,9 +328,9 @@ describe('HTML report', () => {
     // The only url() are the embedded fonts, inline too.
     expect(page.match(/url\(/g)).toHaveLength(2);
     expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
-    // Links out only to the target and the project's home; nothing loads from either.
+    // Links out only to the target, the website and the project's home; nothing loads from them.
     expect(page).not.toMatch(
-      /(src|href)="https?:\/\/(?!a\.dev|github\.com\/uxstudioteam\/screw-bugs")/,
+      /(src|href)="https?:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
     );
     expect(page).not.toMatch(/src="https?:/);
     // The policy: nothing from the network; images and video from the run folder; the script by
@@ -389,7 +391,7 @@ describe('HTML report', () => {
   });
 
   it('shows the animated bug of the page theme in the top bar, still where motion is reduced', () => {
-    const brand = page.slice(page.indexOf('<span class="brand">'), page.indexOf('class="when"'));
+    const brand = page.slice(page.indexOf('<a class="brand"'), page.indexOf('class="when"'));
     // One inline GIF per theme, decorative, at an integer scale of its 15-cell grid.
     expect(brand).toContain(`src="${BUG_GIF_ON_LIGHT}"`);
     expect(brand).toContain(`src="${BUG_GIF_ON_DARK}"`);
@@ -398,7 +400,11 @@ describe('HTML report', () => {
     expect(
       brand.match(/<img\s+src="data:image\/gif;base64,[^"]+"\s+alt=""\s+width="30"/g),
     ).toHaveLength(2);
-    expect(brand).toContain('<span>screw-bugs</span>');
+    // The bug and the wordmark link to the website.
+    expect(brand).toMatch(
+      /^<a class="brand" href="https:\/\/screwbugs\.dev" rel="noopener noreferrer"/,
+    );
+    expect(brand).toContain('<span class="brand-name">screwbugs.dev</span></a');
     // With less motion, the first frame as an SVG in the GIF's color.
     for (const color of [BUG_DARK, BUG_LIME])
       expect(brand).toContain(
