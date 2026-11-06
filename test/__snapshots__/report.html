@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-X6vDdC++2ZlGVkfHBsZ4BDRWwY7XMeNn3+JR5F67zEI=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-8d9hIuSZEuX5oIXlZn7M+eKfYBBqdP4PGKiU89hxuPQ=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -548,7 +548,7 @@ const player=(p,o)=>{
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
-  v.addEventListener('error',bad);if(v.error)bad();
+  v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));

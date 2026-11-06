@@ -15,6 +15,7 @@ import {
   launched,
   type On,
   outcome,
+  recorded,
   sessionOn,
   unchanged,
 } from './browser-input.js';
@@ -642,23 +643,6 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
    * (as under load) it pads the last frame by just 1 s, so a page that stops painting can give a
    * video of about 1 s however long it was open.
    */
-  const recorded = (browser: Chromium, dir: string, ms: number) =>
-    // Boundary: Playwright's API is promises.
-    Effect.tryPromise(async () => {
-      const context = await browser.newContext({
-        recordVideo: { dir, size: { width: 320, height: 200 } },
-        viewport: { width: 320, height: 200 },
-      });
-      const page = await context.newPage();
-      await page.setContent(
-        `<p id="t">Fixture</p><script>(function tick() {` +
-          `t.textContent = 'Fixture ' + Math.round(performance.now()); requestAnimationFrame(tick) })()</script>`,
-      );
-      await page.waitForTimeout(ms);
-      await context.close();
-      return page.video()!.path();
-    });
-
   it.live(
     'walkthrough: a session video that does not load keeps the others playing',
     () =>

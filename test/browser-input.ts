@@ -55,6 +55,26 @@ export const launched = Effect.acquireRelease(
 );
 
 /**
+ * A real video of a 320 x 200 page whose text changes every frame, about `ms` long, in `dir`:
+ * its path. Boundary: Playwright's API is promises.
+ */
+export const recorded = (browser: Chromium, dir: string, ms: number) =>
+  Effect.tryPromise(async () => {
+    const context = await browser.newContext({
+      recordVideo: { dir, size: { width: 320, height: 200 } },
+      viewport: { width: 320, height: 200 },
+    });
+    const page = await context.newPage();
+    await page.setContent(
+      `<p id="t">Fixture</p><script>(function tick() {` +
+        `t.textContent = 'Fixture ' + Math.round(performance.now()); requestAnimationFrame(tick) })()</script>`,
+    );
+    await page.waitForTimeout(ms);
+    await context.close();
+    return page.video()!.path();
+  });
+
+/**
  * A session on a real browser, on a served page made of `html`, with Playwright's own handle on
  * it to read what the page got. Without `observed`, the input it gets is not watched.
  */

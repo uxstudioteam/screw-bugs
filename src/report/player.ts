@@ -208,8 +208,10 @@ export const share = (ms: number, of: number | undefined) =>
  * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
- * takes the player's place, naming the file, while other sessions still play). Plain ES2020; no
- * backslashes, so it reads the same in the TypeScript source.
+ * takes the player's place, naming the file, while other sessions still play). A video that failed
+ * before the script ran is handled as one that fails later, once `player` has returned and the
+ * page has the handle its hooks use. Plain ES2020; no backslashes, so it reads the same in the
+ * TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -269,7 +271,7 @@ const player=(p,o)=>{
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
-  v.addEventListener('error',bad);if(v.error)bad();
+  v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
