@@ -3,7 +3,7 @@ import { statusLabel, type TextPart } from './view.js';
 
 /*
  * The pieces both HTML pages (the report and the walkthrough) are built from: escaped templates,
- * safe relative links, status icons and badges, and the theme switch.
+ * safe relative links, status icons, the top bar with the theme switch, and the prompt.
  */
 
 /** Markup that is already safe. Everything else that goes into the page is escaped. */
@@ -47,29 +47,6 @@ export const safeRelative = (path: string | undefined): string | undefined =>
     ? path
     : undefined;
 
-/* One distinct shape per status, so a status never depends on color alone. */
-export const icons: Record<CaseStatus | 'done' | 'skipped' | 'pen' | 'chip' | 'play', Markup> = {
-  passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
-  failed: html`<path d="M5 5l6 6M11 5l-6 6" />`,
-  blocked: html`<path d="M4 8h8" />`,
-  not_verified: html`<circle cx="8" cy="8" r="4.5" stroke-dasharray="2 2.2" />`,
-  done: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
-  skipped: html``,
-  pen: html`<path d="M3 13l1-3.5 6.5-6.5 2.5 2.5-6.5 6.5zM9.5 4l2.5 2.5" />`,
-  chip: html`<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /><path d="M6 6.5h4M6 9.5h4" />`,
-  play: html`<path d="M5 3.5l7.5 4.5-7.5 4.5z" />`,
-};
-
-export const icon = (kind: keyof typeof icons, extraClass = '') =>
-  html`<svg class="icon ${extraClass}" viewBox="0 0 16 16" aria-hidden="true">${icons[kind]}</svg>`;
-
-export const badge = (status: CaseStatus) =>
-  html`<span class="badge s-${status}">${icon(status)}<span>${statusLabel[status]}</span></span>`;
-
-/** Who wrote a part of the page: the agent's write-up, or code that ran the browser. */
-export const byAgent = html`<span class="by by-agent">${icon('pen')}Agent's write-up</span>`;
-export const byCode = html`<span class="by by-code">${icon('chip')}Decided by code</span>`;
-
 export const textParts = (parts: ReadonlyArray<TextPart>) =>
   parts.map((part) =>
     part.kind === 'text'
@@ -88,5 +65,63 @@ export const themeSwitch = html`<div
 >
   <button type="button" data-theme-set="light" aria-pressed="false">Light</button
   ><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button
-  ><button type="button" data-theme-set="system" aria-pressed="true">System</button>
+  ><button type="button" data-theme-set="system" aria-pressed="true">Auto</button>
 </div>`;
+
+/** The project's home, from `package.json`'s `repository`. */
+export const REPO_URL = 'https://github.com/uxstudioteam/screw-bugs';
+
+/* The glyph in each status's circle: one distinct shape per status. */
+const statusGlyphs: Record<CaseStatus, Markup> = {
+  passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
+  failed: html`<path d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" />`,
+  blocked: html`<path d="M4.5 8h7" />`,
+  not_verified: html`<path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3M8 11.6v.1" />`,
+};
+
+/** A status as an icon: a filled circle with its glyph. Always next to its words, never alone. */
+export const statusIcon = (status: CaseStatus) =>
+  html`<span class="st s-${status}" aria-hidden="true"
+    ><svg viewBox="0 0 16 16">${statusGlyphs[status]}</svg></span
+  >`;
+
+/** A status as an icon and its words, such as ✕ Failed. */
+export const statusTag = (status: CaseStatus) =>
+  html`<span class="tag s-${status}"
+    >${statusIcon(status)}<span class="st-label">${statusLabel[status]}</span></span
+  >`;
+
+/** screw-bugs' mark: a small pixel bug. */
+const logo = html`<svg viewBox="0 0 16 16" aria-hidden="true">
+  <path
+    d="M5 1h2v2H5zM9 1h2v2H9zM4 3h8v2H4zM2 5h2v2H2zM12 5h2v2h-2zM4 5h8v8H4zM1 8h3v2H1zM12 8h3v2h-3zM2 11h2v2H2zM12 11h2v2h-2zM6 13h4v2H6z"
+  />
+</svg>`;
+
+/**
+ * The top row of both pages: the brand, when the run started, and links (the other page, the
+ * project's GitHub) with the theme switch.
+ */
+export const topBar = (when: string, links: ReadonlyArray<Markup>) =>
+  html`<header class="top">
+    <span class="brand">${logo}<span>screw-bugs</span></span>
+    <span class="when">${when}</span>
+    <nav class="links" aria-label="Links">
+      ${links.map((link) => html`${link}<span class="sep" aria-hidden="true">|</span>`)}
+      <a href="${REPO_URL}" rel="noopener noreferrer">GitHub</a>
+      ${themeSwitch}
+    </nav>
+  </header>`;
+
+/**
+ * What the user asked, in quotes, clamped to two lines; the page's script offers the rest in place
+ * when it does not fit. Nothing when the job recorded no request.
+ */
+export const promptBlock = (text: string | undefined, extraClass = '') => {
+  const asked = text?.trim();
+  if (!asked) return '';
+  return html`<div class="${`prompt ${extraClass}`.trim()}">
+    <p class="prompt-text"><span class="sr">Asked: </span>“${asked}”</p>
+    <button type="button" class="prompt-more" aria-expanded="false" hidden>Show full prompt</button>
+  </div>`;
+};

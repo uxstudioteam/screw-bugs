@@ -138,13 +138,15 @@ describe('walkthrough', () => {
     const hash = `'sha256-${base64(sha256(new TextEncoder().encode(WALKTHROUGH_SCRIPT)))}'`;
     expect(WALKTHROUGH_CSP).toContain(`script-src ${hash}`);
     expect(page).toContain(`<script>${WALKTHROUGH_SCRIPT}</script>`);
-    expect(page).not.toMatch(/(src|href)="https?:/);
+    // The only outside link is the project's home; nothing loads from anywhere.
+    expect(page).not.toMatch(/(src|href)="https?:\/\/(?!github\.com\/uxstudioteam\/screw-bugs")/);
+    expect(page).not.toMatch(/src="https?:/);
     expect(page.match(/<script/g)).toHaveLength(1);
   });
 
   it('plays the first session and lists every session video for the player to move on to', () => {
     expect(page).toContain('id="wt-video"');
-    expect(page).toMatch(/data-session="1"\s+src="video\/session-1.webm"/);
+    expect(page).toMatch(/data-session="1"\s+src="video\/session-1.webm#t=0"/);
     expect(page).toContain('data-session="2" data-session-src="video/session-2.webm"');
   });
 
@@ -290,19 +292,19 @@ describe('walkthrough', () => {
       expect(fill).toContain('data-tb="0.1 0.1 0.5 0.05"');
       expect(fill).toContain('data-box="0.1 0.1 0.5 0.05"');
       expect(fill).not.toContain('data-at');
-      expect(WALKTHROUGH_SCRIPT).toContain("a.k==='fill'&&a.b&&t>=a.b0&&t<=a.b1");
+      expect(WALKTHROUGH_SCRIPT).toContain("x.k==='fill'&&x.b&&t>=x.b0&&t<=x.b1");
       const click = row(untimed, 'note-3');
       expect(click).toContain('data-act="click"');
       expect(click).toContain('data-al="Click &quot;Save&quot;"');
       expect(click).not.toContain('data-at');
       expect(click).not.toContain('data-pt');
-      expect(WALKTHROUGH_SCRIPT).toContain("a.k==='fill'||!(a.at>=0)?t>=a.t0&&t<=a.t1");
+      expect(WALKTHROUGH_SCRIPT).toContain("x.k==='fill'||!(x.at>=0)?t>=x.t0&&t<=x.t1");
     });
 
     it('draws nothing without its script: the cursor and the switch start hidden', () => {
       for (const id of ['wt-cursor', 'wt-ripple', 'wt-ring', 'wt-act', 'wt-cursor-toggle'])
         expect(acted).toMatch(new RegExp(`id="${id}"[^>]*hidden`));
-      expect(acted).toContain('Show cursor');
+      expect(acted).toMatch(/id="wt-cursor-on" checked \/> Cursor<\/label/);
       // Remembered like the theme, and storage that throws is survived.
       expect(WALKTHROUGH_SCRIPT).toContain("try{fon=localStorage.getItem(ck)!=='off'}catch(e){}");
       expect(WALKTHROUGH_SCRIPT).toContain("ck='screw-bugs-cursor'");
@@ -345,16 +347,17 @@ describe('walkthrough', () => {
     });
   });
 
-  it('lists the case that failed at the top and says why at the step that decided it', () => {
-    const top = page.slice(page.indexOf('wt-problems'), page.indexOf('</section>'));
+  it('lists the cases that did not pass, and says why at the step that decided it', () => {
+    const from = page.indexOf('class="wt-problems"');
+    const top = page.slice(from, page.indexOf('</section>', from));
     expect(top).toContain('The note shows in the list');
-    expect(top).toContain('badge s-failed');
+    expect(top).toContain('class="tag s-failed"');
     expect(top).toContain('data-s="2"');
     expect(top).toContain('data-t="0.9"');
     expect(top).toContain(ledger.cases[1]!.reason!.replaceAll('"', '&quot;'));
     const decided = row(page, 'saved-2');
     expect(decided).toContain('st-decided');
-    expect(decided).toContain('class="wt-why"');
+    expect(decided).toContain('class="wt-why s-failed"');
     expect(decided).toContain('The text did not appear within 5 s.');
   });
 
@@ -482,6 +485,6 @@ describe('report link to the walkthrough', () => {
       ...bundle,
       files: { ...bundle.files, walkthrough: runFiles.walkthrough },
     });
-    expect(linked).toMatch(/class="walkthrough-link" href="walkthrough.html"/);
+    expect(linked).toMatch(/<a href="walkthrough.html">Walkthrough<\/a>/);
   });
 });

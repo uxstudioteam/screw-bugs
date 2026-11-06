@@ -7,26 +7,49 @@ import {
   type Step,
   type StepAction,
 } from '../schema/index.js';
-import { badge, html, icon, Markup, safeRelative, textParts, themeSwitch } from './markup.js';
+import {
+  html,
+  Markup,
+  promptBlock,
+  safeRelative,
+  statusIcon,
+  statusTag,
+  textParts,
+  topBar,
+} from './markup.js';
+import {
+  controlsBlock,
+  PLAYER_JS,
+  playableSessions,
+  playerWindow,
+  shapeStyle,
+  share,
+  toggleButton,
+} from './player.js';
 import { cspHash } from './sha256.js';
 import { styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
-  stepText,
-  formatTime,
+  formatDate,
   formatTimecode,
   fragmentSeconds,
+  idleStretches,
   stepParts,
+  stepText,
   type StepView,
+  statusLabel,
+  urlAt,
+  urlTimeline,
 } from './view.js';
 
 /*
- * The walkthrough: one player for the run's video, and below it the script, every step of every
- * case in run order with its timecode. The step playing now is shown in full contrast and the
- * script keeps it in view; any timecode seeks the player there (switching to its session's video)
- * and plays. Cases that did not pass say why at the step that decided them, in the report's words.
- * Like the report it loads nothing from the network and links the video by relative path.
+ * The walkthrough: one player for the run's video, and under it (beside it, for a run on a phone)
+ * the script: every step of every case in run order with its timecode. The step playing now is the
+ * script's top row, highlighted; any timecode or row seeks the player there (switching to its
+ * session's video) and plays. Cases that did not pass say why at the step that decided them, in
+ * the report's words. Like the report it loads nothing from the network and links the video by
+ * relative path.
  */
 
 /**
@@ -41,31 +64,84 @@ export const BOX_AFTER_MS = 1200;
 export const GLIDE_S = 0.6;
 
 /**
- * The page's one script, allowed by its hash in the Content Security Policy. It sets the theme as
- * the report does. With a player, it marks the step playing now (the last step of the video's
- * session whose time is at or before the player's), keeps it in view in the script (without
- * motion when the reader prefers less), draws the box of the element it acted on over the video
- * while that was measured, makes timecodes seek (and switch session videos) instead of opening
- * the file, and goes on to the next session's video when one ends. A session video that does not
- * load is remembered as broken on its own: the note takes the player's place, naming that file,
- * while timecodes of the other sessions still load and play theirs (and bring the player back);
- * moving on skips broken ones. Without script, timecodes open the video file at their time, and
- * every step reads in full contrast.
+ * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
+ * player (see `PLAYER_JS`), it marks the step playing now (the last step of the video's session
+ * whose time is at or before the player's) and makes it the script's top row (without motion when
+ * the reader prefers less), draws the box of the element it acted on over the video while that was
+ * measured, makes timecodes and rows seek (and switch session videos) instead of opening the file,
+ * and, with "Skip inactive" on, jumps over the stretches where no step ran while it plays.
+ * "Expand" shows the whole script and makes the video smaller. A session video that does not load
+ * is remembered as broken on its own (see `PLAYER_JS`). Without script, timecodes open the video
+ * file at their time, and every step reads in full contrast.
  *
  * Over the video it also draws, from each step's recorded action (`stepAction`) and only for the
  * session playing, what the mouse and keyboard did: a cursor that shows from the first point the
- * mouse pressed, glides to each next one (eased, over at most `GLIDE_S` before it) and rests there, a ripple where and when it
- * pressed, a ring in place of the step's box around a field typed into (when that box shows: a
- * fill records no time or element of its own), and a short
+ * mouse pressed, glides to each next one (eased, over at most `GLIDE_S` before it) and rests
+ * there, a ripple where and when it pressed, a ring in place of the step's box around a field
+ * typed into (when that box shows: a fill records no time or element of its own), and a short
  * label of the action (the latest one that happened, else the one the cursor is gliding to; the
  * box's own label gives way to it; one whose time was not recorded is labelled while its step
- * plays, and has no cursor or ripple). All of
- * it follows the player's time, so seeking or pausing shows the state at that moment. With less
- * motion preferred, the cursor jumps instead of gliding and there is no ripple. A "Show cursor"
- * switch turns it off, remembered like the theme. Nothing is added to the page under test or to
- * the video.
+ * plays, and has no cursor or ripple). All of it follows the player's time, so seeking or pausing
+ * shows the state at that moment. With less motion preferred, the cursor jumps instead of gliding
+ * and there is no ripple. A "Cursor" switch turns it off, remembered like the theme. Nothing is
+ * added to the page under test or to the video.
  */
-export const WALKTHROUGH_SCRIPT = `(()=>{const d=document,r=d.documentElement,k='screw-bugs-theme';const set=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};let m='system';try{m=localStorage.getItem(k)||m}catch(e){}r.dataset.theme=m;const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;d.addEventListener('DOMContentLoaded',()=>{set(r.dataset.theme);const th=d.getElementById('theme');if(th)th.hidden=false;d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;set(b.dataset.themeSet);try{localStorage.setItem(k,b.dataset.themeSet)}catch(e){}});const v=d.getElementById('wt-video');if(!v)return;const w=d.querySelector('.wt'),fig=v.closest('.wt-player'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),note=d.getElementById('wt-unloaded');const srcs=new Map([...d.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));const order=[...srcs.keys()];const steps=[...d.querySelectorAll('.wt-step[data-t]')];const dead=new Set();let cur=v.dataset.session,on=null,down=null,ask=0,auto=false;w.classList.add('live');const hide=()=>{box.hidden=true};const show=s=>{down=s;v.pause();hide();update();w.classList.remove('live');fig.classList.add('broken');if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}};const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');w.classList.add('live');if(note)note.hidden=true};const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};const put=(e,x,y,w,h)=>{e.style.left=x+'px';e.style.top=y+'px';if(w!==undefined){e.style.width=w+'px';e.style.height=h+'px'}};const draw=(t,g)=>{if(down!==null||!g||!on||!on.dataset.box||t<Number(on.dataset.b0)||t>Number(on.dataset.b1))return hide();const [x,y,bw,bh]=on.dataset.box.split(' ').map(Number);put(box,g.x+x*g.w,g.y+y*g.h,bw*g.w,bh*g.h);box.querySelector('span').textContent=on.dataset.label||'';box.hidden=false};const C=d.getElementById('wt-cursor'),R=d.getElementById('wt-ripple'),G=d.getElementById('wt-ring'),L=d.getElementById('wt-act'),T=d.getElementById('wt-cursor-on'),ck='screw-bugs-cursor';const nums=x=>x?x.split(' ').map(Number):null;const acts=[...d.querySelectorAll('.wt-step[data-act][data-s]')].map(e=>({s:e.dataset.s,at:e.dataset.at?Number(e.dataset.at):NaN,t0:Number(e.dataset.t),t1:Number(e.dataset.a1),b0:Number(e.dataset.b0),b1:Number(e.dataset.b1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>(a.at>=0?a.at:a.t0)-(b.at>=0?b.at:b.t0));let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}const fx=(t,g)=>{C.hidden=R.hidden=G.hidden=L.hidden=true;box.querySelector('span').hidden=false;if(!fon||down!==null||!g)return;const m=still(),mine=acts.filter(a=>a.s===cur),ptr=mine.filter(a=>a.p),xy=p=>[g.x+p[0]*g.w,g.y+p[1]*g.h];let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;if(n&&a){const w=Math.min(${GLIDE_S},a?n.at-a.at:${GLIDE_S}),q=w>0?(t-n.at+w)/w:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}if(c){const [x,y]=xy(c);put(C,x-3,y-2);C.hidden=false}if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,[x,y]=xy(a.p);put(R,x,y);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}let f=null,l=null,u=null;for(const a of mine){if(a.k==='fill'&&a.b&&t>=a.b0&&t<=a.b1)f=a;if(a.k==='fill'||!(a.at>=0)?t>=a.t0&&t<=a.t1:t>=a.at&&t<=a.at+1.5)l=a;else if(!u&&a.p&&a.at>t&&a.at-t<=${GLIDE_S})u=a}l=l||u;if(f){const [x,y]=xy(f.b);put(G,x,y,f.b[2]*g.w,f.b[3]*g.h);G.hidden=false;box.hidden=true}if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){[x,y]=xy(l.p);x+=14;y+=20}else if(l.b){[x,y]=xy(l.b);y+=l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}box.querySelector('span').hidden=!L.hidden};if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}update()})}const update=()=>{const t=v.currentTime;let a=null;for(const s of steps){if(s.dataset.s===cur&&Number(s.dataset.t)<=t+0.02)a=s}if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');const p=panel.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top||q.bottom>p.bottom)panel.scrollBy({top:q.top-p.top-p.height/3,behavior:still()?'auto':'smooth'})}}const g=geo();draw(t,g);fx(t,g)};let raf=0;const tick=()=>{update();raf=v.paused?0:requestAnimationFrame(tick)};['timeupdate','seeked','loadedmetadata','pause'].forEach(n=>v.addEventListener(n,update));v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(tick)});addEventListener('resize',update);const load=(s,t,play,a=false)=>{const my=++ask;auto=a;if(dead.has(s))return show(s);if(s!==cur||!v.currentSrc||v.error){cur=s;v.dataset.session=s;v.src=srcs.get(s);v.load()}const go=()=>{if(my!==ask)return;auto=false;fine();v.currentTime=t;update();if(play)v.play().catch(()=>{})};if(v.readyState>0)go();else v.addEventListener('loadedmetadata',go,{once:true})};const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};v.addEventListener('error',bad);if(v.error)bad();v.addEventListener('ended',()=>{const n=next(cur);if(n!==undefined)load(n,0,true,true)});d.addEventListener('click',e=>{const a=e.target.closest('a[data-t]');if(!a||!srcs.has(a.dataset.s))return;e.preventDefault();if(fig.getBoundingClientRect().bottom<0)fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});load(a.dataset.s,Number(a.dataset.t),true)})})})();`;
+export const WALKTHROUGH_SCRIPT = `(()=>{${PLAYER_JS}
+d.addEventListener('DOMContentLoaded',()=>{
+  chrome();
+  const v=d.getElementById('wt-video');if(!v)return;
+  const w=d.querySelector('.wt'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box');
+  const steps=[...d.querySelectorAll('.wt-step[data-t]')];
+  const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
+  const skipB=d.getElementById('wt-skip'),expB=d.getElementById('wt-expand');
+  let on=null,skip=!!skipB&&skipB.getAttribute('aria-pressed')==='true',P=null;
+  w.classList.add('live');
+  const hide=()=>{box.hidden=true};
+  const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};
+  const put=(e,x,y,bw,bh)=>{e.style.left=x+'px';e.style.top=y+'px';if(bw!==undefined){e.style.width=bw+'px';e.style.height=bh+'px'}};
+  const draw=(t,g)=>{if(P.down()!==null||!g||!on||!on.dataset.box||t<Number(on.dataset.b0)||t>Number(on.dataset.b1))return hide();const b=on.dataset.box.split(' ').map(Number);put(box,g.x+b[0]*g.w,g.y+b[1]*g.h,b[2]*g.w,b[3]*g.h);box.querySelector('span').textContent=on.dataset.label||'';box.hidden=false};
+  const C=d.getElementById('wt-cursor'),R=d.getElementById('wt-ripple'),G=d.getElementById('wt-ring'),L=d.getElementById('wt-act'),T=d.getElementById('wt-cursor-on'),ck='screw-bugs-cursor';
+  const nums=x=>x?x.split(' ').map(Number):null;
+  const acts=[...d.querySelectorAll('.wt-step[data-act][data-s]')].map(e=>({s:e.dataset.s,at:e.dataset.at?Number(e.dataset.at):NaN,t0:Number(e.dataset.t),t1:Number(e.dataset.a1),b0:Number(e.dataset.b0),b1:Number(e.dataset.b1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>(a.at>=0?a.at:a.t0)-(b.at>=0?b.at:b.t0));
+  let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}
+  const fx=(t,g)=>{
+    C.hidden=R.hidden=G.hidden=L.hidden=true;box.querySelector('span').hidden=false;
+    if(!fon||P.down()!==null||!g)return;
+    const m=still(),mine=acts.filter(a=>a.s===P.cur()),ptr=mine.filter(a=>a.p),xy=p=>[g.x+p[0]*g.w,g.y+p[1]*g.h];
+    let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});
+    const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;
+    if(n&&a){const gw=Math.min(${GLIDE_S},n.at-a.at),q=gw>0?(t-n.at+gw)/gw:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}
+    if(c){const xy0=xy(c);put(C,xy0[0]-3,xy0[1]-2);C.hidden=false}
+    if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,xy1=xy(a.p);put(R,xy1[0],xy1[1]);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}
+    let f=null,l=null,u=null;
+    for(const x of mine){if(x.k==='fill'&&x.b&&t>=x.b0&&t<=x.b1)f=x;if(x.k==='fill'||!(x.at>=0)?t>=x.t0&&t<=x.t1:t>=x.at&&t<=x.at+1.5)l=x;else if(!u&&x.p&&x.at>t&&x.at-t<=${GLIDE_S})u=x}
+    l=l||u;
+    if(f){const xy2=xy(f.b);put(G,xy2[0],xy2[1],f.b[2]*g.w,f.b[3]*g.h);G.hidden=false;box.hidden=true}
+    if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){const q=xy(l.p);x=q[0]+14;y=q[1]+20}else if(l.b){const q=xy(l.b);x=q[0];y=q[1]+l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}
+    box.querySelector('span').hidden=!L.hidden;
+  };
+  const anchor=a=>{panel.scrollTo({top:Math.max(0,a.offsetTop-6),behavior:still()?'auto':'smooth'})};
+  const tick=t=>{
+    const cur=P.cur();
+    if(skip&&!v.paused&&!v.seeking){const gap=idle.find(x=>x.s===cur&&t>=x.a&&t<x.b-0.05);if(gap){v.currentTime=gap.b;return}}
+    let a=null;for(const s of steps){if(s.dataset.s===cur&&Number(s.dataset.t)<=t+0.02)a=s}
+    if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');anchor(a)}}
+    const g=geo();draw(t,g);fx(t,g);
+  };
+  P=player('wt',{tick,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
+  if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}P.update()})}
+  if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip))});
+  if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});
+  d.addEventListener('click',e=>{
+    const t=e.target;if(!(t instanceof Element))return;
+    const a=t.closest('a[data-t][data-s],.wt-step[data-t][data-s]');if(!a||!P.has(a.dataset.s))return;
+    e.preventDefault();const fig=v.closest('.player');
+    if(fig.getBoundingClientRect().bottom<0)fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});
+    P.load(a.dataset.s,Number(a.dataset.t),true);
+  });
+  P.update();
+});
+})();`;
 
 const scriptTag = new Markup(`<script>${WALKTHROUGH_SCRIPT}</script>`);
 
@@ -74,21 +150,67 @@ export const WALKTHROUGH_CSP =
   "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
   `style-src 'unsafe-inline'; script-src ${cspHash(WALKTHROUGH_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
-const walkthroughStyles = `
-.wt-top { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin: 18px 0 0; }
-.wt-top h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
-.wt-report { font-weight: 600; }
-.wt-problems { margin: 18px 0 0; padding: 12px 16px; border: 1px solid var(--rule-2); border-radius: 4px; background: var(--paper); }
-.wt-problems h2 { margin: 0 0 8px; }
-.wt-problems ul { list-style: none; margin: 0; padding: 0; }
-.wt-problems li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--rule); }
-.wt-problems li:first-child { border-top: 0; }
-.wt-problems .why { overflow-wrap: anywhere; }
-.wt-player { margin: 20px 0 0; }
-.wt-screen { position: relative; }
-.wt-screen video { display: block; width: 100%; max-height: 48vh; aspect-ratio: auto 16 / 10; background: var(--player); border-radius: 6px; }
+const walkthroughStyles = /* css */ `
+.wt { max-width: 1440px; margin: 0 auto; padding-bottom: 56px; }
+.wt > .prompt { margin-top: 8px; padding: 0 32px; }
+.wt .alert { max-width: 760px; margin: 18px auto 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); overflow-wrap: anywhere; }
+.wt .alert strong { color: var(--fail-text); }
+.wt-main { display: grid; justify-items: center; gap: 28px; padding: 22px 32px 0; }
+.wt-stage { width: min(932px, 100%, calc((100vh - 300px) * var(--arw, 1.6))); }
+.wt-stage .controls { width: min(810px, 100%); }
+.device-mobile .wt-stage { width: min(540px, 100%); }
+.device-mobile .wt-stage .window { width: min(360px, 100%, calc((100vh - 290px) * var(--arw, .46) + 16px)); margin: 0 auto; }
+.wt.expanded .wt-stage { width: min(640px, 100%, calc((50vh - 160px) * var(--arw, 1.6))); }
+.device-mobile.wt.expanded .wt-stage .window { width: min(260px, 100%, calc((60vh - 200px) * var(--arw, .46) + 16px)); }
+.wt-notes { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); text-align: center; }
+.wt-notes li { margin: 4px 0; overflow-wrap: anywhere; }
+.wt-panel { width: min(708px, 100%); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 16px 0; }
+.wt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 10px; }
+.wt-panel-head h2 { margin: 0; font: 400 12px/1.4 var(--sans); color: var(--muted); }
+.wt-expand { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--subtle); font: 12.5px/1 var(--sans); cursor: pointer; }
+.wt-expand .icon { width: 13px; height: 13px; }
+.wt-script { position: relative; list-style: none; margin: 0; padding: 0 0 8px; }
+.wt.live .wt-script { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+.wt:not(.live) .wt-expand { display: none; }
+.wt.live .wt-script { -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent); mask-image: linear-gradient(to bottom, #000 62%, transparent); }
+.wt.live .wt-script::after { content: ""; display: block; height: 240px; }
+.wt.expanded .wt-script { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.wt.expanded .wt-script::after { display: none; }
+.wt-case { padding: 0; }
+.wt-case-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 2px; padding: 0 16px; font-size: 12.5px; color: var(--muted); }
+.wt-case:first-child .wt-case-head { margin-top: 0; }
+.wt-case-head h3 { margin: 0; font: 500 12.5px/1.4 var(--sans); color: var(--muted); }
+.wt-case-head .st { width: 16px; height: 16px; }
+.wt-case-head .st svg { width: 11px; height: 11px; }
+.case-n { font: 11.5px var(--mono); }
+.wt-case-note { margin: 2px 16px 6px; font-size: 12.5px; color: var(--muted); }
+.wt-steps { list-style: none; margin: 0; padding: 0; }
+.wt-step { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 56px; padding: 8px 16px; border-radius: 10px; font-size: 16px; color: var(--text); }
+.wt.live .wt-step { color: var(--muted); cursor: pointer; }
+.wt.live .wt-step.on { background: var(--accent-subtle); color: var(--text); font-size: 18px; font-weight: 500; min-height: 60px; }
+.wt-pill { justify-self: start; display: inline-block; min-width: 72px; text-align: center; font: 13px/1 var(--mono); padding: 8px 10px; border-radius: 999px; background: var(--subtle); color: var(--text); text-decoration: none; }
+.wt.live .wt-pill { color: var(--muted); }
+.wt.live .wt-step.on .wt-pill { background: var(--accent); color: var(--on-accent); font-weight: 500; }
+a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
+.wt-pill.off { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
+.wt-text { overflow-wrap: anywhere; }
+.wt-text code { font-size: .85em; padding: 1px 5px; border-radius: 4px; background: var(--subtle); }
+.wt-state { font-size: 12px; color: var(--muted); margin-left: 6px; font-weight: 400; }
+.wt-why { grid-column: 2; margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg-2); color: var(--st); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; white-space: pre-wrap; display: flex; gap: 8px; align-items: flex-start; }
+.wt-case-why { margin: 4px 16px 8px; }
+.wt-why .tag { display: inline-flex; gap: 6px; align-items: center; flex: none; }
+.wt-why .st { width: 18px; height: 18px; }
+.wt-problems { width: min(708px, 100%); }
+.wt-problems h2 { margin: 0 0 8px; font: 500 14px/1.3 var(--sans); }
+.wt-problems ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wt-problems li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 10px; align-items: center; font-size: 14px; }
+.wt-problems .wt-pill { min-width: 64px; padding: 6px 8px; font-size: 12px; }
+.wt-problems .why { overflow-wrap: anywhere; color: var(--muted); }
+.wt-problems .why a { color: var(--text); }
+.wt .foot { width: min(708px, 100%); margin: 28px auto 0; padding: 0 16px; font-size: 12.5px; color: var(--muted); }
+
+/* What is drawn over the video: the step's box, the cursor, ripples, typing rings, labels. */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
-.wt-box[hidden] { display: none; }
 .wt-box span { position: absolute; left: -2px; top: 100%; margin-top: 9px; font: 600 11px/1.4 var(--sans); color: #fff; background: var(--mark-step); padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
 .wt-cursor, .wt-ripple, .wt-ring, .wt-act { position: absolute; pointer-events: none; }
 .wt-cursor { width: 22px; height: 22px; z-index: 4; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)); }
@@ -96,51 +218,34 @@ const walkthroughStyles = `
 .wt-ripple { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--mark-step); background: rgba(47, 111, 214, .22); z-index: 3; }
 .wt-ring { border-radius: 4px; box-shadow: 0 0 0 3px var(--mark-step), 0 0 0 7px rgba(47, 111, 214, .28); z-index: 2; }
 .wt-act { z-index: 5; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px/1.45 var(--sans); color: #fff; background: rgba(17, 17, 17, .88); padding: 3px 8px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
-.wt-cursor[hidden], .wt-ripple[hidden], .wt-ring[hidden], .wt-act[hidden] { display: none; }
-.wt-controls { display: flex; justify-content: flex-end; margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
-.wt-controls label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
-.wt-controls label[hidden] { display: none; }
-.wt-player.broken .wt-controls { display: none; }
-.wt-player .unloaded { margin: 0; padding: 28px 20px; border: 1px dashed var(--rule-2); border-radius: 6px; background: var(--paper); text-align: center; overflow-wrap: anywhere; }
-.wt-player.broken .wt-screen { display: none; }
-.wt-novideo { margin: 20px 0 0; padding: 12px 16px; border: 1px dashed var(--rule-2); border-radius: 4px; background: var(--paper); }
-.wt-script { list-style: none; margin: 14px 0 0; padding: 0 4px 0 0; max-height: 48vh; overflow-y: auto; border-top: 1px solid var(--ink); }
-.wt-case { padding: 14px 0 10px; border-bottom: 1px solid var(--rule); }
-.wt-case-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; font-size: 15px; }
-.wt-case-head h2 { margin: 0; font-size: 15.5px; }
-.wt-case-head .case-n { font: 500 12px var(--mono); color: var(--ink-3); }
-.wt-case-note { margin: 0 0 8px; font-size: 13px; color: var(--ink-3); }
-.wt-steps { list-style: none; margin: 0; padding: 0; }
-.wt-step { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 5px 0; color: var(--ink); }
-.wt-pill { justify-self: start; display: inline-block; min-width: 58px; text-align: center; font: 600 12.5px/1.5 var(--mono); padding: 1px 8px; border-radius: 999px; background: var(--ink); color: var(--bg); text-decoration: none; }
-a.wt-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.wt-pill.off { background: transparent; color: var(--ink-3); border: 1px dashed var(--rule-2); }
-.wt-text { overflow-wrap: anywhere; }
-.wt-text code { padding: 1px 5px; border-radius: 3px; background: var(--paper); }
-.wt-state { font-size: 12px; color: var(--ink-3); margin-left: 6px; }
-.wt-why { grid-column: 2; margin: 4px 0 2px; padding: 8px 12px; border-radius: 4px; background: var(--c-bg); color: var(--ink); box-shadow: inset 3px 0 0 var(--c); overflow-wrap: anywhere; white-space: pre-wrap; }
-.wt-why .badge { margin-right: 6px; }
-.wt.live .wt-step { color: var(--ink-3); }
-.wt.live .wt-step .wt-pill:not(.off) { background: var(--rule); color: var(--ink-3); }
-.wt.live .wt-step.on { color: var(--ink); }
-.wt.live .wt-step.on .wt-pill:not(.off) { background: var(--ink); color: var(--bg); }
-.wt.live .wt-step .wt-why { color: var(--ink); }
-.wt.live .wt-case-head .case-n { color: var(--ink-3); }
-.wt.live .wt-case.on .wt-case-head .case-n { color: var(--ink); font-weight: 700; }
-@media (max-width: 680px) { .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 8px; } }
-`;
 
-/** A session whose video can be played here: its number and relative path. */
-interface Playable {
-  readonly number: number;
-  readonly src: string;
+/* A run on a phone, on a wide screen: the phone and its controls on the left, the script beside. */
+@media (min-width: 901px) {
+  .device-mobile .wt-main { grid-template-columns: auto minmax(0, 516px); justify-content: center; align-items: center; gap: 64px; }
+  .device-mobile .wt-problems { grid-column: 1 / -1; }
 }
-
-const playableSessions = (bundle: ReportBundle): ReadonlyArray<Playable> =>
-  (bundle.ledger.sessions ?? []).flatMap((session) => {
-    const src = safeRelative(session.video);
-    return src === undefined ? [] : [{ number: session.number, src }];
-  });
+/* Phones: one column, the player pinned on top while the script scrolls under it. */
+@media (max-width: 900px) {
+  .wt > .prompt { padding: 0 16px; }
+  .wt > .prompt .prompt-text { -webkit-line-clamp: 1; line-clamp: 1; }
+  .wt-main { padding: 12px 12px 0; gap: 16px; }
+  .wt-stage { position: sticky; top: 0; z-index: 2; width: 100%; padding: 8px 0 10px; background: var(--bg); }
+  .wt-stage .window { box-shadow: none; }
+  .device-mobile .wt-stage { width: 100%; }
+  .device-mobile .wt-stage .player { padding: 10px 0; border-radius: 14px; background: var(--subtle); }
+  .device-mobile .wt-stage .window { width: min(224px, calc((44vh - 60px) * var(--arw, .46) + 16px)); margin: 0 auto; box-shadow: var(--shadow); }
+  .wt.expanded .wt-stage .screen { max-height: 96px; }
+  .device-mobile.wt.expanded .wt-stage .window { width: 120px; }
+  .wt-stage .controls { gap: 8px; margin-top: 10px; }
+  .wt-panel { padding: 10px 8px 0; }
+  .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; min-height: 46px; padding: 6px 8px; font-size: 15px; }
+  .wt.live .wt-step.on { font-size: 16px; }
+  .wt-pill { min-width: 58px; padding: 7px 6px; font-size: 12px; }
+  .play, .full { width: 44px; height: 44px; }
+  .speed button { height: 38px; }
+  .wt.live .wt-script { max-height: 48vh; }
+}
+`;
 
 const sessionOf = (entry: CaseEntry) => entry.session ?? 1;
 
@@ -302,6 +407,11 @@ const stepLabel = (step: StepView) => (step.index === 0 ? 'Opening page' : `Step
 
 const notRun = { 'not-run': 'not run', unknown: '', done: '', decided: '' } as const;
 
+const why = (entry: CaseEntry, extraClass = '') =>
+  html`<p class="${`wt-why s-${entry.status}${extraClass}`}">
+    ${statusTag(entry.status)}<span>${entry.reason}</span>
+  </p>`;
+
 const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
   const session = sessionOf(entry);
@@ -344,7 +454,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
           : ''
       }${notRun[step.state] ? html` <span class="wt-state">(${notRun[step.state]})</span>` : ''}</span
     >
-    ${decided && entry.reason ? html`<p class="wt-why">${badge(entry.status)}${entry.reason}</p>` : ''}
+    ${decided && entry.reason ? why(entry) : ''}
   </li>`;
 };
 
@@ -352,12 +462,6 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
   const { entry } = view;
   const session = sessionOf(entry);
   const decidedShown = view.steps.some((s) => s.state === 'decided');
-  const why =
-    entry.reason && !decidedShown
-      ? html`<p class="wt-why wt-case-why s-${entry.status}">
-          ${badge(entry.status)}${entry.reason}
-        </p>`
-      : '';
   const timedButNoVideo =
     view.steps.some((s) => s.timing !== undefined) && !sessions.has(session)
       ? html`<p class="wt-case-note">
@@ -367,10 +471,13 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
   return html`<li class="wt-case s-${entry.status}" id="${`wt-${entry.id}`}">
     <div class="wt-case-head">
       <span class="case-n">${String(position).padStart(2, '0')}</span>
-      <h2>${entry.title}</h2>
-      ${badge(entry.status)} ${pill(sessions, session, entry.startMs, `case ${entry.title}`)}
+      ${statusIcon(entry.status)}
+      <h3>${entry.title}</h3>
+      <span class="${entry.status === 'passed' ? 'sr' : 'st-label'}"
+        >${statusLabel[entry.status]}</span
+      >
     </div>
-    ${timedButNoVideo}${why}
+    ${timedButNoVideo}${entry.reason && !decidedShown ? why(entry, ' wt-case-why') : ''}
     ${
       view.steps.length > 0
         ? html`<ol class="wt-steps">
@@ -386,7 +493,7 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
   const failing = views.filter((v) => v.entry.status !== 'passed');
   if (failing.length === 0) return '';
   return html`<section class="wt-problems" aria-labelledby="wt-problems-title">
-    <h2 id="wt-problems-title" class="label">Did not pass</h2>
+    <h2 id="wt-problems-title">Did not pass</h2>
     <ul>
       ${failing.map((view) => {
         const { entry } = view;
@@ -399,7 +506,7 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
                 >${ms !== undefined ? formatTimecode(ms) : 'see'}</a
               >`;
         return html`<li class="s-${entry.status}">
-          ${at}${badge(entry.status)}<span class="why"
+          ${at}${statusTag(entry.status)}<span class="why"
             ><a href="${`#wt-${entry.id}`}">${entry.title}</a>${
               entry.reason ? html`: ${entry.reason}` : ''
             }</span
@@ -409,6 +516,10 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
     </ul>
   </section>`;
 };
+
+const expandIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M5 6l3-3 3 3M5 10l3 3 3-3" />
+</svg>`;
 
 /**
  * The run's walkthrough as a self-contained page, written next to its `report.html`: inline CSS,
@@ -420,62 +531,82 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
   const views = caseViews(bundle);
   const playable = playableSessions(bundle);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
+  const firstCase = ledger.cases.find((c) => sessions.has(sessionOf(c)) && c.startMs !== undefined);
   const first =
-    playable.find((p) =>
-      ledger.cases.some((c) => sessionOf(c) === p.number && c.startMs !== undefined),
-    ) ?? playable[0];
+    playable.find((p) => p.number === (firstCase && sessionOf(firstCase))) ?? playable[0];
   const timed = ledger.cases.some((c) => (c.steps ?? []).length > 0);
-  const host = URL.canParse(spec.url) ? new URL(spec.url).host : spec.url;
   const report = safeRelative(bundle.files.html) ?? runFiles.html;
-  const passed = ledger.cases.filter((c) => c.status === 'passed').length;
   const missingVideo = (ledger.sessions ?? []).filter((s) => s.videoProblem || !s.video);
-  const player =
+  const actions = views.reduce((n, v) => n + v.steps.length, 0);
+  const urls = urlTimeline(bundle, views);
+  const idle = idleStretches(bundle);
+  const overlay = html`<div class="wt-box" id="wt-box" hidden><span></span></div>
+    <div class="wt-ring" id="wt-ring" hidden></div>
+    <div class="wt-ripple" id="wt-ripple" hidden></div>
+    ${cursorSvg}
+    <span class="wt-act" id="wt-act" hidden></span>`;
+  const notes = html`${
+    first !== undefined && !timed
+      ? html`<li>This run recorded no step times, so the steps cannot be played from here.</li>`
+      : ''
+  }${
+    first !== undefined
+      ? missingVideo.map(
+          (s) =>
+            html`<li>
+              Session ${s.number}: video missing or
+              incomplete${s.videoProblem ? `: ${s.videoProblem}` : '.'}
+            </li>`,
+        )
+      : ''
+  }${
+    playable.length > 1
+      ? html`<li>
+          ${playable.length} session videos; the player moves on to the next when one ends.
+        </li>`
+      : ''
+  }`;
+  const stage =
     first === undefined
-      ? html`<p class="wt-novideo" role="note">
+      ? html`<p class="novideo" role="note">
           <strong>This run has no video</strong>, so the times below cannot be played. The steps and
           results are still listed.
         </p>`
-      : html`<figure class="wt-player">
-          <div class="wt-screen">
-            <video
-              id="wt-video"
-              controls
-              preload="metadata"
-              playsinline
-              data-session="${String(first.number)}"
-              src="${first.src}"
-            ></video>
-            <div class="wt-box" id="wt-box" hidden><span></span></div>
-            <div class="wt-ring" id="wt-ring" hidden></div>
-            <div class="wt-ripple" id="wt-ripple" hidden></div>
-            ${cursorSvg}
-            <span class="wt-act" id="wt-act" hidden></span>
-          </div>
-          <div class="wt-controls">
-            <label id="wt-cursor-toggle" hidden
-              ><input type="checkbox" id="wt-cursor-on" checked /> Show cursor</label
-            >
-          </div>
-          <p class="unloaded" id="wt-unloaded" hidden>
-            <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this
-            page from its run folder in a browser, or open the file directly.
-          </p>
-          <ul hidden>
-            ${playable.map(
-              (p) =>
-                html`<li data-session="${String(p.number)}" data-session-src="${p.src}">
-                  ${p.src}
-                </li>`,
-            )}
-          </ul>
-          ${
-            playable.length > 1
-              ? html`<figcaption class="note">
-                  ${playable.length} session videos; the player moves on to the next when one ends.
-                </figcaption>`
-              : ''
-          }
-        </figure>`;
+      : html`${playerWindow({
+          prefix: 'wt',
+          sessions: playable,
+          first,
+          startMs: 0,
+          urls,
+          initialUrl: urlAt(urls, first.number, 0),
+          overlay,
+          extraClass: 'wt-player',
+        })}
+        ${controlsBlock({
+          prefix: 'wt',
+          bundle,
+          sessions: playable,
+          progress: true,
+          label: 'Seek in the recording',
+          marks: (session, length) =>
+            idle
+              .filter((g) => g.session === session)
+              .map(
+                (g) =>
+                  html`<span
+                    class="idle"
+                    data-a="${fragmentSeconds(g.fromMs)}"
+                    data-b="${fragmentSeconds(g.toMs)}"
+                    style="${`left:${share(g.fromMs, length)};width:${share(g.toMs - g.fromMs, length)}`}"
+                  ></span>`,
+              ),
+          toggles: html`${idle.length > 0 ? toggleButton('wt-skip', html`Skip<span class="wide"> inactive</span>`, true) : ''}<label
+              class="toggle"
+              id="wt-cursor-toggle"
+              hidden
+              ><input type="checkbox" id="wt-cursor-on" checked /> Cursor</label
+            >`,
+        })}`;
   const page = html`<!doctype html>
     <html lang="en">
       <head>
@@ -490,19 +621,9 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
       </head>
       <body>
         ${scriptTag}
-        <div class="${`page wt device-${bundle.device.kind}`}">
-          <header class="masthead">
-            <span class="brand">screw-bugs <span class="brand-sub">walkthrough</span></span>
-            <span class="job"><code>${bundle.jobId}</code></span>
-            <a class="wt-report" href="${report}">Full report</a>
-            ${themeSwitch}
-          </header>
-          <div class="wt-top">
-            <h1>
-              ${`${passed} of ${ledger.cases.length} ${ledger.cases.length === 1 ? 'case' : 'cases'} passed`}
-            </h1>
-            <p class="kicker">${host} · ${bundle.device.label} · ${formatTime(bundle.startedAt)}</p>
-          </div>
+        <div class="${`wt device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
+          ${topBar(formatDate(bundle.startedAt), [html`<a class="wt-report" href="${report}">Full report</a>`])}
+          ${promptBlock(spec.instructions)}
           ${
             ledger.error
               ? html`<div class="alert" role="note">
@@ -510,29 +631,34 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
                 </div>`
               : ''
           }
-          ${problemsBlock(views, sessions)} ${player}
-          ${
-            first !== undefined && !timed
-              ? html`<p class="wt-novideo" role="note">
-                  This run recorded no step times, so the steps below cannot be played from here.
-                </p>`
-              : ''
-          }
-          ${
-            first !== undefined && missingVideo.length > 0
-              ? html`<p class="wt-case-note">
-                  ${missingVideo.map(
-                    (s) =>
-                      html`Session ${s.number}: video missing or
-                      incomplete${s.videoProblem ? `: ${s.videoProblem}` : '.'} `,
-                  )}
-                </p>`
-              : ''
-          }
-          <h2 class="label" id="wt-script-title">Script ${icon('chip')} decided by code</h2>
-          <ol class="wt-script" id="wt-script" aria-labelledby="wt-script-title">
-            ${views.map((view, i) => caseBlock(view, i + 1, sessions))}
-          </ol>
+          <main class="wt-main">
+            <div class="wt-stage">
+              ${stage}
+              <ul class="wt-notes">
+                ${notes}
+              </ul>
+            </div>
+            <section class="wt-panel" aria-labelledby="wt-script-title">
+              <div class="wt-panel-head">
+                <h2 id="wt-script-title">
+                  Script · ${actions} ${actions === 1 ? 'action' : 'actions'} · decided by code
+                </h2>
+                <button
+                  type="button"
+                  class="wt-expand"
+                  id="wt-expand"
+                  aria-expanded="false"
+                  aria-controls="wt-script"
+                >
+                  ${expandIcon}<span>Expand</span>
+                </button>
+              </div>
+              <ol class="wt-script" id="wt-script">
+                ${views.map((view, i) => caseBlock(view, i + 1, sessions))}
+              </ol>
+            </section>
+            ${problemsBlock(views, sessions)}
+          </main>
           <p class="foot">
             Statuses decided by code in a real browser. Boxes over the video mark the element a step
             acted on, measured as it ran; none is drawn where it was not measured. The cursor,
