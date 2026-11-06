@@ -73,7 +73,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * player (see `PLAYER_JS`): the player's column learns where its top is (`--rp-top`) as the page
  * scrolls, resizes or its heading changes, so the player, its controls and the case playing now
  * fit on screen together wherever they are; the case at the reading line (30% down the view under the sticky top
- * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it and loops it; a click
+ * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it and loops it
+ * (a case with no video to play stops the player, which says so in the video's place); a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
  * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
  * follows the playhead. The status filters hide cards (a hidden current case hands over to the
@@ -97,20 +98,21 @@ d.addEventListener('DOMContentLoaded',()=>{
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
   const line=()=>{const b=topEdge();if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-left');return s?s.getBoundingClientRect().bottom+24:b+120}return Math.round(b+(innerHeight-b)*0.3)};
-  const chip=c=>{if(!timed(c)||!P||!P.has(c.dataset.s))return 'No video';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
+  const playable=c=>timed(c)&&!!P&&P.has(c.dataset.s);
+  const chip=c=>{if(!playable(c)||P.down()!==null)return '';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
   const paintNow=()=>{
     if(!np||!cur)return;
     np.querySelector('.np-st').replaceChildren(cur.querySelector('.case-head .st').cloneNode(true));
     np.querySelector('.np-n').textContent=cur.dataset.i+' / '+N;
     np.querySelector('.np-title').textContent=cur.querySelector('.case-go').textContent;
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
-    np.querySelector('.np-chip span').textContent=chip(cur);
+    const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
   const toCard=c=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
     if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
-    if(seek&&P&&timed(c)&&P.has(c.dataset.s)){const a=span(c)[0];lastT=a;P.load(c.dataset.s,a,!P.v.paused)}
+    if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;P.load(c.dataset.s,a,P.playing())}else P.none()}
     if(scroll)toCard(c);
   };
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
@@ -126,6 +128,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
+    broken:paintNow,fine:paintNow,
     tick:t=>{
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       if(loop){if(timed(cur)&&cur.dataset.s===s){const x=span(cur);if(!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}}}
@@ -244,6 +247,7 @@ const reportStyles = /* css */ `
 .np-n { font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font: var(--t-heading-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-chip { background: var(--accent-subtle); color: var(--text); }
+.np-chip.none svg { display: none; }
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
@@ -778,6 +782,8 @@ const playerBlock = (
       startMs,
       urls,
       initialUrl: urlAt(urls, first.number, startMs),
+      none: html`<strong>This case has no video</strong>, so it cannot be played. Its result and
+        screenshots are in its card.`,
     })}
     ${controlsBlock({
       prefix: 'rp',

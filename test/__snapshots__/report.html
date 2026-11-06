@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-8d9hIuSZEuX5oIXlZn7M+eKfYBBqdP4PGKiU89hxuPQ=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-YwfXBn85NyXL2DDjVBhntRHq7xI2+IJoU1P2b15FhvE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -333,6 +333,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .np-n { font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font: var(--t-heading-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-chip { background: var(--accent-subtle); color: var(--text); }
+.np-chip.none svg { display: none; }
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
@@ -519,7 +520,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
-  const dead=new Set();let cur=v.dataset.session,down=null,ask=0,auto=false,rate=1,raf=0,drag=false;
+  const dead=new Set(),empty=d.getElementById(p+'-none');let cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const track=()=>tracks.find(t=>t.dataset.s===cur);
@@ -531,12 +532,14 @@ const player=(p,o)=>{
     now.textContent=clock(t);total.textContent=clock(L);
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
-    if(url){let u='';for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
+    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
-  const show=s=>{down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
-  const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(o.fine)o.fine()};
+  const show=s=>{if(down===null)held=!v.paused;down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(empty)empty.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
+  const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(empty)empty.hidden=true;if(o.fine)o.fine()};
+  const none=()=>{if(down===null)held=!v.paused;++ask;auto=false;down='';v.pause();fig.classList.add('broken');c.hidden=true;if(note)note.hidden=true;if(empty)empty.hidden=false;paint();if(o.broken)o.broken()};
+  const playing=()=>down===null?!v.paused:held;
   const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));
   const load=(s,t,go,a)=>{
     const my=++ask;auto=!!a;if(dead.has(s))return show(s);
@@ -544,7 +547,7 @@ const player=(p,o)=>{
     const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;v.currentTime=t;update();if(go)v.play().catch(()=>{})};
     if(v.readyState>0)done();else v.addEventListener('loadedmetadata',done,{once:true});
   };
-  const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
+  const bad=()=>{if(!v.error)return;dead.add(cur);if(down==='')return;const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
@@ -564,8 +567,8 @@ const player=(p,o)=>{
   const full=c.querySelector('.full'),screen=fig.querySelector('.screen');
   if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
   else full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
-  d.addEventListener('keydown',e=>{if(e.key!==' '||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
-  return {v,load,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+  d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
+  return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
 
 const badImg=i=>{const f=i.closest('figure');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
@@ -581,20 +584,21 @@ d.addEventListener('DOMContentLoaded',()=>{
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
   const line=()=>{const b=topEdge();if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-left');return s?s.getBoundingClientRect().bottom+24:b+120}return Math.round(b+(innerHeight-b)*0.3)};
-  const chip=c=>{if(!timed(c)||!P||!P.has(c.dataset.s))return 'No video';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
+  const playable=c=>timed(c)&&!!P&&P.has(c.dataset.s);
+  const chip=c=>{if(!playable(c)||P.down()!==null)return '';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
   const paintNow=()=>{
     if(!np||!cur)return;
     np.querySelector('.np-st').replaceChildren(cur.querySelector('.case-head .st').cloneNode(true));
     np.querySelector('.np-n').textContent=cur.dataset.i+' / '+N;
     np.querySelector('.np-title').textContent=cur.querySelector('.case-go').textContent;
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
-    np.querySelector('.np-chip span').textContent=chip(cur);
+    const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
   const toCard=c=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
     if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
-    if(seek&&P&&timed(c)&&P.has(c.dataset.s)){const a=span(c)[0];lastT=a;P.load(c.dataset.s,a,!P.v.paused)}
+    if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;P.load(c.dataset.s,a,P.playing())}else P.none()}
     if(scroll)toCard(c);
   };
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
@@ -610,6 +614,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
+    broken:paintNow,fine:paintNow,
     tick:t=>{
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       if(loop){if(timed(cur)&&cur.dataset.s===s){const x=span(cur);if(!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}}}

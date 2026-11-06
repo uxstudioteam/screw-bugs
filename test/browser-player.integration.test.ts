@@ -3,7 +3,7 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Path } from 'effect';
 import { type Page } from 'playwright-core';
 import { type CaseLedger, type JobRecord, reportBundleOf } from '../src/schema/index.js';
-import { renderWalkthrough } from '../src/report/index.js';
+import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
 import { tempRoot } from './fakes.js';
 import { found } from './browser-fixture.js';
 import { launched, recorded } from './browser-input.js';
@@ -135,6 +135,102 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.errors).toEqual([]);
         expect(result.first).toMatchObject({ session: '1', note: true });
         expect(result.second).toMatchObject({ session: '2', note: false, paused: false });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'report: a case with no video stops the player, and a case with video plays again',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        // Session 1 has a real video; session 2 recorded none.
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 1500),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+            { number: 2, startedAt: '2026-11-03T10:15:03.000Z' },
+          ],
+          cases: [caseIn('c1', 'Session one', 1), caseIn('c2', 'Session two', 2)],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+
+        interface State {
+          readonly session: string;
+          readonly paused: boolean;
+          readonly time: number;
+          readonly screen: boolean;
+          readonly none: boolean;
+          readonly controls: boolean;
+          readonly title: string;
+          readonly chip: string;
+        }
+        const state = `(() => {
+          const v = document.getElementById('rp-video');
+          return {
+            session: v.dataset.session,
+            paused: v.paused,
+            time: v.currentTime,
+            screen: getComputedStyle(v.closest('.screen')).display !== 'none',
+            none: !document.getElementById('rp-none').hidden,
+            controls: !document.getElementById('rp-controls').hidden,
+            title: document.querySelector('#rp-now .np-title').textContent,
+            chip: document.querySelector('#rp-now .np-chip span').textContent,
+          };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await page.goto(`file://${file}`);
+          await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          await page.locator('#rp-controls .play').click();
+          const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.2);
+          await page.locator('.case[data-id="c2"] .case-go').click();
+          const stopped = await until<State>(page, state, (s) => s.paused && s.none);
+          // It stays stopped: nothing plays under the note.
+          await page.waitForTimeout(300);
+          const later = await page.evaluate<State>(state);
+          await page.locator('.case[data-id="c1"] .case-go').click();
+          const again = await until<State>(
+            page,
+            state,
+            (s) => !s.paused && !s.none && s.time > 0.2,
+          );
+          return { errors, playing, stopped, later, again };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.playing).toMatchObject({ session: '1', screen: true, none: false });
+        expect(result.playing.title).toBe('Session one');
+        expect(result.stopped).toMatchObject({
+          paused: true,
+          screen: false,
+          none: true,
+          controls: false,
+          title: 'Session two',
+          chip: 'No video',
+        });
+        expect(result.later.paused).toBe(true);
+        expect(result.later.time).toBe(result.stopped.time);
+        expect(result.again).toMatchObject({
+          session: '1',
+          paused: false,
+          screen: true,
+          none: false,
+          controls: true,
+          title: 'Session one',
+        });
+        expect(result.again.chip).toMatch(/^Looping /);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
