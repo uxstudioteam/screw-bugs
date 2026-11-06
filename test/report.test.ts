@@ -392,14 +392,16 @@ describe('HTML report', () => {
 
   it('shows the animated bug of the page theme in the top bar, still where motion is reduced', () => {
     const brand = page.slice(page.indexOf('<a class="brand"'), page.indexOf('class="when"'));
-    // One inline GIF per theme, decorative, at an integer scale of its 15-cell grid.
+    // One inline GIF per theme, decorative, at 3 device pixels per cell of its 15-cell grid on a 2x
+    // screen, hard-edged on any.
     expect(brand).toContain(`src="${BUG_GIF_ON_LIGHT}"`);
     expect(brand).toContain(`src="${BUG_GIF_ON_DARK}"`);
     expect(BUG_GIF_ON_LIGHT).toMatch(/^data:image\/gif;base64,R0lGODlh/);
     expect(BUG_GIF_ON_DARK).toMatch(/^data:image\/gif;base64,R0lGODlh/);
-    expect(
-      brand.match(/<img\s+src="data:image\/gif;base64,[^"]+"\s+alt=""\s+width="30"/g),
-    ).toHaveLength(2);
+    expect(brand.match(/<img\s+src="data:image\/gif;base64,[^"]+"\s+alt=""\s*\/>/g)).toHaveLength(
+      2,
+    );
+    expect(page).toContain('.bug { display: block; flex: none; width: 22.5px; height: 22.5px; }');
     // The bug and the wordmark link to the website.
     expect(brand).toMatch(
       /^<a class="brand" href="https:\/\/screwbugs\.dev" rel="noopener noreferrer"/,

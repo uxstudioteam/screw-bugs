@@ -99,9 +99,11 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
 .brand:hover { color: var(--muted); }
 .brand:hover .brand-name { text-decoration: underline; }
-/* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
-.bug { display: block; flex: none; width: 30px; height: 30px; }
-.bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }
+/* The bug, the one of the page's theme, at 1.5 px per cell of its 15-cell grid: 3 device pixels
+   per cell on a 2x screen, so it is exact there, and its cells stay hard-edged (pixelated) on any.
+   About the height of the wordmark's two lines of capitals. */
+.bug { display: block; flex: none; width: 22.5px; height: 22.5px; }
+.bug img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 /* Brand logos (logos.ts): in their own colors, left of the words that name them. */
 .logo { display: block; flex: none; }
 .bug-dark, .gh-dark { display: none; }
