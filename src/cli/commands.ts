@@ -110,6 +110,12 @@ const run = Command.make(
       ['desktop', 'desktop'],
       ['mobile', 'mobile'],
     ] as const).pipe(Flag.optional),
+    title: Flag.String('title').pipe(
+      Flag.withDescription(
+        'A short name for this run, shown as the report heading, never interpreted (overrides title in --spec)',
+      ),
+      Flag.optional,
+    ),
     instructions: Flag.String('instructions').pipe(
       Flag.withDescription(
         "The user's original request in their own words; recorded and shown in the report, never interpreted (overrides instructions in --spec)",
@@ -133,6 +139,7 @@ const run = Command.make(
             spec,
             url: Option.getOrUndefined(flags.url),
             device: Option.getOrUndefined(flags.device),
+            title: Option.getOrUndefined(flags.title),
             instructions: Option.getOrUndefined(flags.instructions),
             summary: Option.getOrUndefined(flags.summary),
           },
@@ -195,11 +202,12 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
     Effect.gen(function* () {
       const { ledger, job, runDir, reportPath, walkthroughPath, evidence, evidencePath } =
         yield* (yield* Operations).runStatus(flags.jobId);
-      const { instructions } = job.spec;
+      const { instructions, title } = job.spec;
       const summary = summaryOf(job.spec);
       yield* flags.json
         ? printJson({
             ok: true,
+            title,
             summary,
             instructions,
             ledger,
@@ -211,6 +219,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
           })
         : Console.log(
             [
+              ...(title?.trim() ? [`Title: ${oneLine(title)}`] : []),
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
               formatLedger(ledger),

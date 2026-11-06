@@ -317,7 +317,7 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it.effect('tells the agent what to pass as summary and instructions', () =>
+  it.effect('tells the agent what to pass as summary, instructions and title', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const { result } = yield* request('tools/list');
@@ -328,6 +328,9 @@ layer(platform)('MCP server', (it) => {
       expect(schema.properties.instructions.description).toContain("user's request");
       expect(schema.required).toContain('summary');
       expect(schema.required).not.toContain('instructions');
+      expect(schema.properties.title.type).toBe('string');
+      expect(schema.properties.title.description).toContain('report heading');
+      expect(schema.required).not.toContain('title');
     }),
   );
 

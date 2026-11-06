@@ -802,6 +802,22 @@ export const cardShots = (
 };
 
 /**
+ * The report's heading: the name the job gave the run; else the app's own page title as the run
+ * recorded it (that of the first case, in run order, whose page facts at its end have one); else
+ * the target's host. Only what the job said or the run recorded, never a guess.
+ */
+export const reportHeading = (bundle: ReportBundle): string => {
+  const given = bundle.spec.title?.trim();
+  if (given) return given;
+  for (const entry of bundle.ledger.cases) {
+    const recorded = entry.facts?.title?.trim();
+    if (recorded) return recorded;
+  }
+  const { url } = bundle.spec;
+  return URL.canParse(url) ? new URL(url).host : url;
+};
+
+/**
  * The counts in a sentence. With areas the agent did not test, a run whose cases all passed says
  * `7 of 7 cases passed · 3 areas not tested`, never that all passed.
  */

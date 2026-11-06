@@ -62,6 +62,8 @@ export interface StartRunInput {
   /** Overrides the spec's URL. */
   readonly url?: string | undefined;
   readonly device?: Device | undefined;
+  /** Overrides the spec's title. */
+  readonly title?: string | undefined;
   /** Overrides the spec's instructions. */
   readonly instructions?: string | undefined;
   /** Overrides the spec's summary. */
@@ -445,6 +447,7 @@ export class Operations extends Context.Service<
                 ...fromSpec,
                 url,
                 ...(input.device ? { device: input.device } : {}),
+                ...(input.title !== undefined ? { title: input.title } : {}),
                 ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
                 ...(input.summary !== undefined ? { summary: input.summary } : {}),
               }).pipe(Effect.mapError(invalidInput));

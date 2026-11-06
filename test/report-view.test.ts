@@ -17,6 +17,7 @@ import {
   formatDate,
   IDLE_MARGIN_MS,
   idleStretches,
+  reportHeading,
   urlAt,
   urlTimeline,
 } from '../src/report/view.js';
@@ -24,6 +25,7 @@ import {
   type CaseLedger,
   type Findings,
   type JobRecord,
+  JobSpec,
   type ReportBundle,
   reportBundleOf,
   type Shot,
@@ -171,6 +173,55 @@ describe('the player clock and the meta row', () => {
       )(text);
       expect(pkg.repository.url).toBe(`git+${REPO_URL}.git`);
     }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
+});
+
+describe('the heading', () => {
+  const titled = (titles: ReadonlyArray<string | undefined>) => ({
+    ...ledger,
+    cases: ledger.cases.map((c, i) => {
+      const title = titles[i];
+      const { facts: _facts, ...rest } = c;
+      return title === undefined
+        ? rest
+        : { ...rest, facts: { url: 'https://notes.dev/', title, httpErrors: [] } };
+    }),
+  });
+
+  it("is the run's name from the job, before anything the run recorded", () => {
+    const named = { ...job, spec: { ...job.spec, title: '  Notes app walkthrough ' } };
+    expect(reportHeading(reportBundleOf(named, titled(['Notes'])))).toBe('Notes app walkthrough');
+  });
+
+  it("else the app's page title, from the first case that recorded one", () => {
+    // A blank one does not count: the next case's is used.
+    expect(reportHeading(reportBundleOf(job, titled(['  ', 'Notes · Work', 'Other'])))).toBe(
+      'Notes · Work',
+    );
+  });
+
+  it('else the host of the target', () => {
+    expect(reportHeading(bundle)).toBe('notes.dev');
+    expect(reportHeading(reportBundleOf(job, titled([undefined, ''])))).toBe('notes.dev');
+    const local = { ...job, spec: { ...job.spec, url: 'http://127.0.0.1:47123/inbox' } };
+    expect(reportHeading(reportBundleOf(local, ledger))).toBe('127.0.0.1:47123');
+  });
+
+  it('is shown as the report heading', () => {
+    const named = { ...job, spec: { ...job.spec, title: 'Notes <app> walkthrough' } };
+    expect(renderHtmlReport(reportBundleOf(named, ledger))).toContain(
+      '<h1>Notes &lt;app&gt; walkthrough</h1>',
+    );
+  });
+
+  it('is one short line in the job: at most 80 characters, not blank', () => {
+    const decode = Schema.decodeUnknownExit(JobSpec);
+    const spec = (title: string) => ({ version: 1, url: 'https://notes.dev/', title });
+    expect(decode(spec('Checkout on mobile'))._tag).toBe('Success');
+    expect(decode(spec('x'.repeat(81)))._tag).toBe('Failure');
+    expect(decode(spec('   '))._tag).toBe('Failure');
+    // Jobs recorded before it still decode.
+    expect(decode({ version: 1, url: 'https://notes.dev/' })._tag).toBe('Success');
+  });
 });
 
 describe('icons', () => {

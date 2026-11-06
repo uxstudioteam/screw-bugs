@@ -1,20 +1,11 @@
 import { Schema } from 'effect';
-import { Target } from './job.js';
+import { ShortLine as Line, Target } from './job.js';
 
 /*
  * The agent's write-up of an ended run: fixed, structured slots that the report lays out. Every
  * text is short and plain, and nothing here can set a status: statuses come only from the run.
  * IDs (cases, screenshots, timecodes) are checked against the run by `checkFindings` in core.
  */
-
-/** One short line of plain text: not blank, at most `max` characters. */
-const Line = (max: number, description?: string) =>
-  Schema.String.check(
-    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank')),
-    Schema.isMaxLength(max, { message: `Use at most ${max} characters` }),
-  ).annotate({
-    description: `${description ? `${description} ` : ''}One line, at most ${max} characters.`,
-  });
 
 /** A list of at most `max` short lines. */
 const Lines = (max: number, length: number, description: string) =>
