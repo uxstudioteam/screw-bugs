@@ -79,6 +79,18 @@ export const favicon = html`<link
   href="${`data:image/svg+xml,${FAVICON_SVG.replaceAll('#', '%23')}`}"
 />`;
 
+/**
+ * Geist and Geist Mono from Google Fonts, in exactly the weights the type scale uses (Geist 400,
+ * 500 and 700; Geist Mono 400 and 500). Offline, or where Google cannot be reached, the pages use
+ * the system fonts after them in `--sans` and `--mono`. The CSPs allow these two hosts only.
+ */
+const GOOGLE_FONTS_CSS =
+  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap';
+
+export const webFonts = html`<link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="${GOOGLE_FONTS_CSS}" />`;
+
 /** A Lucide icon (see `icons.ts`) as markup for the page templates. */
 export const icon = (name: IconName, options?: IconOptions) => new Markup(iconSvg(name, options));
 

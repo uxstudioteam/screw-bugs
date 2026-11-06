@@ -12,6 +12,7 @@ import {
   textParts,
   topBar,
   type Value,
+  webFonts,
 } from './markup.js';
 import {
   controlsBlock,
@@ -192,13 +193,15 @@ d.addEventListener('DOMContentLoaded',()=>{
 const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
 
 /**
- * Nothing loads from the network. Images and video load from the run folder by relative path
- * (`'self'`, and `file:` for a report opened from disk); styles and fonts are inline; the only script is
- * {@link REPORT_SCRIPT}, by its hash.
+ * Images and video load from the run folder by relative path (`'self'`, and `file:` for a report
+ * opened from disk); styles are inline, but for Google Fonts' stylesheet, whose fonts come from
+ * its font host; the only script is {@link REPORT_SCRIPT}, by its hash. Nothing else loads from
+ * the network.
  */
 export const REPORT_CSP =
-  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; font-src data:; " +
-  `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
+  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+  "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+  `script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
 const reportStyles = /* css */ `
 .rp { max-width: 1440px; margin: 0 auto; padding-bottom: 32px; }
@@ -902,9 +905,10 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
 </dialog>`;
 
 /**
- * A self-contained HTML report: inline CSS and fonts, one inline script, no network. Screenshots
- * and the video are linked by paths relative to the run folder, so the page works from disk and
- * after the folder is zipped or moved. Code lays out every part and decides every status; the
+ * A self-contained HTML report: inline CSS, one inline script, and from the network only Geist
+ * and Geist Mono from Google Fonts (system fonts offline). Screenshots and the video are linked by
+ * paths relative to the run folder, so the page works from disk and after the folder is zipped or
+ * moved. Code lays out every part and decides every status; the
  * agent's write-up, when it submitted one, fills fixed slots and is labelled as its own. Every
  * piece of text from the job, the page or the agent is escaped.
  */
@@ -925,7 +929,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         <meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}" />
-        ${favicon}
+        ${favicon} ${webFonts}
         <title>
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>

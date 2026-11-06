@@ -19,6 +19,7 @@ import {
   sessionOn,
   unchanged,
 } from './browser-input.js';
+import { withoutGoogleFonts } from './web-fonts.js';
 
 describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
   useFixtureSite();
@@ -724,6 +725,7 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
         }
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage();
+          await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           // Polled with `evaluate`: `waitForFunction` with text runs `eval`, which the CSP blocks.
           // At most 10 s each, then it fails saying where the player was.
@@ -896,6 +898,7 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
         }
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           // The player takes the recording's own shape; a wider frame letterboxes it, as
           // fullscreen does, so what is drawn over it must allow for the bars.

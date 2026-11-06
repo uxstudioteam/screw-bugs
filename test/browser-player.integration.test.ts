@@ -7,6 +7,7 @@ import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
 import { tempRoot } from './fakes.js';
 import { found } from './browser-fixture.js';
 import { launched, recorded } from './browser-input.js';
+import { withoutGoogleFonts } from './web-fonts.js';
 
 // The report's and the walkthrough's player in a real browser, on rendered pages with real (or
 // missing) videos. Page code is text: the project has no DOM types. Waits poll with `evaluate`:
@@ -118,6 +119,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
               return add.call(this, type, held, options);
             };
           })()`);
+          await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           await until<boolean>(page, 'window.ran === true', (ran) => ran);
           const failedFirst = await page.evaluate<boolean>('window.failedFirst');
@@ -192,6 +194,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
           const errors: Array<string> = [];
           page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           await page.locator('#rp-controls .play').click();
@@ -267,6 +270,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         })()`;
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           await page.evaluate('document.fonts.ready.then(() => true)');
           const wide = await page.evaluate<State>(state);

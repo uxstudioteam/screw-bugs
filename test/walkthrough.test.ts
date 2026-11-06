@@ -11,6 +11,7 @@ import {
   reportBundleOf,
   runFiles,
 } from '../src/schema/index.js';
+import { GOOGLE_FONTS_LINKS, withoutGoogleFontsLinks } from './web-fonts.js';
 
 const job: JobRecord = {
   jobId: '20261103-101500-ab12' as never,
@@ -133,28 +134,45 @@ const row = (html: string, id: string) => {
 };
 
 describe('walkthrough', () => {
-  it('is self-contained: its one script is allowed by hash and nothing loads from the network', () => {
+  it('is self-contained but for Geist from Google Fonts: its one script is allowed by hash', () => {
     expect(page).toMatch(/^<!doctype html>/);
     const hash = `'sha256-${base64(sha256(new TextEncoder().encode(WALKTHROUGH_SCRIPT)))}'`;
-    expect(WALKTHROUGH_CSP).toContain(`script-src ${hash}`);
     expect(page).toContain(`<script>${WALKTHROUGH_SCRIPT}</script>`);
-    // The only outside links are the website and the project's home; nothing loads from anywhere.
-    expect(page).not.toMatch(
-      /(src|href)="https?:\/\/(?!screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
-    );
-    expect(page).not.toMatch(/src="https?:/);
     expect(page.match(/<script/g)).toHaveLength(1);
-    // Its favicon is inline too.
-    expect(page.match(/<link/g)).toHaveLength(1);
+    // The links are its favicon, inline, and Google Fonts': two preconnects and one stylesheet.
+    expect(page.match(/<link/g)).toHaveLength(4);
     expect(page).toMatch(
       /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,/,
     );
+    for (const link of GOOGLE_FONTS_LINKS) expect(page.split(link)).toHaveLength(2);
+    const rest = withoutGoogleFontsLinks(page);
+    expect(rest).not.toMatch(/(src|href)="[^"]*fonts\.(googleapis|gstatic)\.com/);
+    expect(page).not.toContain('@import');
+    expect(page).not.toContain('url(');
+    // The only other outside links are the website and the project's home; nothing loads from them.
+    expect(rest).not.toMatch(
+      /(src|href)="https?:\/\/(?!screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
+    );
+    expect(page).not.toMatch(/src="https?:/);
+    // From the network, the policy allows only Google Fonts' stylesheet and its fonts.
+    expect(WALKTHROUGH_CSP).toBe(
+      "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+        "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+        `script-src ${hash}; base-uri 'none'; form-action 'none'`,
+    );
+    expect(WALKTHROUGH_CSP.match(/https?:\/\/[^\s;]+/g)).toEqual([
+      'https://fonts.gstatic.com',
+      'https://fonts.googleapis.com',
+    ]);
+    expect(page).toContain(`content="${WALKTHROUGH_CSP.replaceAll("'", '&#39;')}"`);
   });
 
-  it('embeds its fonts and sets type from the same scale as the report, medium never 600', () => {
-    expect(WALKTHROUGH_CSP).toContain('font-src data:;');
-    expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+  it('sets type from the same scale as the report, in Geist with system fallbacks, never 600', () => {
     const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    expect(css).toContain('--sans: "Geist", ui-sans-serif, system-ui, sans-serif;');
+    expect(css).toContain('--mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;');
+    expect(css).not.toMatch(/@font-face/);
+    expect(css).toContain('font-synthesis: none;');
     expect(css).not.toMatch(/font-weight: 600|font: 600/);
     expect(css).toMatch(/\.wt-step \{[^}]*font: var\(--t-body-lg\)/);
     expect(css).toMatch(/\.wt-pill \{[^}]*font: var\(--t-mono\)/);

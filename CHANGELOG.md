@@ -21,7 +21,8 @@ All notable changes to screw-bugs are listed here. The format follows
   pages have custom player controls (speed, fullscreen, a scrubber with each case or idle stretch
   on it) and show the page's address at each moment of the video, from the URLs the run recorded.
   The walkthrough can skip stretches where no step ran.
-  Both have the screw-bugs favicon, which follows the browser's light or dark mode.
+  Both have the screw-bugs favicon, which follows the browser's light or dark mode. Both load
+  Geist and Geist Mono from Google Fonts when online, and fall back to system fonts offline.
 - Desktop session videos are recorded at the viewport's own size (1280x800) instead of being
   scaled down to 1152x720, so text in them is sharp.
 - `screw-bugs walkthrough` rewrites only `walkthrough.html` and leaves `report.html` as it is.

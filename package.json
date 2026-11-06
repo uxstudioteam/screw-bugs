@@ -45,7 +45,6 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node dist/cli/stamp-build.js",
-    "fonts": "node scripts/embed-fonts.ts && oxfmt src/report/fonts.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
@@ -64,7 +63,6 @@
   "devDependencies": {
     "@effect/vitest": "4.1.0",
     "@types/node": "22.20.5",
-    "geist": "1.9.1",
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",
     "typescript": "7.0.2",
