@@ -2,7 +2,8 @@ import { CROP_WIDE } from './view.js';
 
 /*
  * The styles both pages share: the report and the walkthrough. Colors are tokens with a light and
- * a dark set (greys are Radix Olive, the accent is screw-bugs' lime): the system's choice by
+ * a dark set (greys are Radix Olive, the accent is screw-bugs' lime), plus shadcn/ui's `--input`
+ * (a switch's track when off) and `--ring` (the focus ring) mapped onto them: the system's choice by
  * default (`prefers-color-scheme`), or the reader's from the theme switch (`data-theme` on the
  * root, set by the page's script). Lime is only ever a fill behind dark text. Recordings,
  * screenshots and the marks drawn over them keep their colors in both themes.
@@ -18,6 +19,7 @@ const light = `
   --accent: #94f20d; --on-accent: #1d211c; --accent-subtle: #eef6d6; --accent-border: #abc978;
   --fail: #e54d2e; --fail-text: #d13415; --pass: #8d8d8d;
   --link: #1d211c;
+  --input: var(--border-strong); --ring: var(--header);
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
   color-scheme: light;
@@ -30,6 +32,7 @@ const dark = `
   --accent: #94f20d; --on-accent: #1d211c; --accent-subtle: #1f2917; --accent-border: #496231;
   --fail: #e54d2e; --fail-text: #ff977d; --pass: #8d8d8d;
   --link: #eceeec;
+  --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
   color-scheme: dark;
@@ -42,6 +45,12 @@ export const styles = /* css */ `
   --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --bar: 56px;
+  /* shadcn/ui's states, in this palette: the soft 3 px focus ring (its ring color at half), and
+     the hover fill of a subtle control. */
+  --ring-soft: color-mix(in srgb, var(--ring) 50%, transparent);
+  --focus: 0 0 0 3px var(--ring-soft);
+  --subtle-hover: color-mix(in srgb, var(--subtle), var(--border) 60%);
+  --ease: .15s ease;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }
 :root[data-theme="dark"] { ${dark} }
@@ -49,8 +58,12 @@ export const styles = /* css */ `
 html { background: var(--bg); scroll-padding-top: var(--bar); }
 body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
 a { color: var(--link); text-underline-offset: 2px; }
-:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid transparent; outline-offset: 2px; border-radius: 4px; box-shadow: var(--focus); }
 button { font: inherit; color: inherit; }
+/* Controls change color and ring smoothly, as shadcn/ui's do; a disabled one fades and takes no
+   clicks. */
+button, summary, a, label.toggle input, .knob { transition: color var(--ease), background-color var(--ease), border-color var(--ease), box-shadow var(--ease), opacity var(--ease); }
+button:disabled { opacity: .5; pointer-events: none; }
 code { font: 0.88em var(--mono); }
 q.value { quotes: "\\201C" "\\201D"; }
 [hidden] { display: none !important; }
@@ -74,30 +87,30 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links a { color: inherit; text-decoration: none; }
 .links a:hover { color: var(--muted); text-decoration: underline; }
-.links .sep { opacity: .7; }
-/* Like the player's speed buttons, smaller. */
+.links .sep { width: 1px; height: 12px; background: currentColor; opacity: .7; }
+/* A toggle group, like the player's speed buttons, smaller. */
 .theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
 .theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
-.theme button:hover { color: var(--text); }
+.theme button:hover { color: var(--text); background: var(--subtle-hover); }
 .theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.theme .icon { width: 14px; height: 14px; }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font-size: 16px; color: var(--text); }
 .prompt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .prompt.open .prompt-text { display: block; -webkit-line-clamp: none; line-clamp: none; }
-.prompt-more { margin-top: 2px; font: 12px var(--sans); color: var(--muted); background: none; border: 0; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prompt-more { margin-top: 2px; font: 12px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 4px; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .prompt-more:hover { color: var(--text); }
 
 /* Status icons: a filled circle with a glyph; never color alone (a label always goes with it). */
 .st { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: var(--sc); color: #fff; }
-.st svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.st svg { width: 14px; height: 14px; }
 .s-passed { --sc: var(--pass); --st: var(--muted); }
 .s-failed, .s-blocked, .s-not_verified { --sc: var(--fail); --st: var(--fail-text); }
 .s-not_verified .st { background: transparent; color: var(--fail); box-shadow: inset 0 0 0 2px var(--fail); }
 .tag { display: inline-flex; align-items: center; gap: 6px; }
 .st-label { font-size: 12.5px; font-weight: 500; color: var(--st); white-space: nowrap; }
-.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Lucide icons (icons.ts), sized where they are used. */
+.icon { flex: none; display: block; }
 
 figure { margin: 0; }
 
@@ -127,7 +140,7 @@ figure { margin: 0; }
 .controls { display: grid; gap: 10px; margin: 14px auto 0; }
 .line1 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: 12px/1 var(--mono); color: var(--text); }
 .scrub { position: relative; height: 28px; cursor: pointer; touch-action: none; }
-.scrub:focus-visible { outline-offset: 0; }
+.scrub:focus-visible { border-radius: 8px; }
 .track { position: absolute; inset: 11px 0; border-radius: 3px; background: var(--subtle); }
 .done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--text); }
 .idle { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--border-strong); }
@@ -137,20 +150,28 @@ figure { margin: 0; }
 .seg.on { outline: 2px solid var(--accent); outline-offset: 2px; }
 .head { position: absolute; top: 4px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 .line2 { display: flex; justify-content: center; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* Buttons, toggle groups and switches with shadcn/ui's states (hover, focus ring, pressed),
+   in the design's shapes and colors. */
 .play { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); cursor: pointer; }
-.play svg { width: 14px; height: 14px; fill: currentColor; }
+.play:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
+.play svg { width: 15px; height: 15px; }
 .play .i-pause, .play.playing .i-play { display: none; }
 .play.playing .i-pause { display: block; }
 .speed { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--subtle); }
 .speed button { min-width: 40px; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 13px/1 var(--sans); cursor: pointer; }
+.speed button:hover { color: var(--text); background: var(--subtle-hover); }
 .speed button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 500; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 2px; font: 13px/1 var(--sans); color: var(--text); cursor: pointer; }
-.toggle .knob, label.toggle input { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--border-strong); }
+/* A switch: its track is the focus ring's place, not the whole button with its words. */
+.toggle .knob, label.toggle input { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--input); }
+.toggle:focus-visible { box-shadow: none; }
+.toggle:focus-visible .knob, label.toggle input:focus-visible { box-shadow: var(--focus); }
 .toggle .knob::after, label.toggle input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); transition: left .15s; }
 .toggle[aria-pressed="true"] .knob, label.toggle input:checked { background: var(--accent); }
 .toggle[aria-pressed="true"] .knob::after, label.toggle input:checked::after { left: 17px; background: var(--on-accent); }
 label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
+.full:hover { background: var(--subtle-hover); }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: 12px/1 var(--mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
@@ -191,10 +212,10 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .at-inside { left: 0; top: 0; }
 .mk-toggle { position: absolute; opacity: 0; pointer-events: none; }
 .mk-toggle:not(:checked) ~ .frame .mk { display: none; }
-.mk-switch { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); }
-.mk-switch::before { content: "\\2713  "; }
-.mk-toggle:not(:checked) ~ * .mk-switch::before { content: "\\2715  "; }
-.mk-toggle:focus-visible ~ * .mk-switch { outline: 2px solid var(--text); outline-offset: 2px; }
+.mk-switch { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); transition: background-color var(--ease), box-shadow var(--ease); }
+.mk-switch:hover { background: var(--subtle-hover); color: var(--text); }
+.mk-toggle:checked ~ * .mk-switch .i-off, .mk-toggle:not(:checked) ~ * .mk-switch .i-on { display: none; }
+.mk-toggle:focus-visible ~ * .mk-switch { box-shadow: var(--focus); }
 .lg-red, .lg-green, .lg-step { display: inline-flex; align-items: baseline; gap: 7px; }
 .key { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; border: 3px solid; border-radius: 3px; font: 700 11px/1 var(--sans); color: #fff; align-self: center; }
 .lg-red .key { border-color: var(--mark-red); background: var(--mark-red); }
@@ -223,5 +244,5 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
   html { background: #fff; }
   .theme, .mk-switch, .controls { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 `;

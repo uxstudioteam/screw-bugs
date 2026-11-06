@@ -1,5 +1,6 @@
 import type { CaseStatus } from '../schema/index.js';
 import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
+import { iconSvg, type IconName, type IconOptions } from './icons.js';
 import { statusLabel, type TextPart } from './view.js';
 
 /*
@@ -77,20 +78,8 @@ export const favicon = html`<link
   href="${`data:image/svg+xml,${FAVICON_SVG.replaceAll('#', '%23')}`}"
 />`;
 
-/* The theme switch's icons, drawn like the pages' other icons (`.icon`). */
-const sunIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <circle cx="8" cy="8" r="2.8" />
-  <path
-    d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"
-  />
-</svg>`;
-const moonIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.6 5.6 0 1 0 7 7z" />
-</svg>`;
-const systemIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
-  <path d="M5.5 13.8h5M8 11v2.8" />
-</svg>`;
+/** A Lucide icon (see `icons.ts`) as markup for the page templates. */
+export const icon = (name: IconName, options?: IconOptions) => new Markup(iconSvg(name, options));
 
 const themeButton = (theme: string, name: string, icon: Markup, pressed: boolean) =>
   html`<button
@@ -111,25 +100,31 @@ export const themeSwitch = html`<div
   aria-label="Color theme"
   hidden
 >
-  ${themeButton('light', 'Light theme', sunIcon, false)}${themeButton('dark', 'Dark theme', moonIcon, false)}${themeButton('system', 'Theme from system', systemIcon, true)}
+  ${themeButton('light', 'Light theme', icon('sun', { size: 14 }), false)}${themeButton('dark', 'Dark theme', icon('moon', { size: 14 }), false)}${themeButton('system', 'Theme from system', icon('monitor', { size: 14 }), true)}
 </div>`;
 
 /** The project's home, from `package.json`'s `repository`. */
 export const REPO_URL = 'https://github.com/uxstudioteam/screw-bugs';
 
-/* The glyph in each status's circle: one distinct shape per status. */
+/*
+ * The glyph in each status's circle, one distinct shape per status: Lucide's check, x and minus,
+ * and the question mark of its circle-question-mark (the status's own circle stands in for its
+ * circle). Bolder than Lucide's usual stroke, as they are small and white on a color.
+ */
 const statusGlyphs: Record<CaseStatus, Markup> = {
-  passed: html`<path d="M4.5 8.5l2.5 2.5 5-6" />`,
-  failed: html`<path d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" />`,
-  blocked: html`<path d="M4.5 8h7" />`,
-  not_verified: html`<path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3M8 11.6v.1" />`,
+  passed: icon('check', { size: 14, strokeWidth: 3.5 }),
+  failed: icon('x', { size: 14, strokeWidth: 3.5 }),
+  blocked: icon('minus', { size: 14, strokeWidth: 3.5 }),
+  not_verified: icon('circle-question-mark', {
+    size: 14,
+    strokeWidth: 3.5,
+    without: '<circle cx="12" cy="12" r="10"/>',
+  }),
 };
 
 /** A status as an icon: a filled circle with its glyph. Always next to its words, never alone. */
 export const statusIcon = (status: CaseStatus) =>
-  html`<span class="st s-${status}" aria-hidden="true"
-    ><svg viewBox="0 0 16 16">${statusGlyphs[status]}</svg></span
-  >`;
+  html`<span class="st s-${status}" aria-hidden="true">${statusGlyphs[status]}</span>`;
 
 /** A status as an icon and its words, such as ✕ Failed. */
 export const statusTag = (status: CaseStatus) =>
@@ -159,7 +154,10 @@ export const topBar = (when: string, links: ReadonlyArray<Markup>) =>
     <span class="brand">${brandMark}<span>screw-bugs</span></span>
     <span class="when">${when}</span>
     <nav class="links" aria-label="Links">
-      ${links.map((link) => html`${link}<span class="sep" aria-hidden="true">|</span>`)}
+      ${links.map(
+        (link) =>
+          html`${link}<span class="sep" data-orientation="vertical" aria-hidden="true"></span>`,
+      )}
       <a href="${REPO_URL}" rel="noopener noreferrer">GitHub</a>
       ${themeSwitch}
     </nav>

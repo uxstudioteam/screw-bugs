@@ -10,6 +10,7 @@ import {
 import {
   favicon,
   html,
+  icon,
   Markup,
   promptBlock,
   safeRelative,
@@ -172,7 +173,8 @@ const walkthroughStyles = /* css */ `
 .wt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 10px; }
 .wt-panel-head h2 { margin: 0; font: 400 12px/1.4 var(--sans); color: var(--muted); }
 .wt-expand { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--subtle); font: 12.5px/1 var(--sans); cursor: pointer; }
-.wt-expand .icon { width: 13px; height: 13px; }
+.wt-expand:hover { background: var(--subtle-hover); }
+.wt-expand[aria-expanded="true"] .i-expand, .wt-expand:not([aria-expanded="true"]) .i-collapse { display: none; }
 .wt-script { position: relative; list-style: none; margin: 0; padding: 0 0 8px; }
 .wt.live .wt-script { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
 .wt:not(.live) .wt-expand { display: none; }
@@ -531,9 +533,11 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
   </section>`;
 };
 
-const expandIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M5 6l3-3 3 3M5 10l3 3 3-3" />
-</svg>`;
+/* Expand shows chevrons apart; Collapse, together (by `aria-expanded`). */
+const expandIcon = html`${icon('chevrons-up-down', { size: 13, className: 'i-expand' })}${icon(
+  'chevrons-down-up',
+  { size: 13, className: 'i-collapse' },
+)}`;
 
 /**
  * The run's walkthrough as a self-contained page, written next to its `report.html`: inline CSS,
