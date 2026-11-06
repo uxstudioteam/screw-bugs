@@ -66,7 +66,9 @@ export const GLIDE_S = 0.6;
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
- * player (see `PLAYER_JS`), it marks the step playing now (the last step of the video's session
+ * player (see `PLAYER_JS`), it tells the stage where it starts (`--wt-y` on the page, `--wt-top`
+ * in the view) as the page scrolls or changes size, so the player and its controls fit on screen
+ * together; it marks the step playing now (the last step of the video's session
  * whose time is at or before the player's) and makes it the script's top row (without motion when
  * the reader prefers less; the top row that shows, below the top bar and, on a narrow screen, the
  * pinned player and its fade, when the page has scrolled the script under them), draws the box of the element it acted on over the video while that was
@@ -91,6 +93,11 @@ export const GLIDE_S = 0.6;
 export const WALKTHROUGH_SCRIPT = `(()=>{${PLAYER_JS}
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();
+  const stg=d.querySelector('.wt-stage');let fr=0;
+  const fit=()=>{fr=0;if(!stg)return;const t=stg.getBoundingClientRect().top;stg.style.setProperty('--wt-top',Math.round(t)+'px');stg.style.setProperty('--wt-y',Math.round(t+scrollY)+'px')};
+  const refit=()=>{if(!fr)fr=requestAnimationFrame(fit)};
+  fit();addEventListener('resize',refit);addEventListener('load',refit);addEventListener('scroll',refit,{passive:true});
+  if(window.ResizeObserver)new ResizeObserver(refit).observe(d.body);
   const v=d.getElementById('wt-video');if(!v)return;
   const w=d.querySelector('.wt'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box');
   const steps=[...d.querySelectorAll('.wt-step[data-t]')];
@@ -160,12 +167,20 @@ const walkthroughStyles = /* css */ `
 .wt .alert { max-width: 760px; margin: 18px auto 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); overflow-wrap: anywhere; }
 .wt .alert strong { color: var(--fail-text); }
 .wt-main { display: grid; justify-items: center; gap: 28px; padding: 22px 32px 0; }
-.wt-stage { width: min(932px, 100%, calc((100vh - 300px) * var(--arw, 1.6))); }
+/* The player and its controls fit on screen together below where the stage starts (\`--wt-y\` on
+   the page, set by the page's script; pinned on a phone, \`--wt-top\` in the view), as the
+   report's player does (see its \`.rp-sticky\`): the player shrinks to what is left, its window
+   at the recording's shape. \`--win-cap\` is the widest the window may be, \`--player-cap\` the
+   tallest the player may be. */
+.wt-stage { --fit-top: var(--wt-y, 160px); --fit-gap: 20px; --win-cap: 100cqw; width: min(932px, 100%); display: flex; flex-direction: column; max-height: calc(100dvh - var(--fit-top) - var(--fit-gap)); container-type: inline-size; }
+.wt-stage > * { flex: none; }
+.wt-stage > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h) + var(--player-pad, 0px)); max-height: var(--player-cap, none); container-type: size; }
+.wt-stage > .player.broken { height: auto; container-type: normal; }
+.wt-stage .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .wt-stage .controls { width: min(810px, 100%); }
-.device-mobile .wt-stage { width: min(540px, 100%); }
-.device-mobile .wt-stage .window { width: min(360px, 100%, calc((100vh - 290px) * var(--arw, .46) + 16px)); margin: 0 auto; }
-.wt.expanded .wt-stage { width: min(640px, 100%, calc((50vh - 160px) * var(--arw, 1.6))); }
-.device-mobile.wt.expanded .wt-stage .window { width: min(260px, 100%, calc((60vh - 200px) * var(--arw, .46) + 16px)); }
+.device-mobile .wt-stage { --win-cap: min(360px, 100cqw); width: min(540px, 100%); }
+.wt.expanded .wt-stage { --win-cap: min(640px, 100cqw, calc((50vh - 160px) * var(--arw, 1.6))); }
+.device-mobile.wt.expanded .wt-stage { --win-cap: min(260px, 100cqw, calc((60vh - 200px) * var(--arw, .46) + var(--win-w))); }
 .wt-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); text-align: center; }
 .wt-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 .wt-panel { width: min(708px, 100%); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 16px 0; }
@@ -235,7 +250,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 
 /* A run on a phone, on a wide screen: the phone and its controls on the left, the script beside. */
 @media (min-width: 901px) {
-  .device-mobile .wt-main { grid-template-columns: auto minmax(0, 516px); justify-content: center; align-items: center; gap: 64px; }
+  .device-mobile .wt-main { grid-template-columns: minmax(0, 540px) minmax(0, 516px); justify-content: center; align-items: center; gap: 64px; }
   .device-mobile .wt-problems { grid-column: 1 / -1; }
 }
 /* Phones: one column, the player pinned under the top bar while the script scrolls under it. */
@@ -243,14 +258,15 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .wt > .prompt { padding: 0 16px; }
   .wt > .prompt .prompt-text { -webkit-line-clamp: 1; line-clamp: 1; }
   .wt-main { padding: 12px 12px 0; gap: 16px; }
-  .wt-stage { position: sticky; top: var(--bar); z-index: 2; width: 100%; padding: 8px 0 10px; background: var(--bg); }
+  .wt-stage { --fit-top: max(var(--wt-top, 0px), var(--bar)); --fit-gap: 0px; position: sticky; top: var(--bar); z-index: 2; width: 100%; padding: 8px 0 10px; background: var(--bg); }
   .wt-stage::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 16px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
   .wt-stage .window { box-shadow: none; }
   .device-mobile .wt-stage { width: 100%; }
+  .device-mobile .wt-stage { --win-cap: min(224px, 100cqw); --player-pad: 20px; --player-cap: calc(44vh - 60px + var(--win-h) + var(--player-pad)); }
   .device-mobile .wt-stage .player { padding: 10px 0; border-radius: 14px; background: var(--subtle); }
-  .device-mobile .wt-stage .window { width: min(224px, calc((44vh - 60px) * var(--arw, .46) + 16px)); margin: 0 auto; box-shadow: var(--shadow); }
-  .wt.expanded .wt-stage .screen { max-height: 96px; }
-  .device-mobile.wt.expanded .wt-stage .window { width: 120px; }
+  .device-mobile .wt-stage .window { box-shadow: var(--shadow); }
+  .wt.expanded .wt-stage { --win-cap: 100cqw; --player-cap: calc(96px + var(--win-h)); }
+  .device-mobile.wt.expanded .wt-stage { --win-cap: 120px; --player-cap: none; }
   .wt-stage .controls { gap: 8px; margin-top: 10px; }
   .wt-panel { padding: 10px 8px 0; }
   .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; min-height: 46px; padding: 6px 8px; font: var(--t-body); }

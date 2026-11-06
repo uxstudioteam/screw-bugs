@@ -159,6 +159,10 @@ figure { margin: 0; }
 .device-mobile .dots { display: none; }
 .device-mobile .url { width: 100%; height: 30px; border-radius: 10px; }
 .device-mobile .screen { border-radius: 20px; overflow: hidden; }
+/* What the window adds around its screen, in height and in width (toolbar, padding and borders,
+   from the rules above): a page that fits the window into a space works out its size from these. */
+:root { --win-h: 43px; --win-w: 2px; }
+.device-mobile { --win-h: 66px; --win-w: 18px; }
 .screen:fullscreen { aspect-ratio: auto; border-radius: 0; }
 .unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font: var(--t-body); }
 .player.broken .screen { display: none; }

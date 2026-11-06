@@ -391,7 +391,14 @@ describe('walkthrough', () => {
   });
 
   it('pins the player under the top bar on a phone, and fades the script where rows scrolled away', () => {
-    expect(page).toContain('.wt-stage { position: sticky; top: var(--bar);');
+    expect(page).toMatch(
+      /\.wt-stage \{ --fit-top: max\(var\(--wt-top, 0px\), var\(--bar\)\);[^}]*position: sticky; top: var\(--bar\);/,
+    );
+    // The player and its controls fit on screen together, as the report's do.
+    expect(page).toMatch(
+      /\.wt-stage \{[^}]*display: flex; flex-direction: column; max-height: calc\(100dvh - var\(--fit-top\) - var\(--fit-gap\)\);/,
+    );
+    expect(WALKTHROUGH_SCRIPT).toContain("stg.style.setProperty('--wt-y',");
     // The top fade grows with the script's own scroll, only where the browser can drive it so.
     expect(page).toContain(
       'mask-image: linear-gradient(to bottom, transparent, #000 var(--wt-fade)',
