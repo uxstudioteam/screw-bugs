@@ -104,6 +104,8 @@ h1, h2, h3, h4 { text-wrap: balance; }
    high: whatever else sticks goes under it. */
 .top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: var(--t-mono); color: var(--header); }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
+.brand:hover { color: var(--muted); }
+.brand:hover .brand-name { text-decoration: underline; }
 /* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
 .bug { display: block; flex: none; width: 30px; height: 30px; }
 .bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }
@@ -649,13 +651,15 @@ d.addEventListener('DOMContentLoaded',()=>{
 })();</script>
         <div class="rp device-desktop" style="--ar:1.6 / 1;--arw:1.6">
           <header class="top">
-    <span class="brand"><picture class="bug bug-light"
+    <a class="brand" href="https://screwbugs.dev" rel="noopener noreferrer"
+      ><picture class="bug bug-light"
     ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%231D1D1D%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
     <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAB0dHQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJLQAAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAHR0dAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt="" width="30" height="30"
   /></picture><picture class="bug bug-dark"
     ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%2396F011%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
     <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAJbwEQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJLQAAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAlvARAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt="" width="30" height="30"
-  /></picture><span>screw-bugs</span></span>
+  /></picture><span class="brand-name">screwbugs.dev</span></a
+    >
     <time class="when" datetime="2026-10-29T10:48:58.000Z">Oct 29, 2026 · 10:48 UTC</time>
     <nav class="links" aria-label="Links">
       

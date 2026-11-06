@@ -97,6 +97,8 @@ h1, h2, h3, h4 { text-wrap: balance; }
    high: whatever else sticks goes under it. */
 .top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: var(--t-mono); color: var(--header); }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
+.brand:hover { color: var(--muted); }
+.brand:hover .brand-name { text-decoration: underline; }
 /* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
 .bug { display: block; flex: none; width: 30px; height: 30px; }
 .bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }

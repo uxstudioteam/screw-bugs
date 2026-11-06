@@ -104,6 +104,9 @@ export const themeSwitch = html`<div
   ${themeButton('light', 'Light theme', icon('sun', { size: 14 }), false)}${themeButton('dark', 'Dark theme', icon('moon', { size: 14 }), false)}${themeButton('system', 'Theme from system', icon('monitor', { size: 14 }), true)}
 </div>`;
 
+/** screw-bugs' website, which the brand links to. */
+export const SITE_URL = 'https://screwbugs.dev';
+
 /** The project's home, from `package.json`'s `repository`. */
 export const REPO_URL = 'https://github.com/uxstudioteam/screw-bugs';
 
@@ -147,13 +150,15 @@ const bugMark = (gif: string, color: string, theme: string) =>
 const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
 
 /**
- * The top row of both pages: the brand, when the run started, and links (the other page, the
+ * The top row of both pages: the brand (a link to the website), when the run started, and links (the other page, the
  * project's GitHub) with the theme switch. When the run started is in UTC, saying so, until the
  * page's script puts it in the reader's own time (see `PLAYER_JS`).
  */
 export const topBar = (startedAt: string, links: ReadonlyArray<Markup>) =>
   html`<header class="top">
-    <span class="brand">${brandMark}<span>screw-bugs</span></span>
+    <a class="brand" href="${SITE_URL}" rel="noopener noreferrer"
+      >${brandMark}<span class="brand-name">screwbugs.dev</span></a
+    >
     <time class="when" datetime="${startedAt}">${formatDate(startedAt)}</time>
     <nav class="links" aria-label="Links">
       ${links.map(
