@@ -42,7 +42,6 @@ import {
   evaluationOf,
   formatBytes,
   formatClock,
-  formatDate,
   formatTime,
   formatTimecode,
   fragmentSeconds,
@@ -916,7 +915,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
       <body>
         ${scriptTag}
         <div class="${`rp device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(formatDate(bundle.startedAt), walkthrough ? [html`<a href="${walkthrough}">Walkthrough</a>`] : [])}
+          ${topBar(bundle.startedAt, walkthrough ? [html`<a href="${walkthrough}">Walkthrough</a>`] : [])}
           <header class="rp-head">
             <h1>${reportHeading(bundle)}</h1>
             <ul class="meta" aria-label="Run">

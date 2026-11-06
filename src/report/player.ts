@@ -202,8 +202,9 @@ export const share = (ms: number, of: number | undefined) =>
 
 /**
  * The script both pages start with: the theme (set before anything is painted, kept where the
- * browser allows), where the sticky top bar ends (`topEdge`), the prompt's "Show full prompt"
- * (offered only when it does not fit), and `player(prefix, hooks)`, which takes over the video:
+ * browser allows), where the sticky top bar ends (`topEdge`), when the run started in the reader's
+ * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
+ * "Show full prompt" (offered only when it does not fit), and `player(prefix, hooks)`, which takes over the video:
  * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
@@ -220,6 +221,12 @@ let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.
 const chrome=()=>{
   setTheme(r.dataset.theme);
   d.querySelectorAll('.theme').forEach(t=>{t.hidden=false});
+  d.querySelectorAll('time.when[datetime]').forEach(e=>{
+    const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
+    try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});
+    e.textContent=p.month+' '+p.day+', '+p.year+' '+String.fromCharCode(183)+' '+p.hour+':'+p.minute;
+    e.title=new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'long'}).format(t)}catch(x){}
+  });
   d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;setTheme(b.dataset.themeSet);try{localStorage.setItem(K,b.dataset.themeSet)}catch(x){}});
   d.querySelectorAll('.prompt').forEach(p=>{
     const t=p.querySelector('.prompt-text'),b=p.querySelector('.prompt-more');if(!t||!b)return;

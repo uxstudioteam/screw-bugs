@@ -2,7 +2,7 @@ import type { CaseStatus } from '../schema/index.js';
 import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
 import { iconSvg, type IconName, type IconOptions } from './icons.js';
 import { GITHUB_MARK } from './logos.js';
-import { statusLabel, type TextPart } from './view.js';
+import { formatDate, statusLabel, type TextPart } from './view.js';
 
 /*
  * The pieces both HTML pages (the report and the walkthrough) are built from: escaped templates,
@@ -148,12 +148,13 @@ const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(
 
 /**
  * The top row of both pages: the brand, when the run started, and links (the other page, the
- * project's GitHub) with the theme switch.
+ * project's GitHub) with the theme switch. When the run started is in UTC, saying so, until the
+ * page's script puts it in the reader's own time (see `PLAYER_JS`).
  */
-export const topBar = (when: string, links: ReadonlyArray<Markup>) =>
+export const topBar = (startedAt: string, links: ReadonlyArray<Markup>) =>
   html`<header class="top">
     <span class="brand">${brandMark}<span>screw-bugs</span></span>
-    <span class="when">${when}</span>
+    <time class="when" datetime="${startedAt}">${formatDate(startedAt)}</time>
     <nav class="links" aria-label="Links">
       ${links.map(
         (link) =>

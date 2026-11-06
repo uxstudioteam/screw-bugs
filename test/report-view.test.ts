@@ -2,9 +2,10 @@ import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem, Schema } from 'effect';
 import { ICONS, type IconName, LUCIDE_SOURCE } from '../src/report/icons.js';
-import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
+import { REPORT_SCRIPT } from '../src/report/html.js';
+import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
 import { REPO_URL } from '../src/report/markup.js';
-import { recordingShape } from '../src/report/player.js';
+import { PLAYER_JS, recordingShape } from '../src/report/player.js';
 import {
   cardShots,
   caseShots,
@@ -144,6 +145,26 @@ describe('the player clock and the meta row', () => {
     expect(formatClock(-5)).toBe('0:00');
     expect(formatDate('2026-11-04T23:50:01.000Z')).toBe('Nov 4, 2026 · 23:50 UTC');
     expect(formatDate('not a time')).toBe('not a time');
+  });
+
+  it('says when the run started in the reader’s own time, and in UTC without script', () => {
+    for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
+      const iso = bundle.startedAt;
+      expect(page).toContain(`<time class="when" datetime="${iso}">${formatDate(iso)}</time>`);
+      expect(formatDate(iso)).toMatch(/ UTC$/);
+    }
+    // The shared script: the same form in the browser's zone, the full date and zone as its title.
+    expect(PLAYER_JS).toContain("d.querySelectorAll('time.when[datetime]')");
+    expect(PLAYER_JS).toContain("hourCycle:'h23'");
+    expect(PLAYER_JS).toContain('String.fromCharCode(183)');
+    expect(PLAYER_JS).toContain("timeStyle:'long'");
+  });
+
+  it('keeps the pages’ scripts plain ASCII with no backslash, backtick or interpolation', () => {
+    for (const script of [REPORT_SCRIPT, WALKTHROUGH_SCRIPT]) {
+      expect(script).toMatch(/^[ -~\n]*$/);
+      expect(script).not.toMatch(/[\\`]|\$\{/);
+    }
   });
 
   it('shows an address without its scheme, cut short, and the device in a word', () => {
