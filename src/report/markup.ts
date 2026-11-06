@@ -144,7 +144,7 @@ export const statusTag = (status: CaseStatus) =>
 const bugMark = (gif: string, color: string, theme: string) =>
   html`<picture class="${`bug bug-${theme}`}"
     ><source media="(prefers-reduced-motion: reduce)" srcset="${bugStill(color)}" />
-    <img src="${gif}" alt="" width="30" height="30"
+    <img src="${gif}" alt=""
   /></picture>`;
 
 const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
