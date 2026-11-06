@@ -44,6 +44,7 @@ import {
   formatTime,
   formatTimecode,
   fragmentSeconds,
+  reportHeading,
   runMs,
   severityLabel,
   type StepState,
@@ -879,7 +880,6 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
   const spans = caseSpans(bundle);
   const playable = playableSessions(bundle);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
-  const host = URL.canParse(spec.url) ? new URL(spec.url).host : spec.url;
   const nextTests = findings?.nextTests ?? [];
   const walkthrough = safeRelative(bundle.files.walkthrough);
   const length = runMs(bundle);
@@ -904,7 +904,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
         <div class="${`rp device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
           ${topBar(formatDate(bundle.startedAt), walkthrough ? [html`<a href="${walkthrough}">Walkthrough</a>`] : [])}
           <header class="rp-head">
-            <h1>${host}</h1>
+            <h1>${reportHeading(bundle)}</h1>
             <ul class="meta" aria-label="Run">
               <li>${ledger.cases.length} ${ledger.cases.length === 1 ? 'case' : 'cases'}</li>
               ${length !== undefined ? html`<li>${clockIcon}<span class="sr">Took </span>${formatClock(length)}</li>` : ''}

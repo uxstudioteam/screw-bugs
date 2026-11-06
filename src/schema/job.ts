@@ -8,6 +8,15 @@ export const JobId = Schema.String.check(
 ).pipe(Schema.brand('JobId'));
 export type JobId = typeof JobId.Type;
 
+/** One short line of plain text: not blank, at most `max` characters. */
+export const ShortLine = (max: number, description?: string) =>
+  Schema.String.check(
+    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank')),
+    Schema.isMaxLength(max, { message: `Use at most ${max} characters` }),
+  ).annotate({
+    description: `${description ? `${description} ` : ''}One line, at most ${max} characters.`,
+  });
+
 /**
  * The only schemes screw-bugs opens: web pages, including local dev servers. Never local files,
  * `data:`, `blob:` or `javascript:` URLs, or the browser's own pages (`chrome:`, `view-source:`),
@@ -556,6 +565,17 @@ export const JobSpec = Schema.Struct({
       description:
         "The user's original request in their own words, verbatim when possible. Shown in the report; never interpreted.",
     }),
+  ),
+  /**
+   * A short name for this run, written by the caller, such as "Notes app walkthrough" or
+   * "Checkout on mobile". Shown as the report's heading; never interpreted. Without one, the heading is the app's own page title as the run recorded it, or
+   * else the target's host (see `reportHeading`).
+   */
+  title: Schema.optionalKey(
+    ShortLine(
+      80,
+      `A short name for this run, such as "Notes app walkthrough" or "Checkout on mobile". Shown as the report's heading; never interpreted.`,
+    ),
   ),
   /**
    * A high-level summary of what this run tests and why, written by the caller from the cases it

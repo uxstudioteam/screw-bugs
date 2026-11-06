@@ -177,6 +177,7 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 {
   "version": 1,
   "url": "http://localhost:3000",
+  "title": "Sign-in after the refactor",
   "instructions": "check that login still works after my refactor",
   "summary": "Signing in with a test account still reaches the dashboard and greets the user.",
   "cases": [
@@ -196,16 +197,20 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 }
 ```
 
-Two optional free-text fields describe a job. screw-bugs saves both in `job.json` and shows them in
-`status` and the report, but never reads or interprets them: only `cases` decide what runs.
+Three optional free-text fields describe a job. screw-bugs saves them in `job.json` and shows them
+in `status` and the report, but never reads or interprets them: only `cases` decide what runs.
 
+- `title`: a short name for the run, one line of at most 80 characters, such as
+  `Notes app walkthrough` or `Checkout on mobile`. It is the report's heading. Without one, the
+  heading is the app's own page title as the run recorded it (from the first case that recorded
+  one), else the target's host.
 - `instructions`: what the user asked for, in their own words (verbatim when possible). Provenance.
 - `summary`: what these cases test and why, written by whoever wrote the cases, for a reader who
   never sees the steps. Not a list of steps. Without one, screw-bugs derives a summary from the case
   titles, such as `Checks: page loads; signup with a valid email`.
 
-With `run`, `--instructions <text>` and `--summary <text>` override the same fields in a `--spec`
-file.
+With `run`, `--title <text>`, `--instructions <text>` and `--summary <text>` override the same
+fields in a `--spec` file.
 
 `device` is optional: `desktop` (the default, a 1280×800 window) or `mobile`, which emulates an
 iPhone 17 (Playwright's profile: viewport, user agent, pixel ratio and touch). screw-bugs only

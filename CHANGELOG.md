@@ -6,6 +6,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Jobs take an optional `title`, a short name for the run (one line, at most 80 characters), as
+  the report's heading: through `start_run`, a `--spec` file or `screw-bugs run --title`. Without
+  one, the report is headed with the app's page title as the run recorded it, else the target's
+  host, as before.
+
 ### Changed
 
 - `report.html` and `walkthrough.html` are redesigned. The report is one page with one player:

@@ -219,6 +219,13 @@ const StartRunInput = Schema.Struct({
       'Your high-level summary of what these cases test and why, for a human reader; not steps. ' +
       'Example: "New users can sign up, and a taken email gets a clear error."',
   }).check(Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank'))),
+  title: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'A short name for this run, one line of at most 80 characters, shown as the report heading. ' +
+        'Example: "Checkout on mobile".',
+    }),
+  ),
   instructions: Schema.optionalKey(
     Schema.String.annotate({
       description:
