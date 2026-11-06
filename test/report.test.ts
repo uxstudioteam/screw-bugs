@@ -859,7 +859,9 @@ describe('investigation report', () => {
     expect(REPORT_SCRIPT).toContain("d.addEventListener('error',");
     expect(REPORT_SCRIPT).toContain("t.matches('figure img'))badImg(t)},true)");
     expect(REPORT_SCRIPT).toContain('i.complete&&i.naturalWidth===0');
-    expect(REPORT_SCRIPT).toContain("v.addEventListener('error',bad);if(v.error)bad()");
+    expect(REPORT_SCRIPT).toContain(
+      "v.addEventListener('error',bad);if(v.error)queueMicrotask(bad)",
+    );
     expect(styles).toContain('.broken .frame > img, .broken .mk { display: none; }');
     expect(styles).toContain('.player.broken .screen { display: none; }');
   });
