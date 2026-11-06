@@ -370,6 +370,27 @@ describe('walkthrough', () => {
     expect(page).toContain(`href="${runFiles.html}"`);
   });
 
+  it('has the report’s top bar: sticky, with the animated bug and the named theme icons', () => {
+    expect(page).toMatch(/\.top \{ position: sticky; top: 0;/);
+    expect(page.match(/<img\s+src="data:image\/gif;base64,/g)).toHaveLength(2);
+    expect(page.match(/<source media="\(prefers-reduced-motion: reduce\)"/g)).toHaveLength(2);
+    expect(page).toContain('aria-label="Theme from system"');
+    expect(page).toMatch(/<div\s+class="theme"\s+id="theme"[^>]*hidden\s*>/);
+  });
+
+  it('pins the player under the top bar on a phone, and fades the script where rows scrolled away', () => {
+    expect(page).toContain('.wt-stage { position: sticky; top: var(--bar);');
+    // The top fade grows with the script's own scroll, only where the browser can drive it so.
+    expect(page).toContain(
+      'mask-image: linear-gradient(to bottom, transparent, #000 var(--wt-fade)',
+    );
+    expect(page).toMatch(
+      /@supports \(animation-timeline: scroll\(\)\) \{\s*\.wt\.live \.wt-script \{ animation: wt-fade linear both; animation-timeline: scroll\(self\);/,
+    );
+    // The current step is the top row that shows, below whatever covers the script.
+    expect(WALKTHROUGH_SCRIPT).toContain('cover()-panel.getBoundingClientRect().top');
+  });
+
   it('without video still lists the steps and the error, with times that cannot be played', () => {
     const plain = renderWalkthrough(
       reportBundleOf(job, {

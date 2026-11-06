@@ -67,8 +67,8 @@ import { renderWalkthrough } from './walkthrough.js';
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
- * player (see `PLAYER_JS`): the case at the reading line (just under the sticky player on a narrow
- * screen) becomes current as the reader scrolls, and the player jumps to it and loops it; a click
+ * player (see `PLAYER_JS`): the case at the reading line (30% down the view under the sticky top
+ * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it and loops it; a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
  * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
  * follows the playhead. The status filters hide cards (a hidden current case hands over to the
@@ -91,7 +91,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
-  const line=()=>{if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-sticky');return s?s.getBoundingClientRect().bottom+16:120}return Math.round(innerHeight*0.3)};
+  const line=()=>{const b=topEdge();if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-left');return s?s.getBoundingClientRect().bottom+24:b+120}return Math.round(b+(innerHeight-b)*0.3)};
   const chip=c=>{if(!timed(c)||!P||!P.has(c.dataset.s))return 'No video';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
   const paintNow=()=>{
     if(!np||!cur)return;
@@ -189,7 +189,7 @@ export const REPORT_CSP =
   `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
 const reportStyles = /* css */ `
-.rp { max-width: 1440px; margin: 0 auto; padding-bottom: 64px; }
+.rp { max-width: 1440px; margin: 0 auto; padding-bottom: 32px; }
 .rp-head { padding: 34px 32px 0; text-align: center; }
 .rp-head h1 { margin: 0; font: 600 28px/1.2 var(--sans); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; padding: 0; list-style: none; font: 12px/1.4 var(--mono); color: var(--muted); }
@@ -209,10 +209,18 @@ const reportStyles = /* css */ `
 
 .rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 42px; align-items: start; padding: 48px 32px 0; }
 .rp-left { align-self: stretch; }
-.rp-sticky { position: sticky; top: 20px; }
+.rp-sticky { position: sticky; top: calc(var(--bar) + 20px); }
 .rp-sticky .controls { width: 100%; }
-.rp-sticky .window { max-width: calc((100vh - 240px) * var(--arw, 1.6)); margin: 0 auto; }
-.device-mobile .rp-sticky .window { width: min(360px, calc((100vh - 250px) * var(--arw, .46) + 16px)); }
+.rp-sticky .window { max-width: calc((100vh - var(--bar) - 240px) * var(--arw, 1.6)); margin: 0 auto; }
+.device-mobile .rp-sticky .window { width: min(360px, calc((100vh - var(--bar) - 250px) * var(--arw, .46) + 16px)); }
+/* The cases column scrolls with the page (the current case follows the window's scroll). Where it
+   goes under the top bar, and where it runs on past the bottom of the view, it fades out. Each fade
+   is the column's own first or last \`--fade\` of space, kept empty and sticky: at rest it lies over
+   nothing, so a fade shows only where content is cut off, in any browser. Clicks go through. */
+.rp-right { --fade: 32px; margin-top: calc(-1 * var(--fade)); }
+.rp-right::before, .rp-right::after { content: ""; display: block; position: sticky; z-index: 1; height: var(--fade); pointer-events: none; }
+.rp-right::before { top: var(--bar); background: linear-gradient(var(--bg), transparent); }
+.rp-right::after { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
 .nowplaying { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
 .np-n { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -339,12 +347,17 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp-head { padding: 20px 16px 0; }
   .rp-head h1 { font-size: 22px; }
   .filters button { height: 44px; }
-  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px 0 0; }
-  .rp-left { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 12px 10px; border-bottom: 1px solid var(--border); }
+  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 18px 0 0; }
+  /* The player is pinned under the top bar; the cases fade out under it instead. */
+  .rp-left { position: sticky; top: var(--bar); z-index: 2; background: var(--bg); padding: 8px 12px 10px; }
+  .rp-left::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: var(--fade); background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+  .rp-main { --fade: 24px; }
+  .rp-right { margin-top: 0; }
+  .rp-right::before { position: static; background: none; }
   .rp-sticky { position: static; }
   .rp-sticky .window { box-shadow: none; }
-  .device-mobile .rp-sticky .window { width: min(180px, calc(30vh * var(--arw, .46) + 16px)); }
-  .rp-sticky .window { max-width: calc(42vh * var(--arw, 1.6)); }
+  .device-mobile .rp-sticky .window { width: min(180px, calc((30vh - var(--bar) / 2) * var(--arw, .46) + 16px)); }
+  .rp-sticky .window { max-width: calc((42vh - var(--bar) / 2) * var(--arw, 1.6)); }
   .nowplaying { margin-top: 8px; padding: 8px 10px; }
   .nowplaying .np-chip { display: none; }
   .video-notes { display: none; }

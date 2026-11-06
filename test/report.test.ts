@@ -8,6 +8,13 @@ import {
   outsetBox,
   placeLabels,
 } from '../src/core/index.js';
+import {
+  BUG_DARK,
+  BUG_GIF_ON_DARK,
+  BUG_GIF_ON_LIGHT,
+  BUG_LIME,
+  bugStill,
+} from '../src/report/bug.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
@@ -357,6 +364,61 @@ describe('HTML report', () => {
       '--accent-subtle:',
     ])
       for (const theme of [light, dark]) expect(theme).toContain(token);
+  });
+
+  it('names the theme buttons, which are icons', () => {
+    for (const [theme, name] of [
+      ['light', 'Light theme'],
+      ['dark', 'Dark theme'],
+      ['system', 'Theme from system'],
+    ])
+      expect(page).toMatch(
+        new RegExp(
+          `data-theme-set="${theme}"\\s+aria-pressed="(true|false)"\\s+aria-label="${name}"\\s+title="${name}"\\s*>\\s*<svg class="icon"`,
+        ),
+      );
+    expect(page).not.toMatch(/>(Light|Dark|Auto)<\/button/);
+  });
+
+  it('shows the animated bug of the page theme in the top bar, still where motion is reduced', () => {
+    const brand = page.slice(page.indexOf('<span class="brand">'), page.indexOf('class="when"'));
+    // One inline GIF per theme, decorative, at an integer scale of its 15-cell grid.
+    expect(brand).toContain(`src="${BUG_GIF_ON_LIGHT}"`);
+    expect(brand).toContain(`src="${BUG_GIF_ON_DARK}"`);
+    expect(BUG_GIF_ON_LIGHT).toMatch(/^data:image\/gif;base64,R0lGODlh/);
+    expect(BUG_GIF_ON_DARK).toMatch(/^data:image\/gif;base64,R0lGODlh/);
+    expect(
+      brand.match(/<img\s+src="data:image\/gif;base64,[^"]+"\s+alt=""\s+width="30"/g),
+    ).toHaveLength(2);
+    expect(brand).toContain('<span>screw-bugs</span>');
+    // With less motion, the first frame as an SVG in the GIF's color.
+    for (const color of [BUG_DARK, BUG_LIME])
+      expect(brand).toContain(
+        `<source media="(prefers-reduced-motion: reduce)" srcset="${bugStill(color)}"`,
+      );
+    expect(decodeURIComponent(bugStill(BUG_LIME))).toContain(`fill="${BUG_LIME}"`);
+    expect(bugStill(BUG_LIME)).not.toMatch(/\s/);
+    // The dark bug shows in the dark theme, from the system or the reader's choice.
+    expect(page).toContain(
+      ':root:not([data-theme="light"]) .bug-light { display: none; } :root:not([data-theme="light"]) .bug-dark { display: block; }',
+    );
+    expect(page).toContain(':root[data-theme="dark"] .bug-dark { display: block; }');
+    expect(page).toContain('image-rendering: pixelated');
+  });
+
+  it('keeps the top bar on top and fades the cases where they go under it or out of view', () => {
+    expect(page).toMatch(
+      /\.top \{ position: sticky; top: 0; z-index: 10;[^}]*background: var\(--bg\)/,
+    );
+    expect(page).toContain('.rp-sticky { position: sticky; top: calc(var(--bar) + 20px); }');
+    expect(page).toMatch(
+      /\.rp-right::before, \.rp-right::after \{[^}]*position: sticky;[^}]*pointer-events: none;/,
+    );
+    expect(page).toContain('.rp-right::before { top: var(--bar);');
+    expect(page).toContain('.rp-right::after { bottom: 0;');
+    // The cases column is no scroll container of its own: the current case follows the window.
+    expect(page).not.toMatch(/\.rp-right \{[^}]*overflow/);
+    expect(REPORT_SCRIPT).toContain('topEdge()');
   });
 
   it('computes SHA-256 like node:crypto', () => {

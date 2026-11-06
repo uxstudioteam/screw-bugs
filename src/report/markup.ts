@@ -1,4 +1,5 @@
 import type { CaseStatus } from '../schema/index.js';
+import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
 import { statusLabel, type TextPart } from './view.js';
 
 /*
@@ -76,6 +77,33 @@ export const favicon = html`<link
   href="${`data:image/svg+xml,${FAVICON_SVG.replaceAll('#', '%23')}`}"
 />`;
 
+/* The theme switch's icons, drawn like the pages' other icons (`.icon`). */
+const sunIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <circle cx="8" cy="8" r="2.8" />
+  <path
+    d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"
+  />
+</svg>`;
+const moonIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.6 5.6 0 1 0 7 7z" />
+</svg>`;
+const systemIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
+  <path d="M5.5 13.8h5M8 11v2.8" />
+</svg>`;
+
+const themeButton = (theme: string, name: string, icon: Markup, pressed: boolean) =>
+  html`<button
+    type="button"
+    data-theme-set="${theme}"
+    aria-pressed="${String(pressed)}"
+    aria-label="${name}"
+    title="${name}"
+  >
+    ${icon}
+  </button>`;
+
+/** Light, dark, or the system's: icons with their names; hidden until the page's script runs. */
 export const themeSwitch = html`<div
   class="theme"
   id="theme"
@@ -83,9 +111,7 @@ export const themeSwitch = html`<div
   aria-label="Color theme"
   hidden
 >
-  <button type="button" data-theme-set="light" aria-pressed="false">Light</button
-  ><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button
-  ><button type="button" data-theme-set="system" aria-pressed="true">Auto</button>
+  ${themeButton('light', 'Light theme', sunIcon, false)}${themeButton('dark', 'Dark theme', moonIcon, false)}${themeButton('system', 'Theme from system', systemIcon, true)}
 </div>`;
 
 /** The project's home, from `package.json`'s `repository`. */
@@ -111,12 +137,18 @@ export const statusTag = (status: CaseStatus) =>
     >${statusIcon(status)}<span class="st-label">${statusLabel[status]}</span></span
   >`;
 
-/** screw-bugs' mark: a small pixel bug. */
-const logo = html`<svg viewBox="0 0 16 16" aria-hidden="true">
-  <path
-    d="M5 1h2v2H5zM9 1h2v2H9zM4 3h8v2H4zM2 5h2v2H2zM12 5h2v2h-2zM4 5h8v8H4zM1 8h3v2H1zM12 8h3v2h-3zM2 11h2v2H2zM12 11h2v2h-2zM6 13h4v2H6z"
-  />
-</svg>`;
+/**
+ * screw-bugs' mark: the idle bug, animated, in the color of the page's theme (one image per theme;
+ * the styles show the one that matches, the reader's choice included). Where the reader prefers less
+ * motion, the bug at rest instead. Decorative: the brand's name is beside it.
+ */
+const bugMark = (gif: string, color: string, theme: string) =>
+  html`<picture class="${`bug bug-${theme}`}"
+    ><source media="(prefers-reduced-motion: reduce)" srcset="${bugStill(color)}" />
+    <img src="${gif}" alt="" width="30" height="30"
+  /></picture>`;
+
+const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
 
 /**
  * The top row of both pages: the brand, when the run started, and links (the other page, the
@@ -124,7 +156,7 @@ const logo = html`<svg viewBox="0 0 16 16" aria-hidden="true">
  */
 export const topBar = (when: string, links: ReadonlyArray<Markup>) =>
   html`<header class="top">
-    <span class="brand">${logo}<span>screw-bugs</span></span>
+    <span class="brand">${brandMark}<span>screw-bugs</span></span>
     <span class="when">${when}</span>
     <nav class="links" aria-label="Links">
       ${links.map((link) => html`${link}<span class="sep" aria-hidden="true">|</span>`)}
