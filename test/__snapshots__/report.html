@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-GdWdpU4guTug/3o18+QNApWG8WjbWRTXwaV8cq/V2ro=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src data:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-GdWdpU4guTug/3o18+QNApWG8WjbWRTXwaV8cq/V2ro=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -14,7 +14,8 @@
           1 of 3 cases passed · screw-bugs report 20261029-104857-3f9a
         </title>
         <style>
-          
+          /* fontFaces */
+
 :root { 
   --bg: #ffffff; --bg-2: #f9f9f9; --panel: #fcfdfc; --subtle: #eff1ef;
   --border: #d7dad7; --border-strong: #b9bcb8;
@@ -29,8 +30,8 @@
 
   --video: #111210;
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
-  --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --bar: 56px;
   /* shadcn/ui's states, in this palette: the soft 3 px focus ring (its ring color at half), and
      the hover fill of a subtle control. */
@@ -65,7 +66,7 @@
  }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-padding-top: var(--bar); }
-body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); font-synthesis: none; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 a { color: var(--link); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid transparent; outline-offset: 2px; border-radius: 4px; box-shadow: var(--focus); }
 button { font: inherit; color: inherit; }

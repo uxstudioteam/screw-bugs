@@ -3,3 +3,10 @@ minimumReleaseAgeExclude:
   - '@effect/platform-node@4.1.0'
   - effect@4.1.0
   - '@effect/vitest@4.1.0'
+# geist (devDependency, only its font files are used, by scripts/embed-fonts.mjs) names Next.js as
+# a peer for its next/font entry points; screw-bugs never loads those, so Next.js is not installed.
+packageExtensions:
+  geist:
+    peerDependenciesMeta:
+      next:
+        optional: true

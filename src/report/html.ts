@@ -183,11 +183,11 @@ const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
 
 /**
  * Nothing loads from the network. Images and video load from the run folder by relative path
- * (`'self'`, and `file:` for a report opened from disk); styles are inline; the only script is
+ * (`'self'`, and `file:` for a report opened from disk); styles and fonts are inline; the only script is
  * {@link REPORT_SCRIPT}, by its hash.
  */
 export const REPORT_CSP =
-  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; font-src data:; " +
   `style-src 'unsafe-inline'; script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
 const reportStyles = /* css */ `
@@ -868,7 +868,7 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
 </dialog>`;
 
 /**
- * A self-contained HTML report: inline CSS, one inline script, no fonts or network. Screenshots
+ * A self-contained HTML report: inline CSS and fonts, one inline script, no network. Screenshots
  * and the video are linked by paths relative to the run folder, so the page works from disk and
  * after the folder is zipped or moved. Code lays out every part and decides every status; the
  * agent's write-up, when it submitted one, fills fixed slots and is labelled as its own. Every

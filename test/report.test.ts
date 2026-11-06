@@ -15,6 +15,7 @@ import {
   BUG_LIME,
   bugStill,
 } from '../src/report/bug.js';
+import { fontFaces } from '../src/report/fonts.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
 import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
@@ -306,7 +307,11 @@ describe('HTML report', () => {
   });
 
   it('renders exactly the same page for the same run', async () => {
-    await expect(page).toMatchFileSnapshot('__snapshots__/report.html');
+    // The embedded fonts are checked against their package on their own (report-fonts.test.ts).
+    expect(page).toContain(fontFaces);
+    await expect(page.replace(fontFaces, '/* fontFaces */\n')).toMatchFileSnapshot(
+      '__snapshots__/report.html',
+    );
   });
 
   it('is self-contained: one inline script allowed by its hash, no external styles or fonts', () => {
@@ -318,7 +323,9 @@ describe('HTML report', () => {
       /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,/,
     );
     expect(page).not.toContain('@import');
-    expect(page).not.toContain('url(');
+    // The only url() are the embedded fonts, inline too.
+    expect(page.match(/url\(/g)).toHaveLength(2);
+    expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
     // Links out only to the target and the project's home; nothing loads from either.
     expect(page).not.toMatch(
       /(src|href)="https?:\/\/(?!a\.dev|github\.com\/uxstudioteam\/screw-bugs")/,
@@ -331,6 +338,7 @@ describe('HTML report', () => {
     expect(REPORT_CSP).toContain("default-src 'none'");
     expect(REPORT_CSP).toContain("media-src 'self' file:");
     expect(REPORT_CSP).toContain("img-src 'self' file: data:");
+    expect(REPORT_CSP).toContain('font-src data:;');
     expect(page).toContain(`content="${REPORT_CSP.replaceAll("'", '&#39;')}"`);
   });
 
@@ -1563,11 +1571,18 @@ describe('lines that never cover what they mark', () => {
 });
 
 describe('report typography', () => {
-  it('uses Geist where the reader has it, else the system fonts, and loads no font', () => {
-    expect(styles).toMatch(/--sans: Geist, ui-sans-serif, system-ui/);
-    expect(styles).toMatch(/--mono: "Geist Mono", ui-monospace/);
-    expect(styles).not.toMatch(/@font-face|@import|url\(/);
-    expect(styles).not.toMatch(/--serif|ui-serif|Georgia/);
+  it('embeds Geist and Geist Mono, with system fonts only as a fallback, and loads no font', () => {
+    expect(styles).toContain('--sans: "Geist", ui-sans-serif, system-ui, sans-serif;');
+    expect(styles).toContain(
+      '--mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;',
+    );
+    expect(styles.match(/@font-face \{/g)).toHaveLength(2);
+    expect(styles.match(/url\(/g)).toHaveLength(2);
+    expect(styles.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+    expect(styles).not.toMatch(/@import|--serif|ui-serif|Georgia|Inter\b/);
+    // Every other family is one of the two stacks; no weight or slant is ever faked.
+    expect(styles.match(/font-family:/g)).toHaveLength(2);
+    expect(styles).toContain('font-synthesis: none;');
   });
 
   it('uses the lime accent only as a fill, behind dark text', () => {

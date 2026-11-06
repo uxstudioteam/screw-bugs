@@ -149,6 +149,11 @@ describe('walkthrough', () => {
     );
   });
 
+  it('embeds its fonts, inline, allowed by its policy', () => {
+    expect(WALKTHROUGH_CSP).toContain('font-src data:;');
+    expect(page.match(/url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+  });
+
   it('plays the first session and lists every session video for the player to move on to', () => {
     expect(page).toContain('id="wt-video"');
     expect(page).toMatch(/data-session="1"\s+src="video\/session-1.webm#t=0"/);
