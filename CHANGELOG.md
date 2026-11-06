@@ -8,6 +8,12 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Changed
 
+- `report.html` and `walkthrough.html` are redesigned. The report is one page with one player:
+  scrolling the cases plays each one in a loop, beside an evaluation (verdict, issues, fix first)
+  and a card per case with its "Actual" screenshot, a screenshot viewer, and status filters. Both
+  pages have custom player controls (speed, fullscreen, a scrubber with each case or idle stretch
+  on it) and show the page's address at each moment of the video, from the URLs the run recorded.
+  The walkthrough can skip stretches where no step ran.
 - Desktop session videos are recorded at the viewport's own size (1280x800) instead of being
   scaled down to 1152x720, so text in them is sharp.
 - `screw-bugs walkthrough` rewrites only `walkthrough.html` and leaves `report.html` as it is.

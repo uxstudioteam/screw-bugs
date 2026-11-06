@@ -639,23 +639,32 @@ deletes the interrupted report once it has written its own.
 
 ### Report
 
-Every run that ends, finished or errored, writes `report.html` into its folder. It reads like a QA
-write-up: the headline verdict and the counts, with what was not tested and why; what to fix,
-most severe first; run details (target, device, times, video, version); then each case with its
-status, the session video starting at the case with timecodes to jump to, what was done and what
-worked and what didn't, its screenshots with the highlights drawn over them (a checkbox hides
-them), and its steps with their timecodes; then what to test next. Code lays out the page and
-decides every status; the agent's write-up fills fixed slots and is labelled as its own. Without a
-write-up the report shows the run alone.
+Every run that ends, finished or errored, writes `report.html` into its folder. One page, one
+player: at the top the target, the number of cases, how long the run took and the device, what was
+asked (two lines, with the rest a click away) and a filter per status. Below, the run's video in a
+browser window (a phone, for a run on a phone) with the page's address at each moment, as the run
+recorded it, and beside it the evaluation and one card per case. The evaluation is the agent's
+headline with the counts under it, one line per fix (most severe first), the agent's first fix as
+"Fix first", and what was not tested and why; without a write-up, the counts alone. Each card has
+the case's status (an icon and its word), its time on the video, why it did not pass, and its
+screenshots: for a case that did not pass, the page when it stopped as "Actual" (beside one the
+agent marked only in green as "Expected"), else small thumbnails. A screenshot opens in a viewer
+with the highlights drawn over it (a checkbox hides them) and the element the step acted on; the
+arrow keys step through the case's screenshots. "Steps and details" opens the case's steps with
+their timecodes and the agent's write-up of it. Then what to test next, and the run's details
+(what it checks, target, times, video, version, raw files). Scrolling the cases drives the player:
+the case at the reading line plays, in a loop unless "Loop case" is off, when the cases follow the
+video instead. Code lays out the page and decides every status; the agent's write-up fills fixed
+slots and is labelled as its own.
 
-It is one self-contained file: inline styles, one small inline script allowed by its hash in the
-Content Security Policy, no fonts or network requests. Screenshots and the video load by relative
-paths, so it opens from disk and still works when the run folder is zipped or moved. It has a light
-and a dark theme: it follows the system, and a switch picks one (kept in the browser where it
-allows). Without script it follows the system, and timecodes are plain links that open the video
-at that time. Each case has its own player, which loads nothing until played (its "Play from"
-button shows where the case starts), and only one video plays at a time; so the screenshots load
-from any static server, also one without HTTP range requests such as `python3 -m http.server`.
+It is one self-contained file: inline styles, one inline script allowed by its hash in the Content
+Security Policy, no fonts or network requests (Geist is used when it is installed, else the
+system's fonts). Screenshots and the video load by relative paths, so it opens from disk and still
+works when the run folder is zipped or moved. It has a light and a dark theme: it follows the
+system, and a switch picks one (kept in the browser where it allows). Without script it follows the
+system, the video has the browser's own controls, timecodes are plain links that open the video at
+that time and screenshots open the image. One video loads at a time, so the screenshots load from
+any static server, also one without HTTP range requests such as `python3 -m http.server`.
 `run`, `status` and the MCP tool `run_status` give its path once the run has ended.
 
 Only the run writes its `report.html`, plus `report` and `findings` under the rules below. For a
@@ -683,15 +692,18 @@ drawn in, and the report's path. It embeds no images, so it can be pasted into a
 
 ### Walkthrough
 
-With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. A
-video player on top, and below it the script: every step of every case in run order, grouped by
-case (its title and status), each with its timecode and the step in words (`0:01.5  Fill the field
-labelled "Note" with "this is a new line"`). As the video plays, the step playing now is shown in
-full contrast and the others are dimmed; the script scrolls to keep it in view (without motion
-when the system asks for less). Every timecode is a link: it seeks the video there and plays, and
-switches to the right session's video when it is in another one; when one session's video ends,
-the next one plays. Cases that did not pass are listed at the top, each with a link to where it
-was decided, and the step that decided one says its status and reason, in the report's words.
+With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. The
+video in a browser window (a phone, for a run on a phone, with the script beside it on a wide
+screen) with the page's address at each moment, controls under it (speed, "Skip inactive" to jump
+over stretches where no step ran, the cursor overlay, fullscreen), and below it the script: every
+step of every case in run order, grouped by case (its title and status), each with its timecode
+and the step in words (`0:01.5  Fill the field labelled "Note" with "this is a new line"`). As the
+video plays, the step playing now is the script's top row, highlighted (without motion when the
+system asks for less); "Expand" shows the whole script. Every timecode and row seeks the video
+there and plays, and switches to the right session's video when it is in another one; when one
+session's video ends, the next one plays. The step that decided a case that did not pass says its
+status and reason, in the report's words, and those cases are listed under the script, each with a
+link to where it was decided.
 While a step that acted on an element is playing, a box over the video shows that element: taken
 from the step's screenshot of the viewport, measured as the step ran, and drawn only around the
 moment it was measured. Steps with no such measurement get no box. Boxes on the video, on the
