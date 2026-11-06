@@ -1796,6 +1796,9 @@ layer(NodeServices.layer)('Engine', (it) => {
         const { path, bundle } = yield* engine.writeReport(jobId);
         expect(bundle.findings?.headline).toBe(findings.headline);
         expect(yield* readText(path)).toContain('Login works; the broken link is missing.');
+        // The page's address when each screenshot was taken, from its saved page state, for the
+        // players' URL field.
+        expect(bundle.urls?.[shot.id]).toBe(jobUrl);
       }).pipe(
         Effect.provide(
           Layer.merge(
