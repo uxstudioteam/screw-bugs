@@ -152,7 +152,7 @@ const scriptTag = new Markup(`<script>${WALKTHROUGH_SCRIPT}</script>`);
 
 /** As the report's: nothing from the network, the video by relative path, one script by hash. */
 export const WALKTHROUGH_CSP =
-  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; font-src data:; " +
   `style-src 'unsafe-inline'; script-src ${cspHash(WALKTHROUGH_SCRIPT)}; base-uri 'none'; form-action 'none'`;
 
 const walkthroughStyles = /* css */ `
@@ -541,7 +541,7 @@ const expandIcon = html`${icon('chevrons-up-down', { size: 13, className: 'i-exp
 
 /**
  * The run's walkthrough as a self-contained page, written next to its `report.html`: inline CSS,
- * one inline script, no fonts or network. Code decides everything on it; nothing from the agent's
+ * one inline script and the inline fonts, no network. Code decides everything on it; nothing from the agent's
  * write-up is shown. Every piece of text from the job or the page is escaped.
  */
 export const renderWalkthrough = (bundle: ReportBundle): string => {

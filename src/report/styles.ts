@@ -1,3 +1,4 @@
+import { fontFaces } from './fonts.js';
 import { CROP_WIDE } from './view.js';
 
 /*
@@ -8,8 +9,10 @@ import { CROP_WIDE } from './view.js';
  * root, set by the page's script). Lime is only ever a fill behind dark text. Recordings,
  * screenshots and the marks drawn over them keep their colors in both themes.
  *
- * Fonts: Geist and Geist Mono when the reader has them installed, else the system's. Nothing is
- * loaded: the pages work offline, from disk and from the local report server.
+ * Fonts: Geist and Geist Mono, embedded in the page (fonts.ts, generated from the `geist`
+ * package), so they show everywhere while nothing is loaded: the pages work offline, from disk and
+ * from the local report server. The system's fonts are only a fallback, and no weight or slant is
+ * ever faked (`font-synthesis: none`).
  */
 
 const light = `
@@ -38,12 +41,12 @@ const dark = `
   color-scheme: dark;
 `;
 
-export const styles = /* css */ `
+export const styles = /* css */ `${fontFaces}
 :root { ${light}
   --video: #111210;
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
-  --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --bar: 56px;
   /* shadcn/ui's states, in this palette: the soft 3 px focus ring (its ring color at half), and
      the hover fill of a subtle control. */
@@ -56,7 +59,7 @@ export const styles = /* css */ `
 :root[data-theme="dark"] { ${dark} }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-padding-top: var(--bar); }
-body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); font-synthesis: none; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 a { color: var(--link); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid transparent; outline-offset: 2px; border-radius: 4px; box-shadow: var(--focus); }
 button { font: inherit; color: inherit; }
