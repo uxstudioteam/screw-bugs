@@ -528,3 +528,344 @@ export const durationOf = (
   const seconds = Math.round(ms / 1000);
   return `${Math.floor(seconds / 60)} min ${pad(seconds % 60)} s`;
 };
+
+/* ---------------------------------------------------------------------------------------------
+ * The players of both pages: one video, a time line per session, and what the run recorded at
+ * each moment of it. Everything here comes from the ledger and the saved page states; where the
+ * run recorded nothing, nothing is said.
+ * ------------------------------------------------------------------------------------------- */
+
+/** `0:13`, `1:05`, `1:02:03`: a time on the player's clock, to the second. */
+export const formatClock = (ms: number): string => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+};
+
+/** `Nov 4, 2026 · 23:50 UTC`: when a run started, the same for every reader. */
+export const formatDate = (iso: string): string =>
+  Option.match(parse(iso), {
+    onNone: () => iso,
+    onSome: (time) => {
+      const { day, month, year, hour, minute } = DateTime.toPartsUtc(time);
+      return `${months[month - 1]} ${day}, ${year} · ${pad(hour)}:${pad(minute)} UTC`;
+    },
+  });
+
+/** How long the run took, in ms; undefined while it has not finished. */
+export const runMs = (bundle: ReportBundle): number | undefined => {
+  if (bundle.finishedAt === undefined) return undefined;
+  const [start, end] = [parse(bundle.startedAt), parse(bundle.finishedAt)];
+  if (Option.isNone(start) || Option.isNone(end)) return undefined;
+  const ms = Duration.toMillis(DateTime.distance(start.value, end.value));
+  return ms < 0 ? undefined : ms;
+};
+
+/** An address as the player's URL field shows it: without `https://`, cut to `max` characters. */
+export const displayUrl = (url: string, max = 80): string => {
+  const bare = url.replace(/^https?:\/\//, '');
+  return bare.length <= max ? bare : `${bare.slice(0, max - 1)}…`;
+};
+
+/** The device in a word or two for the meta row: its own label when that says more. */
+export const deviceWords = (device: ReportBundle['device']): string => {
+  const generic = device.kind === 'mobile' ? 'phone' : 'desktop';
+  return ['desktop', 'mobile', 'phone'].includes(device.label.trim().toLowerCase())
+    ? generic
+    : device.label;
+};
+
+const sessionNumber = (entry: CaseEntry) => entry.session ?? 1;
+
+/** How long a session's video is, in ms: as the file gives it, else as recorded, else as far as
+ * anything in it was timed. Undefined when nothing in it was. */
+export const sessionLength = (bundle: ReportBundle, session: number): number | undefined => {
+  const record = bundle.ledger.sessions?.find((s) => s.number === session);
+  if (record?.videoDurationMs !== undefined && record.videoDurationMs > 0)
+    return record.videoDurationMs;
+  if (record?.durationMs !== undefined && record.durationMs > 0) return record.durationMs;
+  const ends = bundle.ledger.cases
+    .filter((c) => sessionNumber(c) === session)
+    .flatMap((c) => [
+      ...(c.endMs !== undefined ? [c.endMs] : []),
+      ...(c.steps ?? []).map((s) => s.endMs),
+    ]);
+  return ends.length === 0 ? undefined : Math.max(...ends);
+};
+
+/** Where a case is on its session's video. */
+export interface CaseSpan {
+  readonly session: number;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+/**
+ * Each case's place on its session's video, by case ID: from its start to its end, or, for a case
+ * whose end was not recorded (a run still going), to its last step's end, else the next case's
+ * start, else the end of the video. Cases whose start was not recorded have none.
+ */
+export const caseSpans = (bundle: ReportBundle): ReadonlyMap<string, CaseSpan> => {
+  const cases = bundle.ledger.cases;
+  const spans = new Map<string, CaseSpan>();
+  cases.forEach((entry, i) => {
+    if (entry.startMs === undefined) return;
+    const session = sessionNumber(entry);
+    const next = cases
+      .slice(i + 1)
+      .find((c) => sessionNumber(c) === session && c.startMs !== undefined)?.startMs;
+    const lastStep = (entry.steps ?? []).reduce<number | undefined>(
+      (end, s) => (end === undefined ? s.endMs : Math.max(end, s.endMs)),
+      undefined,
+    );
+    const end = entry.endMs ?? lastStep ?? next ?? sessionLength(bundle, session) ?? entry.startMs;
+    spans.set(entry.id, { session, startMs: entry.startMs, endMs: Math.max(entry.startMs, end) });
+  });
+  return spans;
+};
+
+/** An address the page was known to be at, from a moment of a session's video on. */
+export interface UrlPoint {
+  readonly session: number;
+  readonly ms: number;
+  readonly url: string;
+}
+
+const resolved = (url: string, base: string) =>
+  URL.canParse(url, base) ? new URL(url, base).href : url;
+
+/**
+ * Every moment the run recorded the page's address, in time order: each screenshot's saved page
+ * state (when it was taken), each `goto` step that ran (when it ended, at the address it opened),
+ * and the page when each case ended. Between them the address is the last one recorded; before
+ * the first, unknown.
+ */
+export const urlTimeline = (
+  bundle: ReportBundle,
+  views: ReadonlyArray<CaseView> = caseViews(bundle),
+): ReadonlyArray<UrlPoint> => {
+  const urls = bundle.urls ?? {};
+  const points = views.flatMap(({ entry, steps }): ReadonlyArray<UrlPoint> => {
+    const session = sessionNumber(entry);
+    return [
+      ...steps.flatMap((s) =>
+        s.step.action === 'goto' && s.state === 'done' && s.timing !== undefined
+          ? [{ session, ms: s.timing.endMs, url: resolved(s.step.url, bundle.spec.url) }]
+          : [],
+      ),
+      ...(entry.shots ?? []).flatMap((shot) => {
+        const url = urls[shot.id];
+        return url !== undefined && shot.atMs !== undefined
+          ? [{ session, ms: shot.atMs, url }]
+          : [];
+      }),
+      ...(entry.facts?.url && entry.endMs !== undefined
+        ? [{ session, ms: entry.endMs, url: entry.facts.url }]
+        : []),
+    ];
+  });
+  return points.toSorted((a, b) => a.session - b.session || a.ms - b.ms);
+};
+
+/** The address at `ms` into a session's video: the last one recorded by then, if any. */
+export const urlAt = (
+  points: ReadonlyArray<UrlPoint>,
+  session: number,
+  ms: number,
+): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
+
+/** A stretch of a session's video in which no step ran: what "Skip inactive" jumps over. */
+export interface IdleStretch {
+  readonly session: number;
+  readonly fromMs: number;
+  readonly toMs: number;
+}
+
+/** Idle stretches shorter than this are played: skipping them would only make the video jump. */
+export const IDLE_MIN_MS = 1500;
+/** How much of an idle stretch is still played at either end, so a step's result can be seen. */
+export const IDLE_MARGIN_MS = 300;
+
+/**
+ * The stretches of each session's video where no step was running, at least `IDLE_MIN_MS` long
+ * once `IDLE_MARGIN_MS` is kept at either end: before the first step, between steps and after
+ * the last one (to the end of the video, when its length is known). Steps that waited are not
+ * idle: what they waited for may show at any moment.
+ */
+export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> => {
+  const bySession = new Map<number, Array<readonly [number, number]>>();
+  for (const entry of bundle.ledger.cases)
+    for (const s of entry.steps ?? []) {
+      const list = bySession.get(sessionNumber(entry)) ?? [];
+      list.push([s.startMs, Math.max(s.startMs, s.endMs)]);
+      bySession.set(sessionNumber(entry), list);
+    }
+  return [...bySession.entries()]
+    .toSorted(([a], [b]) => a - b)
+    .flatMap(([session, busy]) => {
+      const sorted = busy.toSorted((a, b) => a[0] - b[0]);
+      const gaps: Array<readonly [number, number]> = [];
+      let at = 0;
+      for (const [start, end] of sorted) {
+        if (start > at) gaps.push([at, start]);
+        at = Math.max(at, end);
+      }
+      const length = sessionLength(bundle, session);
+      if (length !== undefined && length > at) gaps.push([at, length]);
+      return gaps.flatMap(([from, to]) => {
+        const [a, b] = [from === 0 ? 0 : from + IDLE_MARGIN_MS, to - IDLE_MARGIN_MS];
+        return b - a >= IDLE_MIN_MS ? [{ session, fromMs: a, toMs: b }] : [];
+      });
+    });
+};
+
+/**
+ * What a screenshot is in its case's story: `actual` is how the page was when a case that did not
+ * pass stopped (the screenshot taken then, else its last one); `expected` is one the agent marked
+ * only in green (as expected) and nowhere red. Every other is a plain screenshot. screw-bugs takes
+ * no reference screenshot, so nothing else is ever called expected.
+ */
+export type ShotRole = 'actual' | 'expected' | 'shot';
+
+export interface CaseShot {
+  readonly shot: ShotView;
+  readonly role: ShotRole;
+  /** Its name, as the ledger has it, or as older runs' file names give it. */
+  readonly name: string;
+  /** `Step 3 of 5`, `Opening page`, or undefined when the ledger does not say which step. */
+  readonly step: string | undefined;
+}
+
+const shotName = (view: CaseView, shot: ShotView): string => {
+  const name = view.entry.evidenceNames?.[shot.path] ?? shot.shot?.name;
+  if (name !== undefined) return name;
+  // Older runs have no names; their file names were `<name>.png` or `<case>-<name>.png`.
+  const file = shot.path.split('/').at(-1) ?? shot.path;
+  const prefix = `${view.entry.id}-`;
+  return (file.startsWith(prefix) ? file.slice(prefix.length) : file).replace(/\.png$/, '');
+};
+
+/** Every screenshot of a case, in the order they were taken, with what each is. */
+export const caseShots = (view: CaseView): ReadonlyArray<CaseShot> => {
+  const all = view.entry.evidence.flatMap((path) => {
+    const shot =
+      view.failureShot?.path === path
+        ? view.failureShot
+        : view.otherShots.find((s) => s.path === path);
+    return shot === undefined ? [] : [shot];
+  });
+  const actual = view.entry.status === 'passed' ? undefined : (view.failureShot ?? all.at(-1));
+  const counted = view.steps.filter((s) => !s.implicit).length;
+  return all.map((shot) => {
+    const marks = shot.marks;
+    const expected = marks.some((m) => m.mark === 'green') && !marks.some((m) => m.mark === 'red');
+    const index = shot.shot?.step;
+    return {
+      shot,
+      role: shot === actual ? 'actual' : expected ? 'expected' : 'shot',
+      name: shotName(view, shot),
+      step:
+        index === undefined
+          ? undefined
+          : index === 0
+            ? 'Opening page'
+            : counted > 0 && index <= counted
+              ? `Step ${index} of ${counted}`
+              : `Step ${index}`,
+    };
+  });
+};
+
+/**
+ * What a case's card shows of its screenshots: for a case that did not pass, the page when it
+ * stopped (`Actual`), beside an `Expected` one where the agent marked one so; for one that passed,
+ * up to two the agent marked (it saw something there), else up to two small ones. `more` counts
+ * the rest, which the screenshot viewer steps through.
+ */
+export const cardShots = (
+  shots: ReadonlyArray<CaseShot>,
+): {
+  readonly large: ReadonlyArray<CaseShot>;
+  readonly small: ReadonlyArray<CaseShot>;
+  readonly more: number;
+} => {
+  const actual = shots.find((s) => s.role === 'actual');
+  if (actual !== undefined) {
+    const expected = shots.find((s) => s.role === 'expected');
+    const large = expected === undefined ? [actual] : [expected, actual];
+    return { large, small: [], more: shots.length - large.length };
+  }
+  const marked = shots.filter((s) => s.shot.marks.some((m) => m.box !== undefined)).slice(0, 2);
+  if (marked.length > 0) return { large: marked, small: [], more: shots.length - marked.length };
+  const small = shots.slice(0, 2);
+  return { large: [], small, more: shots.length - small.length };
+};
+
+/**
+ * The counts in a sentence. With areas the agent did not test, a run whose cases all passed says
+ * `7 of 7 cases passed · 3 areas not tested`, never that all passed.
+ */
+export const verdictOf = (bundle: ReportBundle): string => {
+  const { cases, state } = bundle.ledger;
+  const passed = cases.filter((c) => c.status === 'passed').length;
+  if (state !== 'finished' && state !== 'errored')
+    return `In progress: ${passed} of ${cases.length} passed so far`;
+  const gaps = notTestedCount(bundle);
+  if (state === 'finished' && passed === cases.length && gaps === undefined)
+    return cases.length === 1 ? 'The case passed' : `All ${cases.length} cases passed`;
+  return `${passed} of ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} passed${gaps ? ` · ${gaps}` : ''}`;
+};
+
+/** `2 failed`, `1 not verified`: a count of cases with a status, as the filters say it. */
+export const countWords = (status: CaseStatus, n: number): string =>
+  `${n} ${statusLabel[status].toLowerCase()}`;
+
+/**
+ * The evaluation at the top of the report. With the agent's write-up: its headline as the verdict,
+ * the code's counts under it, one issue per fix (most severe first) and the agent's first fix as
+ * the one to fix first. Without one: the counts alone, and no issues. Nothing here is made up.
+ */
+export interface Evaluation {
+  readonly verdict: string;
+  /** Whether the verdict is the agent's words (else it is the code's counts). */
+  readonly byAgent: boolean;
+  /** One line under the verdict: the counts, decided by code. */
+  readonly counts: string;
+  readonly issues: ReadonlyArray<{
+    readonly title: string;
+    readonly why: string;
+    readonly severity: Severity;
+    readonly caseIds: ReadonlyArray<string>;
+  }>;
+  readonly fixFirst: { readonly title: string; readonly why: string } | undefined;
+}
+
+export const evaluationOf = (bundle: ReportBundle): Evaluation => {
+  const counts = countsOf(bundle.ledger.cases);
+  const line = statuses
+    .filter((s) => s !== 'passed' && counts[s] > 0)
+    .map((s) => countWords(s, counts[s]))
+    .concat(counts.passed > 0 ? [countWords('passed', counts.passed)] : []);
+  const findings = bundle.findings;
+  if (findings === undefined)
+    return {
+      verdict: verdictOf(bundle),
+      byAgent: false,
+      counts: line.length > 0 ? `${line.join(', ')}.` : 'No cases ran.',
+      issues: [],
+      fixFirst: undefined,
+    };
+  const first = findings.fixes[0];
+  return {
+    verdict: findings.headline,
+    byAgent: true,
+    counts: verdictOf(bundle),
+    issues: fixesOf(bundle).map(({ title, why, severity, caseIds }) => ({
+      title,
+      why,
+      severity,
+      caseIds,
+    })),
+    fixFirst: first === undefined ? undefined : { title: first.title, why: first.why },
+  };
+};

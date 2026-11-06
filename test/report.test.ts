@@ -99,7 +99,7 @@ describe('HTML report', () => {
   it('shows the summary, what was asked, the target and every case with its status', () => {
     expect(page).toMatch(/^<!doctype html>/);
     expect(page).toContain('New users can sign up, and a taken email gets a clear error.');
-    expect(page).not.toContain('Summarized from case titles');
+    expect(page).not.toMatch(/summarized from case titles/i);
     expect(page).toContain('make sure signup still works after my refactor');
     expect(page).toContain('https://a.dev/');
     expect(page).toContain('Desktop');
@@ -107,7 +107,10 @@ describe('HTML report', () => {
     for (const entry of ledger.cases) {
       const section = page.slice(page.indexOf(`id="case-${entry.id}"`));
       expect(section).toContain(entry.title);
-      expect(section.slice(0, section.indexOf('</header>'))).toContain(`badge s-${entry.status}`);
+      // Its status as an icon and in words, never color alone.
+      const head = section.slice(0, section.indexOf('</h3>'));
+      expect(head).toContain(`class="st s-${entry.status}"`);
+      expect(head).toMatch(/Passed|Failed|Not verified/);
     }
     expect(page).toContain('Passed');
     expect(page).toContain('Failed');
@@ -261,10 +264,11 @@ describe('HTML report', () => {
   it('references screenshots by paths relative to the run folder', () => {
     expect(page).toContain('src="evidence/01/01-dashboard.png"');
     expect(page).toContain('src="evidence/02/01-step3-failed.png"');
-    expect(page).toMatch(/class="shot prominent"[^]*?evidence\/02\/01-step3-failed\.png/);
+    // The screenshot taken when a case stopped is its "Actual".
+    expect(page).toMatch(/role-actual[^]*?evidence\/02\/01-step3-failed\.png/);
     // Captioned with the name the job gave it, not the file name.
     expect(page).toMatch(/<span class="cap">\s*<span>Dashboard<\/span>/);
-    expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev))/);
+    expect(page).not.toMatch(/(src|href)="(\/|[a-z]+:\/\/(?!a\.dev|github\.com\/uxstudioteam\/))/);
   });
 
   it('still renders the evidence of runs from before evidence was numbered', () => {
@@ -283,14 +287,14 @@ describe('HTML report', () => {
       signup: ['evidence/signup/dashboard.png'],
       taken: ['evidence/taken/step3-failed.png'],
     });
-    expect(folders).toMatch(/class="shot prominent"[^]*?evidence\/taken\/step3-failed\.png/);
+    expect(folders).toMatch(/role-actual[^]*?evidence\/taken\/step3-failed\.png/);
     expect(folders).toMatch(/<span class="cap">\s*<span>dashboard<\/span>/);
     // Before that, one flat folder.
     const flat = older({
       signup: ['evidence/signup-dashboard.png'],
       taken: ['evidence/taken-step3-failed.png'],
     });
-    expect(flat).toMatch(/class="shot prominent"[^]*?evidence\/taken-step3-failed\.png/);
+    expect(flat).toMatch(/role-actual[^]*?evidence\/taken-step3-failed\.png/);
     expect(flat).toMatch(/<span class="cap">\s*<span>dashboard<\/span>/);
   });
 
@@ -304,7 +308,11 @@ describe('HTML report', () => {
     expect(page).not.toContain('<link');
     expect(page).not.toContain('@import');
     expect(page).not.toContain('url(');
-    expect(page).not.toMatch(/(src|href)="https?:\/\/(?!a\.dev)/);
+    // Links out only to the target and the project's home; nothing loads from either.
+    expect(page).not.toMatch(
+      /(src|href)="https?:\/\/(?!a\.dev|github\.com\/uxstudioteam\/screw-bugs")/,
+    );
+    expect(page).not.toMatch(/src="https?:/);
     // The policy: nothing from the network; images and video from the run folder; the script by
     // the SHA-256 of its exact text.
     const hash = createHash('sha256').update(REPORT_SCRIPT).digest('base64');
@@ -325,19 +333,21 @@ describe('HTML report', () => {
       expect(page).toContain(`data-theme-set="${theme}"`);
     // The choice is kept where the browser allows, and a page from disk that forbids it still works.
     expect(REPORT_SCRIPT).toContain('try{localStorage.setItem');
-    expect(REPORT_SCRIPT).toContain('try{m=localStorage.getItem');
-    // Both themes define every color the statuses, marks and the agent's write-up use.
+    expect(REPORT_SCRIPT).toContain('try{theme=localStorage.getItem');
+    // Both themes define every color the statuses, the accent and the text use.
     const [light, dark] = [
       page.slice(page.indexOf(':root {'), page.indexOf('@media (prefers-color-scheme')),
       page.slice(page.indexOf(':root[data-theme="dark"]')),
     ];
     for (const token of [
-      '--passed:',
-      '--failed:',
-      '--blocked:',
-      '--agent:',
-      '--legend-red:',
-      '--marker:',
+      '--bg:',
+      '--text:',
+      '--muted:',
+      '--pass:',
+      '--fail:',
+      '--fail-text:',
+      '--accent:',
+      '--accent-subtle:',
     ])
       for (const theme of [light, dark]) expect(theme).toContain(token);
   });
@@ -353,7 +363,7 @@ describe('HTML report', () => {
     const { summary: _summary, ...spec } = job.spec;
     const derived = renderHtmlReport(reportBundleOf({ ...job, spec }, ledger));
     expect(derived).toContain('Checks: signing up reaches the dashboard;');
-    expect(derived).toContain('Summarized from case titles');
+    expect(derived).toContain('(summarized from case titles)');
   });
 
   it('escapes every piece of text from the job and the page', () => {
@@ -611,35 +621,45 @@ describe('investigation report', () => {
   const page = renderHtmlReport(written);
   const section = (id: string) => {
     const from = page.indexOf(`id="case-${id}"`);
-    return page.slice(from, page.indexOf('</section>', from));
+    return page.slice(from, page.indexOf('</article>', from));
   };
 
   it('leads with the agent headline, labelled as its write-up, next to the code verdict', () => {
-    const headline = page.slice(page.indexOf('class="agent headline-block"'));
-    expect(headline).toMatch(/Agent's write-up[^]*?Signup works, but a taken email gets no error/);
-    expect(page).toMatch(/Decided by code[^<]*<\/span>\s*1 of 3 cases passed/);
+    const evaluation = page.slice(page.indexOf('<section class="eval"'));
+    expect(evaluation).toMatch(
+      /<h2 class="verdict" id="eval-title">Signup works, but a taken email gets no error at all\.<\/h2>\s*<p class="counts">\s*1 of 3 cases passed/,
+    );
+    expect(evaluation).toMatch(
+      /Verdict and issues: the agent&#39;s write-up\.\s+Statuses: decided by\s+code/,
+    );
     expect(page).toContain('Statuses decided by code in a real browser; write-up by the agent.');
     expect(page).not.toContain('has not submitted a write-up');
   });
 
   it('lists what to fix most severe first, linking to the cases with their real status', () => {
-    const fix = page.slice(page.indexOf('id="fix"'), page.indexOf('id="details-title"'));
+    const fix = page.slice(
+      page.indexOf('<ul class="issues">'),
+      page.indexOf('</ul>', page.indexOf('<ul class="issues">')),
+    );
     expect(fix.indexOf('Show an error for a taken email')).toBeLessThan(
       fix.indexOf('Polish the dashboard greeting'),
     );
-    expect(fix).toMatch(/sev-high">High[^]*?href="#case-taken"[^]*?badge s-failed/);
-    // A crop of the marked screenshot, its box placed in the crop.
-    expect(fix).toContain('class="crop"');
-    expect(fix).toMatch(/class="mk mk-red[^"]*"\s+style="left:/);
+    expect(fix).toMatch(/class="sev">High[^]*?href="#case-taken"[^]*?\(Failed\)/);
+    // The one to fix first is the agent's first, as it ordered them.
+    expect(page).toMatch(
+      /<p class="fix-first">\s*<span class="k">Fix first<\/span><span>Polish the dashboard greeting<\/span>/,
+    );
   });
 
   it('plays the session video from the case, and links timecodes that work without script', () => {
     const taken = section('taken');
-    expect(taken).toContain('src="video/session-1.webm#t=5"');
-    expect(taken).toContain('id="video-taken"');
+    // One player for the page, at the first case; each case knows its place on the video.
+    expect(page.match(/<video/g)).toHaveLength(1);
+    expect(page).toContain('src="video/session-1.webm#t=0"');
+    expect(taken).toMatch(/data-s="1"\s+data-t0="5"\s+data-t1="12"/);
     // A key moment and every step: a link to the video at that time; the script seeks in place.
     expect(taken).toMatch(
-      /<a\s+class="tc"\s+href="video\/session-1\.webm#t=6\.3"\s+data-v="video-taken"\s+data-t="6\.3"[^>]*>0:06\.3<\/a\s*><span>Waiting for the error/,
+      /<a\s+class="tc"\s+href="video\/session-1\.webm#t=6\.3"\s+data-s="1"\s+data-t="6\.3"[^>]*>0:06\.3<\/a\s*>\s*<span\s*>Waiting for the error/,
     );
     expect(taken).toContain('href="video/session-1.webm#t=5.4"');
     expect(page).toContain('Cases ran one after another, in job order, in one browser session');
@@ -647,13 +667,13 @@ describe('investigation report', () => {
 
   it("shows the agent's did, worked and didn't, and flags what no step checked", () => {
     const taken = section('taken');
-    expect(taken).toMatch(/class="agent writeup"[^]*?Agent's write-up/);
+    expect(taken).toMatch(/class="writeup"[^]*?The agent's write-up/);
     expect(taken).toContain('Entered an email that is already registered and pressed Enter.');
     expect(taken).toContain('The form accepted the input.');
     expect(taken).toContain('No error message appeared.');
     expect(taken).toMatch(/Observed, not checked by a step[^]*?The submit button stays enabled/);
     // The status is the code's, whatever the agent wrote.
-    expect(taken.slice(0, taken.indexOf('</header>'))).toContain('badge s-failed');
+    expect(taken.slice(0, taken.indexOf('</h3>'))).toContain('class="st s-failed"');
   });
 
   it('draws marks over the untouched screenshot, toggled without script, and never guesses', () => {
@@ -684,7 +704,7 @@ describe('investigation report', () => {
       );
       const html = renderHtmlReport(reportBundleOf(job, { ...recorded, cases }));
       const from = html.indexOf('id="case-taken"');
-      return html.slice(from, html.indexOf('</section>', from));
+      return html.slice(from, html.indexOf('</article>', from));
     };
     const notDrawn =
       'Step 3 acted on an element not drawn here <span class="note">(code; not drawn: the element was outside this screenshot)</span>';
@@ -718,47 +738,43 @@ describe('investigation report', () => {
     }
     // The file path under each screenshot is a link to it.
     expect(taken).toMatch(
-      /<span class="file"\s*><a href="evidence\/02\/01-step3-failed\.png" target="_blank" rel="noopener">evidence\/02\/01-step3-failed\.png<\/a>/,
+      /<a class="file" href="evidence\/02\/01-step3-failed\.png" target="_blank" rel="noopener"\s*>evidence\/02\/01-step3-failed\.png<\/a\s*>/,
     );
     // The video's words are hidden until the script finds it cannot load; they keep its link.
-    expect(taken).toMatch(
-      /<\/a\s*>\s*<\/div>\s*<p class="unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this report from its run folder in a browser, or\s+open the file directly\.\s*<\/p>/,
+    expect(page).toMatch(
+      /<p class="unloaded-video" id="rp-unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this page\s+from its run folder in a browser, or open the file directly\.\s*<\/p>/,
     );
-    expect(taken).toMatch(/<a class="file" href="video\/session-1\.webm">/);
+    expect(page).toMatch(/<a class="file" href="video\/session-1\.webm">/);
     // Distinct from a video the run itself found missing or incomplete.
-    expect(taken).not.toContain('Video missing or incomplete');
+    expect(page).not.toContain('Video missing or incomplete');
     // The script listens for errors as they happen (they do not bubble, so in the capture phase),
-    // looks for media that failed before it ran, hides the boxes, and leaves a failed video's
-    // timecodes to open the file.
+    // looks for images that failed before it ran and hides the boxes; a video that fails shows
+    // its words in the player's place.
     expect(REPORT_SCRIPT).toContain("d.addEventListener('error',");
-    expect(REPORT_SCRIPT).toContain(
-      "t.matches('figure img,figure video,figure source'))bad(t)},true)",
-    );
+    expect(REPORT_SCRIPT).toContain("t.matches('figure img'))badImg(t)},true)");
     expect(REPORT_SCRIPT).toContain('i.complete&&i.naturalWidth===0');
-    expect(REPORT_SCRIPT).toContain('v.error||(v.networkState===3&&v.currentSrc)');
-    expect(REPORT_SCRIPT).toContain("if(!v||v.closest('.broken'))return");
-    expect(styles).toContain(
-      '.broken .frame > img, .broken .mk, .broken .mk-switch { display: none; }',
-    );
+    expect(REPORT_SCRIPT).toContain("v.addEventListener('error',bad);if(v.error)bad()");
+    expect(styles).toContain('.broken .frame > img, .broken .mk { display: none; }');
     expect(styles).toContain('.player.broken .screen { display: none; }');
   });
 
-  it('loads no video until it is played, so videos never hold up the screenshots', () => {
-    const taken = section('taken');
-    // Nothing is fetched for a player until it is played: on a server without range requests,
-    // each player that loads holds a connection, and a few would starve the screenshots.
-    expect(page.match(/<video[^>]*>/g)!.every((tag) => tag.includes('preload="none"'))).toBe(true);
-    expect(page).not.toContain('preload="metadata"');
-    // A clear button to play it, from where the case starts, with or without script.
-    expect(taken).toMatch(
-      /<a\s+class="play"\s+href="video\/session-1\.webm#t=5"\s+data-v="video-taken"\s+data-t="5"\s+aria-label="Play the video from 0:05\.0, where this case starts"\s*>[^]*?Play from <strong>0:05\.0<\/strong>/,
-    );
-    expect(styles).toContain('.started .play { display: none; }');
-    // One video at a time: when one plays, the others that loaded anything let go of their file.
-    expect(REPORT_SCRIPT).toContain("d.addEventListener('play',");
-    expect(REPORT_SCRIPT).toContain("o.removeAttribute('src');o.load()");
-    // A player that was never played is not called broken: only an error or no source counts.
-    expect(REPORT_SCRIPT).toContain('v.error||(v.networkState===3&&v.currentSrc)');
+  it('has one player, which works without script and is never covered by its controls', () => {
+    // One video for the page, so one connection at most on a server without range requests:
+    // it can never starve the screenshots.
+    const videos = page.match(/<video[^>]*>/g)!;
+    expect(videos).toHaveLength(1);
+    expect(videos[0]).toContain('preload="metadata"');
+    // Without script, the browser's own controls; the script swaps in the page's, under it.
+    expect(videos[0]).toMatch(/\scontrols\s/);
+    expect(page).toMatch(/<div class="controls" id="rp-controls" hidden>/);
+    expect(REPORT_SCRIPT).toContain("v.removeAttribute('controls');c.hidden=false");
+    // The scrubber is a slider with a segment per case, the speeds and switches are buttons.
+    expect(page).toMatch(/class="scrub"\s+role="slider"\s+tabindex="0"/);
+    expect(page).toMatch(/class="seg s-failed"\s+data-case="taken"/);
+    expect(page).toMatch(/data-rate="8"\s+aria-pressed="false"/);
+    expect(page).toMatch(/id="rp-loop"\s+aria-pressed="true"/);
+    // The case playing now is announced.
+    expect(page).toMatch(/class="nowplaying" id="rp-now" aria-live="polite"/);
   });
 
   it('puts what was not tested next to the counts, and never says all passed then', () => {
@@ -778,21 +794,20 @@ describe('investigation report', () => {
         },
       }),
     );
-    expect(gaps).toMatch(
-      /<p class="verdict partial">\s*<span class="by by-code">[^]*?<\/span>\s*3 of 3 cases passed · 3 areas not tested\s*<\/p>/,
-    );
+    expect(gaps).toMatch(/<p class="counts">\s*3 of 3 cases passed · 3 areas not tested\s*<\/p>/);
     expect(gaps).not.toContain('All 3 cases passed');
-    const block = gaps.slice(gaps.indexOf('<section class="not-tested"'));
-    expect(gaps.indexOf('<section class="not-tested"')).toBeLessThan(
-      gaps.indexOf('id="results-title"'),
+    const block = gaps.slice(gaps.indexOf('<div class="not-tested"'));
+    // In the evaluation, before the cases.
+    expect(gaps.indexOf('<div class="not-tested"')).toBeLessThan(
+      gaps.indexOf('<section class="cases"'),
     );
-    expect(block).toMatch(/<h2 id="not-tested-title">Not tested <span class="by by-agent">/);
+    expect(block).toMatch(/<h3>Not tested<\/h3>/);
     expect(block).toMatch(
       /<li><strong>Exporting a portfolio<\/strong> <span class="why">It needs a paid account\.<\/span><\/li>/,
     );
     // Without any, a run whose cases all passed says so, as before.
     const none = renderHtmlReport(reportBundleOf(job, allPassed, { findings }));
-    expect(none).toMatch(/<p class="verdict good">[^]*?All 3 cases passed/);
+    expect(none).toMatch(/<p class="counts">\s*All 3 cases passed/);
     expect(none).not.toContain('class="not-tested"');
     // One area is one.
     const one = renderHtmlReport(
@@ -842,11 +857,15 @@ describe('investigation report', () => {
 
   it('renders from run data alone when no write-up was submitted', () => {
     const plain = renderHtmlReport(reportBundleOf(job, recorded));
-    expect(plain).not.toContain('id="fix"');
-    expect(plain).not.toContain("Agent's write-up");
-    expect(plain).toContain('<h1 class="headline">1 of 3 cases passed</h1>');
+    expect(plain).not.toContain('class="issues"');
+    expect(plain).not.toContain('class="fix-first"');
+    expect(plain).not.toMatch(/agent's write-up/i);
+    // The verdict is the code's counts, and the line under it is made from the counts alone.
+    expect(plain).toMatch(
+      /<h2 class="verdict" id="eval-title">1 of 3 cases passed<\/h2>\s*<p class="counts">\s*1 failed, 1 not verified, 1 passed\./,
+    );
     expect(plain).toContain('The agent has not submitted a write-up for this run.');
-    expect(plain).toContain('src="video/session-1.webm#t=5"');
+    expect(plain).toContain('src="video/session-1.webm#t=0"');
   });
 
   it('says when the video is missing or incomplete, and keeps every status', () => {
@@ -880,10 +899,9 @@ describe('investigation report', () => {
     expect(missing).not.toContain('<video');
     expect(missing).toMatch(/<span class="tc off">0:06\.3<\/span>/);
     const plain = renderHtmlReport(reportBundleOf(job, recorded));
-    for (const html of [broken, missing])
-      expect(html.match(/class="badge s-[a-z_]+"/g)).toEqual(
-        plain.match(/class="badge s-[a-z_]+"/g),
-      );
+    const statusesOf = (html: string) =>
+      html.slice(html.indexOf('<section class="cases"')).match(/class="st s-[a-z_]+"/g);
+    for (const html of [broken, missing]) expect(statusesOf(html)).toEqual(statusesOf(plain));
   });
 
   it('formats timecodes as people read them, to a tenth of a second', () => {
@@ -919,10 +937,10 @@ describe('investigation report', () => {
       }),
     );
     expect(quick).toMatch(
-      /href="video\/session-1\.webm#t=5\.24"\s+data-v="video-taken"\s+data-t="5\.24"[^>]*>0:05\.2</,
+      /href="video\/session-1\.webm#t=5\.24"\s+data-s="1"\s+data-t="5\.24"[^>]*>0:05\.2</,
     );
-    // The video's range, the same format.
-    expect(quick).toMatch(/from\s+<a[^>]*>0:05\.0<\/a\s*>\s+to 0:12\.0/);
+    // The case's range on the player's clock, to the second.
+    expect(quick).toMatch(/<span class="sr">Plays <\/span>0:05–0:12<\/span/);
   });
 
   it('gives a PR summary with the headline, fixes, video, failure timecodes and drawn copies', () => {
@@ -1188,7 +1206,7 @@ describe('zoomed thumbnails', () => {
     expect(cropAround(1280, 800, [{ x: 10, y: 10, width: 1200, height: 760 }])).toBeUndefined();
   });
 
-  it('zooms a step thumbnail on its element, keeps the marks on it and links the whole image', () => {
+  it('shows a step screenshot whole with its step box, and zooms a failure in on its marks', () => {
     const page = renderHtmlReport(
       reportBundleOf(job, {
         ...recorded,
@@ -1215,28 +1233,24 @@ describe('zoomed thumbnails', () => {
       }),
     );
     const from = page.indexOf('id="case-signup"');
-    const signup = page.slice(from, page.indexOf('</section>', from));
-    // The frame has the crop's shape, links the untouched file, and the image is scaled into it.
+    const signup = page.slice(from, page.indexOf('</article>', from));
+    // A thumbnail in the card: the whole image, linking the untouched file.
     expect(signup).toMatch(
-      /class="frame zoom v-wide"\s+href="evidence\/01\/01-dashboard\.png"[^>]*style="aspect-ratio:512 \/ 320"/,
+      /class="shot thumb role-shot"\s*>\s*<a\s+class="frame"\s+href="evidence\/01\/01-dashboard\.png"/,
     );
-    expect(signup).toContain('style="width:250%;left:-92.5781%;top:0%"');
-    // The step's box, exactly over its element, as a share of the crop: (700 - 474) / 512.
-    expect(signup).toMatch(/class="mk mk-step"\s+style="left:44\.1406%;top:6\.25%;/);
-    // Near the top of the crop, its label goes below the box.
+    // In the viewer, whole, with the step's box exactly over its element: 700 / 1280, 20 / 800.
+    expect(signup).toMatch(
+      /class="mk mk-step"\s+style="left:54\.6875%;top:2\.5%;width:4\.6875%;height:3%"/,
+    );
     expect(signup).toMatch(/class="mk-n at-below-start"\s*>Step 2</);
-    // A narrow figure zooms in more, so the link reads at its least height.
-    expect(signup).toMatch(/class="frame zoom v-narrow"[^>]*style="aspect-ratio:375 \/ 234"/);
-    // The screenshot of a failure zooms in on its box too; one with no box stays whole.
+    // The screenshot of a failure, its Actual, zooms in on its box.
     const taken = page.slice(page.indexOf('id="case-taken"'));
-    expect(taken.slice(0, taken.indexOf('</figure>', taken.indexOf('class="shot')))).toContain(
-      'frame zoom',
-    );
-    const whole = renderHtmlReport(reportBundleOf(job, recorded));
-    const dashboard = whole.slice(whole.indexOf('id="case-signup"'));
     expect(
-      dashboard.slice(0, dashboard.indexOf('</figure>', dashboard.indexOf('class="shot'))),
-    ).toMatch(/class="frame"\s+href="evidence\/01\/01-dashboard\.png"/);
+      taken.slice(
+        taken.indexOf('role-actual'),
+        taken.indexOf('</figure>', taken.indexOf('role-actual')),
+      ),
+    ).toContain('frame zoom');
   });
 
   it('puts labels outside their boxes in the report, never over the element', () => {
@@ -1480,20 +1494,15 @@ describe('lines that never cover what they mark', () => {
 });
 
 describe('report typography', () => {
-  const rule = (selector: string) =>
-    styles.match(new RegExp(`^${selector.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
-
-  it('keeps the agent headline to a size that fits two or three lines on a desktop', () => {
-    const headline = rule('.headline');
-    const [, min, max] = headline.match(/clamp\((\d+)px, [^,]+, (\d+)px\)/) ?? [];
-    expect(Number(min)).toBeLessThanOrEqual(26);
-    expect(Number(max)).toBeLessThanOrEqual(40);
-    const [, width] = headline.match(/max-width: (\d+)ch/) ?? [];
-    expect(Number(width)).toBeGreaterThanOrEqual(40);
+  it('uses Geist where the reader has it, else the system fonts, and loads no font', () => {
+    expect(styles).toMatch(/--sans: Geist, ui-sans-serif, system-ui/);
+    expect(styles).toMatch(/--mono: "Geist Mono", ui-monospace/);
+    expect(styles).not.toMatch(/@font-face|@import|url\(/);
+    expect(styles).not.toMatch(/--serif|ui-serif|Georgia/);
   });
 
-  it('sets the summary under the headline, and everything else, in the sans font', () => {
-    expect(rule('.standfirst')).toContain('var(--sans)');
-    expect(styles).not.toMatch(/--serif|ui-serif|Georgia/);
+  it('uses the lime accent only as a fill, behind dark text', () => {
+    expect(styles).not.toMatch(/[^-]color: var\(--accent\)/);
+    expect(styles).toMatch(/--on-accent: #1d211c/);
   });
 });

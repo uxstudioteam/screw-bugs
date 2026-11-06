@@ -1,0 +1,285 @@
+import type { ReportBundle } from '../schema/index.js';
+import { html, safeRelative, type Value } from './markup.js';
+import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
+
+/*
+ * The one player both pages have: the run's video in a browser window (or a phone, for a run on
+ * a phone), the address the page was at, and two lines of controls under it, never over the
+ * video. Without script the video has the browser's own controls and the custom ones stay hidden;
+ * the page's script swaps them. A run can have several sessions, each its own video: the player
+ * switches its source to the session of what is played.
+ */
+
+/** A session whose video can be played here: its number and relative path. */
+export interface Playable {
+  readonly number: number;
+  readonly src: string;
+}
+
+export const playableSessions = (bundle: ReportBundle): ReadonlyArray<Playable> =>
+  (bundle.ledger.sessions ?? []).flatMap((session) => {
+    const src = safeRelative(session.video);
+    return src === undefined ? [] : [{ number: session.number, src }];
+  });
+
+/**
+ * The shape of the recording, width / height, as the run measured its viewport: from a viewport
+ * screenshot, else from an action's viewport. Undefined when the run recorded neither; the player
+ * then uses the device's usual shape and letterboxes what differs.
+ */
+export const recordingShape = (bundle: ReportBundle): number | undefined => {
+  for (const entry of bundle.ledger.cases) {
+    const shot = (entry.shots ?? []).find((s) => !s.fullPage && s.width > 0 && s.height > 0);
+    if (shot !== undefined) return shot.width / shot.height;
+    const view = (entry.steps ?? []).find(
+      (s) => (s.action?.viewport?.width ?? 0) > 0 && (s.action?.viewport?.height ?? 0) > 0,
+    )?.action?.viewport;
+    if (view !== undefined) return view.width / view.height;
+  }
+  return undefined;
+};
+
+/** The recording's shape, width / height, or the device's usual one when the run has none. */
+export const shapeOf = (bundle: ReportBundle): number =>
+  Math.round(
+    (recordingShape(bundle) ?? (bundle.device.kind === 'mobile' ? 9 / 19.5 : 16 / 10)) * 10_000,
+  ) / 10_000;
+
+/** The recording's shape as CSS custom properties: `--ar` for `aspect-ratio`, `--arw` a number. */
+export const shapeStyle = (bundle: ReportBundle) =>
+  `--ar:${shapeOf(bundle)} / 1;--arw:${shapeOf(bundle)}`;
+
+/** What the URL field says at `ms`: the address without its scheme. */
+const urlText = (url: string | undefined) => (url === undefined ? '' : displayUrl(url, 120));
+
+/**
+ * The player: the window with its URL field and the video, the note for a video that does not
+ * load, the session videos for the script to switch between, and every recorded address for the
+ * URL field to follow. `prefix` names its parts (`<prefix>-video`, `<prefix>-unloaded`, …).
+ */
+export const playerWindow = (options: {
+  readonly prefix: string;
+  readonly sessions: ReadonlyArray<Playable>;
+  readonly first: Playable;
+  /** Seconds into the first video to show at first. */
+  readonly startMs: number;
+  readonly urls: ReadonlyArray<UrlPoint>;
+  readonly initialUrl: string | undefined;
+  /** Drawn over the video (the walkthrough's boxes and cursor). */
+  readonly overlay?: Value;
+  readonly extraClass?: string;
+}) => {
+  const { prefix, sessions, first, startMs, urls, initialUrl, overlay } = options;
+  return html`<figure class="${`player ${options.extraClass ?? ''}`.trim()}">
+    <div class="window">
+      <div class="toolbar">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="url" title="${initialUrl ?? ''}"
+          ><span class="sr">Address: </span
+          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span></span
+        >
+      </div>
+      <div class="screen">
+        <video
+          id="${`${prefix}-video`}"
+          controls
+          muted
+          preload="metadata"
+          playsinline
+          data-session="${String(first.number)}"
+          src="${`${first.src}#t=${fragmentSeconds(startMs)}`}"
+        ></video>
+        ${overlay}
+      </div>
+      <p class="unloaded-video" id="${`${prefix}-unloaded`}" hidden>
+        <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this page
+        from its run folder in a browser, or open the file directly.
+      </p>
+    </div>
+    <ul hidden>
+      ${sessions.map(
+        (p) =>
+          html`<li data-session="${String(p.number)}" data-session-src="${p.src}">${p.src}</li>`,
+      )}
+    </ul>
+    <ul hidden>
+      ${urls.map(
+        (u) =>
+          html`<li
+            data-s="${String(u.session)}"
+            data-at="${fragmentSeconds(u.ms)}"
+            data-url="${u.url}"
+          ></li>`,
+      )}
+    </ul>
+  </figure>`;
+};
+
+const playIcons = html`<svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M4.5 2.8v10.4L13 8z" /></svg
+  ><svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" />
+  </svg>`;
+
+const fullIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+</svg>`;
+
+/** A switch: a button whose state is `aria-pressed`. */
+export const toggleButton = (id: string, label: Value, on: boolean) =>
+  html`<button type="button" class="toggle" id="${id}" aria-pressed="${String(on)}">
+    <span class="knob" aria-hidden="true"></span><span>${label}</span>
+  </button>`;
+
+/**
+ * The two lines of controls: time, scrubber, length; then play, speed, the page's toggles and
+ * fullscreen. One track per session, with what the page marks on it (`marks`, laid out in shares
+ * of the session's length); the script shows the one playing. Hidden until the script runs.
+ */
+export const controlsBlock = (options: {
+  readonly prefix: string;
+  readonly bundle: ReportBundle;
+  readonly sessions: ReadonlyArray<Playable>;
+  readonly marks: (session: number, lengthMs: number | undefined) => Value;
+  /** Whether a track shows how far the video has played (the walkthrough's). */
+  readonly progress: boolean;
+  readonly toggles: Value;
+  readonly label: string;
+}) => {
+  const { prefix, bundle, sessions, marks, progress, toggles } = options;
+  const first = sessions[0];
+  const firstLength = first === undefined ? undefined : sessionLength(bundle, first.number);
+  return html`<div class="controls" id="${`${prefix}-controls`}" hidden>
+    <div class="line1">
+      <span class="now">0:00</span>
+      <div
+        class="scrub"
+        role="slider"
+        tabindex="0"
+        aria-label="${options.label}"
+        aria-valuemin="0"
+        aria-valuemax="${String(Math.round((firstLength ?? 0) / 1000))}"
+        aria-valuenow="0"
+      >
+        ${sessions.map((p) => {
+          const length = sessionLength(bundle, p.number);
+          return html`<div
+            class="track"
+            data-s="${String(p.number)}"
+            data-total="${length === undefined ? '0' : fragmentSeconds(length)}"
+            ${p === first ? '' : html` hidden`}
+          >
+            ${marks(p.number, length)}${progress ? html`<span class="done"></span>` : ''}
+          </div>`;
+        })}
+        <span class="head"></span>
+      </div>
+      <span class="total">${firstLength === undefined ? '0:00' : formatClock(firstLength)}</span>
+    </div>
+    <div class="line2">
+      <button type="button" class="play" aria-label="Play">${playIcons}</button>
+      <div class="speed" role="group" aria-label="Playback speed">
+        ${[1, 2, 4, 8].map(
+          (rate) =>
+            html`<button
+              type="button"
+              data-rate="${String(rate)}"
+              aria-pressed="${String(rate === 1)}"
+            >
+              ${rate}x
+            </button>`,
+        )}
+      </div>
+      ${toggles}
+      <button type="button" class="full" aria-label="Fullscreen">${fullIcon}</button>
+    </div>
+  </div>`;
+};
+
+/** A share of a track, as a CSS percentage. */
+export const share = (ms: number, of: number | undefined) =>
+  of === undefined || of <= 0
+    ? '0%'
+    : `${Math.round(Math.max(0, Math.min(1, ms / of)) * 1e6) / 1e4}%`;
+
+/**
+ * The script both pages start with: the theme (set before anything is painted, kept where the
+ * browser allows), the prompt's "Show full prompt" (offered only when it does not fit), and
+ * `player(prefix, hooks)`, which takes over the video: custom controls, speed, a scrubber that
+ * seeks by pointer and by keys, fullscreen, the space bar, the URL field (the last address
+ * recorded by the time shown), session videos (switched with `load`, moving on to the next
+ * session when one ends) and a video that does not load (its note takes the player's place,
+ * naming the file, while other sessions still play). Plain ES2020; no backslashes, so it reads the
+ * same in the TypeScript source.
+ */
+export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
+const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pad=n=>String(n).padStart(2,'0');
+const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
+const setTheme=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};
+let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.theme=theme;
+const chrome=()=>{
+  setTheme(r.dataset.theme);
+  d.querySelectorAll('.theme').forEach(t=>{t.hidden=false});
+  d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;setTheme(b.dataset.themeSet);try{localStorage.setItem(K,b.dataset.themeSet)}catch(x){}});
+  d.querySelectorAll('.prompt').forEach(p=>{
+    const t=p.querySelector('.prompt-text'),b=p.querySelector('.prompt-more');if(!t||!b)return;
+    b.hidden=t.scrollHeight<=t.clientHeight+1;
+    b.addEventListener('click',()=>{const o=p.classList.toggle('open');b.textContent=o?'Show less':'Show full prompt';b.setAttribute('aria-expanded',String(o))});
+  });
+};
+const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};
+const player=(p,o)=>{
+  const v=d.getElementById(p+'-video'),fig=v.closest('.player'),note=d.getElementById(p+'-unloaded'),c=d.getElementById(p+'-controls'),url=d.getElementById(p+'-url');
+  const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
+  const order=[...srcs.keys()];
+  const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
+  const dead=new Set();let cur=v.dataset.session,down=null,ask=0,auto=false,rate=1,raf=0,drag=false;
+  const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
+  v.removeAttribute('controls');c.hidden=false;
+  const track=()=>tracks.find(t=>t.dataset.s===cur);
+  const len=()=>{const t=track(),n=t?Number(t.dataset.total):0;return n>0?n:(isFinite(v.duration)?v.duration:0)};
+  const paint=()=>{
+    const L=len(),t=v.currentTime,f=L?Math.min(1,t/L):0,k=track();
+    tracks.forEach(x=>{x.hidden=x!==k});head.style.left=(f*100)+'%';
+    const done=k&&k.querySelector('.done');if(done)done.style.width=(f*100)+'%';
+    now.textContent=clock(t);total.textContent=clock(L);
+    bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
+    play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
+    if(url){let u='';for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
+  };
+  const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
+  const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
+  const show=s=>{down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
+  const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(o.fine)o.fine()};
+  const next=s=>order.slice(order.indexOf(s)+1).find(n=>!dead.has(n));
+  const load=(s,t,go,a)=>{
+    const my=++ask;auto=!!a;if(dead.has(s))return show(s);
+    if(s!==cur||!v.currentSrc||v.error){cur=s;v.dataset.session=s;v.src=srcs.get(s);v.load()}
+    const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;v.currentTime=t;update();if(go)v.play().catch(()=>{})};
+    if(v.readyState>0)done();else v.addEventListener('loadedmetadata',done,{once:true});
+  };
+  const bad=()=>{if(!v.error)return;dead.add(cur);const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
+  ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
+  v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
+  addEventListener('resize',update);
+  v.addEventListener('error',bad);if(v.error)bad();
+  v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
+  play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
+  c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
+  const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);v.currentTime=t;if(o.seek)o.seek(t);update()};
+  const at=e=>{const b=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*len()};
+  bar.addEventListener('pointerdown',e=>{if(e.button>0||down!==null)return;drag=true;bar.setPointerCapture(e.pointerId);seek(at(e))});
+  bar.addEventListener('pointermove',e=>{if(drag)seek(at(e))});
+  ['pointerup','pointercancel'].forEach(n=>bar.addEventListener(n,()=>{drag=false}));
+  bar.addEventListener('keydown',e=>{
+    const k=e.key,t=v.currentTime,by={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}[k];
+    const to=by!==undefined?t+by:k==='Home'?0:k==='End'?len():null;if(to===null)return;e.preventDefault();seek(to);
+  });
+  const full=c.querySelector('.full'),screen=fig.querySelector('.screen');
+  if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
+  else full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
+  d.addEventListener('keydown',e=>{if(e.key!==' '||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
+  return {v,load,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+};
+`;

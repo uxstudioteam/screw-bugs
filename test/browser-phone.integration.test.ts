@@ -913,6 +913,9 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
           await page.goto(`file://${file}`);
+          // The player takes the recording's own shape; a wider frame letterboxes it, as
+          // fullscreen does, so what is drawn over it must allow for the bars.
+          await page.evaluate(`document.querySelector('.screen').style.aspectRatio = '2 / 1'`);
           // Waited for in the page, at most 5 s, failing with where the video was. (Not with
           // `waitForFunction`: given text, it runs `eval`, which the CSP blocks.)
           const inPage = <A>(wait: string, then: string) =>

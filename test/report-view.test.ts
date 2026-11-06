@@ -1,0 +1,304 @@
+import { NodeServices } from '@effect/platform-node';
+import { describe, expect, it } from '@effect/vitest';
+import { Effect, FileSystem, Schema } from 'effect';
+import { REPO_URL } from '../src/report/markup.js';
+import { recordingShape } from '../src/report/player.js';
+import {
+  cardShots,
+  caseShots,
+  caseSpans,
+  caseViews,
+  deviceWords,
+  displayUrl,
+  evaluationOf,
+  formatClock,
+  formatDate,
+  IDLE_MARGIN_MS,
+  idleStretches,
+  urlAt,
+  urlTimeline,
+} from '../src/report/view.js';
+import {
+  type CaseLedger,
+  type Findings,
+  type JobRecord,
+  type ReportBundle,
+  reportBundleOf,
+  type Shot,
+} from '../src/schema/index.js';
+
+const job: JobRecord = {
+  jobId: '20261104-235000-ab12' as never,
+  createdAt: '2026-11-04T23:50:00.000Z',
+  spec: {
+    version: 1,
+    url: 'https://notes.dev/',
+    cases: [
+      {
+        id: 'open',
+        title: 'Open the Work folder',
+        steps: [
+          { action: 'goto', url: '/work' },
+          { action: 'click', target: { role: 'link', name: 'Q4 planning' } },
+          { action: 'screenshot', name: 'note' },
+        ],
+      },
+      {
+        id: 'rename',
+        title: 'Rename the note',
+        continue: true,
+        steps: [
+          { action: 'fill', target: { label: 'Title' }, value: 'Q4 review' },
+          { action: 'expectText', text: 'Q4 review' },
+        ],
+      },
+      { id: 'later', title: 'Never reached', steps: [{ action: 'press', key: 'Tab' }] },
+    ],
+  },
+};
+
+const shot = (id: string, step: number, atMs: number, extra: Partial<Shot> = {}): Shot => ({
+  id,
+  path: `evidence/${id.slice(0, 2)}/${id.slice(3)}-step${step}.png`,
+  name: `step${step}`,
+  kind: 'step',
+  step,
+  fullPage: false,
+  width: 1280,
+  height: 800,
+  atMs,
+  ...extra,
+});
+
+const ledger: CaseLedger = {
+  jobId: job.jobId,
+  state: 'finished',
+  startedAt: '2026-11-04T23:50:01.000Z',
+  finishedAt: '2026-11-04T23:50:37.400Z',
+  sessions: [
+    {
+      number: 1,
+      startedAt: '2026-11-04T23:50:01.000Z',
+      video: 'video/session-1.webm',
+      videoDurationMs: 36_000,
+    },
+  ],
+  cases: [
+    {
+      id: 'open',
+      title: 'Open the Work folder',
+      status: 'passed',
+      session: 1,
+      startMs: 0,
+      endMs: 5_000,
+      steps: [
+        { index: 1, startMs: 0, endMs: 1_200 },
+        { index: 2, startMs: 1_200, endMs: 1_600 },
+        { index: 3, startMs: 4_000, endMs: 4_300 },
+      ],
+      evidence: ['evidence/01/01-step2.png', 'evidence/01/02-step3.png'],
+      shots: [shot('01-01', 2, 1_500), shot('01-02', 3, 4_200, { kind: 'named', name: 'note' })],
+      facts: { url: 'https://notes.dev/work/q4', httpErrors: [] },
+    },
+    {
+      id: 'rename',
+      title: 'Rename the note',
+      status: 'failed',
+      reason: 'Step 2 (expectText "Q4 review"): The text "Q4 review" did not appear.',
+      step: 2,
+      session: 1,
+      startMs: 5_000,
+      steps: [
+        { index: 1, startMs: 5_000, endMs: 5_600 },
+        { index: 2, startMs: 5_600, endMs: 10_600 },
+      ],
+      evidence: ['evidence/02/01-step1.png', 'evidence/02/02-step2-failed.png'],
+      shots: [
+        shot('02-01', 1, 5_500),
+        shot('02-02', 2, 10_700, {
+          path: 'evidence/02/02-step2-failed.png',
+          kind: 'failure',
+          name: 'step2-failed',
+          fullPage: true,
+        }),
+      ],
+    },
+    { id: 'later', title: 'Never reached', status: 'not_verified', evidence: [] },
+  ],
+};
+
+const urls = { '01-01': 'https://notes.dev/work', '02-02': 'https://notes.dev/work/q4?edit=1' };
+const bundle = reportBundleOf(job, ledger, { urls });
+
+describe('the player clock and the meta row', () => {
+  it('reads times to the second, and the run date the same for every reader', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(36_400)).toBe('0:36');
+    expect(formatClock(65_999)).toBe('1:05');
+    expect(formatClock(3_723_000)).toBe('1:02:03');
+    expect(formatClock(-5)).toBe('0:00');
+    expect(formatDate('2026-11-04T23:50:01.000Z')).toBe('Nov 4, 2026 · 23:50 UTC');
+    expect(formatDate('not a time')).toBe('not a time');
+  });
+
+  it('shows an address without its scheme, cut short, and the device in a word', () => {
+    expect(displayUrl('https://notes.dev/work')).toBe('notes.dev/work');
+    expect(displayUrl(`http://a.dev/${'x'.repeat(100)}`, 20)).toBe(`a.dev/${'x'.repeat(13)}…`);
+    expect(deviceWords({ kind: 'desktop', label: 'Desktop' })).toBe('desktop');
+    expect(deviceWords({ kind: 'mobile', label: 'Mobile' })).toBe('phone');
+    expect(deviceWords({ kind: 'mobile', label: 'iPhone 17 (Chromium)' })).toBe(
+      'iPhone 17 (Chromium)',
+    );
+  });
+
+  it("takes the recording's shape from what the run measured, and nothing else", () => {
+    expect(recordingShape(bundle)).toBe(1.6);
+    const unmeasured = reportBundleOf(job, {
+      ...ledger,
+      cases: ledger.cases.map((c) => ({ ...c, shots: [], steps: [] })),
+    });
+    expect(recordingShape(unmeasured)).toBeUndefined();
+  });
+
+  it('links GitHub to the repository package.json names', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const text = yield* fs.readFileString('package.json');
+      const pkg = yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Struct({ repository: Schema.Struct({ url: Schema.String }) })),
+      )(text);
+      expect(pkg.repository.url).toBe(`git+${REPO_URL}.git`);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
+});
+
+describe('cases on the video', () => {
+  it("places each case from its start to its end, else to its last step's end", () => {
+    const spans = caseSpans(bundle);
+    expect(spans.get('open')).toEqual({ session: 1, startMs: 0, endMs: 5_000 });
+    // No recorded end: up to where its last step ended.
+    expect(spans.get('rename')).toEqual({ session: 1, startMs: 5_000, endMs: 10_600 });
+    // Never started: not on the video at all.
+    expect(spans.has('later')).toBe(false);
+  });
+
+  it('follows the address only where the run recorded one, never guessing before', () => {
+    const points = urlTimeline(bundle);
+    expect(points.map((p) => [p.ms, p.url])).toEqual([
+      // The goto step, once it ran, at the address it opened (resolved against the job URL).
+      [1_200, 'https://notes.dev/work'],
+      // Each screenshot's saved page state.
+      [1_500, 'https://notes.dev/work'],
+      // The page when the case ended.
+      [5_000, 'https://notes.dev/work/q4'],
+      [10_700, 'https://notes.dev/work/q4?edit=1'],
+    ]);
+    expect(urlAt(points, 1, 500)).toBeUndefined();
+    expect(urlAt(points, 1, 3_000)).toBe('https://notes.dev/work');
+    expect(urlAt(points, 1, 8_000)).toBe('https://notes.dev/work/q4');
+    expect(urlAt(points, 2, 8_000)).toBeUndefined();
+    // A screenshot whose page state was not read gives nothing.
+    expect(urlTimeline(reportBundleOf(job, ledger)).map((p) => p.ms)).toEqual([1_200, 5_000]);
+  });
+
+  it('skips only stretches where no step ran, keeping a little of either end', () => {
+    expect(idleStretches(bundle)).toEqual([
+      // Between the click and the screenshot.
+      { session: 1, fromMs: 1_600 + IDLE_MARGIN_MS, toMs: 4_000 - IDLE_MARGIN_MS },
+      // After the last step, to the end of the video.
+      { session: 1, fromMs: 10_600 + IDLE_MARGIN_MS, toMs: 36_000 - IDLE_MARGIN_MS },
+    ]);
+    // The wait in step 2 of `rename` (5.6 s to 10.6 s) is not idle: what it waited for could
+    // show at any moment. Gaps shorter than 1.5 s are played.
+    expect(idleStretches(bundle).some((g) => g.fromMs < 10_600 && g.toMs > 5_600)).toBe(false);
+  });
+});
+
+describe('screenshots in a case card', () => {
+  const [open, rename, later] = caseViews(bundle);
+
+  it('calls the page when a case stopped its Actual, and nothing Expected without a green mark', () => {
+    const shots = caseShots(rename!);
+    expect(shots.map((s) => [s.shot.path, s.role, s.step])).toEqual([
+      ['evidence/02/01-step1.png', 'shot', 'Step 1 of 2'],
+      ['evidence/02/02-step2-failed.png', 'actual', 'Step 2 of 2'],
+    ]);
+    // A passed case has no Actual.
+    expect(caseShots(open!).map((s) => s.role)).toEqual(['shot', 'shot']);
+    expect(caseShots(later!)).toEqual([]);
+    expect(cardShots(caseShots(rename!))).toMatchObject({ small: [], more: 1 });
+    expect(cardShots(caseShots(rename!)).large.map((s) => s.role)).toEqual(['actual']);
+    expect(cardShots(caseShots(open!))).toMatchObject({ large: [], more: 0 });
+  });
+
+  it('calls a screenshot Expected only when the agent marked it green and nowhere red', () => {
+    const box = { x: 1, y: 2, width: 3, height: 4 };
+    const marked = (marks: NonNullable<ReportBundle['marks']>) =>
+      caseShots(caseViews(reportBundleOf(job, ledger, { marks }))[1]!);
+    const green = { mark: 'green' as const, target: 'heading "Q4"', box };
+    const red = { mark: 'red' as const, target: 'text "Q4"', box };
+    expect(marked({ '02-01': [green] }).map((s) => s.role)).toEqual(['expected', 'actual']);
+    expect(marked({ '02-01': [green, red] }).map((s) => s.role)).toEqual(['shot', 'actual']);
+    // The Actual stays the Actual, whatever the agent marked on it.
+    expect(marked({ '02-02': [green] }).map((s) => s.role)).toEqual(['shot', 'actual']);
+    const cards = cardShots(marked({ '02-01': [green] }));
+    expect(cards.large.map((s) => s.role)).toEqual(['expected', 'actual']);
+    expect(cards.more).toBe(0);
+    // In a case that passed, a screenshot the agent marked is shown large, whatever the color.
+    const passed = caseViews(reportBundleOf(job, ledger, { marks: { '01-02': [red] } }))[0]!;
+    expect(cardShots(caseShots(passed))).toMatchObject({ small: [], more: 1 });
+    expect(cardShots(caseShots(passed)).large.map((s) => s.shot.path)).toEqual([
+      'evidence/01/02-step3.png',
+    ]);
+  });
+
+  it("uses a stopped case's last screenshot as its Actual when none was taken as it stopped", () => {
+    const blocked = reportBundleOf(job, {
+      ...ledger,
+      cases: [
+        ledger.cases[0]!,
+        {
+          ...ledger.cases[1]!,
+          status: 'blocked',
+          evidence: ['evidence/02/01-step1.png'],
+          shots: [shot('02-01', 1, 5_500)],
+        },
+      ],
+    });
+    expect(caseShots(caseViews(blocked)[1]!).map((s) => s.role)).toEqual(['actual']);
+  });
+});
+
+describe('the evaluation', () => {
+  const findings: Findings = {
+    headline: 'Mostly working, with one blocker.',
+    fixes: [
+      { title: 'Tidy the list', severity: 'low', caseIds: ['open'], why: 'It looks cramped.' },
+      { title: 'Save the new title', severity: 'high', caseIds: ['rename'], why: 'It is lost.' },
+    ],
+    cases: [],
+  };
+
+  it("is the agent's verdict and fixes, with the code's counts under it", () => {
+    const evaluation = evaluationOf(reportBundleOf(job, ledger, { findings }));
+    expect(evaluation.verdict).toBe('Mostly working, with one blocker.');
+    expect(evaluation.byAgent).toBe(true);
+    expect(evaluation.counts).toBe('1 of 3 cases passed');
+    // Issues most severe first; the one to fix first is the agent's own first.
+    expect(evaluation.issues.map((i) => i.title)).toEqual(['Save the new title', 'Tidy the list']);
+    expect(evaluation.fixFirst).toEqual({ title: 'Tidy the list', why: 'It looks cramped.' });
+  });
+
+  it('without a write-up, is made from the counts alone', () => {
+    expect(evaluationOf(bundle)).toEqual({
+      verdict: '1 of 3 cases passed',
+      byAgent: false,
+      counts: '1 failed, 1 not verified, 1 passed.',
+      issues: [],
+      fixFirst: undefined,
+    });
+    // A write-up with nothing to fix has no "fix first".
+    expect(
+      evaluationOf(reportBundleOf(job, ledger, { findings: { ...findings, fixes: [] } })).fixFirst,
+    ).toBeUndefined();
+  });
+});

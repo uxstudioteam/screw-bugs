@@ -238,7 +238,8 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             await tab.waitForFunction(
               `[...document.querySelectorAll('img')].every((img) => img.complete)`,
             );
-            const figure = tab.locator('figure.shot.prominent');
+            // The case's Actual: the page when it stopped, zoomed in on the marks.
+            const figure = tab.locator('figure.thumb.role-actual');
             const frame = figure.locator('.frame:visible');
             await frame.scrollIntoViewIfNeeded();
             const box = (await frame.locator('.mk-red').boundingBox())!;
@@ -260,7 +261,10 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
               height: Math.floor(box.y + box.height) - Math.ceil(box.y) - 2,
             };
             const marked = await tab.screenshot({ clip: inside });
-            await figure.locator('.mk-switch').click();
+            // The same pixels with the marks hidden.
+            await tab.evaluate(
+              `document.querySelectorAll('.mk').forEach((m) => (m.style.display = 'none'))`,
+            );
             await tab.waitForTimeout(100);
             const bare = await tab.screenshot({ clip: inside });
             await context.close();
@@ -372,7 +376,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           await tab.goto(`file://${path.join(dir, 'report.html')}`);
           const figures = await Promise.all(
             aligns.map(async (align) => {
-              const frame = tab.locator(`#case-${align} figure.shot.prominent .frame:visible`);
+              const frame = tab.locator(`#case-${align} figure.thumb.role-actual .frame:visible`);
               await frame.scrollIntoViewIfNeeded();
               return {
                 narrow: (await frame.getAttribute('class'))!.includes('v-narrow'),
@@ -505,37 +509,42 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
                 .locator('.frame > .unloaded[aria-hidden="true"]')
                 .count(),
               video: await visible('video'),
-              playerBroken: await page.locator('figure.player.broken').count(),
             };
-            // Players load nothing until played; then a video that cannot load says so.
-            await page.locator('figure.player .play').click();
-            await page
-              .locator('figure.player.broken, figure.player.started video[src]')
-              .first()
-              .waitFor({ timeout: 5_000 });
-            await page.waitForTimeout(500);
+            // A screenshot opened in the viewer, with the boxes over it; then closed.
+            await page.locator('[data-shot]').first().click();
+            await page.locator('dialog.viewer[open] img').waitFor({ state: 'attached' });
+            await page.waitForTimeout(300);
+            const viewer = {
+              boxes: await visible('dialog.viewer .mk'),
+              broken: await page.locator('dialog.viewer figure.broken').count(),
+            };
+            await page.keyboard.press('Escape');
+            // The one player loads its video's start at once; one that cannot load says so.
+            const controls = page.locator('#rp-controls .play');
+            if (await controls.isVisible()) await controls.click();
+            await page.waitForTimeout(800);
             const played = {
               playerBroken: await page.locator('figure.player.broken').count(),
-              videoMessage: await page.locator('figure.player .unloaded').isVisible(),
-              videoText: (await page.locator('figure.player .unloaded').textContent())
+              videoMessage: await page.locator('#rp-unloaded').isVisible(),
+              videoText: (await page.locator('#rp-unloaded').textContent())
                 ?.replace(/\s+/g, ' ')
                 .trim(),
               time: await page.evaluate<number>(`document.querySelector('video').currentTime`),
             };
             await page.close();
-            return { ...result, played };
+            return { ...result, viewer, played };
           });
 
         const whole = yield* look(path.join(dir, 'report.html'));
         expect(whole.shots).toBeGreaterThan(0);
         expect(whole.broken).toBe(0);
         expect(whole.messages).toEqual([]);
-        expect(whole.boxes.shown).toBeGreaterThan(0);
+        expect(whole.viewer.boxes.shown).toBeGreaterThan(0);
+        expect(whole.viewer.broken).toBe(0);
         expect(whole.images.shown).toBe(whole.frames.shown);
         expect(whole.frames.shown).toBe(whole.withImages);
         expect(whole.video).toEqual({ all: 1, shown: 1 });
-        expect(whole.playerBroken).toBe(0);
-        // Played from where its case starts, in place.
+        // Played in place.
         expect(whole.played.playerBroken).toBe(0);
         expect(whole.played.videoMessage).toBe(false);
         expect(whole.played.time).toBeGreaterThan(0);
@@ -543,21 +552,19 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
         const alone = yield* look(path.join(bare, 'report.html'));
         expect(alone.broken).toBe(alone.withImages);
         expect(alone.images.shown).toBe(0);
-        expect(alone.boxes).toMatchObject({ shown: 0 });
-        expect(alone.boxes.all).toBeGreaterThan(0);
+        expect(alone.viewer.boxes).toMatchObject({ shown: 0 });
+        expect(alone.viewer.boxes.all).toBeGreaterThan(0);
+        expect(alone.viewer.broken).toBe(1);
         expect(alone.hiddenFromReaders).toBe(0);
-        // A video that was never played is not called broken: it was never asked for.
-        expect(alone.video.shown).toBe(1);
-        expect(alone.playerBroken).toBe(0);
         expect(alone.messages).toContain(
           "Screenshot didn't load: evidence/01/02-filled.png. Open this report from its run folder in a browser.",
         );
         expect(alone.messages).toHaveLength(alone.frames.shown);
-        // Played, it says it cannot load.
+        // The video says it cannot load, in the player's place.
         expect(alone.played.playerBroken).toBe(1);
         expect(alone.played.videoMessage).toBe(true);
         expect(alone.played.videoText).toBe(
-          "Video didn't load: video/session-1.webm. Open this report from its run folder in a browser, or open the file directly.",
+          "Video didn't load: video/session-1.webm. Open this page from its run folder in a browser, or open the file directly.",
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
@@ -580,7 +587,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             ),
           ),
         );
-        // More cases than a browser opens connections to one server: a player for each.
+        // More cases than a browser opens connections to one server, each played in turn.
         const dir = yield* Effect.gen(function* () {
           const engine = yield* Engine;
           const jobId = yield* engine.startRun({
@@ -680,10 +687,10 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             .waitForFunction(`${loaded} === ${total}`, undefined, { timeout: 10_000 })
             .catch(() => undefined);
           const first = { total, loaded: await page.evaluate<number>(loaded) };
-          const requestedBeforePlay = stats.videoRequests;
-          // Every player played in turn: each starts loading the whole video, and holds it.
-          for (const play of await page.locator('figure.player .play').all()) {
-            await play.click();
+          // Every case played in turn: the one player switches to it, and plays.
+          for (const card of await page.locator('.case .case-go').all()) {
+            await card.click();
+            await page.locator('#rp-controls .play').click();
             await page.waitForTimeout(300);
           }
           await page.waitForTimeout(500);
@@ -700,14 +707,12 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           );
           const broken = await page.locator('figure.broken').count();
           await page.close();
-          return { first, requestedBeforePlay, afterPlays, again, broken };
+          return { first, afterPlays, again, broken };
         });
         expect(result.first.total).toBeGreaterThanOrEqual(7);
         expect(result.first.loaded).toBe(result.first.total);
-        // No player asks for the video until it is played.
-        expect(result.requestedBeforePlay).toBe(0);
-        // Played, one at a time: the others let go of the file.
-        expect(result.afterPlays.requested).toBeGreaterThanOrEqual(7);
+        // One player for the page: at most one video request is ever open.
+        expect(result.afterPlays.requested).toBeGreaterThanOrEqual(1);
         expect(result.afterPlays.open).toBeLessThanOrEqual(1);
         expect(result.again).toBe(true);
         expect(result.broken).toBe(0);
