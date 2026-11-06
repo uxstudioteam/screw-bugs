@@ -4,6 +4,7 @@ import { type CaseStatus, isWebUrl, type ReportBundle, runFiles } from '../schem
 import {
   favicon,
   html,
+  icon,
   Markup,
   promptBlock,
   safeRelative,
@@ -194,12 +195,13 @@ const reportStyles = /* css */ `
 .rp-head h1 { margin: 0; font: 600 28px/1.2 var(--sans); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; padding: 0; list-style: none; font: 12px/1.4 var(--mono); color: var(--muted); }
 .meta li { display: inline-flex; align-items: center; gap: 6px; }
-.meta .icon { width: 15px; height: 15px; }
 .rp-head .prompt { margin-top: 16px; max-width: 30em; }
 .filters { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
 .filters button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 16px 0 12px; border: 0; border-radius: 999px; background: var(--subtle); color: var(--text); font: 13px/1 var(--sans); cursor: pointer; }
 .filters button.all { padding-left: 16px; }
+.filters button:hover { background: var(--subtle-hover); }
 .filters button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.filters button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
 .filters button[aria-pressed="true"] .st { box-shadow: 0 0 0 1.5px var(--bg); }
 .filters .st { width: 18px; height: 18px; }
 .filters .st svg { width: 12px; height: 12px; }
@@ -225,7 +227,6 @@ const reportStyles = /* css */ `
 .np-n { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-chip { background: var(--accent-subtle); color: var(--text); }
-.np-chip .icon { width: 14px; height: 14px; }
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
@@ -251,12 +252,13 @@ const reportStyles = /* css */ `
 .not-tested .why { color: var(--muted); }
 
 .cases { display: grid; gap: 12px; }
-.case { position: relative; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-2); cursor: pointer; scroll-margin-top: 20px; }
+.case { position: relative; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-2); cursor: pointer; scroll-margin-top: 20px; transition: background-color var(--ease), border-color var(--ease); }
+.case:not(.on):hover { border-color: var(--border-strong); }
 .case.on { background: var(--accent-subtle); border-color: var(--accent-border); }
 .case-head { display: flex; align-items: center; gap: 12px; }
 .case-head h3 { flex: 1; min-width: 0; margin: 0; font: 500 16px/1.35 var(--sans); }
 .case-go { all: unset; cursor: pointer; overflow-wrap: anywhere; }
-.case-go:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 4px; }
+.case-go:focus-visible { outline: 2px solid transparent; border-radius: 4px; box-shadow: var(--focus); }
 .case-head .st-label { margin-left: 6px; font-size: 12px; }
 .time { flex: none; }
 .case.on .time { background: var(--accent); color: var(--on-accent); }
@@ -274,17 +276,25 @@ const reportStyles = /* css */ `
 .thumb.broken { width: 100%; }
 .thumb.broken .frame { width: 100%; }
 .thumb .frame { width: 92px; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
+.thumb .frame:focus-visible { box-shadow: 0 0 0 1px var(--ring), 0 0 0 4px var(--ring-soft); }
 .thumbs.large { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .thumbs.large.one { grid-template-columns: minmax(0, 1fr); }
 .thumb.large .frame { width: 100%; }
 .thumb.role-actual .frame { box-shadow: 0 0 0 2px var(--fail); }
+.thumb.role-actual .frame:focus-visible { box-shadow: 0 0 0 2px var(--fail), 0 0 0 5px var(--ring-soft); }
 .thumb figcaption { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .thumb.role-actual figcaption { color: var(--fail-text); }
 .thumb.missing { font-size: 12px; color: var(--muted); }
 .more-shots { display: inline-grid; place-items: center; min-width: 36px; height: 30px; padding: 0 10px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 12.5px; text-decoration: none; }
+.more-shots:hover { background: var(--subtle-hover); color: var(--text); }
 .thumbs.large .more-shots { justify-self: start; }
 .case-more { margin: 12px 0 0 34px; font-size: 14px; cursor: auto; }
-.case-more summary { cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; }
+/* A collapsible: its chevron turns down when open. */
+.case-more summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; border-radius: 4px; }
+.case-more summary::-webkit-details-marker { display: none; }
+.case-more summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.case-more .chev { margin-left: -2px; transition: transform .2s ease; }
+.case-more[open] .chev { transform: rotate(90deg); }
 .case-more[open] summary { margin-bottom: 10px; }
 .case-id { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .success, .continued { margin: 0 0 10px; overflow-wrap: anywhere; }
@@ -329,8 +339,12 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .foot p { margin: 4px 0; }
 
 .viewer { width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
-.viewer[open] { display: flex; flex-direction: column; }
+/* A dialog: it and its overlay fade and zoom in, as shadcn/ui's do. */
+.viewer[open] { display: flex; flex-direction: column; animation: viewer-in .15s ease-out; }
 .viewer::backdrop { background: var(--scrim); }
+.viewer[open]::backdrop { animation: scrim-in .15s ease-out; }
+@keyframes viewer-in { from { opacity: 0; transform: scale(.95); } }
+@keyframes scrim-in { from { opacity: 0; } }
 .v-body { flex: 1; min-height: 0; overflow: auto; background: var(--bg-2); }
 .v-body .vshot { margin: 0; }
 .v-body .frame { background: var(--bg-2); }
@@ -340,8 +354,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .v-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--border); background: var(--bg); }
 .v-cap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .v-what { color: var(--muted); }
-.v-bar button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); font-size: 18px; cursor: pointer; }
-.v-bar button:disabled { opacity: .4; cursor: default; }
+.v-bar button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
+.v-bar button:hover { background: var(--subtle-hover); }
 
 @media (max-width: 900px) {
   .rp-head { padding: 20px 16px 0; }
@@ -497,21 +511,11 @@ const caseWriteUp = (view: CaseView, sessions: ReadonlyMap<number, string>) => {
   </div>`;
 };
 
-const clockIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <circle cx="8" cy="9" r="5.5" />
-  <path d="M8 6v3l2 1.5M6.5 1.8h3" />
-</svg>`;
-const desktopIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
-  <path d="M5.5 13.8h5M8 11v2.8" />
-</svg>`;
-const phoneIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <rect x="4.2" y="1.5" width="7.6" height="13" rx="1.6" />
-  <path d="M7 12.4h2" />
-</svg>`;
-const loopIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.4 2.5V5.2H6M12.6 13.5v-2.7H10" />
-</svg>`;
+/* The meta row's icons and the now-playing chip's, from Lucide (see `icons.ts`). */
+const clockIcon = icon('timer', { size: 15 });
+const desktopIcon = icon('monitor', { size: 15 });
+const phoneIcon = icon('smartphone', { size: 15 });
+const loopIcon = icon('refresh-cw', { size: 14, strokeWidth: 2.25 });
 
 /** The time chip of a case: `0:05–0:12`, its playing marker, or nothing without times. */
 const timeChip = (span: CaseSpan | undefined) =>
@@ -584,7 +588,7 @@ const caseCard = (
         : ''
     }
     <details class="case-more">
-      <summary>Steps and details</summary>
+      <summary>${icon('chevron-right', { size: 14, className: 'chev' })}Steps and details</summary>
       <p class="case-id">
         <code>${entry.id}</code>${view.spec ? '' : html` · no steps recorded for this case`}
       </p>
@@ -852,9 +856,13 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
       <span class="v-st"></span><span class="v-title"></span><span aria-hidden="true">·</span
       ><span class="v-what"></span>
     </p>
-    <button type="button" class="v-prev" aria-label="Previous screenshot">‹</button>
-    <button type="button" class="v-next" aria-label="Next screenshot">›</button>
-    <button type="button" class="v-close" aria-label="Close">✕</button>
+    <button type="button" class="v-prev" aria-label="Previous screenshot">
+      ${icon('chevron-left', { size: 18 })}
+    </button>
+    <button type="button" class="v-next" aria-label="Next screenshot">
+      ${icon('chevron-right', { size: 18 })}
+    </button>
+    <button type="button" class="v-close" aria-label="Close">${icon('x', { size: 18 })}</button>
   </div>
 </dialog>`;
 

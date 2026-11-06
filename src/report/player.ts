@@ -1,5 +1,5 @@
 import type { ReportBundle } from '../schema/index.js';
-import { html, safeRelative, type Value } from './markup.js';
+import { html, icon, safeRelative, type Value } from './markup.js';
 import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
 
 /*
@@ -115,15 +115,13 @@ export const playerWindow = (options: {
   </figure>`;
 };
 
-const playIcons = html`<svg class="i-play" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4.5 2.8v10.4L13 8z" /></svg
-  ><svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" />
-  </svg>`;
+/* Lucide's play and pause, filled, like the design's; one shows at a time (`.playing`). */
+const playIcons = html`${icon('play', { size: 16, filled: true, className: 'i-play' })}${icon(
+  'pause',
+  { size: 16, filled: true, className: 'i-pause' },
+)}`;
 
-const fullIcon = html`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
-</svg>`;
+const fullIcon = icon('maximize', { size: 18, strokeWidth: 2.25 });
 
 /** A switch: a button whose state is `aria-pressed`. */
 export const toggleButton = (id: string, label: Value, on: boolean) =>

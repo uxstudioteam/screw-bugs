@@ -1,6 +1,8 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem, Schema } from 'effect';
+import { ICONS, type IconName, LUCIDE_SOURCE } from '../src/report/icons.js';
+import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
 import { REPO_URL } from '../src/report/markup.js';
 import { recordingShape } from '../src/report/player.js';
 import {
@@ -168,6 +170,53 @@ describe('the player clock and the meta row', () => {
         Schema.fromJsonString(Schema.Struct({ repository: Schema.Struct({ url: Schema.String }) })),
       )(text);
       expect(pkg.repository.url).toBe(`git+${REPO_URL}.git`);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
+});
+
+describe('icons', () => {
+  const elements = (svg: string) => svg.match(/<[a-z]+ [^>]*\/>/g) ?? [];
+  const lucide = new Set(Object.values(ICONS).flatMap(elements));
+
+  it('uses only vendored Lucide icons, by names the icon map has', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const names = new Set<string>();
+      for (const file of yield* fs.readDirectory('src/report')) {
+        if (!file.endsWith('.ts')) continue;
+        const text = yield* fs.readFileString(`src/report/${file}`);
+        for (const [, name] of text.matchAll(/\bicon\(\s*'([a-z-]+)'/g)) names.add(name!);
+      }
+      expect(names.size).toBeGreaterThan(10);
+      for (const name of names) expect(Object.keys(ICONS)).toContain(name as IconName);
+      // What the pages draw as icons is Lucide's own elements, never one drawn by hand.
+      for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
+        const icons = page.match(/<svg\s+class="icon[^"]*"[^>]*>[\s\S]*?<\/svg>/g) ?? [];
+        expect(icons.length).toBeGreaterThan(5);
+        for (const svg of icons) {
+          expect(svg).toContain('viewBox="0 0 24 24"');
+          expect(elements(svg).length).toBeGreaterThan(0);
+          for (const element of elements(svg)) expect(lucide).toContain(element);
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
+
+  it("carries Lucide's version, source and license notices", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const text = yield* fs.readFileString('src/report/icons.ts');
+      expect(LUCIDE_SOURCE).toBe('lucide-static@1.70.0');
+      for (const notice of [
+        'https://unpkg.com/lucide-static@1.70.0/icons/',
+        'ISC License',
+        'Copyright (c) 2026 Lucide Icons and Contributors',
+        'Permission to use, copy, modify, and/or distribute this software for any',
+        'copyright notice and this permission notice appear in all copies.',
+        'THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES',
+        // The icons derived from Feather keep its MIT notice.
+        'Copyright (c) 2013-present Cole Bemis',
+        'The above copyright notice and this permission notice shall be included in all',
+      ])
+        expect(text).toContain(notice);
     }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
 });
 

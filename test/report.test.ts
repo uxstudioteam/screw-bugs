@@ -749,7 +749,7 @@ describe('investigation report', () => {
     const taken = section('taken');
     expect(taken).toContain('src="evidence/02/01-step3-failed.png"');
     expect(taken).toMatch(/<input type="checkbox" class="mk-toggle" id="marks-02-01" checked/);
-    expect(taken).toMatch(/<label class="mk-switch" for="marks-02-01">/);
+    expect(taken).toMatch(/<label class="mk-switch" for="marks-02-01"\s*>/);
     // Zoomed in on the marks: the red box is exactly over its element (x 128, y 100, 256 wide),
     // as a share of the crop (x 0, y -10, 512 wide); its line is drawn outside it, by the styles.
     expect(taken).toMatch(/class="frame zoom v-wide"[^>]*style="aspect-ratio:512 \/ 320"/);

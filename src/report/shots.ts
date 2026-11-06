@@ -1,6 +1,6 @@
 import { clampBox, clipBox, contentWithin, outsetBox, placeLabels } from '../core/index.js';
 import type { Box, PlacedMark } from '../schema/index.js';
-import { html, Markup, safeRelative } from './markup.js';
+import { html, icon, Markup, safeRelative } from './markup.js';
 import {
   type CaseShot,
   type CaseView,
@@ -336,7 +336,17 @@ export const viewerShot = (shot: CaseShot, time: Markup | string) => {
       <span class="cap">
         <span>${shot.name}</span>
         ${record ? html`<span class="shot-id">${record.id}</span>` : ''} ${time}
-        ${hasMarks ? html`<label class="mk-switch" for="${toggleId}">Marks</label>` : ''}
+        ${
+          hasMarks
+            ? html`<label class="mk-switch" for="${toggleId}"
+                >${icon('check', { size: 12, strokeWidth: 2.5, className: 'i-on' })}${icon('x', {
+                  size: 12,
+                  strokeWidth: 2.5,
+                  className: 'i-off',
+                })}Marks</label
+              >`
+            : ''
+        }
         <a class="file" href="${href}" target="_blank" rel="noopener">${href}</a>
       </span>
       ${legendOf(marks)}

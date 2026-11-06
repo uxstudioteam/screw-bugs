@@ -22,6 +22,7 @@
   --accent: #94f20d; --on-accent: #1d211c; --accent-subtle: #eef6d6; --accent-border: #abc978;
   --fail: #e54d2e; --fail-text: #d13415; --pass: #8d8d8d;
   --link: #1d211c;
+  --input: var(--border-strong); --ring: var(--header);
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
   color-scheme: light;
@@ -31,6 +32,12 @@
   --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --bar: 56px;
+  /* shadcn/ui's states, in this palette: the soft 3 px focus ring (its ring color at half), and
+     the hover fill of a subtle control. */
+  --ring-soft: color-mix(in srgb, var(--ring) 50%, transparent);
+  --focus: 0 0 0 3px var(--ring-soft);
+  --subtle-hover: color-mix(in srgb, var(--subtle), var(--border) 60%);
+  --ease: .15s ease;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { 
   --bg: #111210; --bg-2: #181917; --panel: #181917; --subtle: #212220;
@@ -39,6 +46,7 @@
   --accent: #94f20d; --on-accent: #1d211c; --accent-subtle: #1f2917; --accent-border: #496231;
   --fail: #e54d2e; --fail-text: #ff977d; --pass: #8d8d8d;
   --link: #eceeec;
+  --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
   color-scheme: dark;
@@ -50,6 +58,7 @@
   --accent: #94f20d; --on-accent: #1d211c; --accent-subtle: #1f2917; --accent-border: #496231;
   --fail: #e54d2e; --fail-text: #ff977d; --pass: #8d8d8d;
   --link: #eceeec;
+  --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
   color-scheme: dark;
@@ -58,8 +67,12 @@
 html { background: var(--bg); scroll-padding-top: var(--bar); }
 body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
 a { color: var(--link); text-underline-offset: 2px; }
-:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid transparent; outline-offset: 2px; border-radius: 4px; box-shadow: var(--focus); }
 button { font: inherit; color: inherit; }
+/* Controls change color and ring smoothly, as shadcn/ui's do; a disabled one fades and takes no
+   clicks. */
+button, summary, a, label.toggle input, .knob { transition: color var(--ease), background-color var(--ease), border-color var(--ease), box-shadow var(--ease), opacity var(--ease); }
+button:disabled { opacity: .5; pointer-events: none; }
 code { font: 0.88em var(--mono); }
 q.value { quotes: "\201C" "\201D"; }
 [hidden] { display: none !important; }
@@ -83,30 +96,30 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links a { color: inherit; text-decoration: none; }
 .links a:hover { color: var(--muted); text-decoration: underline; }
-.links .sep { opacity: .7; }
-/* Like the player's speed buttons, smaller. */
+.links .sep { width: 1px; height: 12px; background: currentColor; opacity: .7; }
+/* A toggle group, like the player's speed buttons, smaller. */
 .theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
 .theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
-.theme button:hover { color: var(--text); }
+.theme button:hover { color: var(--text); background: var(--subtle-hover); }
 .theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.theme .icon { width: 14px; height: 14px; }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font-size: 16px; color: var(--text); }
 .prompt-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .prompt.open .prompt-text { display: block; -webkit-line-clamp: none; line-clamp: none; }
-.prompt-more { margin-top: 2px; font: 12px var(--sans); color: var(--muted); background: none; border: 0; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prompt-more { margin-top: 2px; font: 12px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 4px; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .prompt-more:hover { color: var(--text); }
 
 /* Status icons: a filled circle with a glyph; never color alone (a label always goes with it). */
 .st { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: var(--sc); color: #fff; }
-.st svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.st svg { width: 14px; height: 14px; }
 .s-passed { --sc: var(--pass); --st: var(--muted); }
 .s-failed, .s-blocked, .s-not_verified { --sc: var(--fail); --st: var(--fail-text); }
 .s-not_verified .st { background: transparent; color: var(--fail); box-shadow: inset 0 0 0 2px var(--fail); }
 .tag { display: inline-flex; align-items: center; gap: 6px; }
 .st-label { font-size: 12.5px; font-weight: 500; color: var(--st); white-space: nowrap; }
-.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Lucide icons (icons.ts), sized where they are used. */
+.icon { flex: none; display: block; }
 
 figure { margin: 0; }
 
@@ -136,7 +149,7 @@ figure { margin: 0; }
 .controls { display: grid; gap: 10px; margin: 14px auto 0; }
 .line1 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: 12px/1 var(--mono); color: var(--text); }
 .scrub { position: relative; height: 28px; cursor: pointer; touch-action: none; }
-.scrub:focus-visible { outline-offset: 0; }
+.scrub:focus-visible { border-radius: 8px; }
 .track { position: absolute; inset: 11px 0; border-radius: 3px; background: var(--subtle); }
 .done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--text); }
 .idle { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--border-strong); }
@@ -146,20 +159,28 @@ figure { margin: 0; }
 .seg.on { outline: 2px solid var(--accent); outline-offset: 2px; }
 .head { position: absolute; top: 4px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 .line2 { display: flex; justify-content: center; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* Buttons, toggle groups and switches with shadcn/ui's states (hover, focus ring, pressed),
+   in the design's shapes and colors. */
 .play { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); cursor: pointer; }
-.play svg { width: 14px; height: 14px; fill: currentColor; }
+.play:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
+.play svg { width: 15px; height: 15px; }
 .play .i-pause, .play.playing .i-play { display: none; }
 .play.playing .i-pause { display: block; }
 .speed { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--subtle); }
 .speed button { min-width: 40px; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 13px/1 var(--sans); cursor: pointer; }
+.speed button:hover { color: var(--text); background: var(--subtle-hover); }
 .speed button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 500; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 2px; font: 13px/1 var(--sans); color: var(--text); cursor: pointer; }
-.toggle .knob, label.toggle input { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--border-strong); }
+/* A switch: its track is the focus ring's place, not the whole button with its words. */
+.toggle .knob, label.toggle input { position: relative; width: 34px; height: 20px; flex: none; border-radius: 999px; background: var(--input); }
+.toggle:focus-visible { box-shadow: none; }
+.toggle:focus-visible .knob, label.toggle input:focus-visible { box-shadow: var(--focus); }
 .toggle .knob::after, label.toggle input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); transition: left .15s; }
 .toggle[aria-pressed="true"] .knob, label.toggle input:checked { background: var(--accent); }
 .toggle[aria-pressed="true"] .knob::after, label.toggle input:checked::after { left: 17px; background: var(--on-accent); }
 label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
+.full:hover { background: var(--subtle-hover); }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: 12px/1 var(--mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
@@ -200,10 +221,10 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .at-inside { left: 0; top: 0; }
 .mk-toggle { position: absolute; opacity: 0; pointer-events: none; }
 .mk-toggle:not(:checked) ~ .frame .mk { display: none; }
-.mk-switch { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); }
-.mk-switch::before { content: "\2713  "; }
-.mk-toggle:not(:checked) ~ * .mk-switch::before { content: "\2715  "; }
-.mk-toggle:focus-visible ~ * .mk-switch { outline: 2px solid var(--text); outline-offset: 2px; }
+.mk-switch { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 12px; font-weight: 500; color: var(--muted); border-radius: 999px; padding: 3px 10px 3px 8px; background: var(--subtle); transition: background-color var(--ease), box-shadow var(--ease); }
+.mk-switch:hover { background: var(--subtle-hover); color: var(--text); }
+.mk-toggle:checked ~ * .mk-switch .i-off, .mk-toggle:not(:checked) ~ * .mk-switch .i-on { display: none; }
+.mk-toggle:focus-visible ~ * .mk-switch { box-shadow: var(--focus); }
 .lg-red, .lg-green, .lg-step { display: inline-flex; align-items: baseline; gap: 7px; }
 .key { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; border: 3px solid; border-radius: 3px; font: 700 11px/1 var(--sans); color: #fff; align-self: center; }
 .lg-red .key { border-color: var(--mark-red); background: var(--mark-red); }
@@ -232,19 +253,20 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
   html { background: #fff; }
   .theme, .mk-switch, .controls { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 
 .rp { max-width: 1440px; margin: 0 auto; padding-bottom: 32px; }
 .rp-head { padding: 34px 32px 0; text-align: center; }
 .rp-head h1 { margin: 0; font: 600 28px/1.2 var(--sans); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; padding: 0; list-style: none; font: 12px/1.4 var(--mono); color: var(--muted); }
 .meta li { display: inline-flex; align-items: center; gap: 6px; }
-.meta .icon { width: 15px; height: 15px; }
 .rp-head .prompt { margin-top: 16px; max-width: 30em; }
 .filters { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
 .filters button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 16px 0 12px; border: 0; border-radius: 999px; background: var(--subtle); color: var(--text); font: 13px/1 var(--sans); cursor: pointer; }
 .filters button.all { padding-left: 16px; }
+.filters button:hover { background: var(--subtle-hover); }
 .filters button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.filters button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--text) 88%, var(--bg)); }
 .filters button[aria-pressed="true"] .st { box-shadow: 0 0 0 1.5px var(--bg); }
 .filters .st { width: 18px; height: 18px; }
 .filters .st svg { width: 12px; height: 12px; }
@@ -270,7 +292,6 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .np-n { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-chip { background: var(--accent-subtle); color: var(--text); }
-.np-chip .icon { width: 14px; height: 14px; }
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
@@ -296,12 +317,13 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .not-tested .why { color: var(--muted); }
 
 .cases { display: grid; gap: 12px; }
-.case { position: relative; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-2); cursor: pointer; scroll-margin-top: 20px; }
+.case { position: relative; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-2); cursor: pointer; scroll-margin-top: 20px; transition: background-color var(--ease), border-color var(--ease); }
+.case:not(.on):hover { border-color: var(--border-strong); }
 .case.on { background: var(--accent-subtle); border-color: var(--accent-border); }
 .case-head { display: flex; align-items: center; gap: 12px; }
 .case-head h3 { flex: 1; min-width: 0; margin: 0; font: 500 16px/1.35 var(--sans); }
 .case-go { all: unset; cursor: pointer; overflow-wrap: anywhere; }
-.case-go:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 4px; }
+.case-go:focus-visible { outline: 2px solid transparent; border-radius: 4px; box-shadow: var(--focus); }
 .case-head .st-label { margin-left: 6px; font-size: 12px; }
 .time { flex: none; }
 .case.on .time { background: var(--accent); color: var(--on-accent); }
@@ -319,17 +341,25 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .thumb.broken { width: 100%; }
 .thumb.broken .frame { width: 100%; }
 .thumb .frame { width: 92px; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
+.thumb .frame:focus-visible { box-shadow: 0 0 0 1px var(--ring), 0 0 0 4px var(--ring-soft); }
 .thumbs.large { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .thumbs.large.one { grid-template-columns: minmax(0, 1fr); }
 .thumb.large .frame { width: 100%; }
 .thumb.role-actual .frame { box-shadow: 0 0 0 2px var(--fail); }
+.thumb.role-actual .frame:focus-visible { box-shadow: 0 0 0 2px var(--fail), 0 0 0 5px var(--ring-soft); }
 .thumb figcaption { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .thumb.role-actual figcaption { color: var(--fail-text); }
 .thumb.missing { font-size: 12px; color: var(--muted); }
 .more-shots { display: inline-grid; place-items: center; min-width: 36px; height: 30px; padding: 0 10px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: 12.5px; text-decoration: none; }
+.more-shots:hover { background: var(--subtle-hover); color: var(--text); }
 .thumbs.large .more-shots { justify-self: start; }
 .case-more { margin: 12px 0 0 34px; font-size: 14px; cursor: auto; }
-.case-more summary { cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; }
+/* A collapsible: its chevron turns down when open. */
+.case-more summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; border-radius: 4px; }
+.case-more summary::-webkit-details-marker { display: none; }
+.case-more summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.case-more .chev { margin-left: -2px; transition: transform .2s ease; }
+.case-more[open] .chev { transform: rotate(90deg); }
 .case-more[open] summary { margin-bottom: 10px; }
 .case-id { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .success, .continued { margin: 0 0 10px; overflow-wrap: anywhere; }
@@ -374,8 +404,12 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .foot p { margin: 4px 0; }
 
 .viewer { width: min(1100px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
-.viewer[open] { display: flex; flex-direction: column; }
+/* A dialog: it and its overlay fade and zoom in, as shadcn/ui's do. */
+.viewer[open] { display: flex; flex-direction: column; animation: viewer-in .15s ease-out; }
 .viewer::backdrop { background: var(--scrim); }
+.viewer[open]::backdrop { animation: scrim-in .15s ease-out; }
+@keyframes viewer-in { from { opacity: 0; transform: scale(.95); } }
+@keyframes scrim-in { from { opacity: 0; } }
 .v-body { flex: 1; min-height: 0; overflow: auto; background: var(--bg-2); }
 .v-body .vshot { margin: 0; }
 .v-body .frame { background: var(--bg-2); }
@@ -385,8 +419,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .v-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--border); background: var(--bg); }
 .v-cap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .v-what { color: var(--muted); }
-.v-bar button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); font-size: 18px; cursor: pointer; }
-.v-bar button:disabled { opacity: .4; cursor: default; }
+.v-bar button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
+.v-bar button:hover { background: var(--subtle-hover); }
 
 @media (max-width: 900px) {
   .rp-head { padding: 20px 16px 0; }
@@ -610,12 +644,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     aria-label="Light theme"
     title="Light theme"
   >
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <circle cx="8" cy="8" r="2.8" />
-  <path
-    d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"
-  />
-</svg>
+    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
   </button><button
     type="button"
     data-theme-set="dark"
@@ -623,9 +652,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     aria-label="Dark theme"
     title="Dark theme"
   >
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.6 5.6 0 1 0 7 7z" />
-</svg>
+    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
   </button><button
     type="button"
     data-theme-set="system"
@@ -633,10 +660,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     aria-label="Theme from system"
     title="Theme from system"
   >
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
-  <path d="M5.5 13.8h5M8 11v2.8" />
-</svg>
+    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
   </button>
 </div>
     </nav>
@@ -645,15 +669,9 @@ d.addEventListener('DOMContentLoaded',()=>{
             <h1>a.dev</h1>
             <ul class="meta" aria-label="Run">
               <li>3 cases</li>
-              <li><svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <circle cx="8" cy="9" r="5.5" />
-  <path d="M8 6v3l2 1.5M6.5 1.8h3" />
-</svg><span class="sr">Took </span>0:12</li>
+              <li><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</li>
               <li>
-                <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
-  <path d="M5.5 13.8h5M8 11v2.8" />
-</svg>desktop
+                <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>desktop
               </li>
             </ul>
             <div class="prompt">
@@ -664,17 +682,11 @@ d.addEventListener('DOMContentLoaded',()=>{
       All 3
     </button>
     <button type="button" data-filter="failed" aria-pressed="false">
-            <span class="st s-failed" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" /></svg></span
-  >1 failed
+            <span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span>1 failed
           </button><button type="button" data-filter="not_verified" aria-pressed="false">
-            <span class="st s-not_verified" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3M8 11.6v.1" /></svg></span
-  >1 not verified
+            <span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>1 not verified
           </button><button type="button" data-filter="passed" aria-pressed="false">
-            <span class="st s-passed" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span
-  >1 passed
+            <span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>1 passed
           </button>
   </div>
           </header>
@@ -712,9 +724,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     
   >
     <div class="case-head">
-      <span class="st s-passed" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M4.5 8.5l2.5 2.5 5-6" /></svg></span
-  >
+      <span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
       <h3>
         <button type="button" class="case-go">Signing up reaches the dashboard</button
         ><span class="sr"
@@ -746,7 +756,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   </figure> 
           </div>
     <details class="case-more">
-      <summary>Steps and details</summary>
+      <summary><svg class="icon chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Steps and details</summary>
       <p class="case-id">
         <code>signup</code>
       </p>
@@ -845,9 +855,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     
   >
     <div class="case-head">
-      <span class="st s-failed" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M5.2 5.2l5.6 5.6M10.8 5.2l-5.6 5.6" /></svg></span
-  >
+      <span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span>
       <h3>
         <button type="button" class="case-go">A taken email gets an error</button
         ><span class="st-label"
@@ -879,7 +887,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   </figure> 
           </div>
     <details class="case-more">
-      <summary>Steps and details</summary>
+      <summary><svg class="icon chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Steps and details</summary>
       <p class="case-id">
         <code>taken</code>
       </p>
@@ -978,9 +986,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     
   >
     <div class="case-head">
-      <span class="st s-not_verified" aria-hidden="true"
-    ><svg viewBox="0 0 16 16"><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.3M8 11.6v.1" /></svg></span
-  >
+      <span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
       <h3>
         <button type="button" class="case-go">Never reached</button
         ><span class="st-label"
@@ -992,7 +998,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     
     
     <details class="case-more">
-      <summary>Steps and details</summary>
+      <summary><svg class="icon chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Steps and details</summary>
       <p class="case-id">
         <code>later</code>
       </p>
@@ -1080,9 +1086,13 @@ d.addEventListener('DOMContentLoaded',()=>{
       <span class="v-st"></span><span class="v-title"></span><span aria-hidden="true">·</span
       ><span class="v-what"></span>
     </p>
-    <button type="button" class="v-prev" aria-label="Previous screenshot">‹</button>
-    <button type="button" class="v-next" aria-label="Next screenshot">›</button>
-    <button type="button" class="v-close" aria-label="Close">✕</button>
+    <button type="button" class="v-prev" aria-label="Previous screenshot">
+      <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+    </button>
+    <button type="button" class="v-next" aria-label="Next screenshot">
+      <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
+    <button type="button" class="v-close" aria-label="Close"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
 </dialog>
         </div>
