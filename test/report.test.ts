@@ -422,11 +422,32 @@ describe('HTML report', () => {
     expect(page).toContain('image-rendering: pixelated');
   });
 
+  it('fits the player, its controls and the case playing now on screen together, wherever they are', () => {
+    // A column no taller than the view below its top (where it sticks, or where the script says it
+    // is while it has not got there), in which only the player shrinks, its window to the space left
+    // at the recording's shape: no height of the parts below is assumed anywhere.
+    expect(page).toMatch(
+      /\.rp-sticky \{[^}]*display: flex; flex-direction: column; max-height: calc\(100dvh - max\(var\(--rp-top, 0px\), var\(--stuck\)\) - var\(--fit-gap\)\);[^}]*container-type: inline-size;/,
+    );
+    expect(page).toContain('.rp-sticky > * { flex: none; }');
+    expect(page).toMatch(
+      /\.rp-sticky > \.player \{ flex: 0 1 auto; min-height: 0;[^}]*container-type: size;/,
+    );
+    expect(page).toContain(
+      '.rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }',
+    );
+    expect(page).not.toMatch(/100vh - var\(--bar\) - 2[45]0px/);
+    expect(REPORT_SCRIPT).toContain("stk.style.setProperty('--rp-top',");
+    expect(REPORT_SCRIPT).toContain('new ResizeObserver(fit).observe(head)');
+  });
+
   it('keeps the top bar on top and fades the cases where they go under it or out of view', () => {
     expect(page).toMatch(
       /\.top \{ position: sticky; top: 0; z-index: 10;[^}]*background: var\(--bg\)/,
     );
-    expect(page).toContain('.rp-sticky { position: sticky; top: calc(var(--bar) + 20px); }');
+    expect(page).toMatch(
+      /\.rp-sticky \{ --stuck: calc\(var\(--bar\) \+ 20px\);[^}]*position: sticky; top: var\(--stuck\);/,
+    );
     expect(page).toMatch(
       /\.rp-right::before, \.rp-right::after \{[^}]*position: sticky;[^}]*pointer-events: none;/,
     );

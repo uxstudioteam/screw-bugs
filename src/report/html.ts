@@ -70,7 +70,9 @@ import { renderWalkthrough } from './walkthrough.js';
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
- * player (see `PLAYER_JS`): the case at the reading line (30% down the view under the sticky top
+ * player (see `PLAYER_JS`): the player's column learns where its top is (`--rp-top`) as the page
+ * scrolls, resizes or its heading changes, so the player, its controls and the case playing now
+ * fit on screen together wherever they are; the case at the reading line (30% down the view under the sticky top
  * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it and loops it; a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
  * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
@@ -118,7 +120,11 @@ d.addEventListener('DOMContentLoaded',()=>{
     const last=vis[vis.length-1];if(innerHeight+scrollY>=r.scrollHeight-2&&last.getBoundingClientRect().bottom<=innerHeight)pick=last;
     if(pick!==cur)setCurrent(pick,true,false);
   };
-  addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;onScroll()})},{passive:true});
+  const stk=d.querySelector('.rp-sticky'),head=d.querySelector('.rp-head');
+  const fit=()=>{if(stk)stk.style.setProperty('--rp-top',Math.round(stk.getBoundingClientRect().top)+'px')};
+  fit();addEventListener('resize',fit);addEventListener('load',fit);
+  if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
+  addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
     tick:t=>{
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
@@ -213,10 +219,19 @@ const reportStyles = /* css */ `
 
 .rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 42px; align-items: start; padding: 78px 32px 0; }
 .rp-left { align-self: stretch; }
-.rp-sticky { position: sticky; top: calc(var(--bar) + 20px); }
+/* The player, its controls and the case playing now fit on screen together wherever they are: a
+   column no taller than the view below its top (\`--rp-top\`, set by the page's script as it
+   scrolls; without script, where it sticks) less \`--fit-gap\`. Everything in it keeps its own
+   height but the player, which shrinks to what is left; its window then fits that space, at the
+   recording's shape (\`--win-h\` and \`--win-w\` are what the window adds around the screen).
+   \`--win-cap\` is the widest the window may be; \`--player-cap\` the tallest the player may be. */
+.rp-sticky { --stuck: calc(var(--bar) + 20px); --fit-gap: 20px; --win-cap: 100cqw; position: sticky; top: var(--stuck); display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--rp-top, 0px), var(--stuck)) - var(--fit-gap)); container-type: inline-size; }
+.rp-sticky > * { flex: none; }
+.rp-sticky > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
+.rp-sticky > .player.broken { height: auto; container-type: normal; }
+.rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .rp-sticky .controls { width: 100%; }
-.rp-sticky .window { max-width: calc((100vh - var(--bar) - 240px) * var(--arw, 1.6)); margin: 0 auto; }
-.device-mobile .rp-sticky .window { width: min(360px, calc((100vh - var(--bar) - 250px) * var(--arw, .46) + 16px)); }
+.device-mobile .rp-sticky { --win-cap: min(360px, 100cqw); }
 /* The cases column scrolls with the page (the current case follows the window's scroll). Where it
    goes under the top bar, and where it runs on past the bottom of the view, it fades out. Each fade
    is the column's own first or last \`--fade\` of space, kept empty and sticky: at rest it lies over
@@ -370,10 +385,10 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp-main { --fade: 24px; }
   .rp-right { margin-top: 0; }
   .rp-right::before { position: static; background: none; }
-  .rp-sticky { position: static; }
+  /* Pinned with its padding under the top bar, the player about two fifths of the view high. */
+  .rp-sticky { position: static; --stuck: calc(var(--bar) + 8px); --fit-gap: 10px; --player-cap: calc(42vh - var(--bar) / 2 + var(--win-h)); }
+  .device-mobile .rp-sticky { --win-cap: min(180px, 100cqw); --player-cap: calc(30vh - var(--bar) / 2 + var(--win-h)); }
   .rp-sticky .window { box-shadow: none; }
-  .device-mobile .rp-sticky .window { width: min(180px, calc((30vh - var(--bar) / 2) * var(--arw, .46) + 16px)); }
-  .rp-sticky .window { max-width: calc((42vh - var(--bar) / 2) * var(--arw, 1.6)); }
   .nowplaying { margin-top: 8px; padding: 8px 10px; }
   .nowplaying .np-chip { display: none; }
   .video-notes { display: none; }
