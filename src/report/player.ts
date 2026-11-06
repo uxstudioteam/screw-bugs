@@ -211,7 +211,8 @@ export const share = (ms: number, of: number | undefined) =>
  * The script both pages start with: the theme (set before anything is painted, kept where the
  * browser allows), where the sticky top bar ends (`topEdge`), when the run started in the reader's
  * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
- * "Show full prompt" (offered only when it does not fit), and `player(prefix, hooks)`, which takes over the video:
+ * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
+ * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
  * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
@@ -241,8 +242,9 @@ const chrome=()=>{
   d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;setTheme(b.dataset.themeSet);try{localStorage.setItem(K,b.dataset.themeSet)}catch(x){}});
   d.querySelectorAll('.prompt').forEach(p=>{
     const t=p.querySelector('.prompt-text'),b=p.querySelector('.prompt-more');if(!t||!b)return;
-    b.hidden=t.scrollHeight<=t.clientHeight+1;
-    b.addEventListener('click',()=>{const o=p.classList.toggle('open');b.textContent=o?'Show less':'Show full prompt';b.setAttribute('aria-expanded',String(o))});
+    const fits=()=>{if(!p.classList.contains('open'))b.hidden=t.scrollHeight<=t.clientHeight+1};
+    fits();if(window.ResizeObserver)new ResizeObserver(fits).observe(t);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(fits);
+    b.addEventListener('click',()=>{const o=p.classList.toggle('open');b.textContent=o?'Show less':'Show full prompt';b.setAttribute('aria-expanded',String(o));fits()});
   });
 };
 const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};

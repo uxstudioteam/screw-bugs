@@ -234,4 +234,67 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    'offers "Show full prompt" only while the prompt does not fit, measured as the page resizes',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          cases: [caseIn('c1', 'Session one', 1)],
+        };
+        const asked = 'Sign up with a new account, confirm the email, then log in and out again.';
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          file,
+          renderHtmlReport(
+            reportBundleOf(job([{ id: 'c1', title: 'Session one' }], asked), ledger),
+          ),
+        );
+
+        interface State {
+          readonly button: boolean;
+          readonly label: string;
+          readonly clamped: boolean;
+        }
+        const state = `(() => {
+          const t = document.querySelector('.prompt-text'), b = document.querySelector('.prompt-more');
+          return { button: !b.hidden, label: b.textContent, clamped: t.scrollHeight > t.clientHeight + 1 };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await page.goto(`file://${file}`);
+          await page.evaluate('document.fonts.ready.then(() => true)');
+          const wide = await page.evaluate<State>(state);
+          await page.setViewportSize({ width: 300, height: 800 });
+          const narrow = await until<State>(page, state, (s) => s.button);
+          await page.locator('.prompt-more').click();
+          const open = await page.evaluate<State>(state);
+          // Open, it stays offered to close at any width.
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.waitForTimeout(200);
+          const openWide = await page.evaluate<State>(state);
+          await page.locator('.prompt-more').click();
+          const closedWide = await until<State>(page, state, (s) => !s.button);
+          await page.setViewportSize({ width: 300, height: 800 });
+          const narrowAgain = await until<State>(page, state, (s) => s.button);
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const wideAgain = await until<State>(page, state, (s) => !s.button);
+          return { wide, narrow, open, openWide, closedWide, narrowAgain, wideAgain };
+        });
+        expect(result.wide).toMatchObject({ button: false, clamped: false });
+        expect(result.narrow).toMatchObject({ button: true, clamped: true });
+        expect(result.narrow.label).toBe('Show full prompt');
+        expect(result.open).toMatchObject({ button: true, label: 'Show less', clamped: false });
+        expect(result.openWide).toMatchObject({ button: true, label: 'Show less' });
+        expect(result.closedWide).toMatchObject({ button: false, label: 'Show full prompt' });
+        expect(result.narrowAgain).toMatchObject({ button: true, clamped: true });
+        expect(result.wideAgain).toMatchObject({ button: false, clamped: false });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });
