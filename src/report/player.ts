@@ -204,16 +204,17 @@ export const share = (ms: number, of: number | undefined) =>
 
 /**
  * The script both pages start with: the theme (set before anything is painted, kept where the
- * browser allows), the prompt's "Show full prompt" (offered only when it does not fit), and
- * `player(prefix, hooks)`, which takes over the video: custom controls, speed, a scrubber that
- * seeks by pointer and by keys, fullscreen, the space bar, the URL field (the last address
- * recorded by the time shown), session videos (switched with `load`, moving on to the next
- * session when one ends) and a video that does not load (its note takes the player's place,
- * naming the file, while other sessions still play). Plain ES2020; no backslashes, so it reads the
- * same in the TypeScript source.
+ * browser allows), where the sticky top bar ends (`topEdge`), the prompt's "Show full prompt"
+ * (offered only when it does not fit), and `player(prefix, hooks)`, which takes over the video:
+ * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
+ * the URL field (the last address recorded by the time shown), session videos (switched with
+ * `load`, moving on to the next session when one ends) and a video that does not load (its note
+ * takes the player's place, naming the file, while other sessions still play). Plain ES2020; no
+ * backslashes, so it reads the same in the TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const topEdge=()=>{const b=d.querySelector('.top');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
 const pad=n=>String(n).padStart(2,'0');
 const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
 const setTheme=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};

@@ -68,7 +68,8 @@ export const GLIDE_S = 0.6;
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
  * player (see `PLAYER_JS`), it marks the step playing now (the last step of the video's session
  * whose time is at or before the player's) and makes it the script's top row (without motion when
- * the reader prefers less), draws the box of the element it acted on over the video while that was
+ * the reader prefers less; the top row that shows, below the top bar and, on a narrow screen, the
+ * pinned player and its fade, when the page has scrolled the script under them), draws the box of the element it acted on over the video while that was
  * measured, makes timecodes and rows seek (and switch session videos) instead of opening the file,
  * and, with "Skip inactive" on, jumps over the stretches where no step ran while it plays.
  * "Expand" shows the whole script and makes the video smaller. A session video that does not load
@@ -121,7 +122,9 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){const q=xy(l.p);x=q[0]+14;y=q[1]+20}else if(l.b){const q=xy(l.b);x=q[0];y=q[1]+l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}
     box.querySelector('span').hidden=!L.hidden;
   };
-  const anchor=a=>{panel.scrollTo({top:Math.max(0,a.offsetTop-6),behavior:still()?'auto':'smooth'})};
+  const stage=d.querySelector('.wt-stage');
+  const cover=()=>{let y=topEdge();if(stage&&getComputedStyle(stage).position==='sticky')y=Math.max(y,stage.getBoundingClientRect().bottom+16);return y};
+  const anchor=a=>{const hid=Math.max(0,cover()-panel.getBoundingClientRect().top);panel.scrollTo({top:Math.max(0,a.offsetTop-6-hid),behavior:still()?'auto':'smooth'})};
   const tick=t=>{
     const cur=P.cur();
     if(skip&&!v.paused&&!v.seeking){const gap=idle.find(x=>x.s===cur&&t>=x.a&&t<x.b-0.05);if(gap){v.currentTime=gap.b;return}}
@@ -137,7 +140,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     const t=e.target;if(!(t instanceof Element))return;
     const a=t.closest('a[data-t][data-s],.wt-step[data-t][data-s]');if(!a||!P.has(a.dataset.s))return;
     e.preventDefault();const fig=v.closest('.player');
-    if(fig.getBoundingClientRect().bottom<0)fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});
+    if(fig.getBoundingClientRect().bottom<topEdge())fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});
     P.load(a.dataset.s,Number(a.dataset.t),true);
   });
   P.update();
@@ -173,7 +176,16 @@ const walkthroughStyles = /* css */ `
 .wt-script { position: relative; list-style: none; margin: 0; padding: 0 0 8px; }
 .wt.live .wt-script { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
 .wt:not(.live) .wt-expand { display: none; }
-.wt.live .wt-script { -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent); mask-image: linear-gradient(to bottom, #000 62%, transparent); }
+/* The script fades out at the bottom, and at the top once rows have scrolled away above (\`--wt-fade\`
+   grows with the first 32 px scrolled, where the browser has scroll-driven animations; elsewhere the
+   top stays a plain edge). The fade only follows the scroll, so it stays with less motion too. */
+@property --wt-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes wt-fade { to { --wt-fade: 32px; } }
+.wt.live .wt-script { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--wt-fade), #000 62%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 var(--wt-fade), #000 62%, transparent); }
+@supports (animation-timeline: scroll()) {
+  .wt.live .wt-script { animation: wt-fade linear both; animation-timeline: scroll(self); animation-range: 0 32px; }
+  @media (prefers-reduced-motion: reduce) { .wt.live .wt-script { animation-name: wt-fade !important; animation-duration: auto !important; animation-fill-mode: both !important; animation-timeline: scroll(self) !important; animation-range: 0 32px !important; } }
+}
 .wt.live .wt-script::after { content: ""; display: block; height: 240px; }
 .wt.expanded .wt-script { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .wt.expanded .wt-script::after { display: none; }
@@ -225,12 +237,13 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .device-mobile .wt-main { grid-template-columns: auto minmax(0, 516px); justify-content: center; align-items: center; gap: 64px; }
   .device-mobile .wt-problems { grid-column: 1 / -1; }
 }
-/* Phones: one column, the player pinned on top while the script scrolls under it. */
+/* Phones: one column, the player pinned under the top bar while the script scrolls under it. */
 @media (max-width: 900px) {
   .wt > .prompt { padding: 0 16px; }
   .wt > .prompt .prompt-text { -webkit-line-clamp: 1; line-clamp: 1; }
   .wt-main { padding: 12px 12px 0; gap: 16px; }
-  .wt-stage { position: sticky; top: 0; z-index: 2; width: 100%; padding: 8px 0 10px; background: var(--bg); }
+  .wt-stage { position: sticky; top: var(--bar); z-index: 2; width: 100%; padding: 8px 0 10px; background: var(--bg); }
+  .wt-stage::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 16px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
   .wt-stage .window { box-shadow: none; }
   .device-mobile .wt-stage { width: 100%; }
   .device-mobile .wt-stage .player { padding: 10px 0; border-radius: 14px; background: var(--subtle); }

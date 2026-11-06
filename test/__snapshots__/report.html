@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-0O16UcqRYAAbgmuXSZpogBw/bMrrH1BqWZUqC/Df2h8=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; style-src &#39;unsafe-inline&#39;; script-src &#39;sha256-GdWdpU4guTug/3o18+QNApWG8WjbWRTXwaV8cq/V2ro=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -30,6 +30,7 @@
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
   --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --bar: 56px;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { 
   --bg: #111210; --bg-2: #181917; --panel: #181917; --subtle: #212220;
@@ -54,7 +55,7 @@
   color-scheme: dark;
  }
 * { box-sizing: border-box; }
-html { background: var(--bg); }
+html { background: var(--bg); scroll-padding-top: var(--bar); }
 body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
 a { color: var(--link); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
@@ -67,18 +68,28 @@ q.value { quotes: "\201C" "\201D"; }
 .label { margin: 0 0 10px; font: 500 12px/1.4 var(--sans); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1, h2, h3, h4 { text-wrap: balance; }
 
-/* Header: brand, when, links; the theme switch. */
-.top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 22px 32px 0; font: 12px/1.4 var(--mono); color: var(--header); }
+/* Header: brand, when, links; the theme switch. It stays on top while the page scrolls, `--bar`
+   high: whatever else sticks goes under it. */
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: 12px/1.4 var(--mono); color: var(--header); }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
-.brand svg { width: 16px; height: 16px; fill: currentColor; }
+/* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
+.bug { display: block; flex: none; width: 30px; height: 30px; }
+.bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }
+.bug-dark { display: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bug-light { display: none; } :root:not([data-theme="light"]) .bug-dark { display: block; } }
+:root[data-theme="dark"] .bug-light { display: none; }
+:root[data-theme="dark"] .bug-dark { display: block; }
 .when { justify-self: center; white-space: nowrap; }
 .links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links a { color: inherit; text-decoration: none; }
 .links a:hover { color: var(--muted); text-decoration: underline; }
 .links .sep { opacity: .7; }
-.theme { display: inline-flex; border-radius: 999px; background: var(--subtle); padding: 2px; }
-.theme button { font: 11px/1 var(--mono); color: var(--header); background: none; border: 0; padding: 4px 7px; border-radius: 999px; cursor: pointer; }
-.theme button[aria-pressed="true"] { background: var(--bg); color: var(--text); }
+/* Like the player's speed buttons, smaller. */
+.theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
+.theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.theme button:hover { color: var(--text); }
+.theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.theme .icon { width: 14px; height: 14px; }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font-size: 16px; color: var(--text); }
@@ -205,9 +216,12 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 @container fig (width >= 560px) { :is(.shot, .crop) .v-narrow { display: none; } }
 
 @media (max-width: 680px) {
-  .top { grid-template-columns: 1fr auto; padding: 14px 16px 0; }
+  /* Two rows: the brand and when; the links and the theme switch. */
+  :root { --bar: 76px; }
+  .top { grid-template-columns: 1fr auto; gap: 2px 12px; align-content: center; padding: 0 16px; }
   .when { justify-self: end; }
-  .links { grid-column: 1 / -1; justify-self: start; }
+  .links { grid-column: 1 / -1; justify-self: stretch; justify-content: flex-start; }
+  .links .theme { margin-left: auto; }
   .speed button { min-width: 36px; }
 }
 @media (max-width: 900px) {
@@ -220,7 +234,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 
-.rp { max-width: 1440px; margin: 0 auto; padding-bottom: 64px; }
+.rp { max-width: 1440px; margin: 0 auto; padding-bottom: 32px; }
 .rp-head { padding: 34px 32px 0; text-align: center; }
 .rp-head h1 { margin: 0; font: 600 28px/1.2 var(--sans); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .meta { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; padding: 0; list-style: none; font: 12px/1.4 var(--mono); color: var(--muted); }
@@ -240,10 +254,18 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 
 .rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 42px; align-items: start; padding: 48px 32px 0; }
 .rp-left { align-self: stretch; }
-.rp-sticky { position: sticky; top: 20px; }
+.rp-sticky { position: sticky; top: calc(var(--bar) + 20px); }
 .rp-sticky .controls { width: 100%; }
-.rp-sticky .window { max-width: calc((100vh - 240px) * var(--arw, 1.6)); margin: 0 auto; }
-.device-mobile .rp-sticky .window { width: min(360px, calc((100vh - 250px) * var(--arw, .46) + 16px)); }
+.rp-sticky .window { max-width: calc((100vh - var(--bar) - 240px) * var(--arw, 1.6)); margin: 0 auto; }
+.device-mobile .rp-sticky .window { width: min(360px, calc((100vh - var(--bar) - 250px) * var(--arw, .46) + 16px)); }
+/* The cases column scrolls with the page (the current case follows the window's scroll). Where it
+   goes under the top bar, and where it runs on past the bottom of the view, it fades out. Each fade
+   is the column's own first or last `--fade` of space, kept empty and sticky: at rest it lies over
+   nothing, so a fade shows only where content is cut off, in any browser. Clicks go through. */
+.rp-right { --fade: 32px; margin-top: calc(-1 * var(--fade)); }
+.rp-right::before, .rp-right::after { content: ""; display: block; position: sticky; z-index: 1; height: var(--fade); pointer-events: none; }
+.rp-right::before { top: var(--bar); background: linear-gradient(var(--bg), transparent); }
+.rp-right::after { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
 .nowplaying { display: flex; align-items: center; gap: 12px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
 .np-n { font: 12px var(--mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -370,12 +392,17 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp-head { padding: 20px 16px 0; }
   .rp-head h1 { font-size: 22px; }
   .filters button { height: 44px; }
-  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px 0 0; }
-  .rp-left { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 12px 10px; border-bottom: 1px solid var(--border); }
+  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 18px 0 0; }
+  /* The player is pinned under the top bar; the cases fade out under it instead. */
+  .rp-left { position: sticky; top: var(--bar); z-index: 2; background: var(--bg); padding: 8px 12px 10px; }
+  .rp-left::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: var(--fade); background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+  .rp-main { --fade: 24px; }
+  .rp-right { margin-top: 0; }
+  .rp-right::before { position: static; background: none; }
   .rp-sticky { position: static; }
   .rp-sticky .window { box-shadow: none; }
-  .device-mobile .rp-sticky .window { width: min(180px, calc(30vh * var(--arw, .46) + 16px)); }
-  .rp-sticky .window { max-width: calc(42vh * var(--arw, 1.6)); }
+  .device-mobile .rp-sticky .window { width: min(180px, calc((30vh - var(--bar) / 2) * var(--arw, .46) + 16px)); }
+  .rp-sticky .window { max-width: calc((42vh - var(--bar) / 2) * var(--arw, 1.6)); }
   .nowplaying { margin-top: 8px; padding: 8px 10px; }
   .nowplaying .np-chip { display: none; }
   .video-notes { display: none; }
@@ -390,6 +417,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
       <body>
         <script>(()=>{const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const topEdge=()=>{const b=d.querySelector('.top');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
 const pad=n=>String(n).padStart(2,'0');
 const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
 const setTheme=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};
@@ -471,7 +499,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
-  const line=()=>{if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-sticky');return s?s.getBoundingClientRect().bottom+16:120}return Math.round(innerHeight*0.3)};
+  const line=()=>{const b=topEdge();if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-left');return s?s.getBoundingClientRect().bottom+24:b+120}return Math.round(b+(innerHeight-b)*0.3)};
   const chip=c=>{if(!timed(c)||!P||!P.has(c.dataset.s))return 'No video';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
   const paintNow=()=>{
     if(!np||!cur)return;
@@ -557,11 +585,13 @@ d.addEventListener('DOMContentLoaded',()=>{
 })();</script>
         <div class="rp device-desktop" style="--ar:1.6 / 1;--arw:1.6">
           <header class="top">
-    <span class="brand"><svg viewBox="0 0 16 16" aria-hidden="true">
-  <path
-    d="M5 1h2v2H5zM9 1h2v2H9zM4 3h8v2H4zM2 5h2v2H2zM12 5h2v2h-2zM4 5h8v8H4zM1 8h3v2H1zM12 8h3v2h-3zM2 11h2v2H2zM12 11h2v2h-2zM6 13h4v2H6z"
-  />
-</svg><span>screw-bugs</span></span>
+    <span class="brand"><picture class="bug bug-light"
+    ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%231D1D1D%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
+    <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAB0dHQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJLQAAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAHR0dAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt="" width="30" height="30"
+  /></picture><picture class="bug bug-dark"
+    ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%2396F011%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
+    <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAJbwEQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJLQAAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAlvARAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt="" width="30" height="30"
+  /></picture><span>screw-bugs</span></span>
     <span class="when">Oct 29, 2026 · 10:48 UTC</span>
     <nav class="links" aria-label="Links">
       
@@ -573,9 +603,41 @@ d.addEventListener('DOMContentLoaded',()=>{
   aria-label="Color theme"
   hidden
 >
-  <button type="button" data-theme-set="light" aria-pressed="false">Light</button
-  ><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button
-  ><button type="button" data-theme-set="system" aria-pressed="true">Auto</button>
+  <button
+    type="button"
+    data-theme-set="light"
+    aria-pressed="false"
+    aria-label="Light theme"
+    title="Light theme"
+  >
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <circle cx="8" cy="8" r="2.8" />
+  <path
+    d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"
+  />
+</svg>
+  </button><button
+    type="button"
+    data-theme-set="dark"
+    aria-pressed="false"
+    aria-label="Dark theme"
+    title="Dark theme"
+  >
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <path d="M13.4 9.6A5.6 5.6 0 0 1 6.4 2.6a5.6 5.6 0 1 0 7 7z" />
+</svg>
+  </button><button
+    type="button"
+    data-theme-set="system"
+    aria-pressed="true"
+    aria-label="Theme from system"
+    title="Theme from system"
+  >
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+  <rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1.2" />
+  <path d="M5.5 13.8h5M8 11v2.8" />
+</svg>
+  </button>
 </div>
     </nav>
   </header>

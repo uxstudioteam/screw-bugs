@@ -41,11 +41,12 @@ export const styles = /* css */ `
   --mark-red: #e5484d; --mark-green: #12a150; --mark-step: #2f6fd6;
   --sans: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --bar: 56px;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }
 :root[data-theme="dark"] { ${dark} }
 * { box-sizing: border-box; }
-html { background: var(--bg); }
+html { background: var(--bg); scroll-padding-top: var(--bar); }
 body { margin: 0; color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
 a { color: var(--link); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
@@ -58,18 +59,28 @@ q.value { quotes: "\\201C" "\\201D"; }
 .label { margin: 0 0 10px; font: 500 12px/1.4 var(--sans); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1, h2, h3, h4 { text-wrap: balance; }
 
-/* Header: brand, when, links; the theme switch. */
-.top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 22px 32px 0; font: 12px/1.4 var(--mono); color: var(--header); }
+/* Header: brand, when, links; the theme switch. It stays on top while the page scrolls, \`--bar\`
+   high: whatever else sticks goes under it. */
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: 12px/1.4 var(--mono); color: var(--header); }
 .brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
-.brand svg { width: 16px; height: 16px; fill: currentColor; }
+/* The bug at 2 px per cell of its 15-cell grid, so it stays crisp; the one of the page's theme. */
+.bug { display: block; flex: none; width: 30px; height: 30px; }
+.bug img { display: block; width: 30px; height: 30px; image-rendering: pixelated; }
+.bug-dark { display: none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bug-light { display: none; } :root:not([data-theme="light"]) .bug-dark { display: block; } }
+:root[data-theme="dark"] .bug-light { display: none; }
+:root[data-theme="dark"] .bug-dark { display: block; }
 .when { justify-self: center; white-space: nowrap; }
 .links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links a { color: inherit; text-decoration: none; }
 .links a:hover { color: var(--muted); text-decoration: underline; }
 .links .sep { opacity: .7; }
-.theme { display: inline-flex; border-radius: 999px; background: var(--subtle); padding: 2px; }
-.theme button { font: 11px/1 var(--mono); color: var(--header); background: none; border: 0; padding: 4px 7px; border-radius: 999px; cursor: pointer; }
-.theme button[aria-pressed="true"] { background: var(--bg); color: var(--text); }
+/* Like the player's speed buttons, smaller. */
+.theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
+.theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.theme button:hover { color: var(--text); }
+.theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.theme .icon { width: 14px; height: 14px; }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font-size: 16px; color: var(--text); }
@@ -196,9 +207,12 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 @container fig (width >= ${CROP_WIDE.frame}px) { :is(.shot, .crop) .v-narrow { display: none; } }
 
 @media (max-width: 680px) {
-  .top { grid-template-columns: 1fr auto; padding: 14px 16px 0; }
+  /* Two rows: the brand and when; the links and the theme switch. */
+  :root { --bar: 76px; }
+  .top { grid-template-columns: 1fr auto; gap: 2px 12px; align-content: center; padding: 0 16px; }
   .when { justify-self: end; }
-  .links { grid-column: 1 / -1; justify-self: start; }
+  .links { grid-column: 1 / -1; justify-self: stretch; justify-content: flex-start; }
+  .links .theme { margin-left: auto; }
   .speed button { min-width: 36px; }
 }
 @media (max-width: 900px) {
