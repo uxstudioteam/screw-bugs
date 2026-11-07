@@ -53,7 +53,8 @@ export const shapeStyle = (bundle: ReportBundle) =>
 const urlText = (url: string | undefined) => (url === undefined ? '' : displayUrl(url, 120));
 
 /**
- * The player: the window with its URL field and the video, the note for a video that does not
+ * The player: the window with its URL field and the video (with a big play button over it, which
+ * the script shows until the video first plays, by any control, and never again), the note for a video that does not
  * load, the session videos for the script to switch between, and every recorded address for the
  * URL field to follow. `prefix` names its parts (`<prefix>-video`, `<prefix>-unloaded`, …).
  */
@@ -92,6 +93,15 @@ export const playerWindow = (options: {
           src="${`${first.src}#t=${fragmentSeconds(startMs)}`}"
         ></video>
         ${overlay}
+        <button
+          type="button"
+          class="big-play"
+          id="${`${prefix}-start`}"
+          aria-label="Play video"
+          hidden
+        >
+          <span>${icon('play', { size: 34, filled: true })}</span>
+        </button>
       </div>
       <p class="unloaded-video" id="${`${prefix}-unloaded`}" hidden>
         <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this page
@@ -221,7 +231,8 @@ export const share = (ms: number, of: number | undefined) =>
  * place until the next `load`. While either note shows, `playing` says whether the video was
  * playing before, so what is chosen next plays on. A video that failed before the script ran is
  * handled as one that fails later, once `player` has returned and the page has the handle its
- * hooks use. Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
+ * hooks use. The big play button over the video shows from the start until the video first plays
+ * (by whatever control), and never after. Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -256,6 +267,8 @@ const player=(p,o)=>{
   const dead=new Set(),empty=d.getElementById(p+'-none');let cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
+  const big=d.getElementById(p+'-start');
+  if(big){big.hidden=false;big.addEventListener('click',()=>v.play().catch(()=>{}));v.addEventListener('play',()=>big.remove(),{once:true})}
   const track=()=>tracks.find(t=>t.dataset.s===cur);
   const len=()=>{const t=track(),n=t?Number(t.dataset.total):0;return n>0?n:(isFinite(v.duration)?v.duration:0)};
   const paint=()=>{

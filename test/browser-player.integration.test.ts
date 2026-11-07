@@ -89,14 +89,16 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           readonly note: boolean;
           readonly paused: boolean;
           readonly time: number;
+          readonly start: boolean;
         }
         const state = `(() => {
-          const v = document.getElementById('wt-video');
+          const v = document.getElementById('wt-video'), b = document.getElementById('wt-start');
           return {
             session: v.dataset.session,
             note: !document.getElementById('wt-unloaded').hidden,
             paused: v.paused,
             time: v.currentTime,
+            start: !!b && !b.hidden && b.isConnected,
           };
         })()`;
         const result = yield* Effect.tryPromise(async () => {
@@ -124,19 +126,39 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await until<boolean>(page, 'window.ran === true', (ran) => ran);
           const failedFirst = await page.evaluate<boolean>('window.failedFirst');
           const first = await until<State>(page, state, (s) => s.note);
-          // The rest of the script ran: a pill seeks and plays.
+          // The rest of the script ran: a pill seeks there, and stays paused, as the video was.
           await page.locator('a.wt-pill[data-s="2"][data-t="0.5"]').click();
           const second = await until<State>(
             page,
             state,
-            (s) => s.session === '2' && !s.note && !s.paused && s.time > 0.5,
+            (s) => s.session === '2' && !s.note && Math.abs(s.time - 0.5) < 0.01,
           );
-          return { errors, failedFirst, first, second };
+          await page.waitForTimeout(300);
+          const still = await page.evaluate<State>(state);
+          // The big play button plays it and is gone for good.
+          await page.locator('#wt-start').click();
+          const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.55);
+          // While it plays, a pill seeks there and it plays on.
+          await page.locator('a.wt-pill[data-s="2"][data-t="0.1"]').click();
+          const sought = await until<State>(page, state, (s) => s.time < 0.5);
+          await page.locator('#wt-controls .play').click();
+          const paused = await until<State>(page, state, (s) => s.paused);
+          return { errors, failedFirst, first, second, still, playing, sought, paused };
         });
         expect(result.failedFirst).toBe(true);
         expect(result.errors).toEqual([]);
         expect(result.first).toMatchObject({ session: '1', note: true });
-        expect(result.second).toMatchObject({ session: '2', note: false, paused: false });
+        expect(result.second).toMatchObject({
+          session: '2',
+          note: false,
+          paused: true,
+          start: true,
+        });
+        expect(result.still).toMatchObject({ paused: true, start: true });
+        expect(result.still.time).toBeCloseTo(0.5, 2);
+        expect(result.playing).toMatchObject({ session: '2', start: false });
+        expect(result.sought).toMatchObject({ session: '2', paused: false, start: false });
+        expect(result.paused).toMatchObject({ paused: true, start: false });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
@@ -176,6 +198,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           readonly controls: boolean;
           readonly title: string;
           readonly chip: string;
+          readonly start: boolean;
         }
         const state = `(() => {
           const v = document.getElementById('rp-video');
@@ -188,6 +211,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             controls: !document.getElementById('rp-controls').hidden,
             title: document.querySelector('#rp-now .np-title').textContent,
             chip: document.querySelector('#rp-now .np-chip span').textContent,
+            start: !!document.getElementById('rp-start'),
           };
         })()`;
         const result = yield* Effect.tryPromise(async () => {
@@ -197,6 +221,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          const fresh = await page.evaluate<State>(state);
+          const big = await page.locator('#rp-start').isVisible();
           await page.locator('#rp-controls .play').click();
           const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.2);
           await page.locator('.case[data-id="c2"] .case-go').click();
@@ -210,9 +236,14 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             state,
             (s) => !s.paused && !s.none && s.time > 0.2,
           );
-          return { errors, playing, stopped, later, again };
+          return { errors, fresh, big, playing, stopped, later, again };
         });
         expect(result.errors).toEqual([]);
+        // The big play button shows until the video first plays, by any control.
+        expect(result.fresh).toMatchObject({ paused: true, start: true });
+        expect(result.big).toBe(true);
+        expect(result.playing.start).toBe(false);
+        expect(result.again.start).toBe(false);
         expect(result.playing).toMatchObject({ session: '1', screen: true, none: false });
         expect(result.playing.title).toBe('Session one');
         expect(result.stopped).toMatchObject({

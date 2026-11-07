@@ -747,6 +747,8 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
           const backToBroken = await until((s) => s.broken);
           await pill(2).click();
           const again = await until((s) => s.session === '2' && !s.broken);
+          // Pills only seek while the video is paused; the big play button starts it.
+          await page.locator('#wt-start').click();
           // Session 2 plays to its end; session 3 does not load, so the player goes on to 4.
           const ended = await until((s) => s.session === '4' && !s.broken && s.time > 0);
           return { first, second, backToBroken, again, ended };

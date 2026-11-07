@@ -706,7 +706,7 @@ step of every case in run order, grouped by case (its title and status), each wi
 and the step in words (`0:01.5  Fill the field labelled "Note" with "this is a new line"`). As the
 video plays, the step playing now is the script's top row, highlighted (without motion when the
 system asks for less); "Expand" shows the whole script. Every timecode and row seeks the video
-there and plays, and switches to the right session's video when it is in another one; when one
+there (playing on if it was playing, staying paused if not), and switches to the right session's video when it is in another one; when one
 session's video ends, the next one plays. The step that decided a case that did not pass says its
 status and reason, in the report's words, and those cases are listed under the script, each with a
 link to where it was decided.
