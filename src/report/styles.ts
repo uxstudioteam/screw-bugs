@@ -163,6 +163,14 @@ figure { margin: 0; }
 .screen:fullscreen { aspect-ratio: auto; border-radius: 0; }
 .unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font: var(--t-body); }
 .player.broken .screen { display: none; }
+/* The big play button over a video that has not played yet: the whole screen is its target, the
+   circle in the middle shows it. It is over the video, so its colors are the same in both themes. */
+.big-play { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: rgba(0, 0, 0, .18); color: #fff; cursor: pointer; }
+.big-play span { display: grid; place-items: center; width: clamp(48px, 22%, 88px); aspect-ratio: 1; border-radius: 50%; background: rgba(0, 0, 0, .62); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 6px 24px rgba(0, 0, 0, .35); transition: transform .15s ease, background-color .15s ease; }
+.big-play svg { width: 42%; height: 42%; margin-left: 8%; }
+.big-play:hover span { background: rgba(0, 0, 0, .78); transform: scale(1.06); }
+.big-play:focus-visible { box-shadow: none; }
+.big-play:focus-visible span { box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), var(--focus); }
 .novideo { margin: 0; padding: 18px 20px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--bg-2); color: var(--muted); }
 
 /* Controls: time · scrubber · length; then play, speed, a toggle and fullscreen. */

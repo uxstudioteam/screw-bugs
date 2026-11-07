@@ -78,7 +78,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * (a case with no video to play stops the player, which says so in the video's place); a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
  * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
- * follows the playhead. The status filters hide cards (a hidden current case hands over to the
+ * follows the playhead. A timecode seeks the player there, playing on only when it was playing.
+ * The status filters hide cards (a hidden current case hands over to the
  * first shown). Screenshots open in a modal viewer that steps through the case's shots (arrow
  * keys, Esc, focus back where it was). A screenshot that cannot load says so in its figure, as
  * before; errors can come before the script runs, so it also looks for images that already
@@ -175,7 +176,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),c=caseAt(s,at)||tc.closest('.case')||(dlg&&dlg.open?vCase:null);if(dlg&&dlg.open)dlg.close();if(c)setCurrent(c,false,!tc.closest('.case'));lastT=at;P.load(s,at,true);return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),c=caseAt(s,at)||tc.closest('.case')||(dlg&&dlg.open?vCase:null);if(dlg&&dlg.open)dlg.close();if(c)setCurrent(c,false,!tc.closest('.case'));lastT=at;P.load(s,at,P.playing());return}
     const go=t.closest('a[href^="#case-"]');
     if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();if(c.hidden)filter('all');toCard(c);setCurrent(c,true,false);return}
     const shot=t.closest('[data-shot]');

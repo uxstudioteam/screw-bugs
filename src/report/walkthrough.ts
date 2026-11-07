@@ -49,7 +49,7 @@ import {
  * The walkthrough: one player for the run's video, and under it (beside it, for a run on a phone)
  * the script: every step of every case in run order with its timecode. The step playing now is the
  * script's top row, highlighted; any timecode or row seeks the player there (switching to its
- * session's video) and plays. Cases that did not pass say why at the step that decided them, in
+ * session's video), playing on if it was playing and staying paused if not. Cases that did not pass say why at the step that decided them, in
  * the report's words. Like the report it loads only its fonts from the network (Google Fonts) and
  * links the video by relative path.
  */
@@ -149,7 +149,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     const a=t.closest('a[data-t][data-s],.wt-step[data-t][data-s]');if(!a||!P.has(a.dataset.s))return;
     e.preventDefault();const fig=v.closest('.player');
     if(fig.getBoundingClientRect().bottom<topEdge())fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});
-    P.load(a.dataset.s,Number(a.dataset.t),true);
+    P.load(a.dataset.s,Number(a.dataset.t),P.playing());
   });
   P.update();
 });
