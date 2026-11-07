@@ -184,7 +184,7 @@ export const controlsBlock = (options: {
     <div class="line2">
       <button type="button" class="play" aria-label="Play">${playIcons}</button>
       <div class="speed" role="group" aria-label="Playback speed">
-        ${[1, 2, 4, 8].map(
+        ${[0.5, 1, 2, 4].map(
           (rate) =>
             html`<button
               type="button"
