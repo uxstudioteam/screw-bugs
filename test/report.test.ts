@@ -880,7 +880,7 @@ describe('investigation report', () => {
     // The scrubber is a slider with a segment per case, the speeds and switches are buttons.
     expect(page).toMatch(/class="scrub"\s+role="slider"\s+tabindex="0"/);
     expect(page).toMatch(/class="seg s-failed"\s+data-case="taken"/);
-    expect(page).toMatch(/data-rate="8"\s+aria-pressed="false"/);
+    expect(page).toMatch(/data-rate="0.5"\s+aria-pressed="false"/);
     expect(page).toMatch(/id="rp-loop"\s+aria-pressed="true"/);
     // The case playing now is announced.
     expect(page).toMatch(/class="nowplaying" id="rp-now" aria-live="polite"/);
