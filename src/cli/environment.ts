@@ -17,6 +17,9 @@ const flag = (name: string, unset = false): Effect.Effect<boolean> =>
     Effect.orDie,
   );
 
+/** Running in CI: `CI=1` (or `true`, `yes`, `on`). */
+export const isCi: Effect.Effect<boolean> = flag('CI');
+
 /**
  * Non-interactive when running in CI or when there is no terminal to ask in. In that mode
  * screw-bugs never waits for input: anything it would ask for becomes a clear error.

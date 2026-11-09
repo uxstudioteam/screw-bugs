@@ -693,7 +693,7 @@ heartbeat is 10 minutes old (unless its own `report.html` exists, which it then 
 (exit code 2) for a run that is still going or stopped responding less than 10 minutes ago.
 
 ```sh
-screw-bugs report <job-id>                     # (re)write the report and print its path
+screw-bugs report <job-id>                     # (re)write the report and print its URL (or path)
 screw-bugs report <job-id> --format markdown   # print a short summary for a pull request
 ```
 
@@ -701,8 +701,10 @@ The Markdown summary has the headline (the agent's, if it wrote one up, with the
 next to it), the counts, what to fix, a table of the cases that did not pass with their reasons and
 where in the video they failed, the video's path, the paths of the screenshots with highlights
 drawn in, and the report's path. It embeds no images, so it can be pasted into a PR as is. With
-`--json`, `report` prints `{ "ok": true, "path": "...", "walkthroughPath": "..." }` (plus
-`markdown` with `--format markdown`; `walkthroughPath` only when the run has a walkthrough).
+`--json`, `report` prints `{ "ok": true, "path": "...", "walkthroughPath": "...", "reportUrl":
+"...", "walkthroughUrl": "..." }` (with `--format markdown`, `markdown` in place of `walkthroughPath` and the URLs;
+`walkthroughPath` only when the run has a walkthrough; the URLs only when there are, see [Viewing
+reports](#viewing-reports)).
 
 ### Walkthrough
 
@@ -765,17 +767,20 @@ It is written with `report.html`: by the run when it ends, and again by `report`
 leaves the report as it is. The report links it near the top when it exists.
 
 ```sh
-screw-bugs walkthrough <job-id>                # (re)write it (not the report) and print its path
+screw-bugs walkthrough <job-id>                # (re)write it (not the report) and print its URL
 screw-bugs walkthrough <job-id> --serve        # serve it at a http://127.0.0.1 URL, as report --serve
 ```
 
-With `--json`, `walkthrough` prints `{ "ok": true, "path": "...", "reportPath": "..." }`; with
+With `--json`, `walkthrough` prints `{ "ok": true, "path": "...", "reportPath": "...", "reportUrl":
+"...", "walkthroughUrl": "..." }` (no URLs when there are none, see [Viewing
+reports](#viewing-reports)); with
 `--serve`, the same as `report --serve`. For an interrupted run it exits 2.
 
 ### Viewing reports
 
-In a normal browser, open `report.html` from the run folder (or the path `run`, `status` and
-`run_status` give): it works from disk.
+In a normal browser, open `report.html` from the run folder: it works from disk. `run`, `status`,
+`report`, `walkthrough`, `findings` and `run_status` give the report's URL instead (below), or its
+path when there is none.
 
 Browsers built into coding tools, such as Cursor's browser or the browser pane of the Claude
 desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. Use a URL instead:
@@ -784,13 +789,23 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   walkthrough's) in place of its path. The MCP server starts a small local server for this the first time it has a report to give,
   and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
   replies then give the paths.
+- From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
+  `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
+  `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`). They use the
+  project's report server when one is up (an MCP server's, say); otherwise they start one in the
+  background, which keeps serving after the command ends and stops on its own after 30 minutes
+  without a request (an MCP server of the project then takes its port over). A command waits at
+  most 2 seconds for it, then prints paths. They print paths, starting nothing, with
+  `SCREW_BUGS_SERVE=0`, in CI (`CI=true`) and on Windows.
 - From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
   the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP
-processes, sessions and `report --serve`, as long as one of them serves the project.
+processes, sessions, CLI commands and `report --serve`, as long as one of them serves the project.
+The CLI's background server only ever serves on that port: when something else holds it, the
+command prints paths.
 
 - If that port is free, the server takes it.
 - If this project's report server in another screw-bugs process holds it, and proves it (below),

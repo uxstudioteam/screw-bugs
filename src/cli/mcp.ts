@@ -182,7 +182,10 @@ export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
 export type WalkthroughLink = 'url' | 'path';
 
 /** The counts sentence, saying where to watch the run when it has a walkthrough. */
-const countsSentence = (ledger: CaseLedger, walkthrough: WalkthroughLink | undefined): string => {
+export const countsSentence = (
+  ledger: CaseLedger,
+  walkthrough: WalkthroughLink | undefined,
+): string => {
   const counts = formatLedger(ledger);
   return walkthrough === undefined
     ? counts

@@ -22,7 +22,8 @@ import { HttpClient } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
-import { folderOf, stablePortOf } from '../src/cli/report-server.js';
+import { ReportLinks, ReportServerLauncher } from '../src/cli/report-links.js';
+import { folderOf, stablePortOf, startReportServer } from '../src/cli/report-server.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { RunningBuild } from '../src/cli/build-info.js';
@@ -57,9 +58,11 @@ const testApp = (
     readonly storage?: Layer.Layer<Storage>;
     readonly renderer?: Layer.Layer<ReportRenderer>;
     readonly updateCheck?: UpdateCheck['Service'];
+    readonly links?: Layer.Layer<ReportLinks, never, FileSystem.FileSystem | Path.Path>;
   } = {},
 ) =>
   Operations.layer(root).pipe(
+    options.links ? Layer.merge(options.links) : (self) => self,
     options.updateCheck
       ? Layer.provideMerge(Layer.succeed(UpdateCheck, options.updateCheck))
       : (self) => self,
@@ -85,6 +88,7 @@ const exitCodeIn = (
     readonly browser?: Layer.Layer<Browser>;
     /** What the command reads from standard input. */
     readonly stdin?: string;
+    readonly links?: Layer.Layer<ReportLinks, never, FileSystem.FileSystem | Path.Path>;
   } = {},
 ) =>
   runCli(args).pipe(
@@ -93,7 +97,9 @@ const exitCodeIn = (
       : Effect.provide(
           Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(options.stdin)) }),
         ),
-    Effect.provide(testApp(root, options.browser ?? BrowserFound)),
+    Effect.provide(
+      testApp(root, options.browser ?? BrowserFound, options.links ? { links: options.links } : {}),
+    ),
     // Exactly these environment variables, whatever the environment of the test process.
     Effect.provideService(
       ConfigProvider.ConfigProvider,
@@ -699,6 +705,85 @@ layer(NodeServices.layer)('cli', (it) => {
       const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
       expect(markdown.out).toMatch(/^### ❌ screw-bugs: Hello is still missing\.\n/);
     }),
+  );
+
+  it.effect('run, status, report, walkthrough and findings give URLs on the report server', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+          ],
+        }),
+      );
+      const runs = path.join(root, '.screw-bugs', 'runs');
+      yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(runs, { recursive: true }));
+      // This folder's server is already up (an MCP server's, say): it is reused, nothing starts.
+      const { base } = yield* startReportServer(runs, { port: 0 });
+      const links = ReportLinks.layer(root, { preferredPort: Number(new URL(base).port) }).pipe(
+        Layer.provide(
+          Layer.succeed(ReportServerLauncher, { launch: () => Effect.die('must not start') }),
+        ),
+      );
+      const { printed, run } = capturing();
+      const printedBy = (args: ReadonlyArray<string>) =>
+        run(exitCodeIn(root, args, { links })).pipe(
+          Effect.map((code) => ({ code, out: printed.at(-1)! })),
+        );
+      const ran = yield* printedBy(['run', '--spec', spec]);
+      expect(ran.code).toBe(ExitCode.TestsFailed);
+      const lines = ran.out.split('\n');
+      const jobId = /^Job (\S+) /.exec(lines[0]!)![1]!;
+      const dir = path.join(runs, jobId);
+      const reportUrl = `${base}/${jobId}/report.html`;
+      const walkthroughUrl = `${base}/${jobId}/walkthrough.html`;
+      expect(lines[0]).toMatch(/; watch it step by step in walkthrough\.html \(the URL below\)\.$/);
+      expect(lines.slice(-3)).toEqual([dir, reportUrl, walkthroughUrl]);
+      expect(ran.out).not.toContain(path.join(dir, 'report.html'));
+
+      const status = (yield* printedBy(['status', jobId])).out.split('\n');
+      expect(status.find((line) => line.startsWith(`Job ${jobId}`))).toMatch(
+        /\(the URL below\)\.$/,
+      );
+      expect(status.slice(-2)).toEqual([reportUrl, walkthroughUrl]);
+      expect(yield* printedBy(['report', jobId])).toEqual({ code: ExitCode.Ok, out: reportUrl });
+      expect(JSON.parse((yield* printedBy(['report', jobId, '--json'])).out)).toEqual({
+        ok: true,
+        path: path.join(dir, 'report.html'),
+        walkthroughPath: path.join(dir, 'walkthrough.html'),
+        reportUrl,
+        walkthroughUrl,
+      });
+      expect(yield* printedBy(['walkthrough', jobId])).toEqual({
+        code: ExitCode.Ok,
+        out: walkthroughUrl,
+      });
+      const file = path.join(root, 'findings.json');
+      yield* writeText(
+        file,
+        JSON.stringify({ headline: 'Hello is missing.', fixes: [], cases: [] }),
+      );
+      expect((yield* printedBy(['findings', jobId, file])).out.split('\n')).toEqual([
+        `Findings saved for job ${jobId}; the report now shows them, and walkthrough.html plays ` +
+          'the run step by step (the URLs below).',
+        path.join(dir, 'findings.json'),
+        reportUrl,
+        walkthroughUrl,
+      ]);
+      // The page answers there.
+      const page = yield* HttpClient.get(walkthroughUrl).pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.provide(NodeHttpClient.layerNodeHttp),
+      );
+      expect(page).toContain('Says hello');
+    }).pipe(Effect.scoped),
   );
 
   /** A run left running by a process that stopped beating at the current test time. */
