@@ -71,8 +71,12 @@ http://127.0.0.1:41234/20261029-104857-3f9a01c2/report.html
 http://127.0.0.1:41234/20261029-104857-3f9a01c2/walkthrough.html
 ```
 
-Each reason is cut to 150 characters and every field is capped; at most 10 cases are listed, then
-`- and N more; see evidence.json.` A video that is missing or incomplete gets a line saying why.
+Each reason is cut to 150 characters and every field is capped. Every case is listed: those that
+did not pass first, then passed cases with a flagged step, then the rest. A step is flagged when its
+element was measured as not showing on the screen, though the step held: for example
+`  step 9 (waitFor menuitem "Recipes" to be visible): 0% on screen: clipped by div[role="menu"]; shot 02-05`.
+A flag is a measurement for the agent to check against that screenshot; it never changes a
+status. A video that is missing or incomplete gets a line saying why.
 `evidence.json` has the whole pack. Once the run has ended and its report exists (see
 [Report](#report)), the reply gives the report's URL on the MCP server's local report server (see
 [Viewing reports](#viewing-reports)), then the [walkthrough](#walkthrough)'s URL when the run has

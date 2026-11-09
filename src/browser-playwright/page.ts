@@ -57,6 +57,8 @@ import {
   HTTP_ERRORS_MAX,
   isWebUrl,
   NODES_MAX,
+  type OnScreen,
+  OnScreenProblem,
   type PageFacts,
   PageNode,
   type Point,
@@ -78,6 +80,7 @@ import {
 } from './capture.js';
 import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
 import { INPUT_BINDING, INPUT_EVENTS, INPUT_WORLD, inputObserverSource } from './input.js';
+import { hiddenReason, measureOnScreen } from './onscreen.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
 export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
@@ -130,6 +133,21 @@ export const videoSize = (viewport: { readonly width: number; readonly height: n
 export const CLOSE_TIMEOUT_MS = 30_000;
 /** How long measuring an element for a screenshot or reading page facts may take. */
 export const MEASURE_TIMEOUT_MS = 1_000;
+/**
+ * Measuring how a step's element shows on the screen (see `measureOnScreen`): less than `minPx`
+ * of it in either direction is not on screen, below `minOpacity` (as `capture.ts` sees it) it is
+ * faded out, and an element painted over it at `coverAlpha` or more covers it. At most
+ * `matchesMax` matches of a check are measured, each look `pollMs` after the last.
+ */
+export const ON_SCREEN = {
+  minPx: 4,
+  minOpacity: 0.1,
+  coverAlpha: 0.9,
+  observeMs: 500,
+  describeMax: 100,
+  matchesMax: 10,
+  pollMs: 100,
+} as const;
 /** How long setting up the input observer (`watchInput`) or taking it down may take. */
 export const INPUT_SETUP_TIMEOUT_MS = 2_000;
 /** How long stopping a load judged unfinished may take (see `watchContext`'s `settle`). */
@@ -1311,6 +1329,16 @@ const mediaFields = (media: MediaFacts | undefined) => ({
     : {}),
 });
 
+/** What `measureOnScreen` answers. */
+const MeasuredOnScreen = Schema.Struct({
+  shown: Schema.Number,
+  problem: Schema.optionalKey(OnScreenProblem),
+  by: Schema.optionalKey(Schema.String),
+  scrolls: Schema.optionalKey(Schema.Boolean),
+  reachable: Schema.optionalKey(Schema.Boolean),
+});
+type MeasuredOnScreen = typeof MeasuredOnScreen.Type;
+
 /** The little of a file input `upload` reads; this project is built without DOM types. */
 interface FileInputElement {
   readonly multiple: boolean;
@@ -1332,17 +1360,133 @@ const pageOperations = (
     Effect.gen(function* () {
       const locator = locate(page, target);
       yield* attempt(() => locator.waitFor({ state: 'visible', timeout }), firstLine).pipe(
-        Effect.mapError((error) =>
-          isTimeout(error.cause)
-            ? new PageActionFailed({
-                message: `No visible element matched ${describeTarget(target)} within ${seconds(timeout)}.`,
-                cause: error.cause,
-                notFound: true,
-              })
-            : error,
+        Effect.catchIf(
+          (error) => isTimeout(error.cause),
+          (error) =>
+            hiddenWhy(target).pipe(
+              Effect.flatMap((hidden) =>
+                Effect.fail(
+                  hidden === undefined
+                    ? new PageActionFailed({
+                        message: `No visible element matched ${describeTarget(target)} within ${seconds(timeout)}.`,
+                        cause: error.cause,
+                        notFound: true,
+                      })
+                    : // It is there, so it is not somewhere else: no `notFound`.
+                      new PageActionFailed({
+                        message: `No element matching ${describeTarget(target)} became visible within ${seconds(timeout)}; ${hidden.count === 1 ? 'one is' : `${hidden.count} are`} in the page, but ${hidden.why}.`,
+                        cause: error.cause,
+                      }),
+                ),
+              ),
+            ),
         ),
       );
       return locator;
+    });
+
+  /**
+   * See `BrowserPage.hiddenWhy`: read from the first element `target` matches. A role matches
+   * hidden elements too here: Playwright leaves them out of roles by default.
+   */
+  const hiddenWhy = (target: Target) =>
+    Effect.gen(function* () {
+      const sought = elementOf(target);
+      const all =
+        sought.role !== undefined && sought.alt === undefined
+          ? scopeOf(page, framesOf(target.frame)).getByRole(
+              sought.role as Parameters<Page['getByRole']>[0],
+              {
+                ...(sought.name !== undefined ? { name: sought.name } : {}),
+                includeHidden: true,
+              },
+            )
+          : matches(page, target);
+      const count =
+        (yield* within(
+          MEASURE_TIMEOUT_MS,
+          attempt(() => all.count(), firstLine),
+        )) ?? 0;
+      if (count === 0) return undefined;
+      const why = yield* within(
+        MEASURE_TIMEOUT_MS,
+        attempt(
+          () =>
+            all
+              .first()
+              .evaluate(hiddenReason, ON_SCREEN.describeMax, { timeout: MEASURE_TIMEOUT_MS }),
+          firstLine,
+        ).pipe(decodedAs(Schema.UndefinedOr(Schema.String))),
+      );
+      return why === undefined ? undefined : { count, why };
+    });
+
+  /** One look at how `locator`'s element shows (see `measureOnScreen`); undefined if unread. */
+  const measureOne = (locator: Locator) =>
+    within(
+      MEASURE_TIMEOUT_MS,
+      attempt(
+        () => locator.evaluate(measureOnScreen, ON_SCREEN, { timeout: MEASURE_TIMEOUT_MS }),
+        firstLine,
+      ).pipe(decodedAs(MeasuredOnScreen)),
+    );
+
+  /** What is recorded of a measurement: no problem for what a step may scroll to by itself. */
+  const recorded = (seen: MeasuredOnScreen): OnScreen => ({
+    shown: Math.round(seen.shown * 100) / 100,
+    ...(seen.problem !== undefined ? { problem: seen.problem } : {}),
+    ...(seen.by !== undefined ? { by: seen.by } : {}),
+    ...(seen.scrolls === true ? { scrolls: true } : {}),
+  });
+
+  /** See `BrowserPage.onScreen`. */
+  const onScreen = (
+    target: Target,
+    use: 'check' | 'act',
+    wait?: { readonly timeoutMs?: number | undefined },
+  ) =>
+    Effect.gen(function* () {
+      const deadline = (yield* Clock.currentTimeMillis) + (wait?.timeoutMs ?? DEFAULT_WAIT_MS);
+      const visible = matches(page, target).visible();
+      let best: MeasuredOnScreen | undefined;
+      for (;;) {
+        const count =
+          (yield* within(
+            MEASURE_TIMEOUT_MS,
+            attempt(() => visible.count(), firstLine),
+          )) ?? 0;
+        // An action takes the first visible match; a check holds when any is visible.
+        const measured = Math.min(count, use === 'act' ? 1 : ON_SCREEN.matchesMax);
+        for (let i = 0; i < measured; i++) {
+          const match = visible.nth(i);
+          let seen = yield* measureOne(match);
+          if (seen === undefined) continue;
+          // Only the page's scrolling keeps it away: a person scrolls there, as the step's
+          // screenshot does next. Anything around it that clips it stays as it is.
+          if (use === 'check' && seen.problem === 'offscreen' && seen.reachable === true) {
+            yield* within(
+              MEASURE_TIMEOUT_MS + 250,
+              attempt(
+                () => match.scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
+                firstLine,
+              ),
+            );
+            seen = (yield* measureOne(match)) ?? seen;
+          }
+          // An action scrolls to its element through the page and anything that scrolls.
+          if (
+            use === 'act' &&
+            ((seen.problem === 'offscreen' && seen.reachable === true) ||
+              (seen.problem === 'clipped' && seen.scrolls === true))
+          )
+            return { shown: Math.round(seen.shown * 100) / 100 } satisfies OnScreen;
+          if (seen.problem === undefined) return recorded(seen);
+          if (best === undefined || seen.shown > best.shown) best = seen;
+        }
+        if ((yield* Clock.currentTimeMillis) >= deadline || count === 0)
+          return best === undefined ? undefined : recorded(best);
+        yield* Effect.sleep(ON_SCREEN.pollMs);
+      }
     });
 
   /** Gives a navigation the input causes time to start during its step. */
@@ -2547,6 +2691,10 @@ const pageOperations = (
           ...(visual !== undefined ? { visual } : {}),
         } satisfies ShotCapture;
       }),
+
+    onScreen: (target, use, wait) => onScreen(target, use, wait),
+
+    hiddenWhy,
 
     findElsewhere: (sought, frames) =>
       within(

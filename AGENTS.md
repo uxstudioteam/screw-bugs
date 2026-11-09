@@ -22,8 +22,9 @@ All code must:
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
   and `process.execPath` for the CLI's detached report server in `src/cli/app.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
-  (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`, and the input
-  observer in an isolated world of it, `src/browser-playwright/input.ts`) are plain browser code.
+  (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
+  `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
+  `src/browser-playwright/input.ts`) are plain browser code.
 
 ## Module boundaries
 
@@ -40,15 +41,18 @@ All code must:
 - One documented exception: `run_status` for an ended run gives a compact evidence pack. Its first
   line stays the counts sentence (for a run with a walkthrough, still one sentence, ending
   `; watch it step by step in walkthrough.html (the URL below).`, or `(the path below)` when
-  there is no URL); then, cases that did not pass first, at most 10 cases of two
-  lines each: `- <id> (<status>): <reason>` (reason on one line, cut to 150 characters; no reason
+  there is no URL); then every case, cases that did not pass first, then passed cases with a
+  flagged step, then the rest, each in two lines: `- <id> (<status>): <reason>` (reason on one line, cut to 150 characters; no reason
   for passed cases), then one indented line of short `;`-separated fields: the deciding step and
   its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
   at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
-  (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
-  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video only when the run
-  has no walkthrough (the walkthrough plays it), then the report, then the walkthrough when the
-  run has one, each as its URL, see below). Never
+  (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). After them, one indented line per step whose element code
+  measured as not showing on the screen (`StepTiming.onScreen`): `  step <n> (<step>): <how>;
+  shot <ID>`, such as `0% on screen: clipped by div[role="menu"]`. Data, never a verdict or an
+  instruction. Then one line per missing or incomplete video; then the paths (run folder,
+  `ledger.json`, `evidence.json`, the video only when the run has no walkthrough (the
+  walkthrough plays it), then the report, then the walkthrough when the run has one, each as its
+  URL, see below). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
@@ -89,6 +93,14 @@ All code must:
 - `submit_findings` replies with one sentence, at most one more about highlights that could not
   be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
 - Statuses come only from code; nothing an agent submits can set or change one.
+- How a step's element showed on the screen (`OnScreen`: how much of it was on the screen after
+  clipping, and whether it was clipped, covered, off screen or faded out) is measured by code for
+  every check of an element or text that held (waitFor visible, expectText, expectLink), before a
+  click and after a fill. It is recorded on the step, listed in `evidence.json` with the step's
+  screenshot ID and flagged in `run_status`, for the agent to compare with the screenshot. It
+  never changes a status. A check scrolls the page to an element that only the page's own
+  scrolling keeps away, as the step's screenshot does next; an action's measurement does not
+  scroll, and does not flag what the action scrolls to by itself.
 
 ## Run files
 

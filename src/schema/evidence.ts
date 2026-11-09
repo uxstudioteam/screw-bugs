@@ -139,6 +139,32 @@ export const StepAction = Schema.Struct({
 });
 export type StepAction = typeof StepAction.Type;
 
+/** Why an element a step checked or acted on did not show to a person (see `OnScreen`). */
+export const OnScreenProblem = Schema.Literals(['clipped', 'covered', 'offscreen', 'transparent']);
+export type OnScreenProblem = typeof OnScreenProblem.Type;
+
+/**
+ * How the element a step checked or acted on showed on the screen, measured by code as the step
+ * ran: for a check (waitFor visible, expectText, expectLink) once it held, for a click before it
+ * and for a fill after it. A measurement only, for whoever writes the case up: it never changes
+ * a status.
+ */
+export const OnScreen = Schema.Struct({
+  /** How much of the element's box was on the screen, after clipping, from 0 to 1. */
+  shown: Schema.Number,
+  /**
+   * Why it did not show, when it did not: `clipped` by an element around it, `covered` by one
+   * painted over it, `offscreen` (outside the viewport where scrolling the page does not bring it,
+   * or outside its frame) or `transparent` (opacity below 0.1 with what holds it).
+   */
+  problem: Schema.optionalKey(OnScreenProblem),
+  /** The element that clips, covers or fades it, in a few words, such as `div[role="menu"]`. */
+  by: Schema.optionalKey(Schema.String),
+  /** For `clipped`: the element that clips it scrolls there, so scrolling it would show it. */
+  scrolls: Schema.optionalKey(Schema.Boolean),
+});
+export type OnScreen = typeof OnScreen.Type;
+
 /** When one step ran, in ms from the start of the session's video. Numbered as `CaseEntry.step`. */
 export const StepTiming = Schema.Struct({
   index: Schema.Int,
@@ -150,6 +176,8 @@ export const StepTiming = Schema.Struct({
   ),
   /** What it did to the page, when it acted. Missing in older ledgers and for checks. */
   action: Schema.optionalKey(StepAction),
+  /** How its element showed on the screen, when it was measured (see `OnScreen`). */
+  onScreen: Schema.optionalKey(OnScreen),
 });
 export type StepTiming = typeof StepTiming.Type;
 
@@ -533,6 +561,13 @@ export const EvidenceStep = Schema.Struct({
   endMs: Schema.optionalKey(Schema.Number),
   /** For an upload step: the names of the files it sends. */
   files: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * How its element showed on the screen, measured as it ran (see `OnScreen`); every check of
+   * an element or text that held has one, so each can be compared with its screenshot.
+   */
+  onScreen: Schema.optionalKey(OnScreen),
+  /** The ID of the screenshot taken for this step, when there is one (see `EvidenceCase.shots`). */
+  shot: Schema.optionalKey(Schema.String),
 });
 export type EvidenceStep = typeof EvidenceStep.Type;
 

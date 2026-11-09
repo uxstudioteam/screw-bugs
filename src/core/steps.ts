@@ -11,6 +11,7 @@ import {
   framesOf,
   isWebUrl,
   type LinkMatch,
+  type OnScreen,
   loadTimeoutOf,
   REASON_MAX,
   schemeOf,
@@ -324,6 +325,12 @@ type StepShot = (target: Target | undefined) => Effect.Effect<void>;
 
 const seconds = (ms: number | undefined) => `${(ms ?? DEFAULT_WAIT_MS) / 1000} s`;
 
+/** Whether `waitFor` got there, and why an element that did not show is hidden, if it is. */
+interface Waited {
+  readonly reached: boolean;
+  readonly hidden: { readonly count: number; readonly why: string } | undefined;
+}
+
 /** Why `waitFor` failed: the target did not reach `state` within `ms`. */
 const notReached = (target: Target, state: WaitState, ms: number | undefined): string => {
   const what = describeTarget(target);
@@ -357,6 +364,25 @@ export const linkMatches = (
 export const seenText = (seen: TextSeen): string =>
   `${seen.as === 'text' ? 'text' : seen.as === 'alt' ? 'image alt' : 'ARIA label'} "${seen.value}"` +
   (seen.near !== undefined ? ` in ${seen.near}` : '');
+
+/**
+ * A measurement of how a step's element showed (see `OnScreen`) in a few words, such as `0% on
+ * screen: clipped by div[role="menu"]`; undefined when it showed.
+ */
+export const describeOnScreen = (seen: OnScreen): string | undefined => {
+  if (seen.problem === undefined) return undefined;
+  const share = `${Math.round(seen.shown * 100)}% on screen`;
+  switch (seen.problem) {
+    case 'clipped':
+      return `${share}: clipped${seen.by !== undefined ? ` by ${seen.by}` : ''}${seen.scrolls === true ? ', which scrolls' : ''}`;
+    case 'offscreen':
+      return seen.by !== undefined ? `${share}: outside ${seen.by}` : `${share}: off screen`;
+    case 'covered':
+      return `covered${seen.by !== undefined ? ` by ${seen.by}` : ''}`;
+    case 'transparent':
+      return `transparent: opacity below 0.1${seen.by !== undefined ? ` (${seen.by})` : ''}`;
+  }
+};
 
 /** What a scroll step scrolls, as `BrowserPage.scroll` takes it. */
 const scrollOf = (step: Extract<Step, { readonly action: 'scroll' }>): ScrollTo =>
@@ -405,14 +431,17 @@ const runStep = (
           onFailure: (e) => Effect.succeed(blocked(e, lookedFor(step.target, noMatch))),
           onSuccess: (scheme) =>
             scheme === undefined
-              ? stepShot(step.target).pipe(
-                  Effect.andThen(
-                    action(
-                      page.click(step.target, { timeoutMs: step.timeoutMs }),
-                      lookedFor(step.target, noMatch),
+              ? page
+                  .onScreen(step.target, 'act', { timeoutMs: step.timeoutMs })
+                  .pipe(
+                    Effect.andThen(stepShot(step.target)),
+                    Effect.andThen(
+                      action(
+                        page.click(step.target, { timeoutMs: step.timeoutMs }),
+                        lookedFor(step.target, noMatch),
+                      ),
                     ),
-                  ),
-                )
+                  )
               : Effect.succeed<StepOutcome>({
                   _tag: 'blocked',
                   message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
@@ -424,7 +453,13 @@ const runStep = (
         page.fill(step.target, step.value, { timeoutMs: step.timeoutMs }),
         lookedFor(step.target, noMatch),
       ).pipe(
-        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+        Effect.tap((outcome) =>
+          outcome._tag === 'ok'
+            ? page
+                .onScreen(step.target, 'act', { timeoutMs: step.timeoutMs })
+                .pipe(Effect.andThen(stepShot(step.target)))
+            : Effect.void,
+        ),
       );
     case 'upload': {
       // Every file was checked before the run started; one that was not is never sent.
@@ -466,14 +501,16 @@ const runStep = (
               },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
-        Effect.tap((outcome) =>
-          outcome._tag === 'ok'
-            ? stepShot({
-                text: step.text,
-                ...(step.frame !== undefined ? { frame: step.frame } : {}),
-              })
-            : Effect.void,
-        ),
+        Effect.tap((outcome) => {
+          if (outcome._tag !== 'ok') return Effect.void;
+          const target = {
+            text: step.text,
+            ...(step.frame !== undefined ? { frame: step.frame } : {}),
+          };
+          return page
+            .onScreen(target, 'check', { timeoutMs: step.timeoutMs })
+            .pipe(Effect.andThen(stepShot(target)));
+        }),
       );
     }
     case 'expectNoText': {
@@ -519,12 +556,23 @@ const runStep = (
     case 'waitFor': {
       const state = step.state ?? 'visible';
       return page.waitFor(step.target, state, { timeoutMs: step.timeoutMs }).pipe(
-        Effect.map((reached): StepOutcome =>
+        // An element that is in the page but did not show: why, as the page has it.
+        Effect.flatMap((reached) =>
+          reached || state !== 'visible'
+            ? Effect.succeed<Waited>({ reached, hidden: undefined })
+            : page
+                .hiddenWhy(step.target)
+                .pipe(Effect.map((hidden): Waited => ({ reached, hidden }))),
+        ),
+        Effect.map(({ reached, hidden }): StepOutcome =>
           reached
             ? ok
             : {
                 _tag: 'failed',
-                message: notReached(step.target, state, step.timeoutMs),
+                message:
+                  hidden === undefined
+                    ? notReached(step.target, state, step.timeoutMs)
+                    : `${notReached(step.target, state, step.timeoutMs).slice(0, -1)}; ${hidden.count === 1 ? 'one is' : `${hidden.count} are`} in the page, but ${hidden.why}.`,
                 // Only an element that never showed up may be somewhere else.
                 ...(state === 'visible' || state === 'attached'
                   ? {
@@ -539,10 +587,18 @@ const runStep = (
               },
         ),
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
-        // What the page shows once it got there; with the element when it is meant to be seen.
+        // What the page shows once it got there; with the element when it is meant to be seen,
+        // and how it shows on the screen when it is meant to be visible.
         Effect.tap((outcome) =>
           outcome._tag === 'ok'
-            ? stepShot(state === 'visible' || state === 'attached' ? step.target : undefined)
+            ? (state === 'visible'
+                ? page.onScreen(step.target, 'check', { timeoutMs: step.timeoutMs })
+                : Effect.void
+              ).pipe(
+                Effect.andThen(
+                  stepShot(state === 'visible' || state === 'attached' ? step.target : undefined),
+                ),
+              )
             : Effect.void,
         ),
       );
@@ -595,7 +651,13 @@ const runStep = (
             e.notFound === true ? { _tag: 'failed', message: e.message, missing } : blocked(e),
           ),
         ),
-        Effect.tap((outcome) => (outcome._tag === 'ok' ? stepShot(step.target) : Effect.void)),
+        Effect.tap((outcome) =>
+          outcome._tag === 'ok'
+            ? page
+                .onScreen(step.target, 'check', { timeoutMs: step.timeoutMs })
+                .pipe(Effect.andThen(stepShot(step.target)))
+            : Effect.void,
+        ),
       );
     }
     case 'screenshot':
@@ -839,9 +901,19 @@ export const runCase = (
         };
         return trace;
       });
+    /** How the element of the step running now showed on the screen, once measured. */
+    let measured: OnScreen | undefined;
     /** The page the steps act on, recording what each action did. */
     const acting: BrowserPage = {
       ...page,
+      onScreen: (target, use, wait) =>
+        page.onScreen(target, use, wait).pipe(
+          Effect.tap((seen) =>
+            Effect.sync(() => {
+              measured = seen;
+            }),
+          ),
+        ),
       goto: (url, wait) => traced('goto', page.goto(url, wait)),
       reload: (wait) => traced('reload', page.reload(wait)),
       click: (target, wait) => traced('click', page.click(target, wait)),
@@ -872,6 +944,7 @@ export const runCase = (
             endMs: Math.round(to),
             ...(files.length > 0 ? { files } : {}),
             ...(acted !== undefined ? { action: acted } : {}),
+            ...(measured !== undefined ? { onScreen: measured } : {}),
           });
         }),
       );
@@ -882,6 +955,7 @@ export const runCase = (
         if (settled !== undefined) return settled;
         current = index + 1 - offset;
         acted = undefined;
+        measured = undefined;
         const from = Math.round(yield* options.now);
         // A page can also navigate on its own, later; so the check runs again right before a capture.
         if (step.action === 'screenshot') {

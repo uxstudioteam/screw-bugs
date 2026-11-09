@@ -28,6 +28,7 @@ import {
   type Device,
   type JobId,
   type JobRecord,
+  type OnScreen,
 } from '../src/schema/index.js';
 import { StorageLocal } from '../src/store-local/index.js';
 
@@ -68,6 +69,10 @@ export interface FakeSite {
    * element as `describeTarget` prints it without its frame).
    */
   readonly elsewhere?: Record<string, Elsewhere>;
+  /** How elements and texts show on the screen, by `describeTarget`; others are not measured. */
+  readonly onScreen?: Record<string, OnScreen>;
+  /** Elements in the page that never show, by `describeTarget`, and why. */
+  readonly hidden?: Record<string, { readonly count: number; readonly why: string }>;
   /** Elements whose click crashes the browser. */
   readonly crashes?: ReadonlyArray<string>;
   /** What every screenshot saves as its page state. */
@@ -277,6 +282,8 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         return first;
       }),
     refused: Effect.sync(() => refused),
+    onScreen: (target) => Effect.sync(() => site.onScreen?.[describeTarget(target)]),
+    hiddenWhy: (target) => Effect.sync(() => site.hidden?.[describeTarget(target)]),
     findElsewhere: (sought, frames) =>
       Effect.sync(() => {
         const what =
