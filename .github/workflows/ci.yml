@@ -27,13 +27,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The browser tests record session videos, which needs Playwright's ffmpeg (a small
-      # download). The runner has none, and without it sessions run without a video.
+      # download). The runner has none, and without it no session runs.
       - run: pnpm exec playwright-core install ffmpeg
       - run: pnpm check
       - run: pnpm build
 
   # Installs the packed package into an empty folder, the way users get it from npm, then runs
-  # doctor. Fails if doctor finds anything missing (exit code 4).
+  # doctor. A fresh runner has no Playwright ffmpeg, so doctor must first fail on exactly that
+  # (exit code 4); then the job runs the fix command doctor gave, and doctor must pass.
   doctor:
     name: Clean install + doctor (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
@@ -62,8 +63,28 @@ jobs:
           mkdir app && cd app
           npm init -y > /dev/null
           npm install --no-audit --no-fund ../pkg/screw-bugs-*.tgz
-      - name: npx screw-bugs doctor
+      - name: npx screw-bugs doctor fails without ffmpeg
         working-directory: ${{ runner.temp }}/app
         run: |
+          set +e
+          npx screw-bugs doctor
+          code=$?
+          npx screw-bugs doctor --json > doctor.json
+          set -e
+          test "$code" -eq 4 || { echo "doctor exited $code, expected 4 (not ready)"; exit 1; }
+          # Only the video check may fail, and its fix must be a command.
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("doctor.json", "utf8"));
+            const failed = r.checks.filter((c) => !c.ok && c.severity !== "warning");
+            const ids = failed.map((c) => c.id).join(",");
+            if (r.ok || ids !== "video") throw new Error(`expected only video to fail, got: ${ids}`);
+            if (!failed[0].fix?.command) throw new Error("the video check has no fix command");
+            require("fs").writeFileSync("fix.sh", failed[0].fix.command + "\n");
+          '
+          echo "doctor says to run: $(cat fix.sh)"
+      - name: The fix doctor gave makes it pass
+        working-directory: ${{ runner.temp }}/app
+        run: |
+          bash fix.sh
           npx screw-bugs doctor
           npx screw-bugs doctor --json
