@@ -59,7 +59,7 @@ an `<iframe>` preview) and how many images and links the page showed (`4 images,
 evidence.json`). Then the paths:
 
 ```text
-Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.
+Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified; watch it step by step in walkthrough.html (the URL below).
 - blog-link (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.
   step 2 at 5400 ms; shots 02-01 02-02; timecodes 5000 5100 5400 6300; url http://localhost:3000/blog; http 404 http://localhost:3000/blog; text "Not found"
 - home (passed)
@@ -67,19 +67,21 @@ Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not v
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/ledger.json
 /path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/evidence.json
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/video/session-1.webm
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/report.html
 http://127.0.0.1:41234/20261029-104857-3f9a01c2/report.html
-/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/walkthrough.html
 http://127.0.0.1:41234/20261029-104857-3f9a01c2/walkthrough.html
 ```
 
 Each reason is cut to 150 characters and every field is capped; at most 10 cases are listed, then
 `- and N more; see evidence.json.` A video that is missing or incomplete gets a line saying why.
-`evidence.json` has the whole pack. The report path comes once the run has ended and its report
-exists (see [Report](#report)), followed by its URL on the MCP server's local report server (see
-[Viewing reports](#viewing-reports)); then the [walkthrough](#walkthrough) and its URL, when the run
-has one. `submit_findings` gives them too.
+`evidence.json` has the whole pack. Once the run has ended and its report exists (see
+[Report](#report)), the reply gives the report's URL on the MCP server's local report server (see
+[Viewing reports](#viewing-reports)), then the [walkthrough](#walkthrough)'s URL when the run has
+one; each page's file path stands in for its URL only when there is no URL. Pages opened over
+the URL play their video, also in browsers built into coding tools. When the run has a
+walkthrough, the first sentence says to watch the run there, and the bare session video
+(`video/session-1.webm`) is left out of the list: the walkthrough plays it with every step. A run
+without a walkthrough lists its video before the report. `submit_findings` gives the report and
+walkthrough the same way, and its sentence names the walkthrough too.
 
 ### Findings
 
@@ -778,10 +780,10 @@ In a normal browser, open `report.html` from the run folder (or the path `run`, 
 Browsers built into coding tools, such as Cursor's browser or the browser pane of the Claude
 desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. Use a URL instead:
 
-- From an agent, `run_status` (and `submit_findings`) give the report's URL on the line after its
-  path. The MCP server starts a small local server for this the first time it has a report to give,
+- From an agent, `run_status` (and `submit_findings`) give the report's URL (and the
+  walkthrough's) in place of its path. The MCP server starts a small local server for this the first time it has a report to give,
   and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
-  replies then give the path alone.
+  replies then give the paths.
 - From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
   the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
