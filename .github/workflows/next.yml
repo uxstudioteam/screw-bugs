@@ -17,10 +17,12 @@ on:
 permissions:
   contents: read
 
-# A newer push supersedes a build that has not published yet.
+# One run at a time, never cancelled: cancelling could stop `npm publish` after npm accepted the
+# version, and that version can never be published again. A newer push waits, and replaces any run
+# still waiting, so a burst of merges builds the running one and the last.
 concurrency:
   group: next
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -71,6 +73,8 @@ jobs:
       - name: Pack
         id: pack
         run: |
+          # npm pack does not create the destination folder.
+          mkdir -p "$RUNNER_TEMP/pkg"
           npm pack --pack-destination "$RUNNER_TEMP/pkg"
           tarball=$(ls "$RUNNER_TEMP"/pkg/screw-bugs-*.tgz)
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
