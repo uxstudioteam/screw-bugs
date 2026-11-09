@@ -278,8 +278,8 @@ export interface BrowserPage {
    * expectLink), the best of its visible matches, scrolling the page to one that only the page's
    * scrolling keeps off the screen, as a person would. For an `act` (a click or fill), the match
    * the action takes, as it is: the action scrolls to it, through anything that scrolls. While it
-   * does not show, it is measured again until `wait`'s timeout, for what is still moving into
-   * place. Undefined when nothing matches visibly or it could not be measured. Never fails.
+   * does not show, it is measured again for a few seconds (at most `wait`'s timeout), for what
+   * is still moving into place. Undefined when nothing matches visibly or it could not be measured. Never fails.
    */
   readonly onScreen: (
     target: Target,

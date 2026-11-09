@@ -137,7 +137,9 @@ export const MEASURE_TIMEOUT_MS = 1_000;
  * Measuring how a step's element shows on the screen (see `measureOnScreen`): less than `minPx`
  * of it in either direction is not on screen, below `minOpacity` (as `capture.ts` sees it) it is
  * faded out, and an element painted over it at `coverAlpha` or more covers it. At most
- * `matchesMax` matches of a check are measured, each look `pollMs` after the last.
+ * `matchesMax` matches of a check are measured, each look `pollMs` after the last, for at most
+ * `settleMs` (or the step's timeout, when shorter) while it does not show: long enough for a
+ * menu or dialog to finish moving into place, short enough that a flag costs a run little.
  */
 export const ON_SCREEN = {
   minPx: 4,
@@ -147,6 +149,7 @@ export const ON_SCREEN = {
   describeMax: 100,
   matchesMax: 10,
   pollMs: 100,
+  settleMs: 3_000,
 } as const;
 /** How long setting up the input observer (`watchInput`) or taking it down may take. */
 export const INPUT_SETUP_TIMEOUT_MS = 2_000;
@@ -1446,7 +1449,9 @@ const pageOperations = (
     wait?: { readonly timeoutMs?: number | undefined },
   ) =>
     Effect.gen(function* () {
-      const deadline = (yield* Clock.currentTimeMillis) + (wait?.timeoutMs ?? DEFAULT_WAIT_MS);
+      const deadline =
+        (yield* Clock.currentTimeMillis) +
+        Math.min(wait?.timeoutMs ?? DEFAULT_WAIT_MS, ON_SCREEN.settleMs);
       const visible = matches(page, target).visible();
       let best: MeasuredOnScreen | undefined;
       for (;;) {
