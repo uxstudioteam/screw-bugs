@@ -40,6 +40,7 @@ import { ReportRendererHtml, renderPrSummary } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {
   BrowserFound,
+  BrowserWithoutVideo,
   browserHangingAfterFirstPage,
   browserWith,
   NotifierSilent,
@@ -1060,6 +1061,34 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* run(exitCodeIn(root, ['run', '--spec', spec, '--json']))).toBe(ExitCode.Usage);
       expect(JSON.parse(printed.at(-1)!).error).toMatchObject({ reason: 'invalid_job' });
       expect(printed.at(-1)).toContain('Case IDs \\"Login\\" and \\"login\\" differ only in case');
+      expect(yield* exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
+    }),
+  );
+
+  it.effect('run starts nothing and exits 4 when video cannot be recorded', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const json = capturing();
+      expect(
+        yield* json.run(
+          exitCodeIn(root, ['run', '--url', 'https://a.dev/', '--json'], {
+            browser: BrowserWithoutVideo,
+          }),
+        ),
+      ).toBe(ExitCode.NotReady);
+      const { error } = JSON.parse(json.printed.at(-1)!);
+      expect(error).toMatchObject({
+        reason: 'video_unavailable',
+        exitCode: ExitCode.NotReady,
+        command: 'npx -y playwright-core@1.0.0 install ffmpeg',
+      });
+      expect(error.message).toBe(
+        "Nothing was started: Playwright's ffmpeg is missing (looked for /cache/ffmpeg-1/ffmpeg), " +
+          'and screw-bugs records every run as a video with it. Run ' +
+          '`npx -y playwright-core@1.0.0 install ffmpeg` to download it, then start the run again.',
+      );
       expect(yield* exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
     }),
   );

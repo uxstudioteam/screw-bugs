@@ -19,9 +19,10 @@ npx screw-bugs@latest doctor
 
 `doctor` installs nothing. It tells you what is missing, the command that fixes it and why.
 
-Session videos need Playwright's ffmpeg. If `doctor` cannot find it, it warns (exit code stays 0)
-and prints the command that downloads it, `npx -y playwright-core@<version> install ffmpeg`, pinned
-to the Playwright that screw-bugs uses. Runs still work without it; they just have no video.
+Every run is recorded as video, which needs Playwright's ffmpeg. If `doctor` cannot find it, it
+fails (exit code 4) and prints the command that downloads it,
+`npx -y playwright-core@<version> install ffmpeg`, pinned to the Playwright that screw-bugs uses.
+Without it no run starts: `start_run` and `screw-bugs run` reply with the same command (exit code 4).
 
 ## Use from a coding agent (MCP)
 

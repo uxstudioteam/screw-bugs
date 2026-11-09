@@ -848,21 +848,40 @@ describe('doctor reply', () => {
   const noVideo = {
     id: 'video',
     ok: false,
-    severity: 'warning',
-    detail: "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so runs will have no video.",
+    detail:
+      "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so screw-bugs cannot record runs and will not start one.",
     fix: {
       action: "Download Playwright's ffmpeg with the command.",
       command: 'npx -y playwright-core@1.0.0 install ffmpeg',
-      why: 'screw-bugs records each browser session as a video with it; runs still work without one.',
+      why: 'screw-bugs records every browser session as a video with it; runs need that video.',
+    },
+  } as const;
+  const update = {
+    id: 'update',
+    ok: false,
+    severity: 'warning',
+    detail: 'screw-bugs 0.2.0 is available (you have 0.1.0).',
+    fix: {
+      action: 'Update screw-bugs.',
+      command: 'npm i -g screw-bugs@latest',
+      why: 'It has fixes.',
     },
   } as const;
 
-  it('is ready with a warning and its fix when only ffmpeg is missing', () => {
-    expect(formatDoctor({ ok: true, checks: [node, browser, noVideo] })).toBe(
+  it('is not ready, with the download command, when ffmpeg is missing', () => {
+    expect(formatDoctor({ ok: false, checks: [node, browser, noVideo] })).toBe(
+      'Not ready: ' +
+        "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so screw-bugs cannot record runs and will not start one. " +
+        'To fix: run `npx -y playwright-core@1.0.0 install ffmpeg` (screw-bugs records every ' +
+        'browser session as a video with it; runs need that video).',
+    );
+  });
+
+  it('is ready with a warning and its fix when only a warning fails', () => {
+    expect(formatDoctor({ ok: true, checks: [node, browser, update] })).toBe(
       'Ready: Node 24.0.0, Google Chrome 140. Warning: ' +
-        "Playwright's ffmpeg is missing (looked for /c/ffmpeg), so runs will have no video; " +
-        'to fix, run `npx -y playwright-core@1.0.0 install ffmpeg` (screw-bugs records each ' +
-        'browser session as a video with it; runs still work without one).',
+        'screw-bugs 0.2.0 is available (you have 0.1.0); ' +
+        'to fix, run `npm i -g screw-bugs@latest` (It has fixes).',
     );
   });
 

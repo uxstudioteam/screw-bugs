@@ -2689,8 +2689,8 @@ const pageOperations = (
  * is saved then too, so a run that is stopped keeps it.
  *
  * Playwright records each tab's video separately, so only the session's own tab is kept: the
- * videos of tabs the cases opened are deleted. Recording needs Playwright's ffmpeg; without it,
- * the session runs without a video and says why.
+ * videos of tabs the cases opened are deleted. Recording needs Playwright's ffmpeg: a session
+ * with `video` that cannot be recorded fails rather than run without one.
  */
 export const newSession = (
   browser: PlaywrightBrowser,
@@ -2724,14 +2724,16 @@ export const newSession = (
           attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
         ),
       );
-    let videoProblem: string | undefined;
+    // Video is not optional: a session that cannot be recorded does not run.
     const { context, page } = yield* video === undefined
       ? open(false)
       : open(true).pipe(
-          Effect.catchTag('PageActionFailed', (error) => {
-            videoProblem = `Video could not be recorded: ${error.message}`;
-            return open(false);
-          }),
+          Effect.mapError(
+            (error) =>
+              new PageActionFailed({
+                message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${error.message}`,
+              }),
+          ),
         );
     const videoStartedAt = clock.currentTimeMillisUnsafe();
 
@@ -2757,7 +2759,8 @@ export const newSession = (
         closing = true;
         await context.close().catch(() => undefined);
         const recorded = page.video();
-        if (video === undefined || recorded === null) return videoProblem;
+        if (video === undefined) return undefined;
+        if (recorded === null) return 'The session was not recorded.';
         try {
           await recorded.saveAs(video.path);
           await recorded.delete();
@@ -2770,7 +2773,7 @@ export const newSession = (
               .video()
               ?.delete()
               .catch(() => undefined);
-        return videoProblem;
+        return undefined;
       })());
     // Closing never fails the session: what went wrong is said about the video, which it is for.
     const close = attempt(
@@ -2778,7 +2781,7 @@ export const newSession = (
       (error) => `The video could not be saved: ${firstLine(error)}`,
     ).pipe(
       Effect.catchTag('PageActionFailed', (error) =>
-        Effect.succeed(video === undefined ? videoProblem : error.message),
+        Effect.succeed(video === undefined ? undefined : error.message),
       ),
       Effect.timeoutOption(CLOSE_TIMEOUT_MS),
       Effect.map((problem) => ({

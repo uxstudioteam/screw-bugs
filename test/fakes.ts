@@ -354,10 +354,14 @@ const fakeAnnotate = (log: Array<string>) => (jobs: ReadonlyArray<{ readonly out
 export const browserWith = (
   site: FakeSite,
   log: Array<string> = [],
-  options: { readonly annotate?: Browser['Service']['annotate'] } = {},
+  options: {
+    readonly annotate?: Browser['Service']['annotate'];
+    readonly videoSupport?: Browser['Service']['videoSupport'];
+  } = {},
 ) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
+    videoSupport: options.videoSupport ?? Effect.succeed({ ok: true } as const),
     open: () =>
       Effect.succeed({
         info: chrome,
@@ -375,6 +379,7 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
   let cases = 0;
   return Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
+    videoSupport: Effect.succeed({ ok: true } as const),
     open: () =>
       Effect.succeed({
         info: chrome,
@@ -387,8 +392,18 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
 
 export const BrowserFound = browserWith({});
 
+/** A browser that is there, on a machine that cannot record video (no Playwright ffmpeg). */
+export const BrowserWithoutVideo = browserWith({}, [], {
+  videoSupport: Effect.succeed({
+    ok: false,
+    problem: "Playwright's ffmpeg is missing (looked for /cache/ffmpeg-1/ffmpeg)",
+    command: 'npx -y playwright-core@1.0.0 install ffmpeg',
+  }),
+});
+
 export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
+  videoSupport: Effect.succeed({ ok: true } as const),
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   deviceLabel: fakeDeviceLabel,
   annotate: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),

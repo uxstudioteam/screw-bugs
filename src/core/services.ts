@@ -374,11 +374,21 @@ export interface AnnotateJob {
   readonly obstacles?: ReadonlyArray<Box>;
 }
 
+/**
+ * Whether browser sessions can be recorded as video. Every run is recorded, so without it no run
+ * starts: `problem` says what is missing and `command` gets it.
+ */
+export type VideoSupport =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly problem: string; readonly command: string };
+
 /** Finds and launches a browser. Headless unless `headed` is set (used for logins). */
 export class Browser extends Context.Service<
   Browser,
   {
     readonly detect: Effect.Effect<BrowserInfo, BrowserNotFound>;
+    /** Whether sessions can be recorded; looked up without downloading or launching anything. */
+    readonly videoSupport: Effect.Effect<VideoSupport>;
     readonly open: (options: {
       readonly headed: boolean;
     }) => Effect.Effect<BrowserSession, BrowserNotFound, Scope.Scope>;
