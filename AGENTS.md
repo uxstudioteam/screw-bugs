@@ -161,7 +161,17 @@ All code must:
   `SCREW_BUGS_UPDATE_CHECK=0`.
   The CLI says a newer version in one stderr line at most once a day, only to a terminal, never
   with `--json` and never for `mcp`. screw-bugs never installs an update.
-- `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's `update`
+- A running version whose prerelease starts with `next` (`0.1.1-next.57.gfa82ee8`, from `next.yml`)
+  is on the `next` channel: its update check asks `…/<name>/next` instead of `…/latest`, keeps its
+  own cache (`update-check-next.json`, so the channels never mix) and every command it suggests
+  uses `@next` instead of `@latest` (`npx -y screw-bugs@next mcp`, `npm i -g screw-bugs@next`, a
+  project's `<pm> add … screw-bugs@next`). Newer is still semver. A stable version behaves as
+  above, unchanged.
+- `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's first check,
+  `version`, always passes and names what this process loaded: `screw-bugs <version> (commit
+  <short>, built <UTC time to the minute>)`, the version alone without a stamp.
+  `screw-bugs --version` prints `screw-bugs v<version> (commit <short>)` (the commit only when
+  known); with `--json`, `{ name, version, commit?, builtAt? }`. Doctor's `update`
   check (a warning) says, first that applies: restart the MCP server (it runs an older build or
   version than is installed now), `cd <checkout> && pnpm build` (a git checkout whose `dist/` was
   built from another commit; skipped without a stamp), or the update command.
@@ -179,11 +189,17 @@ All code must:
 
 ## CI and repo
 
-- CI never runs automatically; it is started by hand only, because it is expensive.
+- CI never runs automatically; it is started by hand only, because it is expensive. The one
+  deliberate exception is `.github/workflows/next.yml` (below).
 - Don't push or open PRs unless asked.
 - Releases go to npm only through `.github/workflows/release.yml`, started by hand on a version
   tag (see `RELEASING.md`), never on push or tag. Never publish, bump the version, tag or start
   that workflow unless asked.
+- The one exception: `.github/workflows/next.yml` runs on every push to `main` (and by hand on
+  `main`). It runs `pnpm check`, packs a prerelease `<major>.<minor>.<patch+1>-next.<run
+  number>.g<short commit>` (never committed or tagged), smoke-tests that tarball and publishes it
+  to npm under the dist-tag `next` (environment `npm-next`, trusted publishing). It never touches
+  `latest`; stable releases are unchanged. Don't change it to publish anything else.
 - Ask before adding a dependency.
 
 ## Commands

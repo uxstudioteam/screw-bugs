@@ -1,5 +1,5 @@
 import { NodeHttpClient } from '@effect/platform-node';
-import { Duration, Effect, Layer, Option } from 'effect';
+import { Console, Duration, Effect, Layer, Option } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
@@ -9,7 +9,7 @@ import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
-import { RunningBuild } from './build-info.js';
+import { RunningBuild, short } from './build-info.js';
 import { ReportServer } from './report-server.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
@@ -90,6 +90,29 @@ const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Eff
     ),
   );
 
+const VERSION_FLAGS: ReadonlySet<string> = new Set(['--version', '-v']);
+
+/**
+ * What `--version` shows after the name: the version, then the commit of the build when it is
+ * known (`0.1.1-next.57.gfa82ee8 (commit fa82ee8)`), so the first word after the name stays the
+ * plain version. With `--json` (and nothing else), the same as one JSON object instead.
+ */
+const versionOutput = Effect.gen(function* () {
+  const { name, version } = yield* PackageInfo;
+  const running = yield* Effect.serviceOption(RunningBuild);
+  const build = Option.getOrUndefined(running)?.build;
+  const loaded = Option.match(running, { onNone: () => version, onSome: (r) => r.version });
+  return {
+    label: build?.commit ? `${loaded} (commit ${short(build.commit)})` : loaded,
+    json: {
+      name,
+      version: loaded,
+      ...(build?.commit ? { commit: build.commit } : {}),
+      ...(build ? { builtAt: build.builtAt } : {}),
+    },
+  };
+});
+
 /**
  * Runs the CLI and resolves to the process exit code. A due update check started with it gets
  * the rest of its time after the command has written everything; it never changes the code.
@@ -97,8 +120,16 @@ const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Eff
 export const runCli = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const waitForCheck = yield* startUpdateCheck(args);
-    const code = yield* PackageInfo.use(({ version }) =>
-      Command.runWith(root, { version })(args),
+    const version = yield* versionOutput;
+    // Effect CLI's own `--version` prints text only; `--version --json` gets the JSON here.
+    const versionJson =
+      args.includes('--json') &&
+      args.some((arg) => VERSION_FLAGS.has(arg)) &&
+      args.every((arg) => arg === '--json' || VERSION_FLAGS.has(arg));
+    const code = yield* (
+      versionJson
+        ? Console.log(JSON.stringify(version.json, null, 2))
+        : Command.runWith(root, { version: version.label })(args)
     ).pipe(
       Effect.as<ExitCode>(ExitCode.Ok),
       Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),

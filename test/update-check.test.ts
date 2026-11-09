@@ -26,6 +26,7 @@ import {
 } from '../src/cli/build-info.js';
 import { updateCheckEnabled } from '../src/cli/environment.js';
 import {
+  channelOf,
   classifyInstallPath,
   detectInstall,
   inFolder,
@@ -38,10 +39,12 @@ import {
   CACHE_FILE,
   CLI_WAIT,
   cacheDirFor,
+  cacheFileName,
   checkBuild,
   checkVersion,
   isDue,
   isDueInServer,
+  newerThan,
   nextCheckIn,
   readCache,
   registryUrl,
@@ -287,7 +290,7 @@ layer(NodeServices.layer)('update check', (it) => {
         expect(yield* readCache(file)).toEqual({ lastAttemptMs: DAY, lastSuccessMs: DAY });
         expect(yield* check.notice).toBeUndefined();
         const doctor = yield* check.doctorCheck;
-        expect(doctor).toEqual({ id: 'update', ok: true, detail: 'screw-bugs 0.3.2' });
+        expect(doctor).toEqual({ id: 'update', ok: true, detail: 'No newer version known' });
       }),
     ),
   );
@@ -311,8 +314,60 @@ layer(NodeServices.layer)('update check', (it) => {
       Effect.gen(function* () {
         yield* check.checkIfDue('start');
         expect(yield* check.notice).toBeUndefined();
-        expect((yield* check.doctorCheck).detail).toBe('screw-bugs 0.4.0 (latest)');
+        expect((yield* check.doctorCheck).detail).toBe('Up to date');
       }),
+    ),
+  );
+
+  it.effect('a next build asks for next, keeps its own cache and suggests @next', () =>
+    withCheck(
+      {
+        version: '0.1.1-next.57.gfa82ee8',
+        answer: () => ({ status: 200, body: { version: '0.1.1-next.58.g0123456' } }),
+      },
+      (check, { requests, file }) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nextFile = path.join(path.dirname(file), 'update-check-next.json');
+          // A stable copy's cache that knows a newer stable version: never read by a next build.
+          yield* TestClock.setTime(10 * DAY);
+          yield* writeCache(file, { lastSuccessMs: 10 * DAY, latest: '9.9.9' });
+          expect(yield* check.notice).toBeUndefined();
+          yield* check.checkIfDue('start');
+          expect(requests).toEqual(['https://registry.npmjs.org/screw-bugs/next']);
+          expect(yield* readCache(nextFile)).toEqual({
+            lastAttemptMs: 10 * DAY,
+            lastSuccessMs: 10 * DAY,
+            latest: '0.1.1-next.58.g0123456',
+          });
+          // ...and the stable cache is left as it was.
+          expect(yield* readCache(file)).toEqual({ lastSuccessMs: 10 * DAY, latest: '9.9.9' });
+          expect(yield* check.notice).toBe(
+            'screw-bugs 0.1.1-next.58.g0123456 is available (you have 0.1.1-next.57.gfa82ee8). ' +
+              'To update, run `npm i -g screw-bugs@next` (ask the user first), then restart the ' +
+              'MCP server.',
+          );
+          expect(yield* check.doctorCheck).toMatchObject({
+            id: 'update',
+            ok: false,
+            fix: { command: 'npm i -g screw-bugs@next' },
+          });
+        }),
+    ),
+  );
+
+  it.effect('a next build that is the newest says so', () =>
+    withCheck(
+      {
+        version: '0.1.1-next.58.g0123456',
+        answer: () => ({ status: 200, body: { version: '0.1.1-next.58.g0123456' } }),
+      },
+      (check) =>
+        Effect.gen(function* () {
+          yield* check.checkIfDue('start');
+          expect(yield* check.notice).toBeUndefined();
+          expect((yield* check.doctorCheck).detail).toBe('Up to date on the next channel');
+        }),
     ),
   );
 
@@ -326,7 +381,7 @@ layer(NodeServices.layer)('update check', (it) => {
             expect(requests).toHaveLength(0);
             const fs = yield* FileSystem.FileSystem;
             expect(yield* fs.exists(file)).toBe(false);
-            expect((yield* check.doctorCheck).detail).toBe('screw-bugs 0.3.2 (update check off)');
+            expect((yield* check.doctorCheck).detail).toBe('Update check off');
           }),
         );
       }
@@ -705,6 +760,57 @@ describe('install method', () => {
     expect(command({ kind: 'unknown' }).command).toBe('npm i -g screw-bugs@latest');
     expect(registryUrl('@acme/screw-bugs')).toBe(
       'https://registry.npmjs.org/@acme%2Fscrew-bugs/latest',
+    );
+  });
+
+  it('follows the next channel only for a next prerelease', () => {
+    expect(channelOf('0.1.0')).toBe('latest');
+    expect(channelOf('0.1.1-next.57.gfa82ee8')).toBe('next');
+    expect(channelOf('0.1.1-next.57.g1234567')).toBe('next');
+    expect(channelOf('0.2.0-rc.1')).toBe('latest');
+    expect(channelOf('0.2.0-nextish.1')).toBe('latest');
+    expect(channelOf('not a version')).toBe('latest');
+    expect(cacheFileName('latest')).toBe(CACHE_FILE);
+    expect(cacheFileName('next')).toBe('update-check-next.json');
+    expect(registryUrl('screw-bugs', 'next')).toBe('https://registry.npmjs.org/screw-bugs/next');
+    // Semver order: a later run number is newer, and the next patch's builds sort above the
+    // stable version they come after.
+    expect(newerThan('0.1.1-next.58.g0123456', '0.1.1-next.57.gfa82ee8')).toBe(
+      '0.1.1-next.58.g0123456',
+    );
+    expect(newerThan('0.1.1-next.9.gaaaaaaa', '0.1.1-next.10.gbbbbbb')).toBeUndefined();
+    expect(newerThan('0.1.1-next.1.gaaaaaaa', '0.1.0')).toBe('0.1.1-next.1.gaaaaaaa');
+    expect(newerThan('0.1.1', '0.1.1-next.57.gfa82ee8')).toBe('0.1.1');
+  });
+
+  it('gives every command with @next for a next build', () => {
+    const command = (method: Parameters<typeof updateCommandFor>[0]) =>
+      updateCommandFor(method, 'screw-bugs', 'next');
+    expect(command({ kind: 'npx' })).toEqual({
+      command: 'npx -y screw-bugs@next mcp',
+      runs: 'config',
+    });
+    expect(command({ kind: 'global', manager: 'npm' }).command).toBe('npm i -g screw-bugs@next');
+    expect(command({ kind: 'global', manager: 'pnpm' }).command).toBe(
+      'pnpm add -g screw-bugs@next',
+    );
+    expect(
+      command({ kind: 'project', manager: 'pnpm', project: '/work/app', section: 'dependencies' })
+        .command,
+    ).toBe('cd /work/app && pnpm add screw-bugs@next');
+    expect(command({ kind: 'unknown' }).command).toBe('npm i -g screw-bugs@next');
+    expect(command({ kind: 'git', root: '/src/screw-bugs' }).command).toBe(
+      'cd /src/screw-bugs && git pull && pnpm build',
+    );
+    const check = checkVersion(
+      '0.1.1-next.57.gfa82ee8',
+      { latest: '0.1.1-next.58.g0123456', lastSuccessMs: 1 },
+      { kind: 'npx' },
+      { enabled: true },
+    );
+    expect(check.fix?.action).toContain('`npx -y screw-bugs@next mcp`');
+    expect(check.fix?.why).toBe(
+      'npx keeps running the version it cached until the command asks for the newest next build.',
     );
   });
 

@@ -25,6 +25,7 @@ import { ExitCode } from '../src/cli/exit-codes.js';
 import { folderOf, stablePortOf } from '../src/cli/report-server.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
+import { RunningBuild } from '../src/cli/build-info.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
 import {
@@ -241,6 +242,47 @@ layer(NodeServices.layer)('cli', (it) => {
   it.effect('doctor exits 0 when ready', () =>
     Effect.gen(function* () {
       expect(yield* exitCodeOf(['doctor', '--json'])).toBe(ExitCode.Ok);
+    }),
+  );
+
+  it.effect('--version shows the version, then the commit of the build; --json as JSON', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { version } = yield* PackageInfo.use((info) => Effect.succeed(info)).pipe(
+        Effect.provide(PackageInfo.layer),
+      );
+      const commit = '0123456789012345678901234567890123456789';
+      const builtAt = '2026-11-08T14:02:00.000Z';
+      const versionOf = (args: ReadonlyArray<string>, stamped: boolean) => {
+        const { printed, run } = capturing();
+        return run(
+          runCli(args).pipe(
+            Effect.provide(testApp(root, BrowserFound)),
+            stamped
+              ? Effect.provideService(RunningBuild, {
+                  version,
+                  build: { id: 'b', builtAt, commit },
+                })
+              : (effect) => effect,
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromEnv({ env: {} }),
+            ),
+          ),
+        ).pipe(Effect.map((code) => ({ code, out: printed.join('\n') })));
+      };
+      expect(yield* versionOf(['--version'], true)).toEqual({
+        code: ExitCode.Ok,
+        out: `screw-bugs v${version} (commit 0123456)`,
+      });
+      expect((yield* versionOf(['--version'], false)).out).toBe(`screw-bugs v${version}`);
+      const json = yield* versionOf(['--version', '--json'], true);
+      expect(json.code).toBe(ExitCode.Ok);
+      expect(JSON.parse(json.out)).toEqual({ name: 'screw-bugs', version, commit, builtAt });
+      expect(JSON.parse((yield* versionOf(['--json', '-v'], false)).out)).toEqual({
+        name: 'screw-bugs',
+        version,
+      });
     }),
   );
 

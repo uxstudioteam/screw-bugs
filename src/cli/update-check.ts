@@ -21,6 +21,8 @@ import type { DoctorCheck } from '../schema/index.js';
 import { type BuildProblem, buildProblem, RunningBuild } from './build-info.js';
 import { updateCheckEnabled } from './environment.js';
 import {
+  type Channel,
+  channelOf,
   detectInstall,
   inFolder,
   type InstallMethod,
@@ -52,7 +54,10 @@ export const NOTICE_EVERY = Duration.hours(24);
 export const UpdateCache = Schema.Struct({
   lastAttemptMs: Schema.optionalKey(Schema.Number),
   lastSuccessMs: Schema.optionalKey(Schema.Number),
-  /** The registry's latest version at the last success; missing when it knows none (404). */
+  /**
+   * The registry's newest version on the cache's channel at the last success; missing when it
+   * knows none (404).
+   */
   latest: Schema.optionalKey(Schema.String),
   /** When the CLI last printed its line about a newer version. */
   notifiedMs: Schema.optionalKey(Schema.Number),
@@ -60,6 +65,14 @@ export const UpdateCache = Schema.Struct({
 export type UpdateCache = typeof UpdateCache.Type;
 
 export const CACHE_FILE = 'update-check.json';
+
+/**
+ * The cache file of a channel: `update-check.json` for `latest` (as it always was) and
+ * `update-check-next.json` for `next`, so the two channels' answers can never mix, even with a
+ * stable copy and a `next` one in use side by side.
+ */
+export const cacheFileName = (channel: Channel): string =>
+  channel === 'latest' ? CACHE_FILE : `update-check-${channel}.json`;
 
 const ms = Duration.toMillis;
 
@@ -111,11 +124,13 @@ export const cacheDirFor = (platform: string) =>
     return home ? path.join(home, '.cache') : undefined;
   });
 
-/** The cache file, `<cache folder>/screw-bugs/update-check.json`. */
-export const cacheFileFor = (platform: string) =>
+/** The cache file, `<cache folder>/screw-bugs/update-check.json` (see `cacheFileName`). */
+export const cacheFileFor = (platform: string, channel: Channel = 'latest') =>
   cacheDirFor(platform).pipe(
     Effect.flatMap((dir) =>
-      Path.Path.useSync((path) => (dir ? path.join(dir, 'screw-bugs', CACHE_FILE) : undefined)),
+      Path.Path.useSync((path) =>
+        dir ? path.join(dir, 'screw-bugs', cacheFileName(channel)) : undefined,
+      ),
     ),
   );
 
@@ -175,17 +190,20 @@ const removeStaleTemporaries = (file: string) =>
 
 const Latest = Schema.Struct({ version: Schema.String });
 
-/** The npm registry's URL for the latest version of `name` (a scoped name keeps its `@`). */
-export const registryUrl = (name: string) =>
-  `https://registry.npmjs.org/${name.replace('/', '%2F')}/latest`;
+/**
+ * The npm registry's URL for the newest version of `name` on `channel`, its dist-tag (a scoped
+ * name keeps its `@`).
+ */
+export const registryUrl = (name: string, channel: Channel = 'latest') =>
+  `https://registry.npmjs.org/${name.replace('/', '%2F')}/${channel}`;
 
 /**
- * The latest version on npm: `Some(version)`, or `None` when the registry does not know the
- * package (404: not published yet). Fails when there is no answer (offline, timeout, another
- * status, a body that is not a version).
+ * The newest version on npm on `channel`: `Some(version)`, or `None` when the registry does not
+ * know the package or the tag (404: not published yet). Fails when there is no answer (offline,
+ * timeout, another status, a body that is not a version).
  */
-export const fetchLatest = (name: string) =>
-  HttpClient.get(registryUrl(name), { acceptJson: true }).pipe(
+export const fetchLatest = (name: string, channel: Channel = 'latest') =>
+  HttpClient.get(registryUrl(name, channel), { acceptJson: true }).pipe(
     Effect.flatMap((response) =>
       response.status === 404
         ? Effect.succeed(Option.none<string>())
@@ -255,7 +273,11 @@ export const checkBuild = (problem: BuildProblem, name = 'screw-bugs'): DoctorCh
   };
 };
 
-/** The doctor check for a newer version, from what the cache knows. */
+/**
+ * The doctor check for a newer version on the channel of `current` (see `channelOf`), from what
+ * that channel's cache knows. When there is none it says only that: doctor's `version` check
+ * already names the version running.
+ */
 export const checkVersion = (
   current: string,
   cache: UpdateCache,
@@ -263,16 +285,18 @@ export const checkVersion = (
   options: { readonly enabled: boolean; readonly name?: string },
 ): DoctorCheck => {
   const name = options.name ?? 'screw-bugs';
+  const channel = channelOf(current);
   const newer = newerThan(cache.latest, current);
   if (newer === undefined) {
-    const known = !options.enabled
-      ? ' (update check off)'
+    const on = channel === 'latest' ? '' : ` on the ${channel} channel`;
+    const detail = !options.enabled
+      ? 'Update check off'
       : cache.latest !== undefined && cache.lastSuccessMs !== undefined
-        ? ' (latest)'
-        : '';
-    return { id: 'update', ok: true, detail: `${name} ${current}${known}` };
+        ? `Up to date${on}`
+        : `No newer version known${on}`;
+    return { id: 'update', ok: true, detail };
   }
-  const update = updateCommandFor(install, name);
+  const update = updateCommandFor(install, name, channel);
   return {
     id: 'update',
     ok: false,
@@ -282,7 +306,10 @@ export const checkVersion = (
       update.runs === 'config'
         ? {
             action: `Make the ${name} MCP server's command \`${update.command}\` in your MCP config (ask the user first), then restart the MCP server`,
-            why: 'npx keeps running the version it cached until the command asks for the latest.',
+            why:
+              channel === 'latest'
+                ? 'npx keeps running the version it cached until the command asks for the latest.'
+                : `npx keeps running the version it cached until the command asks for the newest ${channel} build.`,
           }
         : {
             action: `Update with the command${update.cwd === undefined ? '' : ` in the folder ${update.cwd}`} (ask the user first), then restart the MCP server.`,
@@ -352,8 +379,11 @@ export class UpdateCheck extends Context.Service<
         const context = yield* Effect.context<Needs>();
         const { name, version, root } = yield* PackageInfo;
         const enabled = yield* updateCheckEnabled;
-        const file = enabled ? yield* cacheFileFor(platform) : undefined;
+        // A `next` build asks for, caches and suggests `next`; a stable one, `latest`.
+        const channel = channelOf(version);
+        const file = enabled ? yield* cacheFileFor(platform, channel) : undefined;
         const install = yield* detectInstall(root, name);
+        const update = updateCommandFor(install, name, channel);
         const provide = <A>(effect: Effect.Effect<A, never, Needs>) =>
           Effect.provide(effect, context);
 
@@ -366,7 +396,7 @@ export class UpdateCheck extends Context.Service<
             const before = yield* readCache(file);
             const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
             if (!(rule === 'start' ? isDue : isDueInServer)(before, now)) return before;
-            const found = yield* fetchLatest(name).pipe(Effect.option);
+            const found = yield* fetchLatest(name, channel).pipe(Effect.option);
             // Read again: another process may have written while this one waited.
             const current = yield* readCache(file);
             const next: UpdateCache = Option.match(found, {
@@ -415,9 +445,7 @@ export class UpdateCheck extends Context.Service<
 
         const notice = newer.pipe(
           Effect.map((latest) =>
-            latest === undefined
-              ? undefined
-              : updateSentence(latest, version, updateCommandFor(install, name), { name }),
+            latest === undefined ? undefined : updateSentence(latest, version, update, { name }),
           ),
         );
 
@@ -437,7 +465,7 @@ export class UpdateCheck extends Context.Service<
             if (latest === undefined) return;
             if (cache.notifiedMs !== undefined && now - cache.notifiedMs < ms(NOTICE_EVERY)) return;
             yield* Console.error(
-              updateSentence(latest, version, updateCommandFor(install, name), {
+              updateSentence(latest, version, update, {
                 name,
                 restart: 'any running MCP server',
               }),

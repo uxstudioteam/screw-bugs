@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Path, Schema } from 'effect';
+import { Effect, FileSystem, Option, Path, Result, Schema, SemVer } from 'effect';
 
 export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
@@ -177,9 +177,28 @@ const addFlag = (manager: PackageManager, section: DependencySection | undefined
   return ' -D';
 };
 
-/** The exact command that updates `name` installed this way. screw-bugs never runs it. */
-export const updateCommandFor = (method: InstallMethod, name: string): UpdateCommand => {
-  const latest = `${name}@latest`;
+/**
+ * The npm dist-tag a copy follows: `next` for a prerelease of the `next` channel (a version like
+ * `0.1.1-next.57.gfa82ee8`, published on every merge to main), else `latest`.
+ */
+export type Channel = 'latest' | 'next';
+
+/** The channel of `version`: `next` when its prerelease starts with `next`, else `latest`. */
+export const channelOf = (version: string): Channel => {
+  const parsed = SemVer.parse(version);
+  return Result.isSuccess(parsed) && parsed.success.prerelease[0] === 'next' ? 'next' : 'latest';
+};
+
+/**
+ * The exact command that updates `name` installed this way, to the newest version on `channel`.
+ * screw-bugs never runs it.
+ */
+export const updateCommandFor = (
+  method: InstallMethod,
+  name: string,
+  channel: Channel = 'latest',
+): UpdateCommand => {
+  const latest = `${name}@${channel}`;
   switch (method.kind) {
     case 'git':
       return {
