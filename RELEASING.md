@@ -99,3 +99,66 @@ with the values above, and release within 2 days.
 If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached
 npm can never be published again; release the next patch version instead.
+
+## Next builds (every merge to main)
+
+Every push to `main` runs `.github/workflows/next.yml`, the one workflow that runs automatically.
+It runs `pnpm check`, sets the version to the next patch with the run number and the commit
+(`0.1.0` → `0.1.1-next.57.gfa82ee8`; nothing is committed or tagged), packs the tarball once,
+installs that tarball in an empty folder and runs its `screw-bugs --version` and
+`screw-bugs doctor --json` (the version and commit must show), then publishes it with
+`npm publish <tarball> --tag next`. It never moves `latest`, so `npx screw-bugs` and
+`npm i screw-bugs` still get the stable release. It can also be started by hand on `main`:
+
+```sh
+gh workflow run Next -R uxstudioteam/screw-bugs --ref main
+```
+
+`package.json`'s version must be a plain `x.y.z` (the last stable release); the workflow fails on
+a prerelease version. After a stable release, `next` builds count from the new version. A re-run
+of the same workflow run has the same run number, so it cannot publish again once that run's
+version reached npm; push again (or start it by hand) for a new one.
+
+### Set up publishing `next` (once)
+
+A new trusted publisher must publish successfully within 2 days, or it expires. So merge
+`next.yml` to `main`, do these steps, and then let a push (or a manual start) publish right away.
+
+1. On npmjs.com, open the package's **Settings → Trusted publishing**
+   (https://www.npmjs.com/package/screw-bugs/access) and add a **second** GitHub Actions
+   configuration, next to the one for `release.yml`:
+   - Organization or user: `uxstudioteam`
+   - Repository: `screw-bugs`
+   - Workflow filename: `next.yml`
+   - Environment name: `npm-next`
+   - **Allowed actions**: allow direct publishing with `npm publish`, not only staging. A staged
+     package waits for someone to approve it by hand.
+
+   Add it on the website, not with `npm trust`: its documentation still says a package has one
+   configuration.
+
+2. In GitHub, open **Settings → Environments**
+   (https://github.com/uxstudioteam/screw-bugs/settings/environments) and create `npm-next`:
+   - No required reviewers (every merge publishes on its own).
+   - **Deployment branches and tags**: "Selected branches and tags", with only `main`. Then no
+     other branch can publish, even if someone edits the workflow there.
+
+If npm ever refuses a second configuration: give the package one configuration, for `release.yml`
+without an environment, and move the `next` job into `release.yml` (keeping its push trigger and
+its `main`-only guard) so both publish from that one workflow file.
+
+### Try a next build
+
+```sh
+npx -y screw-bugs@next mcp          # in the MCP config, e.g.:
+claude mcp add screw-bugs -- npx -y screw-bugs@next mcp
+npm i -g screw-bugs@next            # or install it globally
+npx -y screw-bugs@next --version    # prints the version and its commit
+```
+
+See what is published under each tag, and every version:
+
+```sh
+npm view screw-bugs dist-tags
+npm view screw-bugs versions --json
+```

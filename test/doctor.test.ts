@@ -10,10 +10,12 @@ import {
   checkBrowser,
   checkDisk,
   checkNode,
+  checkRunning,
   checkVideo,
   MIN_FREE_BYTES,
   runDoctor,
 } from '../src/cli/doctor.js';
+import { RunningBuild } from '../src/cli/build-info.js';
 import { isAtLeast } from '../src/cli/node-version.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { BrowserFound, BrowserMissing } from './fakes.js';
@@ -49,6 +51,52 @@ describe('doctor', () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it('names the version running, with its build when it was stamped', () => {
+    expect(checkRunning('screw-bugs', '0.1.0')).toEqual({
+      id: 'version',
+      ok: true,
+      detail: 'screw-bugs 0.1.0',
+    });
+    const build = {
+      id: 'x',
+      builtAt: '2026-11-08T14:02:33.123Z',
+      commit: 'fa82ee8d5c0b0e6c6b6a8a1e2f3d4c5b6a7e8f90',
+    };
+    expect(checkRunning('screw-bugs', '0.1.1-next.57.gfa82ee8', build).detail).toBe(
+      'screw-bugs 0.1.1-next.57.gfa82ee8 (commit fa82ee8, built 2026-11-08T14:02Z)',
+    );
+    const { commit: _commit, ...outsideGit } = build;
+    expect(checkRunning('screw-bugs', '0.1.0', outsideGit).detail).toBe(
+      'screw-bugs 0.1.0 (built 2026-11-08T14:02Z)',
+    );
+  });
+
+  it.effect('shows the build this process loaded', () =>
+    Effect.gen(function* () {
+      const report = yield* runDoctor(process.cwd(), ffmpegFound);
+      expect(report.checks[0]).toEqual({
+        id: 'version',
+        ok: true,
+        detail: 'screw-bugs 0.3.2 (commit 0123456, built 2026-11-08T14:02Z)',
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          BrowserFound,
+          platform,
+          Layer.succeed(RunningBuild, {
+            version: '0.3.2',
+            build: {
+              id: 'b',
+              builtAt: '2026-11-08T14:02:00.000Z',
+              commit: '0123456789012345678901234567890123456789',
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it('flags low disk space', () => {
     expect(checkDisk('/p', MIN_FREE_BYTES).ok).toBe(true);
     expect(checkDisk('/p', MIN_FREE_BYTES - 1).ok).toBe(false);
@@ -58,7 +106,13 @@ describe('doctor', () => {
   it.effect('is ok when every check passes', () =>
     Effect.gen(function* () {
       const report = yield* runDoctor(process.cwd(), ffmpegFound);
-      expect(report.checks.map((c) => c.id)).toEqual(['node', 'browser', 'video', 'disk']);
+      expect(report.checks.map((c) => c.id)).toEqual([
+        'version',
+        'node',
+        'browser',
+        'video',
+        'disk',
+      ]);
       expect(report.checks.every((c) => c.ok)).toBe(true);
       expect(report.checks.find((c) => c.id === 'video')).toEqual({
         id: 'video',

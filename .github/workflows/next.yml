@@ -1,0 +1,125 @@
+name: Next
+
+# Publishes a prerelease of screw-bugs to npm under the dist-tag `next` on every push to main, so
+# anyone can run the newest build with `npx -y screw-bugs@next mcp`. This is the one workflow that
+# runs automatically; CI and stable releases (release.yml) are still started by hand only.
+#
+# The version is the next patch after package.json's, with the run number and the commit:
+# 0.1.0 -> 0.1.1-next.57.gfa82ee8. It sorts above the current stable release and below the next
+# one, and is never committed or tagged. `pnpm check` must pass before anything is published.
+# It publishes through npm trusted publishing (OIDC, no stored token) from the `npm-next`
+# environment, which only main may use; see "Next builds" in RELEASING.md for the one-time setup.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push supersedes a build that has not published yet.
+concurrency:
+  group: next
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Check, pack, smoke-test, publish to npm as next
+    # Only main publishes (also when started by hand), and never from a fork.
+    if: github.ref == 'refs/heads/main' && github.repository == 'uxstudioteam/screw-bugs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm-next
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0 (version from packageManager)
+      # Node 24 ships npm 11, which trusted publishing needs (npm 11.5.1 or newer).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check npm
+        run: |
+          npm_version=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$npm_version" | sort -V | head -n1)" != 11.5.1 ]; then
+            echo "::error::Trusted publishing needs npm 11.5.1 or newer; this is npm $npm_version."
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      # The browser tests record session videos, which needs Playwright's ffmpeg.
+      - run: pnpm exec playwright-core install ffmpeg
+      - run: pnpm check
+      - name: Set the next version
+        id: version
+        run: |
+          base=$(node -p "require('./package.json').version")
+          if ! printf '%s\n' "$base" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "::error::package.json's version is $base; next builds need a plain x.y.z (no prerelease or build metadata) to count from."
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$base"
+          # The `g` keeps a hash of only digits a valid semver identifier (no leading zeros).
+          version="$major.$minor.$((patch + 1))-next.$GITHUB_RUN_NUMBER.g${GITHUB_SHA:0:7}"
+          # Changes package.json only: no commit, no tag.
+          npm version "$version" --no-git-tag-version
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next version: $version"
+      # prepack builds from a clean dist/ and stamps dist/build-info.json with this commit.
+      - name: Pack
+        id: pack
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP/pkg"
+          tarball=$(ls "$RUNNER_TEMP"/pkg/screw-bugs-*.tgz)
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+      # Installs the exact tarball that will be published into an empty folder, the way users get
+      # it, and runs it. `--version` must print the new version. doctor's exit code is not
+      # asserted: it is 4 when something unrelated to this build is missing on the runner (a
+      # browser, disk space), which says nothing about the package. What must hold is that it
+      # runs, prints its report as JSON, and that the report's `version` check names this version
+      # and this commit, which proves dist/build-info.json was stamped and is read. Any other exit
+      # code (a crash, 70) fails.
+      - name: Smoke-test the tarball
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          mkdir smoke && cd smoke
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$TARBALL"
+          bin=./node_modules/.bin/screw-bugs
+          printed=$("$bin" --version)
+          echo "$printed"
+          case "$printed" in
+            "screw-bugs v$VERSION (commit ${GITHUB_SHA:0:7})") ;;
+            *)
+              echo "::error::screw-bugs --version printed '$printed', not version $VERSION with commit ${GITHUB_SHA:0:7}."
+              exit 1
+              ;;
+          esac
+          code=0
+          "$bin" doctor --json > doctor.json || code=$?
+          cat doctor.json
+          if [ "$code" != 0 ] && [ "$code" != 4 ]; then
+            echo "::error::screw-bugs doctor --json exited with $code."
+            exit 1
+          fi
+          # shellcheck disable=SC2016 # JavaScript, not shell: nothing in it is meant to expand.
+          node -e '
+            const [file, version, sha] = process.argv.slice(1);
+            const report = JSON.parse(require("fs").readFileSync(file, "utf8"));
+            const check = report.checks.find((c) => c.id === "version");
+            const expected = `screw-bugs ${version} (commit ${sha.slice(0, 7)}, built `;
+            if (!check || !check.ok || !check.detail.startsWith(expected)) {
+              console.error(`::error::doctor version check is ${JSON.stringify(check)}; expected a detail starting "${expected}".`);
+              process.exit(1);
+            }
+          ' doctor.json "$VERSION" "$GITHUB_SHA"
+      # Provenance comes with trusted publishing; no token.
+      - name: Publish to npm as next
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: npm publish "$TARBALL" --tag next --access public

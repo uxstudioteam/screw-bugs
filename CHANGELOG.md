@@ -8,12 +8,24 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- A `next` channel: every merge to `main` publishes a prerelease to npm under the tag `next`
+  (`<next patch>-next.<run>.g<commit>`, for example `0.1.1-next.57.gfa82ee8`), after `pnpm check`
+  and a smoke test of the exact tarball. Try it with `npx -y screw-bugs@next mcp`. Stable releases
+  are unchanged. A `next` build's update check asks for the newest `next` build, keeps its own
+  cache, and suggests `@next` commands.
+- `doctor` starts with a `version` check naming the version running and the commit and time it
+  was built (`screw-bugs 0.1.1-next.57.gfa82ee8 (commit fa82ee8, built 2026-11-08T14:02Z)`), and
+  `screw-bugs --version` shows the commit too; `--version --json` prints them as JSON.
+
 - Jobs take an optional `title`, a short name for the run (one line, at most 80 characters), as
   the report's heading: through `start_run`, a `--spec` file or `screw-bugs run --title`. Without
   one, the report is headed with the app's page title as the run recorded it, else the target's
   host, as before.
 
 ### Changed
+
+- Doctor's passing `update` check no longer repeats the version (the `version` check has it); it
+  says `Up to date`, `No newer version known` or `Update check off`.
 
 - `report.html` and `walkthrough.html` are redesigned. The report is one page with one player:
   scrolling the cases plays each one in a loop, beside an evaluation (verdict, issues, fix first)

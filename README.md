@@ -29,6 +29,11 @@ to the Playwright that screw-bugs uses. Runs still work without it; they just ha
 claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
+To try the newest build of `main` instead, use the `next` channel: every merge to `main` is
+published as a prerelease under the npm tag `next` (for example `0.1.1-next.57.gfa82ee8`, which
+names its commit), with `npx -y screw-bugs@next mcp`. `doctor` shows the version and commit that is
+running. A `next` build checks for, and suggests, newer `next` builds only.
+
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP
 server), `run_status`, `submit_findings`, `answer_question`. `start_run` takes the same job as a
 `--spec` file, without `version`, and there `summary` is required. Upload paths are relative to the
@@ -872,6 +877,10 @@ In a git checkout, `doctor` also works offline: if `dist/` was built from anothe
 checkout's (`pnpm build` stamps `dist/build-info.json`), it suggests `pnpm build`; if the running
 MCP server loaded an older build or version than is installed now, it says to restart the server
 (in Claude Code: `/mcp`, pick screw-bugs, Reconnect).
+
+A `next` build (see [Use from a coding agent](#use-from-a-coding-agent-mcp)) asks for the newest
+`next` build instead of `latest`, keeps its own cache file (`update-check-next.json`), and its
+commands use `@next` (`npx -y screw-bugs@next mcp`, `npm i -g screw-bugs@next`, …).
 
 Turn the check off with `SCREW_BUGS_UPDATE_CHECK=0`. It is always off with `CI=true`.
 

@@ -96,7 +96,26 @@ export type BuildProblem =
       readonly head: string;
     };
 
-const short = (commit: string) => commit.slice(0, 7);
+/** A commit's short form, as git shows it. */
+export const short = (commit: string) => commit.slice(0, 7);
+
+/** `2026-11-08T14:02:33.123Z` as `2026-11-08T14:02Z`; anything else as it is. */
+const toTheMinute = (iso: string) => {
+  const found = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::[\d.]+)?Z$/.exec(iso);
+  return found ? `${found[1]}Z` : iso;
+};
+
+/**
+ * What a build was made from, for people: `commit fa82ee8, built 2026-11-08T14:02Z` (no commit
+ * when it was not built in a git checkout). None without a stamp.
+ */
+export const describeBuild = (build: BuildInfo | undefined): string | undefined =>
+  build === undefined
+    ? undefined
+    : [
+        ...(build.commit ? [`commit ${short(build.commit)}`] : []),
+        `built ${toTheMinute(build.builtAt)}`,
+      ].join(', ');
 
 /**
  * Whether the code running differs from what is installed (any install: a rebuilt `dist/` or a

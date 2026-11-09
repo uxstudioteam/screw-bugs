@@ -1,6 +1,6 @@
 // Boundary: Effect's FileSystem has no statfs, so free disk space is read with node:fs.
 import { statfs } from 'node:fs/promises';
-import { Effect, type FileSystem, type Path } from 'effect';
+import { Effect, type FileSystem, Option, type Path } from 'effect';
 import {
   type FfmpegLookup,
   findFfmpeg,
@@ -9,6 +9,7 @@ import {
 } from '../browser-playwright/index.js';
 import { Browser, type BrowserInfo, type BrowserKind } from '../core/index.js';
 import type { DoctorCheck, DoctorReport } from '../schema/index.js';
+import { type BuildInfo, describeBuild, RunningBuild } from './build-info.js';
 import { isAtLeast, minimumNode } from './node-version.js';
 import { PackageInfo } from './package-info.js';
 
@@ -19,6 +20,19 @@ const browserNames: Record<BrowserKind, string> = {
   chrome: 'Google Chrome',
   msedge: 'Microsoft Edge',
   'playwright-chromium': "Playwright's Chromium",
+};
+
+/**
+ * Always passes: which screw-bugs this process runs, with the commit and time of its build when
+ * `dist/build-info.json` was stamped (`pnpm build`), so a report or bug says exactly what ran.
+ */
+export const checkRunning = (name: string, version: string, build?: BuildInfo): DoctorCheck => {
+  const about = describeBuild(build);
+  return {
+    id: 'version',
+    ok: true,
+    detail: `${name} ${version}${about === undefined ? '' : ` (${about})`}`,
+  };
 };
 
 export const checkNode = (current: string, range: string): DoctorCheck => {
@@ -120,7 +134,10 @@ export const runDoctor = (
 ): Effect.Effect<DoctorReport, never, Browser | PackageInfo | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
     const browser = yield* Browser;
-    const { engines } = yield* PackageInfo;
+    const { name, version, engines } = yield* PackageInfo;
+    // What this process loaded when it started (an MCP server may run an older build than is on
+    // disk now); without the service, the version alone.
+    const running = yield* Effect.serviceOption(RunningBuild);
     const [found, ffmpeg, free, updateCheck] = yield* Effect.all(
       [
         browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
@@ -133,6 +150,11 @@ export const runDoctor = (
     const installCommand = found ? '' : yield* installBrowserCommand;
     const ffmpegCommand = ffmpeg.found ? '' : yield* installFfmpegCommand;
     const checks = [
+      checkRunning(
+        name,
+        Option.match(running, { onNone: () => version, onSome: (found) => found.version }),
+        Option.getOrUndefined(running)?.build,
+      ),
       // Boundary: the version of the Node running us; there is no Effect service for it.
       checkNode(process.versions.node, engines.node),
       checkBrowser(found, installCommand),
