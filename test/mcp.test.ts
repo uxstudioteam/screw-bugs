@@ -5,7 +5,7 @@ import { Clock, DateTime, Effect, Fiber, FileSystem, Layer, Path, Queue } from '
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
-import { formatDoctor, formatStatus, LISTED_CASES, makeMcpServer } from '../src/cli/mcp.js';
+import { formatDoctor, formatStatus, makeMcpServer } from '../src/cli/mcp.js';
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { ReportServer } from '../src/cli/report-server.js';
@@ -397,7 +397,7 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it('lists at most ten cases, each field on one capped line', () => {
+  it('lists every case, each field on one capped line', () => {
     const ledger = (count: number, reason?: string): CaseLedger => ({
       jobId: 'job-1' as never,
       state: 'errored',
@@ -448,9 +448,9 @@ layer(platform)('MCP server', (it) => {
       })),
     };
     const lines = formatStatus(many, pack).split('\n');
-    // The counts, two lines per listed case, how many more, and the video problem.
-    expect(lines).toHaveLength(1 + 2 * LISTED_CASES + 2);
-    expect(lines.at(-2)).toBe('- and 4 more; see evidence.json.');
+    // The counts, two lines for every case, and the video problem: no case is left out.
+    expect(lines).toHaveLength(1 + 2 * 14 + 1);
+    expect(lines.some((line) => line.includes('more; see'))).toBe(false);
     expect(lines.at(-1)).toBe('Video missing or incomplete: The video file is empty.');
     const first = lines[1]!;
     expect(first.startsWith('- case-2 (not verified): Step 1 (expectText "x"): word word')).toBe(
@@ -466,9 +466,69 @@ layer(platform)('MCP server', (it) => {
     expect(detail).not.toContain('Second frame');
     expect(detail.length).toBeLessThan(600);
     // The passed case comes after the ones that did not pass, and has no page text.
-    expect(lines.some((line) => line.startsWith('- case-1 (passed)'))).toBe(false);
+    expect(lines.at(-3)).toBe('- case-1 (passed)');
+    expect(lines.at(-2)).not.toContain('text "');
     // A run still going lists nothing yet.
     expect(formatStatus({ ...ledger(3), state: 'running' }, pack).split('\n')).toHaveLength(1);
+  });
+
+  it('lists a passed case whose elements did not show right after those that did not pass', () => {
+    const entry = (id: string, status: 'passed' | 'failed') => ({
+      id,
+      title: id,
+      status,
+      ...(status === 'failed' ? { reason: 'Step 1 (click button "Go"): gone.' } : {}),
+      evidence: [],
+    });
+    const ledger: CaseLedger = {
+      jobId: 'job-1' as never,
+      state: 'finished',
+      cases: [entry('plain', 'passed'), entry('menu', 'passed'), entry('broken', 'failed')],
+    };
+    const step = (index: number, text: string) => ({ index, text, state: 'ran' as const });
+    const pack: EvidencePack = {
+      version: 1,
+      jobId: 'job-1',
+      state: 'finished',
+      sessionNote: '',
+      videos: [],
+      cases: ledger.cases.map((c) => ({
+        id: c.id,
+        title: c.title,
+        status: c.status,
+        ...(c.reason ? { reason: c.reason } : {}),
+        steps:
+          c.id === 'menu'
+            ? [
+                { ...step(1, 'waitFor menuitem "Note" to be visible'), onScreen: { shown: 1 } },
+                {
+                  ...step(2, 'waitFor menuitem "Recipes" to be visible'),
+                  onScreen: {
+                    shown: 0,
+                    problem: 'clipped' as const,
+                    by: 'div[role="menu"]',
+                    scrolls: true,
+                  },
+                  shot: '02-05',
+                },
+                {
+                  ...step(3, 'click button "Save"'),
+                  onScreen: { shown: 1, problem: 'covered' as const, by: 'div.dialog' },
+                },
+              ]
+            : [step(1, 'click button "Go"')],
+        timecodes: [],
+        shots: [],
+      })),
+    };
+    expect(formatStatus(ledger, pack)).toBe(
+      'Job job-1 is finished: 2 passed, 1 failed, 0 blocked, 0 not verified.\n' +
+        '- broken (failed): Step 1 (click button "Go"): gone.\n' +
+        '- menu (passed)\n' +
+        '  step 2 (waitFor menuitem "Recipes" to be visible): 0% on screen: clipped by div[role="menu"], which scrolls; shot 02-05\n' +
+        '  step 3 (click button "Save"): covered by div.dialog\n' +
+        '- plain (passed)',
+    );
   });
 
   it.effect('submit_findings saves findings and says which highlights were not drawn', () =>

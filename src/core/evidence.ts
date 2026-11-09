@@ -44,6 +44,10 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
     const steps = spec ? withStartPage(spec, job.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
     const timings = new Map((entry.steps ?? []).map((s) => [s.index, s]));
+    // Each step's own screenshot, taken as it ran (not the one when the case stopped).
+    const stepShots = new Map(
+      (entry.shots ?? []).filter((s) => s.kind === 'step').map((s) => [s.step, s.id]),
+    );
     return {
       id: entry.id,
       title: entry.title,
@@ -68,6 +72,8 @@ export const evidencePackOf = (job: JobRecord, ledger: CaseLedger): EvidencePack
           ...(timing
             ? { startMs: Math.round(timing.startMs), endMs: Math.round(timing.endMs) }
             : {}),
+          ...(timing?.onScreen !== undefined ? { onScreen: timing.onScreen } : {}),
+          ...(stepShots.has(index) ? { shot: stepShots.get(index)! } : {}),
         };
       }),
       timecodes: timecodesOf(entry),

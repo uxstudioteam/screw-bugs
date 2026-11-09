@@ -9,6 +9,7 @@ import type {
   JobRecord,
   JobSpec,
   JobState,
+  OnScreen,
   PageFacts,
   PageNode,
   Point,
@@ -271,6 +272,28 @@ export interface BrowserPage {
     state: WaitState,
     wait?: Wait,
   ) => Effect.Effect<boolean, PageActionFailed>;
+  /**
+   * How `target` shows on the screen now (see `OnScreen`), for the step's record; never changes
+   * what the step decided. For a `check` (a step that held: waitFor visible, expectText,
+   * expectLink), the best of its visible matches, scrolling the page to one that only the page's
+   * scrolling keeps off the screen, as a person would. For an `act` (a click or fill), the match
+   * the action takes, as it is: the action scrolls to it, through anything that scrolls. While it
+   * does not show, it is measured again until `wait`'s timeout, for what is still moving into
+   * place. Undefined when nothing matches visibly or it could not be measured. Never fails.
+   */
+  readonly onScreen: (
+    target: Target,
+    use: 'check' | 'act',
+    wait?: Wait,
+  ) => Effect.Effect<OnScreen | undefined>;
+  /**
+   * Why the elements `target` matches are in the page but none is visible, such as `display:
+   * none on div.menu`, for a step that did not see it; with how many are there. Undefined when
+   * none is in the page or nothing says why. Never fails.
+   */
+  readonly hiddenWhy: (
+    target: Target,
+  ) => Effect.Effect<{ readonly count: number; readonly why: string } | undefined>;
   /**
    * Scrolls an element into view (waiting for it like `click`), or the page or a frame (waiting
    * for the frame) to its top or bottom or by some pixels down.

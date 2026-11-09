@@ -148,6 +148,27 @@ export const pages: Record<string, string> = {
         document.getElementById('count').textContent = 'Join 1200+ UXers';
       });
     </script>`,
+  // Elements in the page that a person does not see, and one they do (`#control`): a button cut
+  // off by its box's overflow; a fixed submenu trapped in a parent menu whose backdrop-filter holds
+  // fixed elements and whose overflow clips it; a button under an opaque layer; one under a
+  // transparent click catcher (seen); a faded one; a screen-reader-only note; a button in a frame
+  // whose box in the page cuts it off; one below the fold (seen once scrolled to) and one that
+  // never shows (display: none).
+  '/onscreen': `<!doctype html><title>On screen</title>
+    <style>body { margin: 0; font: 16px sans-serif } .box { width: 240px; margin: 8px }</style>
+    <button id="control">Visible control</button>
+    <div class="box" style="overflow: hidden; height: 40px"><div style="height: 60px"></div><button>Clipped button</button></div>
+    <div class="box" role="menu" aria-label="Parent menu"
+      style="position: relative; overflow: hidden; height: 60px; backdrop-filter: blur(8px)"><p style="margin: 0">Parent</p>
+      <div role="menu" aria-label="Submenu" style="position: fixed; left: 400px; top: 10px; width: 160px; height: 40px; background: #eee"><button>Trapped item</button></div></div>
+    <div class="box" style="position: relative; height: 40px"><button>Covered button</button><div class="cover" style="position: absolute; inset: 0; background: #fff"></div></div>
+    <div class="box" style="position: relative; height: 40px"><button>Under a click catcher</button><div style="position: absolute; inset: 0"></div></div>
+    <button style="opacity: 0">Faded button</button>
+    <span class="sr" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap">Screen reader note</span>
+    <div class="box" style="overflow: hidden; height: 30px"><iframe class="framed" style="height: 120px; border: 0"
+      srcdoc="<body style='margin: 0'><div style='height: 60px'></div><button>Framed below</button></body>"></iframe></div>
+    <div style="display: none"><button>Never shown</button></div>
+    <div style="height: 2000px"></div><button>Below the fold</button>`,
   // The same button twice: one at the top, and a copy far below the fold.
   '/twice': `<!doctype html><title>Twice</title>
     <button onclick="document.body.append('Generating')">Generate</button>

@@ -13,6 +13,7 @@ import {
   WRITE_TIMEOUT_MS,
   Notifier,
   ProcessId,
+  describeOnScreen,
   describeStep,
   evidenceFileName,
   evidencePackOf,
@@ -913,6 +914,82 @@ describe('frames, waitFor and scroll', () => {
         'An element matching css ".restyling" was still visible after 8 s.',
         'An element matching css ".restyling" was still in the page after 8 s.',
       ]);
+    }),
+  );
+
+  it.effect('records how checked and clicked elements showed, without changing the status', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const clipped = {
+        shown: 0,
+        problem: 'clipped' as const,
+        by: 'div[role="menu"]',
+        scrolls: true,
+      };
+      const steps: ReadonlyArray<Step> = [
+        { action: 'waitFor', target: { css: '.ready' } },
+        { action: 'waitFor', target: { css: '.restyling' } },
+        { action: 'expectText', text: 'Welcome' },
+        { action: 'waitFor', target: { css: '.ready' }, state: 'attached' },
+        { action: 'click', target: { role: 'button', name: 'Sign in' } },
+      ];
+      const page = fakePage(
+        {
+          ...frameSite,
+          onScreen: {
+            'css ".ready"': { shown: 1 },
+            'css ".restyling"': clipped,
+            'text "Welcome"': { shown: 1 },
+            'button "Sign in"': { shown: 1, problem: 'covered', by: 'div.dialog' },
+          },
+        },
+        log,
+      );
+      const entry = yield* runCase(page, { id: 'c', title: 'C', steps }, caseOptions());
+      expect(entry.status).toBe('passed');
+      expect(entry.steps?.map((s) => [s.index, s.onScreen])).toEqual([
+        // The start page the case opens first.
+        [0, undefined],
+        [1, { shown: 1 }],
+        [2, clipped],
+        [3, { shown: 1 }],
+        // A wait for an element only to be in the page measures nothing.
+        [4, undefined],
+        [5, { shown: 1, problem: 'covered', by: 'div.dialog' }],
+      ]);
+      const pack = evidencePackOf(
+        {
+          jobId: 'j' as JobId,
+          createdAt: '2026-11-02T10:00:00.000Z',
+          spec: { version: 1, url: jobUrl, cases: [{ id: 'c', title: 'C', steps }] },
+        },
+        { jobId: 'j' as JobId, state: 'finished', cases: [entry] },
+      );
+      // Each measured step with its own screenshot, for the agent to compare.
+      expect(pack.cases[0]?.steps[2]).toEqual(
+        expect.objectContaining({ index: 2, onScreen: clipped, shot: '01-02' }),
+      );
+      expect(describeOnScreen(clipped)).toBe(
+        '0% on screen: clipped by div[role="menu"], which scrolls',
+      );
+      expect(describeOnScreen({ shown: 0.4 })).toBeUndefined();
+      expect(describeOnScreen({ shown: 1, problem: 'transparent', by: 'itself' })).toBe(
+        'transparent: opacity below 0.1 (itself)',
+      );
+    }),
+  );
+
+  it.effect('says why an element in the page is not visible', () =>
+    Effect.gen(function* () {
+      const hidden = { 'css ".never"': { count: 2, why: 'display: none on div.menu' } };
+      const entry = yield* runCase(
+        fakePage({ ...frameSite, hidden }),
+        { id: 'c', title: 'C', steps: [{ action: 'waitFor', target: { css: '.never' } }] },
+        caseOptions(),
+      );
+      expect(entry.reason).toBe(
+        'Step 1 (waitFor css ".never" to be visible): No element matching css ".never" became visible within 5 s; 2 are in the page, but display: none on div.menu.',
+      );
     }),
   );
 

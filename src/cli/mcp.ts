@@ -1,6 +1,7 @@
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { Effect, Option, Path, Schema } from 'effect';
+import { describeOnScreen } from '../core/index.js';
 import { LEDGER_FILE } from '../store-local/index.js';
 import {
   CaseSpec,
@@ -24,8 +25,8 @@ import { UpdateCheck } from './update-check.js';
  * Replies are one or two plain sentences plus file paths. Never page snapshots, DOM or logs: the
  * caller is a coding agent with a limited context window, and the details live in the run folder.
  * Two exceptions. run_status for an ended run gives a compact evidence pack: per case its status
- * and reason, screenshot IDs, timecodes and a few page facts (see `formatEvidence`), capped and
- * one line per field; the full pack is evidence.json. start_run whose upload files are missing or
+ * and reason, screenshot IDs, timecodes, a few page facts and the steps whose element did not show
+ * on the screen (see `formatEvidence`), each field capped; the full pack is evidence.json. start_run whose upload files are missing or
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
  * one sentence asking the agent to create them, then the project folder.
  * Wherever the report is given, it is its http://127.0.0.1 URL (see `ReportServer`) in place of
@@ -84,9 +85,6 @@ export const formatLedger = (ledger: CaseLedger): string => {
 /** A run counts as passed only when it finished and every case passed. */
 export const allPassed = (ledger: CaseLedger): boolean =>
   ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
-
-/** A status reply lists at most this many cases, those that did not pass first; the rest are counted. */
-export const LISTED_CASES = 10;
 
 /** Screenshot IDs and timecodes listed per case; evidence.json has them all. */
 export const SHOTS_LISTED = 8;
@@ -148,35 +146,45 @@ const detailLine = (c: EvidenceCase): string | undefined => {
 };
 
 /**
- * After the counts of an ended run, the compact evidence pack: two lines per case (cases that did
- * not pass first), at most `LISTED_CASES`, then how many more there are, and a line for a video
- * that is missing or incomplete.
+ * One line per step whose element code measured as not showing on the screen (see `OnScreen`):
+ * data, not a verdict, for the agent to compare with that step's screenshot.
+ */
+const flagLines = (c: EvidenceCase): ReadonlyArray<string> =>
+  c.steps.flatMap((step) => {
+    const seen = step.onScreen === undefined ? undefined : describeOnScreen(step.onScreen);
+    return seen === undefined
+      ? []
+      : [
+          `  step ${step.index} (${oneLine(step.text, 100)}): ${oneLine(seen, 150)}` +
+            (step.shot !== undefined ? `; shot ${step.shot}` : ''),
+        ];
+  });
+
+/**
+ * After the counts of an ended run, the compact evidence pack: every case, two lines each and a
+ * line per flagged step (see `flagLines`), cases that did not pass first, then passed ones with
+ * flags, then the rest; and a line for a video that is missing or incomplete.
  */
 export const formatEvidence = (ledger: CaseLedger, pack: EvidencePack): ReadonlyArray<string> => {
   if (!isOver(ledger)) return [];
+  const flagged = (c: EvidenceCase) => flagLines(c).length > 0;
   const ordered = [
     ...pack.cases.filter((c) => c.status !== 'passed'),
-    ...pack.cases.filter((c) => c.status === 'passed'),
+    ...pack.cases.filter((c) => c.status === 'passed' && flagged(c)),
+    ...pack.cases.filter((c) => c.status === 'passed' && !flagged(c)),
   ];
   const lines = ordered
-    .slice(0, LISTED_CASES)
-    .flatMap((c) => [caseLine(c), detailLine(c)])
+    .flatMap((c) => [caseLine(c), detailLine(c), ...flagLines(c)])
     .filter((line): line is string => line !== undefined);
-  const more = ordered.length - LISTED_CASES;
   const videos = pack.videos.flatMap((v) =>
     v.problem ? [`Video missing or incomplete: ${oneLine(v.problem, REASON_MAX)}`] : [],
   );
-  return [...lines, ...(more > 0 ? [`- and ${more} more; see evidence.json.`] : []), ...videos];
+  return [...lines, ...videos];
 };
 
 /** One line per case that did not pass, for a run without an evidence pack. */
-export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
-  if (!isOver(ledger)) return [];
-  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
-  const lines = notPassing.slice(0, LISTED_CASES).map(caseLine);
-  const more = notPassing.length - LISTED_CASES;
-  return more > 0 ? [...lines, `- and ${more} more; see ledger.json.`] : lines;
-};
+export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> =>
+  isOver(ledger) ? ledger.cases.filter((c) => c.status !== 'passed').map(caseLine) : [];
 
 /** How a reply gives the walkthrough: its URL, or its path when there is no URL. */
 export type WalkthroughLink = 'url' | 'path';
