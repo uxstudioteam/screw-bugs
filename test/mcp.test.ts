@@ -379,7 +379,8 @@ layer(platform)('MCP server', (it) => {
         arguments: { jobId: 'job-1' },
       });
       expect(text(response)).toBe(
-        'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.\n' +
+        'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified; watch it step by ' +
+          'step in walkthrough.html (the path below).\n' +
           '- login (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.\n' +
           '  step 2 at 1500 ms; shots 02-01; timecodes 1300 1500 2200; url https://a.dev/blog; ' +
           'http 404 https://a.dev/blog; text "Page not found"\n' +
@@ -387,7 +388,6 @@ layer(platform)('MCP server', (it) => {
           '  shots 01-01; timecodes 0 1200\n' +
           '/p/.screw-bugs/runs/job-1\n/p/.screw-bugs/runs/job-1/ledger.json\n' +
           '/p/.screw-bugs/runs/job-1/evidence.json\n' +
-          '/p/.screw-bugs/runs/job-1/video/session-1.webm\n' +
           '/p/.screw-bugs/runs/job-1/report.html\n' +
           '/p/.screw-bugs/runs/job-1/walkthrough.html',
       );
@@ -487,7 +487,8 @@ layer(platform)('MCP server', (it) => {
       });
       expect(response.result.isError).toBeFalsy();
       expect(text(response)).toBe(
-        'Findings saved for job job-1; the report now shows them.\n' +
+        'Findings saved for job job-1; the report now shows them, and walkthrough.html plays ' +
+          'the run step by step (the paths below).\n' +
           '1 of 2 highlights could not be drawn (01-01 text "Gone": element not found on this ' +
           'screenshot); the report says so in words.\n' +
           '/p/.screw-bugs/runs/job-1/findings.json\n' +
@@ -516,19 +517,29 @@ layer(platform)('MCP server', (it) => {
   };
 
   it.effect(
-    'run_status and submit_findings give the report and walkthrough URLs after their paths',
+    'run_status and submit_findings give the report and walkthrough URLs in place of their paths',
     () =>
       Effect.gen(function* () {
         const request = yield* connect(ops, reportServer);
         const status = text(
           yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
         );
-        expect(status.split('\n').slice(-4)).toEqual([
-          '/p/.screw-bugs/runs/job-1/report.html',
+        const lines = status.split('\n');
+        expect(lines[0]).toBe(
+          'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified; watch it step ' +
+            'by step in walkthrough.html (the URL below).',
+        );
+        expect(lines.slice(-5)).toEqual([
+          '/p/.screw-bugs/runs/job-1',
+          '/p/.screw-bugs/runs/job-1/ledger.json',
+          '/p/.screw-bugs/runs/job-1/evidence.json',
           'http://127.0.0.1:4321/job-1/report.html',
-          '/p/.screw-bugs/runs/job-1/walkthrough.html',
           'http://127.0.0.1:4321/job-1/walkthrough.html',
         ]);
+        expect(status).not.toContain('/p/.screw-bugs/runs/job-1/report.html');
+        expect(status).not.toContain('/p/.screw-bugs/runs/job-1/walkthrough.html');
+        // The walkthrough plays the video; the bare .webm is not given beside it.
+        expect(status).not.toContain('.webm');
         const saved = text(
           yield* request('tools/call', {
             name: 'submit_findings',
@@ -538,14 +549,20 @@ layer(platform)('MCP server', (it) => {
             },
           }),
         );
+        expect(saved.split('\n')[0]).toBe(
+          'Findings saved for job job-1; the report now shows them, and walkthrough.html plays ' +
+            'the run step by step (the URLs below).',
+        );
         expect(saved).toContain(
-          '/p/.screw-bugs/runs/job-1/report.html\nhttp://127.0.0.1:4321/job-1/report.html\n' +
-            '/p/.screw-bugs/runs/job-1/walkthrough.html\nhttp://127.0.0.1:4321/job-1/walkthrough.html\n',
+          '/p/.screw-bugs/runs/job-1/findings.json\n' +
+            'http://127.0.0.1:4321/job-1/report.html\n' +
+            'http://127.0.0.1:4321/job-1/walkthrough.html\n' +
+            '/p/.screw-bugs/runs/job-1/annotated/01-01.png',
         );
       }),
   );
 
-  it.effect('run_status gives the report path alone when the report server gives no URL', () =>
+  it.effect('run_status gives the report and walkthrough paths when the server gives no URL', () =>
     Effect.gen(function* () {
       const request = yield* connect(ops, { urlOf: () => Effect.succeed(undefined) });
       const status = text(
@@ -557,6 +574,46 @@ layer(platform)('MCP server', (it) => {
         ),
       ).toBe(true);
       expect(status).not.toContain('http://');
+      expect(status.split('\n')[0]).toContain('in walkthrough.html (the path below).');
+    }),
+  );
+
+  it.effect('without a walkthrough, run_status names none and gives the video path', () =>
+    Effect.gen(function* () {
+      const noWalkthrough: Operations['Service'] = {
+        ...ops,
+        runStatus: (jobId, options) =>
+          ops
+            .runStatus(jobId, options)
+            .pipe(Effect.map((status) => ({ ...status, walkthroughPath: undefined }))),
+        submitFindings: (jobId, findings) =>
+          ops
+            .submitFindings(jobId, findings)
+            .pipe(Effect.map((result) => ({ ...result, walkthroughPath: undefined }))),
+      };
+      const request = yield* connect(noWalkthrough, reportServer);
+      const status = text(
+        yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+      );
+      expect(status.split('\n')[0]).toBe(
+        'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.',
+      );
+      expect(status).not.toContain('walkthrough');
+      expect(status.split('\n').slice(-2)).toEqual([
+        '/p/.screw-bugs/runs/job-1/video/session-1.webm',
+        'http://127.0.0.1:4321/job-1/report.html',
+      ]);
+      const saved = text(
+        yield* request('tools/call', {
+          name: 'submit_findings',
+          arguments: {
+            jobId: 'job-1',
+            findings: { headline: 'Login is broken.', fixes: [], cases: [] },
+          },
+        }),
+      );
+      expect(saved.split('\n')[0]).toBe('Findings saved for job job-1; the report now shows them.');
+      expect(saved).not.toContain('walkthrough');
     }),
   );
 
@@ -853,7 +910,8 @@ layer(platform)('MCP server', (it) => {
         yield* real.awaitRun(done.jobId);
         const lines = (yield* status(done.jobId)).split('\n');
         expect(lines[0]).toBe(
-          `Job ${done.jobId} is finished: 1 passed, 0 failed, 0 blocked, 0 not verified.`,
+          `Job ${done.jobId} is finished: 1 passed, 0 failed, 0 blocked, 0 not verified; ` +
+            'watch it step by step in walkthrough.html (the path below).',
         );
         expect(lines[1]).toBe('- page-loads (passed)');
         expect(lines[2]).toMatch(/^ {2}shots 01-01; timecodes /);

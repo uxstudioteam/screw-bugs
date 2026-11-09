@@ -28,9 +28,11 @@ import { UpdateCheck } from './update-check.js';
  * one line per field; the full pack is evidence.json. start_run whose upload files are missing or
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
  * one sentence asking the agent to create them, then the project folder.
- * Wherever a report path is given, its http://127.0.0.1 URL follows on the next line (see
- * `ReportServer`), for browsers built into coding tools, which cannot open file:// pages; then the
- * run's walkthrough (`walkthrough.html`), when it has one, and its URL, the same way.
+ * Wherever the report is given, it is its http://127.0.0.1 URL (see `ReportServer`) in place of
+ * its path, for browsers built into coding tools, which cannot open file:// pages and whose file
+ * viewers do not play its video; the path only when there is no URL. Then the run's walkthrough
+ * (`walkthrough.html`), when it has one, the same way, and the reply's sentence names it as the
+ * place to watch the run.
  */
 
 const input = <S extends Schema.Top & Schema.Codec<unknown, unknown, never, never>>(schema: S) =>
@@ -176,11 +178,32 @@ export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> => {
   return more > 0 ? [...lines, `- and ${more} more; see ledger.json.`] : lines;
 };
 
-/** A status reply: the counts, then the evidence pack (see `formatEvidence`). */
-export const formatStatus = (ledger: CaseLedger, pack?: EvidencePack): string =>
-  [formatLedger(ledger), ...(pack ? formatEvidence(ledger, pack) : formatNotPassing(ledger))].join(
-    '\n',
-  );
+/** How a reply gives the walkthrough: its URL, or its path when there is no URL. */
+export type WalkthroughLink = 'url' | 'path';
+
+/** The counts sentence, saying where to watch the run when it has a walkthrough. */
+const countsSentence = (ledger: CaseLedger, walkthrough: WalkthroughLink | undefined): string => {
+  const counts = formatLedger(ledger);
+  return walkthrough === undefined
+    ? counts
+    : `${trimPeriod(counts)}; watch it step by step in walkthrough.html (the ${
+        walkthrough === 'url' ? 'URL' : 'path'
+      } below).`;
+};
+
+/**
+ * A status reply: the counts (and where to watch the run, when it has a walkthrough), then the
+ * evidence pack (see `formatEvidence`).
+ */
+export const formatStatus = (
+  ledger: CaseLedger,
+  pack?: EvidencePack,
+  walkthrough?: WalkthroughLink,
+): string =>
+  [
+    countsSentence(ledger, walkthrough),
+    ...(pack ? formatEvidence(ledger, pack) : formatNotPassing(ledger)),
+  ].join('\n');
 
 /** Highlights that could not be drawn, for the agent to name better and submit again. */
 const unplacedLine = (marks: FindingsResult['marks']): string | undefined => {
@@ -199,11 +222,20 @@ const unplacedLine = (marks: FindingsResult['marks']): string | undefined => {
   );
 };
 
-/** The reply to saved findings: one sentence, maybe one about highlights, then the paths. */
-export const formatFindings = (result: FindingsResult): string =>
+/**
+ * The reply to saved findings: one sentence (naming the walkthrough as the place to watch the run,
+ * when the reply gives it), maybe one about highlights, then the paths.
+ */
+export const formatFindings = (result: FindingsResult, walkthrough?: WalkthroughLink): string =>
   [
     `Findings saved for job ${result.jobId}; ${
-      result.reportPath ? 'the report now shows them.' : 'the report shows them once it is written.'
+      !result.reportPath
+        ? 'the report shows them once it is written.'
+        : walkthrough === undefined
+          ? 'the report now shows them.'
+          : `the report now shows them, and walkthrough.html plays the run step by step (the ${
+              walkthrough === 'url' ? 'URLs' : 'paths'
+            } below).`
     }`,
     unplacedLine(result.marks),
   ]
@@ -323,22 +355,36 @@ export const makeMcpServer = Effect.gen(function* () {
   const updateCheck = yield* Effect.serviceOption(UpdateCheck);
   // Sent once, when a session connects: only a newer version already known from the cache.
   const instructions = Option.isSome(updateCheck) ? yield* updateCheck.value.notice : undefined;
-  /** A page's path, then its URL on the local report server (for in-tool browsers). */
-  const pageLinks = (file: string | undefined): Effect.Effect<ReadonlyArray<string>> =>
+  /**
+   * A page's URL on the local report server (for in-tool browsers, which cannot open file://
+   * pages, and whose file viewers do not play the page's video), or its path when there is none.
+   */
+  const pageLink = (
+    file: string | undefined,
+  ): Effect.Effect<{ readonly link: string; readonly kind: WalkthroughLink } | undefined> =>
     file === undefined
-      ? Effect.succeed([])
+      ? Effect.succeed(undefined)
       : Option.match(reportServer, {
-          onNone: () => Effect.succeed([file]),
+          onNone: () => Effect.succeed({ link: file, kind: 'path' as const }),
           onSome: (server) =>
-            server.urlOf(file).pipe(Effect.map((url) => (url ? [file, url] : [file]))),
+            server
+              .urlOf(file)
+              .pipe(
+                Effect.map((url) =>
+                  url ? { link: url, kind: 'url' as const } : { link: file, kind: 'path' as const },
+                ),
+              ),
         });
-  /** The report's links, then the walkthrough's. */
+  /** The report's link, then the walkthrough's, and how the walkthrough is given. */
   const reportLinks = (paths: {
     readonly reportPath: string | undefined;
     readonly walkthroughPath: string | undefined;
   }) =>
-    Effect.all([pageLinks(paths.reportPath), pageLinks(paths.walkthroughPath)]).pipe(
-      Effect.map(([report, walkthrough]) => [...report, ...walkthrough]),
+    Effect.all([pageLink(paths.reportPath), pageLink(paths.walkthroughPath)]).pipe(
+      Effect.map(([report, walkthrough]) => ({
+        links: [report, walkthrough].flatMap((page) => (page ? [page.link] : [])),
+        walkthrough: walkthrough?.kind,
+      })),
     );
   // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
   // server was made with (clock, config, logger), not a fresh default runtime.
@@ -373,7 +419,8 @@ export const makeMcpServer = Effect.gen(function* () {
   server.registerTool(
     'run_status',
     {
-      description: 'Get the state and case results of a run by job ID.',
+      description:
+        'Get the state and case results of a run by job ID; an ended run gives its report and video walkthrough URLs.',
       inputSchema: input(RunStatusInput),
     },
     ({ jobId, waitSeconds }) =>
@@ -386,14 +433,18 @@ export const makeMcpServer = Effect.gen(function* () {
             ),
           ),
         ({ ledger, runDir, report, evidence, evidencePath }) =>
-          reply(formatStatus(ledger, evidence), [
+          reply(formatStatus(ledger, evidence, report.walkthrough), [
             runDir,
             path.join(runDir, LEDGER_FILE),
             ...(evidencePath ? [evidencePath] : []),
-            ...evidence.videos.flatMap((v) =>
-              v.path !== undefined && isOver(ledger) ? [path.join(runDir, v.path)] : [],
-            ),
-            ...report,
+            // The raw video only when there is no walkthrough: the walkthrough plays it, with its
+            // steps, and a bare .webm is what agents otherwise show users in its place.
+            ...(report.walkthrough === undefined
+              ? evidence.videos.flatMap((v) =>
+                  v.path !== undefined && isOver(ledger) ? [path.join(runDir, v.path)] : [],
+                )
+              : []),
+            ...report.links,
           ]),
       ),
   );
@@ -415,7 +466,11 @@ export const makeMcpServer = Effect.gen(function* () {
             ),
           ),
         ({ result, report }) =>
-          reply(formatFindings(result), [result.path, ...report, ...result.annotated]),
+          reply(formatFindings(result, report.walkthrough), [
+            result.path,
+            ...report.links,
+            ...result.annotated,
+          ]),
       ),
   );
 

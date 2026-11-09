@@ -38,14 +38,17 @@ All code must:
   One-line descriptions.
 - Replies are 1–2 sentences plus file paths. Never DOM, snapshots or logs.
 - One documented exception: `run_status` for an ended run gives a compact evidence pack. Its first
-  line stays the counts sentence; then, cases that did not pass first, at most 10 cases of two
+  line stays the counts sentence (for a run with a walkthrough, still one sentence, ending
+  `; watch it step by step in walkthrough.html (the URL below).`, or `(the path below)` when
+  there is no URL); then, cases that did not pass first, at most 10 cases of two
   lines each: `- <id> (<status>): <reason>` (reason on one line, cut to 150 characters; no reason
   for passed cases), then one indented line of short `;`-separated fields: the deciding step and
   its timecode, screenshot IDs (at most 8), timecodes in ms (at most 12), the page URL (cut to 100),
   at most 2 HTTP errors, and for a case that did not pass the visible text near where it stopped
   (cut to 100) and the start of the first visible frame's text (`frame "…"`, cut to 100). Then `- and N more; see evidence.json.` and one line per missing or incomplete
-  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video, the report and its
-  URL, then the walkthrough and its URL when the run has one). Never
+  video; then the paths (run folder, `ledger.json`, `evidence.json`, the video only when the run
+  has no walkthrough (the walkthrough plays it), then the report, then the walkthrough when the
+  run has one, each as its URL, see below). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
@@ -55,10 +58,12 @@ All code must:
   with synthetic test content and start again; then the project folder. Never DOM or logs.
   `screw-bugs run` exits with `FilesNeeded` (7), and `--json` lists the files. screw-bugs never
   creates the files itself.
-- Wherever a reply gives a report path (`run_status`, `submit_findings`), the report's
-  `http://127.0.0.1:<port>/…` URL on the MCP server's report server follows it on its own line,
-  for browsers built into coding tools that cannot open `file://`. The server starts on first need,
-  one per MCP process; `SCREW_BUGS_SERVE=0` turns it off (then the path alone). It binds
+- Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's
+  `http://127.0.0.1:<port>/…` URL on the MCP server's report server in place of its path, on its
+  own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
+  do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
+  failed, or it gives none). The CLI's text output, which has no server, gives paths. The server
+  starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
   127.0.0.1, checks the Host header and serves only report files inside `.screw-bugs/runs`.
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
@@ -71,8 +76,10 @@ All code must:
   the project's MCP servers that gave links to it. On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
-- Wherever a reply gives the report's path and URL, the run's `walkthrough.html` and its URL follow
-  (each on its own line), when the run has one.
+- Wherever a reply gives the report, the run's `walkthrough.html` follows on its own line the
+  same way (its URL, else its path), when the run has one, and the reply's sentence names it as
+  where to watch the run (`submit_findings`: `…; the report now shows them, and walkthrough.html
+  plays the run step by step (the URLs below).`).
 - The server's `instructions` (sent once, when a session connects) are empty, except for one
   sentence when the update-check cache already knows a newer version: `screw-bugs <latest> is
   available (you have <current>). To update, run \`<command>\` (ask the user first), then restart
