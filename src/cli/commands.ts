@@ -6,8 +6,16 @@ import { readFindingsFile, readSpecFile } from './config.js';
 import { analyticsEnabled, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, notImplemented } from './failure.js';
-import { allPassed, formatEvidence, formatFindings, formatLedger, serveMcp } from './mcp.js';
+import {
+  allPassed,
+  countsSentence,
+  formatEvidence,
+  formatFindings,
+  serveMcp,
+  type WalkthroughLink,
+} from './mcp.js';
 import { Operations } from './operations.js';
+import { ReportLinks } from './report-links.js';
 import { fileUrl, startReportServer } from './report-server.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
@@ -82,10 +90,55 @@ const statusMark: Record<CaseStatus, string> = {
   not_verified: '-',
 };
 
-/** The counts line, then one line per case; reasons only for cases that did not pass. */
-const formatLedgerHuman = (ledger: CaseLedger): string =>
+/** How the output gives a page: its URL on the project's report server, else its path. */
+interface PageLink {
+  readonly path: string;
+  readonly url: string | undefined;
+  readonly link: string;
+  readonly kind: WalkthroughLink;
+}
+
+/**
+ * A page's URL on the project's report server, starting one when needed (see `ReportLinks`), or
+ * its path when there is no URL.
+ */
+const pageLink = (file: string | undefined): Effect.Effect<PageLink | undefined> =>
+  file === undefined
+    ? Effect.succeed(undefined)
+    : Effect.serviceOption(ReportLinks).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(undefined),
+            onSome: (links) => links.urlOf(file),
+          }),
+        ),
+        Effect.map((url) =>
+          url === undefined
+            ? { path: file, url, link: file, kind: 'path' as const }
+            : { path: file, url, link: url, kind: 'url' as const },
+        ),
+      );
+
+/** The report's link and the walkthrough's. */
+const pageLinks = (paths: {
+  readonly reportPath: string | undefined;
+  readonly walkthroughPath: string | undefined;
+}) =>
+  Effect.all({ report: pageLink(paths.reportPath), walkthrough: pageLink(paths.walkthroughPath) });
+
+/** The `--json` fields for the links: the URLs, when there are. */
+const urlFields = (links: {
+  readonly report: PageLink | undefined;
+  readonly walkthrough: PageLink | undefined;
+}) => ({ reportUrl: links.report?.url, walkthroughUrl: links.walkthrough?.url });
+
+/**
+ * The counts line (naming the walkthrough as where to watch the run, when there is one), then one
+ * line per case; reasons only for cases that did not pass.
+ */
+const formatLedgerHuman = (ledger: CaseLedger, walkthrough: WalkthroughLink | undefined): string =>
   [
-    formatLedger(ledger),
+    countsSentence(ledger, walkthrough),
     ...(ledger.error ? [ledger.error] : []),
     ...ledger.cases.map(
       (c) =>
@@ -171,15 +224,24 @@ const run = Command.make(
           ),
         );
         const passed = allPassed(ledger);
+        const links = yield* pageLinks({ reportPath, walkthroughPath });
         yield* flags.json
-          ? printJson({ ok: passed, jobId, runDir, reportPath, walkthroughPath, ledger })
+          ? printJson({
+              ok: passed,
+              jobId,
+              runDir,
+              reportPath,
+              walkthroughPath,
+              ...urlFields(links),
+              ledger,
+            })
           : Console.log(
               [
-                formatLedgerHuman(ledger),
+                formatLedgerHuman(ledger, links.walkthrough?.kind),
                 runDir,
-                reportPath ??
+                links.report?.link ??
                   `report.html could not be written; try \`screw-bugs report ${jobId}\`.`,
-                ...(walkthroughPath ? [walkthroughPath] : []),
+                ...(links.walkthrough ? [links.walkthrough.link] : []),
               ].join('\n'),
             );
         if (!passed) return yield* new ExitWith({ code: ExitCode.TestsFailed });
@@ -204,6 +266,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
         yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions, title } = job.spec;
       const summary = summaryOf(job.spec);
+      const links = yield* pageLinks({ reportPath, walkthroughPath });
       yield* flags.json
         ? printJson({
             ok: true,
@@ -216,19 +279,20 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             evidencePath,
             reportPath,
             walkthroughPath,
+            ...urlFields(links),
           })
         : Console.log(
             [
               ...(title?.trim() ? [`Title: ${oneLine(title)}`] : []),
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
-              formatLedger(ledger),
+              countsSentence(ledger, links.walkthrough?.kind),
               ...(ledger.error ? [ledger.error] : []),
               ...formatEvidence(ledger, evidence),
               runDir,
               ...(evidencePath ? [evidencePath] : []),
-              ...(reportPath ? [reportPath] : []),
-              ...(walkthroughPath ? [walkthroughPath] : []),
+              ...(links.report ? [links.report.link] : []),
+              ...(links.walkthrough ? [links.walkthrough.link] : []),
             ].join('\n'),
           );
     }),
@@ -316,7 +380,10 @@ const report = Command.make(
             ? printJson({ ok: true, path, markdown })
             : Console.log(markdown.trimEnd());
         }
-        yield* flags.json ? printJson({ ok: true, path, walkthroughPath }) : Console.log(path);
+        const links = yield* pageLinks({ reportPath: path, walkthroughPath });
+        yield* flags.json
+          ? printJson({ ok: true, path, walkthroughPath, ...urlFields(links) })
+          : Console.log(links.report?.link ?? path);
       }),
     ),
 ).pipe(
@@ -343,7 +410,10 @@ const walkthrough = Command.make(
       Effect.gen(function* () {
         const { path, reportPath } = yield* (yield* Operations).walkthrough(flags.jobId);
         if (flags.serve) return yield* serve(path, flags.port, flags.json);
-        yield* flags.json ? printJson({ ok: true, path, reportPath }) : Console.log(path);
+        const links = yield* pageLinks({ reportPath, walkthroughPath: path });
+        yield* flags.json
+          ? printJson({ ok: true, path, reportPath, ...urlFields(links) })
+          : Console.log(links.walkthrough?.link ?? path);
       }),
     ),
 ).pipe(
@@ -360,6 +430,7 @@ const findings = Command.make(
       Effect.gen(function* () {
         const input = yield* readFindingsFile(flags.file);
         const result = yield* (yield* Operations).submitFindings(flags.jobId, input);
+        const links = yield* pageLinks(result);
         yield* flags.json
           ? printJson({
               ok: true,
@@ -367,15 +438,16 @@ const findings = Command.make(
               path: result.path,
               reportPath: result.reportPath,
               walkthroughPath: result.walkthroughPath,
+              ...urlFields(links),
               annotated: result.annotated,
               marks: result.marks,
             })
           : Console.log(
               [
-                formatFindings(result),
+                formatFindings(result, links.walkthrough?.kind),
                 result.path,
-                ...(result.reportPath ? [result.reportPath] : []),
-                ...(result.walkthroughPath ? [result.walkthroughPath] : []),
+                ...(links.report ? [links.report.link] : []),
+                ...(links.walkthrough ? [links.walkthrough.link] : []),
                 ...result.annotated,
               ].join('\n'),
             );

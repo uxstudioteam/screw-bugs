@@ -325,6 +325,7 @@ const holdingServer = () => {
 
 /**
  * Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL.
+ * `onRequest` runs before every request is answered (the detached server's idle timer).
  * `beforeServe` runs between listening and attaching the handler, for tests of that moment.
  */
 export const listen = (
@@ -332,6 +333,7 @@ export const listen = (
   port: number,
   secret?: Uint8Array,
   options: {
+    readonly onRequest?: Effect.Effect<void>;
     readonly beforeServe?: (state: {
       readonly port: number;
       readonly held: () => number;
@@ -354,7 +356,7 @@ export const listen = (
     );
     if ('port' in server.address) bound = server.address.port;
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
-    yield* server.serve(app);
+    yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);
     yield* Effect.sync(() => {
       released = true;
       holding.release();
@@ -507,7 +509,7 @@ export const startReportServer = (
     ),
   );
 
-/** `SCREW_BUGS_SERVE=0` (or false, no, off) turns the MCP server's report URLs off. */
+/** `SCREW_BUGS_SERVE=0` (or false, no, off) turns report URLs off, in MCP replies and CLI output. */
 export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
   Config.map((value) => !['0', 'false', 'no', 'off'].includes(value.trim().toLowerCase())),
   Config.withDefault(true),

@@ -19,8 +19,8 @@ All code must:
   launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
-  (`src/cli/signals.ts`, the process ID layer, and `process.platform` for the user's cache folder
-  in `src/cli/app.ts`), and `node:http`'s `createServer` for the report
+  (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
+  and `process.execPath` for the CLI's detached report server in `src/cli/app.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`, and the input
   observer in an isolated world of it, `src/browser-playwright/input.ts`) are plain browser code.
@@ -62,7 +62,7 @@ All code must:
   `http://127.0.0.1:<port>/…` URL on the MCP server's report server in place of its path, on its
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
-  failed, or it gives none). The CLI's text output, which has no server, gives paths. The server
+  failed, or it gives none). The CLI does the same (see the CLI section). The server
   starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
   127.0.0.1, checks the Host header and serves only report files inside `.screw-bugs/runs`.
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
@@ -152,6 +152,20 @@ All code must:
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
 - `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites only the walkthrough, not the report;
   `--serve` shares `report --serve`'s code and port.
+- Wherever a command's output gives the report or walkthrough (`run`, `status`, `report`,
+  `walkthrough`, `findings`), it gives its URL on the project's report server in place of the path
+  (`--json`: `reportUrl` and `walkthroughUrl` beside the paths, which stay), and the counts or
+  findings sentence names the walkthrough as `run_status` and `submit_findings` do. The server is
+  the one already on the project's stable port when it passes the identity check (an MCP server's
+  or an earlier command's); otherwise the command starts one as a detached process (the hidden
+  command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
+  detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
+  secret and check. It serves only on the stable port (ending at once if that is taken, then the
+  command gives paths) and stops after `IDLE_TIMEOUT` (30 minutes) without a request; an MCP server
+  reuses it and takes the port over when it stops. The command waits for it at most `LINK_WAIT`
+  (2 s) in all, then gives the path. Paths only, starting nothing, with `SCREW_BUGS_SERVE=0`, in CI
+  (`CI=true`) and on Windows (no secret, so it could never be reused). `report --serve` and
+  `walkthrough --serve` are unchanged. `--format markdown` starts nothing.
 - The update check asks `https://registry.npmjs.org/<name>/latest` (3 s timeout) in the
   background, never delaying the MCP server's start or a command's output: on every start when the
   last check that got an answer is 24 hours old, and in a running MCP server daily, or an hour

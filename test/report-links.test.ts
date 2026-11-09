@@ -1,0 +1,286 @@
+import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
+import { expect, layer } from '@effect/vitest';
+import {
+  ConfigProvider,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Scope,
+} from 'effect';
+import { HttpClient } from 'effect/http';
+import { TestClock } from 'effect/testing';
+import { createServer } from 'node:http';
+import {
+  IDLE_TIMEOUT,
+  makeIdleTimer,
+  ReportLinks,
+  ReportServerLauncher,
+  serveDetached,
+} from '../src/cli/report-links.js';
+import { folderOf, servesSameRoot, startReportServer } from '../src/cli/report-server.js';
+import { tempRoot } from './fakes.js';
+
+/** A project with one run that has a report and a walkthrough. */
+const project = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const projectRoot = yield* tempRoot;
+  const runs = path.join(projectRoot, '.screw-bugs', 'runs');
+  const run = path.join(runs, 'job-1');
+  yield* fs.makeDirectory(run, { recursive: true });
+  const report = path.join(run, 'report.html');
+  const walkthrough = path.join(run, 'walkthrough.html');
+  yield* fs.writeFileString(report, '<title>report</title>');
+  yield* fs.writeFileString(walkthrough, '<title>walkthrough</title>');
+  return { projectRoot, runs, report, walkthrough };
+});
+
+/** A port nothing listens on: one the system just gave out and that was closed again. */
+const freePort = Effect.scoped(
+  NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' }).pipe(
+    Effect.map((server) => ('port' in server.address ? server.address.port : 0)),
+  ),
+);
+
+/** The body `url` answers with, or undefined when nothing answers. */
+const fetchText = (url: string) =>
+  HttpClient.get(url).pipe(
+    Effect.flatMap((response) => response.text),
+    Effect.option,
+    Effect.map(Option.getOrUndefined),
+  );
+
+/** Whether this folder's server answers the identity check on `port`. */
+const answers = (runs: string, port: number) =>
+  Effect.gen(function* () {
+    const folder = yield* folderOf(runs);
+    return yield* servesSameRoot(port, folder.rootId, Option.getOrThrow(folder.secret));
+  });
+
+/**
+ * A launcher that counts its launches and does `launch` for each: in tests it never starts a
+ * process; it runs the detached server in this one, in the test's scope, or nothing at all.
+ */
+const fakeLauncher = (
+  launch: (root: string) => Effect.Effect<void, unknown, FileSystem.FileSystem | Path.Path>,
+) => {
+  const launched: Array<string> = [];
+  return {
+    launched,
+    layer: Layer.succeed(ReportServerLauncher, {
+      launch: (root) =>
+        Effect.sync(() => launched.push(root)).pipe(
+          Effect.andThen(launch(root)),
+          Effect.as(0),
+          Effect.provide(NodeServices.layer),
+        ),
+    }),
+  };
+};
+
+/** The URLs of the report and the walkthrough that `ReportLinks` gives. */
+const urlsWith = (
+  projectRoot: string,
+  files: ReadonlyArray<string>,
+  launcher: Layer.Layer<ReportServerLauncher>,
+  options: {
+    readonly env?: Record<string, string>;
+    readonly preferredPort?: number;
+    readonly windows?: boolean;
+    readonly wait?: Duration.Duration;
+  } = {},
+) =>
+  Effect.forEach(files, (file) => ReportLinks.use((links) => links.urlOf(file))).pipe(
+    Effect.provide(
+      ReportLinks.layer(projectRoot, {
+        ...(options.preferredPort === undefined ? {} : { preferredPort: options.preferredPort }),
+        ...(options.windows === undefined ? {} : { windows: options.windows }),
+        ...(options.wait === undefined ? {} : { wait: options.wait }),
+      }).pipe(
+        Layer.provide(launcher),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
+      ),
+    ),
+  );
+
+layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report links', (it) => {
+  it.effect('the idle timer ends IDLE_TIMEOUT after the last request', () =>
+    Effect.gen(function* () {
+      const timer = yield* makeIdleTimer(IDLE_TIMEOUT);
+      const idle = yield* Effect.forkChild(timer.idle);
+      yield* TestClock.adjust(Duration.minutes(20));
+      yield* timer.touch;
+      yield* TestClock.adjust(Duration.minutes(20));
+      // 40 minutes in, but only 20 since the last request.
+      expect(idle.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(Duration.minutes(10));
+      expect(Exit.isSuccess(yield* Fiber.await(idle))).toBe(true);
+    }),
+  );
+
+  it.effect('the detached server serves on the stable port and stops after idling', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const port = yield* freePort;
+      const served = yield* Effect.forkChild(serveDetached(runs, { preferredPort: port }));
+      const url = `http://127.0.0.1:${port}/job-1/report.html`;
+      // Real I/O: let it bind.
+      let page: string | undefined;
+      for (let i = 0; i < 100 && page === undefined; i++) {
+        yield* TestClock.withLive(Effect.sleep('10 millis'));
+        page = yield* fetchText(url);
+      }
+      expect(page).toBe('<title>report</title>');
+      expect(yield* answers(runs, port)).toBe(true);
+      // Each request (the identity check too) restarts the idle time.
+      yield* TestClock.adjust(Duration.minutes(29));
+      expect(yield* fetchText(url)).toBe('<title>report</title>');
+      yield* TestClock.adjust(Duration.minutes(29));
+      expect(served.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(Duration.minutes(2));
+      expect(yield* Fiber.join(served)).toBe(true);
+      // Its socket is closed: nothing answers.
+      expect(yield* fetchText(url)).toBeUndefined();
+    }),
+  );
+
+  it.effect('the detached server ends at once when the port is taken or on Windows', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const scope = yield* Scope.make();
+      const taken = yield* startReportServer(runs, { port: 0 }).pipe(Scope.provide(scope));
+      const port = Number(new URL(taken.base).port);
+      expect(yield* serveDetached(runs, { preferredPort: port })).toBe(false);
+      yield* Scope.close(scope, Exit.void);
+      expect(yield* serveDetached(runs, { preferredPort: port, windows: true })).toBe(false);
+    }),
+  );
+
+  it.effect('reuses a server of the folder already on the port, starting nothing', () =>
+    Effect.gen(function* () {
+      const { projectRoot, runs, report, walkthrough } = yield* project;
+      const { base } = yield* startReportServer(runs, { port: 0 });
+      const launcher = fakeLauncher(() => Effect.void);
+      const urls = yield* urlsWith(projectRoot, [report, walkthrough], launcher.layer, {
+        preferredPort: Number(new URL(base).port),
+      });
+      expect(urls).toEqual([`${base}/job-1/report.html`, `${base}/job-1/walkthrough.html`]);
+      expect(launcher.launched).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('starts a detached server when none answers, once, and gives its URLs', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report, walkthrough } = yield* project;
+        const port = yield* freePort;
+        const scope = yield* Scope.make();
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(scope), Effect.asVoid),
+        );
+        const urls = yield* urlsWith(projectRoot, [report, walkthrough], launcher.layer, {
+          preferredPort: port,
+        });
+        const base = `http://127.0.0.1:${port}`;
+        expect(urls).toEqual([`${base}/job-1/report.html`, `${base}/job-1/walkthrough.html`]);
+        expect(launcher.launched).toEqual([runs]);
+        expect(yield* fetchText(urls[1]!)).toBe('<title>walkthrough</title>');
+        yield* Scope.close(scope, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('gives no URL when the server it started does not answer in time', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, report } = yield* project;
+        const launcher = fakeLauncher(() => Effect.void);
+        const started = Date.now();
+        const urls = yield* urlsWith(projectRoot, [report], launcher.layer, {
+          preferredPort: yield* freePort,
+          wait: Duration.millis(300),
+        });
+        expect(urls).toEqual([undefined]);
+        expect(launcher.launched).toHaveLength(1);
+        expect(Date.now() - started).toBeLessThan(2000);
+      }),
+    ),
+  );
+
+  it.effect('gives no URL when the start fails', () =>
+    Effect.gen(function* () {
+      const { projectRoot, report } = yield* project;
+      const launcher = fakeLauncher(() => Effect.fail('spawn failed'));
+      const urls = yield* urlsWith(projectRoot, [report], launcher.layer, {
+        preferredPort: yield* freePort,
+      });
+      expect(urls).toEqual([undefined]);
+      expect(launcher.launched).toHaveLength(1);
+    }),
+  );
+
+  it.effect('starts nothing with SCREW_BUGS_SERVE=0, in CI, on Windows or without runs', () =>
+    Effect.gen(function* () {
+      const { projectRoot, report } = yield* project;
+      const launcher = fakeLauncher(() => Effect.die('must not start'));
+      const port = yield* freePort;
+      for (const options of [
+        { env: { SCREW_BUGS_SERVE: '0' } },
+        { env: { CI: 'true' } },
+        { windows: true },
+      ]) {
+        expect(
+          yield* urlsWith(projectRoot, [report], launcher.layer, {
+            ...options,
+            preferredPort: port,
+          }),
+        ).toEqual([undefined]);
+      }
+      const empty = yield* tempRoot;
+      expect(
+        yield* urlsWith(empty, ['/nowhere/report.html'], launcher.layer, { preferredPort: port }),
+      ).toEqual([undefined]);
+      expect(launcher.launched).toEqual([]);
+    }),
+  );
+
+  it.effect('the launcher starts a detached process that outlives its scope', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const root = yield* tempRoot;
+        // Boundary (test): a plain Node child that waits, and signals to see whether it lives.
+        const pid = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+          Effect.provide(
+            ReportServerLauncher.layer(process.execPath, [
+              '-e',
+              'setTimeout(() => {}, 20000)',
+            ]).pipe(Layer.provide(NodeServices.layer)),
+          ),
+        );
+        const alive = () => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        yield* Effect.sleep('200 millis').pipe(
+          Effect.map(alive),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (alive()) process.kill(pid, 'SIGKILL');
+            }),
+          ),
+          Effect.map((wasAlive) => expect(wasAlive).toBe(true)),
+        );
+      }),
+    ),
+  );
+});

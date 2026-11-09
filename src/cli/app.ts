@@ -1,5 +1,5 @@
 import { NodeHttpClient } from '@effect/platform-node';
-import { Console, Duration, Effect, Layer, Option } from 'effect';
+import { Console, Duration, Effect, Layer, Option, Path } from 'effect';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
@@ -10,6 +10,7 @@ import { ExitCode } from './exit-codes.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { RunningBuild, short } from './build-info.js';
+import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './report-links.js';
 import { ReportServer } from './report-server.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
@@ -32,6 +33,19 @@ const AppVersionLive = Layer.effect(
 const UpdateCheckLive = UpdateCheck.layer(process.platform).pipe(
   Layer.provide(NodeHttpClient.layerNodeHttp),
   Layer.provideMerge(RunningBuild.layer),
+);
+
+/**
+ * Starts the CLI's detached report server (see `ReportLinks`) as this same program: this Node
+ * executable running `main.js` beside this file. Boundary: `process.execPath`, the running Node
+ * executable, has no Effect service.
+ */
+const ReportServerLauncherLive = Layer.unwrap(
+  Path.Path.use((path) => path.fromFileUrl(new URL('./main.js', import.meta.url))).pipe(
+    Effect.map((main) =>
+      ReportServerLauncher.layer(process.execPath, [main, SERVE_REPORTS_COMMAND]),
+    ),
+  ),
 );
 
 /**
@@ -58,6 +72,8 @@ export const appLayer = (projectRoot: string) =>
     Layer.provideMerge(PackageInfo.layer),
     // Starts nothing until the MCP server first gives a report URL.
     Layer.merge(ReportServer.layer(projectRoot)),
+    // Starts nothing until a CLI command first gives a report URL.
+    Layer.merge(ReportLinks.layer(projectRoot).pipe(Layer.provide(ReportServerLauncherLive))),
   );
 
 /**
