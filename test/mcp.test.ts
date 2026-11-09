@@ -1,7 +1,7 @@
 import { NodeServices } from '@effect/platform-node';
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Clock, DateTime, Effect, Fiber, Layer, Path, Queue } from 'effect';
+import { Clock, DateTime, Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
@@ -23,6 +23,7 @@ import { AccountBookLocal } from '../src/store-local/index.js';
 import {
   AccountBookEmpty,
   browserHangingAfterFirstPage,
+  BrowserWithoutVideo,
   NotifierSilent,
   storageAt,
   storageInMemory,
@@ -782,6 +783,41 @@ layer(platform)('MCP server', (it) => {
         expect(text(absolute)).toContain(
           '"/etc/passwd" is absolute; give a path relative to the project',
         );
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run starts nothing when video cannot be recorded, and says how to fix it', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const app = Operations.layer(root).pipe(
+        Layer.provide(Engine.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            BrowserWithoutVideo,
+            storageAt(root),
+            AccountBookLocal(root),
+            NotifierSilent,
+            ReportRendererHtml,
+          ),
+        ),
+        Layer.provideMerge(platform),
+      );
+      yield* Effect.gen(function* () {
+        const request = yield* connect(yield* Operations);
+        const response = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: { url: 'https://a.dev/', summary: 'The home page loads.' },
+        });
+        expect(response.result.isError).toBe(true);
+        expect(text(response)).toBe(
+          "Nothing was started: Playwright's ffmpeg is missing (looked for /cache/ffmpeg-1/ffmpeg), " +
+            'and screw-bugs records every run as a video with it. Run ' +
+            '`npx -y playwright-core@1.0.0 install ffmpeg` to download it, then start the run again.',
+        );
+        expect(yield* fs.exists(path.join(root, '.screw-bugs', 'runs'))).toBe(false);
       }).pipe(Effect.provide(app));
     }),
   );
