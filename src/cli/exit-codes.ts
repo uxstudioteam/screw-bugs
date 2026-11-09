@@ -7,7 +7,10 @@ export const ExitCode = {
   Usage: 2,
   /** `screw-bugs.json` is missing or invalid. */
   Config: 3,
-  /** `doctor` found something missing (Node, browser, disk). */
+  /**
+   * `doctor` found something missing (Node, browser, ffmpeg for video, disk), or a run could not
+   * start because the machine cannot record its video.
+   */
   NotReady: 4,
   /** The command exists but is not built yet. */
   NotImplemented: 5,

@@ -388,6 +388,17 @@ export class Operations extends Context.Service<
             ].join('\n'),
           });
 
+        /** Nothing started: the machine cannot record the run's video. */
+        const videoUnavailable = (video: { readonly problem: string; readonly command: string }) =>
+          new Failure({
+            code: ExitCode.NotReady,
+            reason: 'video_unavailable',
+            message:
+              `Nothing was started: ${video.problem}, and screw-bugs records every run as a video with it. ` +
+              `Run \`${video.command}\` to download it, then start the run again.`,
+            details: { command: video.command },
+          });
+
         return Operations.of({
           doctor: runDoctor(
             projectRoot,
@@ -451,6 +462,9 @@ export class Operations extends Context.Service<
                 ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
                 ...(input.summary !== undefined ? { summary: input.summary } : {}),
               }).pipe(Effect.mapError(invalidInput));
+              // Every run is recorded as video; nothing starts without the means to record it.
+              const video = yield* browser.videoSupport;
+              if (!video.ok) return yield* videoUnavailable(video);
               // Upload files are the caller's to make; nothing starts until every one will do.
               const uploads = yield* platform(checkUploads(projectRoot, spec));
               if (uploads.needed.length > 0) return yield* filesNeeded(projectRoot, uploads.needed);

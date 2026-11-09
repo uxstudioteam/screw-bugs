@@ -3,6 +3,7 @@ import { statfs } from 'node:fs/promises';
 import { Effect, type FileSystem, type Path } from 'effect';
 import {
   type FfmpegLookup,
+  ffmpegProblem,
   findFfmpeg,
   installBrowserCommand,
   installFfmpegCommand,
@@ -52,22 +53,18 @@ export const checkBrowser = (found: BrowserInfo | undefined, installCommand: str
         },
       };
 
-/** A warning, not a failure: without ffmpeg runs still work, only without a video. */
+/** A failure: every run is recorded as video, so without ffmpeg no run starts. */
 export const checkVideo = (lookup: FfmpegLookup, installCommand: string): DoctorCheck =>
   lookup.found
     ? { id: 'video', ok: true, detail: 'Video recording available' }
     : {
         id: 'video',
         ok: false,
-        severity: 'warning',
-        detail:
-          lookup.path === undefined
-            ? "Playwright's ffmpeg could not be looked up, so runs may have no video."
-            : `Playwright's ffmpeg is missing (looked for ${lookup.path}), so runs will have no video.`,
+        detail: `${ffmpegProblem(lookup)}, so screw-bugs cannot record runs and will not start one.`,
         fix: {
           action: "Download Playwright's ffmpeg with the command.",
           command: installCommand,
-          why: 'screw-bugs records each browser session as a video with it; runs still work without one.',
+          why: 'screw-bugs records every browser session as a video with it; runs need that video.',
         },
       };
 

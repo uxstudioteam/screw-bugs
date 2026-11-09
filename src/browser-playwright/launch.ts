@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
-import { Browser, BrowserNotFound, type BrowserKind } from '../core/index.js';
+import { Browser, BrowserNotFound, type BrowserKind, type VideoSupport } from '../core/index.js';
 import { annotateAll } from './annotate.js';
 import { deviceLabel, newSession } from './page.js';
 
@@ -72,16 +72,35 @@ const open = (options: { readonly headed: boolean }) =>
     })),
   );
 
-/** Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. */
-export const BrowserPlaywright = Layer.succeed(Browser, {
-  detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
-  open,
-  deviceLabel,
-  annotate: (jobs) =>
-    Effect.scoped(
-      launchAny(false).pipe(Effect.flatMap(({ browser }) => annotateAll(browser, jobs))),
-    ),
-});
+/**
+ * Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. Needs the
+ * platform (`FileSystem`, `Path`) to find Playwright's ffmpeg.
+ */
+export const BrowserPlaywright = Layer.effect(
+  Browser,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const videoSupport: Effect.Effect<VideoSupport> = Effect.gen(function* () {
+      const lookup = yield* findFfmpeg;
+      if (lookup.found) return { ok: true } as const;
+      return { ok: false, problem: ffmpegProblem(lookup), command: yield* installFfmpegCommand };
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    return {
+      detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
+      videoSupport,
+      open,
+      deviceLabel,
+      annotate: (jobs) =>
+        Effect.scoped(
+          launchAny(false).pipe(Effect.flatMap(({ browser }) => annotateAll(browser, jobs))),
+        ),
+    };
+  }),
+);
 
 const PlaywrightPackage = Schema.Struct({ version: Schema.String });
 
@@ -118,6 +137,12 @@ export interface FfmpegLookup {
   readonly found: boolean;
   readonly path: string | undefined;
 }
+
+/** What is wrong when Playwright's ffmpeg is not found, as a clause: no full stop. */
+export const ffmpegProblem = (lookup: FfmpegLookup): string =>
+  lookup.path === undefined
+    ? "Playwright's ffmpeg could not be looked up"
+    : `Playwright's ffmpeg is missing (looked for ${lookup.path})`;
 
 /** The part of Playwright's internal registry that finds its ffmpeg. */
 interface PlaywrightBundle {

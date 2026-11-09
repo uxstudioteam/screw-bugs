@@ -170,8 +170,12 @@ All code must:
   (drive letter or UNC) it is never `cd …&&`: in cmd that does not change the drive, and `cd /d`
   is not PowerShell's or Git Bash's. The command is given alone, with `in the folder <path>` in
   the text (doctor's action, the MCP instructions' sentence, the CLI line).
-- `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (Playwright's
-  ffmpeg, without which runs have no video) never fails doctor or changes its exit code.
+- `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
+  check) never fails doctor or changes its exit code.
+- Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
+  `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
+  give the download command, and a session whose recording cannot start fails instead of running
+  unrecorded.
 
 ## CI and repo
 

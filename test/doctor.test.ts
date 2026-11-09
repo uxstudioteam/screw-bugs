@@ -79,24 +79,26 @@ describe('doctor', () => {
     }).pipe(Effect.provide(Layer.mergeAll(BrowserMissing, platform))),
   );
 
-  it.effect('warns without ffmpeg, with the download command, and stays ok', () =>
+  it.effect('fails without ffmpeg, with the download command', () =>
     Effect.gen(function* () {
       const report = yield* runDoctor(process.cwd(), ffmpegMissing);
       const video = report.checks.find((c) => c.id === 'video');
       expect(video?.ok).toBe(false);
-      expect(video?.severity).toBe('warning');
+      // A failure, not a warning: runs need their video, and none starts without it.
+      expect(video?.severity).toBeUndefined();
       expect(video?.detail).toBe(
-        "Playwright's ffmpeg is missing (looked for /cache/ffmpeg-1/ffmpeg), so runs will have no video.",
+        "Playwright's ffmpeg is missing (looked for /cache/ffmpeg-1/ffmpeg), so screw-bugs cannot record runs and will not start one.",
       );
       expect(video?.fix?.command).toMatch(ffmpegCommand);
-      // A warning does not make doctor fail (its exit code stays 0).
-      expect(report.ok).toBe(true);
+      expect(video?.fix?.why).not.toMatch(/still work/);
+      expect(report.ok).toBe(false);
     }).pipe(Effect.provide(Layer.mergeAll(BrowserFound, platform))),
   );
 
-  it('warns when ffmpeg could not be looked up at all', () => {
+  it('fails when ffmpeg could not be looked up at all', () => {
     const check = checkVideo({ found: false, path: undefined }, 'npx install ffmpeg');
-    expect(check.severity).toBe('warning');
+    expect(check.ok).toBe(false);
+    expect(check.severity).toBeUndefined();
     expect(check.detail).toMatch(/could not be looked up/);
   });
 

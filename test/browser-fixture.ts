@@ -1,7 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll } from '@effect/vitest';
-import { Config, Effect, Option } from 'effect';
+import { NodeServices } from '@effect/platform-node';
+import { Config, Effect, Layer, Option } from 'effect';
 import { BrowserPlaywright } from '../src/browser-playwright/index.js';
 import { Browser } from '../src/core/index.js';
 
@@ -543,7 +544,7 @@ export const found = await Effect.runPromise(
   Effect.gen(function* () {
     return yield* (yield* Browser).detect;
   }).pipe(
-    Effect.provide(BrowserPlaywright),
+    Effect.provide(BrowserPlaywright.pipe(Layer.provide(NodeServices.layer))),
     Effect.orElseSucceed(() => undefined),
   ),
 );
