@@ -93,6 +93,8 @@ const urlsWith = (
     readonly preferredPort?: number;
     readonly windows?: boolean;
     readonly wait?: Duration.Duration;
+    /** Instead of the real filesystem. */
+    readonly fileSystem?: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>;
   } = {},
 ) =>
   Effect.forEach(files, (file) => ReportLinks.use((links) => links.urlOf(file))).pipe(
@@ -103,6 +105,7 @@ const urlsWith = (
         ...(options.wait === undefined ? {} : { wait: options.wait }),
       }).pipe(
         Layer.provide(launcher),
+        Layer.provide(options.fileSystem ?? Layer.empty),
         Layer.provide(NodeServices.layer),
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
       ),
@@ -210,6 +213,34 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         expect(launcher.launched).toHaveLength(1);
         expect(Date.now() - started).toBeLessThan(2000);
       }),
+    ),
+  );
+
+  it.effect('gives no URL within its wait while the filesystem stalls cleaning up', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, report } = yield* project;
+        const launcher = fakeLauncher(() => Effect.die('must not start'));
+        // The real filesystem, except that removing the secret's temporary file never ends.
+        const stalled = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            remove: ((file, options) =>
+              file.endsWith('.tmp')
+                ? Effect.never
+                : fs.remove(file, options)) satisfies FileSystem.FileSystem['remove'],
+          })),
+        );
+        const started = Date.now();
+        const urls = yield* urlsWith(projectRoot, [report], launcher.layer, {
+          preferredPort: yield* freePort,
+          wait: Duration.millis(50),
+          fileSystem: stalled,
+        });
+        expect(urls).toEqual([undefined]);
+        expect(Date.now() - started).toBeLessThan(1000);
+      }).pipe(Effect.timeout('5 seconds')),
     ),
   );
 

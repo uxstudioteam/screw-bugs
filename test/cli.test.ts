@@ -772,7 +772,7 @@ layer(NodeServices.layer)('cli', (it) => {
       );
       expect((yield* printedBy(['findings', jobId, file])).out.split('\n')).toEqual([
         `Findings saved for job ${jobId}; the report now shows them, and walkthrough.html plays ` +
-          'the run step by step (the URLs below).',
+          'the run step by step (the links below).',
         path.join(dir, 'findings.json'),
         reportUrl,
         walkthroughUrl,

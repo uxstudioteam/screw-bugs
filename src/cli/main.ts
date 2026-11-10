@@ -1,5 +1,5 @@
 import { NodeServices } from '@effect/platform-node';
-import { Effect, Path, Stdio } from 'effect';
+import { Effect, Option, Path, Schema, Stdio } from 'effect';
 import { appLayer, runCli } from './app.js';
 import { ExitCode } from './exit-codes.js';
 import { SERVE_REPORTS_COMMAND, serveDetached } from './report-links.js';
@@ -12,9 +12,15 @@ runMain(
     // The hidden command a CLI command starts its detached report server with (see
     // `ReportLinks`): the absolute path of the runs folder, nothing else; no app layer.
     if (args[0] === SERVE_REPORTS_COMMAND) {
-      const root = args[1];
-      if (args.length !== 2 || root === undefined || !path.isAbsolute(root)) return ExitCode.Usage;
-      yield* serveDetached(root);
+      const ServeReportsArgs = Schema.Tuple([
+        Schema.Literal(SERVE_REPORTS_COMMAND),
+        Schema.String.check(
+          Schema.makeFilter((root: string) => path.isAbsolute(root) || 'an absolute path'),
+        ),
+      ]);
+      const decoded = yield* Schema.decodeUnknownEffect(ServeReportsArgs)(args).pipe(Effect.option);
+      if (Option.isNone(decoded)) return ExitCode.Usage;
+      yield* serveDetached(decoded.value[1]);
       return ExitCode.Ok;
     }
     // With no arguments, `resolve` is the working directory: the project screw-bugs runs in.
