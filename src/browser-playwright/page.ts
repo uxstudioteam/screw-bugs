@@ -2696,38 +2696,50 @@ const REPAINT_EVERY_MS = 50;
  * sending frames; then the first frame was the first page's, after its load, and every step came
  * up on the video early by that long: a field filled on the video while the walkthrough still
  * played the step before. So the blank tab is repainted (white and almost white, by turns) until
- * a frame comes, before any page of the run loads. A listener that starts after a frame is
- * handed the latest one at once, which for a blank tab is its first. Frame times are the
- * browser's wall clock, the one `Clock` reads in a run.
- *
- * Boundary: Playwright's screencast is promises and a callback.
+ * a frame comes, before any page of the run loads; a repaint that only arrives once a page has
+ * loaded leaves it alone. A listener that starts after a frame is handed the latest one at once,
+ * which for a blank tab is its first. Frame times are the browser's wall clock, the one `Clock`
+ * reads in a run. The listener is let go of when this ends, timed out or not.
  */
-const firstFrameAt = (page: Page) =>
-  Effect.tryPromise(async (signal) => {
+export const firstFrameAt = (page: Page) =>
+  Effect.gen(function* () {
     let frame: number | undefined;
     let seen: () => void = () => undefined;
+    // Boundary: Playwright hands frames to a callback.
     const first = new Promise<void>((resolve) => {
       seen = resolve;
     });
-    signal.addEventListener('abort', () => seen());
-    const listening = await page.screencast.start({
-      onFrame: ({ timestamp }) => {
-        frame ??= timestamp;
-        seen();
-      },
-    });
-    try {
-      for (let turn = 0; frame === undefined && !signal.aborted; turn++) {
-        await page.evaluate(
-          `document.documentElement.style.backgroundColor = '${turn % 2 === 1 ? '#fff' : '#fefefe'}'`,
-        );
-        await Promise.race([first, new Promise((wait) => setTimeout(wait, REPAINT_EVERY_MS))]);
-      }
-      return frame;
-    } finally {
-      await listening.dispose().catch(() => undefined);
+    yield* Effect.acquireRelease(
+      attempt(
+        () =>
+          page.screencast.start({
+            onFrame: ({ timestamp }) => {
+              frame ??= timestamp;
+              seen();
+            },
+          }),
+        firstLine,
+      ),
+      (listening) =>
+        attempt(() => listening.dispose(), firstLine).pipe(
+          Effect.timeoutOption(ACTION_TIMEOUT_MS),
+          Effect.ignore,
+        ),
+    );
+    for (let turn = 0; frame === undefined; turn++) {
+      const color = turn % 2 === 1 ? '#fff' : '#fefefe';
+      yield* attempt(
+        () =>
+          page.evaluate(
+            `location.href === 'about:blank' && (document.documentElement.style.backgroundColor = '${color}')`,
+          ),
+        firstLine,
+      ).pipe(Effect.ignore);
+      yield* Effect.promise(() => first).pipe(Effect.timeoutOption(REPAINT_EVERY_MS));
     }
+    return frame;
   }).pipe(
+    Effect.scoped,
     Effect.timeoutOption(FIRST_FRAME_TIMEOUT_MS),
     Effect.map((first) => (first._tag === 'Some' ? first.value : undefined)),
     Effect.orElseSucceed(() => undefined),
