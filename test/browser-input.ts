@@ -164,7 +164,7 @@ export const unchanged = <A extends { readonly error: string | undefined }>(
     // and merges those that come before it is sent, so their count varies between two runs
     // that are both unwatched (a fill gives its field two or three, by how its tasks fall).
     // What a page does with them is checked by what it shows (see the test of a page that
-    // follows its selection).
+    // follows its selection, which waits for each step's to be sent so that its count is fixed).
     const selected = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
       [...new Set(got.filter((e) => e[0] === selection).map((e) => e[4]))].sort();
     expect(selected(watched.got)).toEqual(selected(plain.got));
