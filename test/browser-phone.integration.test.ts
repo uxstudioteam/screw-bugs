@@ -506,9 +506,25 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
             `s.addEventListener('click', () => { d.textContent = 'Saved ' + n.value.slice(n.selectionStart, n.selectionEnd) })</script>`,
           (on) =>
             Effect.gen(function* () {
+              // Each step waits until the page has shown its selection. The browser sends
+              // `selectionchange` from a queued task and merges changes made before that task
+              // runs, so, on a busy machine, a press that comes before the fill's event is sent
+              // gives the page one event for both, with or without recording (which only shifts
+              // how often that race is lost), and two fewer changes to the page. Waiting makes
+              // the page get one event per step, every time: each step here moves the selection
+              // once, the fill too because the field is empty (its select-all moves nothing).
+              // A fill into a field with text moves it twice, which these waits would not keep
+              // apart. Boundary: Playwright's API is promises.
+              const shows = (text: string) =>
+                Effect.tryPromise(() =>
+                  on.pw.waitForFunction(`o.textContent === ${JSON.stringify(text)}`),
+                );
               const into = yield* on.session.page.click({ css: '#n' });
+              yield* shows('n 0-0');
               yield* on.session.page.fill({ label: 'Name' }, 'Ada');
+              yield* shows('n 3-3');
               const select = yield* on.session.page.press('Shift+ArrowLeft');
+              yield* shows('n 2-3');
               const save = yield* on.session.page.click({ role: 'button', name: 'Save' });
               return { error: undefined, traces: { into, select, save } };
             }),
