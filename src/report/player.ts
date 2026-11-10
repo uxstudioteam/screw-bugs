@@ -1,4 +1,5 @@
 import type { ReportBundle } from '../schema/index.js';
+import type { Assets } from './assets.js';
 import { html, icon, safeRelative, type Value } from './markup.js';
 import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
 
@@ -10,16 +11,16 @@ import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint 
  * switches its source to the session of what is played.
  */
 
-/** A session whose video can be played here: its number and relative path. */
+/** A session whose video can be played here: its number and its URL (its relative path locally). */
 export interface Playable {
   readonly number: number;
   readonly src: string;
 }
 
-export const playableSessions = (bundle: ReportBundle): ReadonlyArray<Playable> =>
+export const playableSessions = (bundle: ReportBundle, assets: Assets): ReadonlyArray<Playable> =>
   (bundle.ledger.sessions ?? []).flatMap((session) => {
-    const src = safeRelative(session.video);
-    return src === undefined ? [] : [{ number: session.number, src }];
+    const path = safeRelative(session.video);
+    return path === undefined ? [] : [{ number: session.number, src: assets.url(path) }];
   });
 
 /**

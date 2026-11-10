@@ -1,0 +1,290 @@
+import { describe, expect, it } from '@effect/vitest';
+import { Schema } from 'effect';
+import {
+  AssetBaseUrl,
+  renderHtmlReport,
+  renderWalkthrough,
+  REPORT_CSP,
+  reportCsp,
+  WALKTHROUGH_CSP,
+  walkthroughCsp,
+} from '../src/report/index.js';
+import {
+  type CaseLedger,
+  type JobRecord,
+  type ReportBundle,
+  reportBundleOf,
+  runFiles,
+} from '../src/schema/index.js';
+
+const job: JobRecord = {
+  jobId: '20261103-101500-ab12' as never,
+  createdAt: '2026-11-03T10:15:00.000Z',
+  spec: {
+    version: 1,
+    url: 'https://a.dev/',
+    cases: [
+      {
+        id: 'note',
+        title: 'Adding a note',
+        steps: [
+          { action: 'goto', url: '/notes' },
+          { action: 'fill', target: { label: 'Note' }, value: 'a line' },
+          { action: 'click', target: { role: 'button', name: 'Save' } },
+        ],
+      },
+      {
+        id: 'saved',
+        title: 'The note shows in the list',
+        steps: [
+          { action: 'goto', url: '/notes' },
+          { action: 'expectText', text: 'a line' },
+        ],
+      },
+    ],
+  },
+};
+
+const shot = (id: string, path: string, step: number, atMs: number) => ({
+  id,
+  path,
+  name: `step${step}`,
+  kind: 'step' as const,
+  step,
+  fullPage: false,
+  width: 1280,
+  height: 800,
+  target: { x: 128, y: 80, width: 640, height: 40 },
+  targetAtMs: atMs,
+  atMs,
+});
+
+const ledger: CaseLedger = {
+  jobId: job.jobId,
+  state: 'finished',
+  startedAt: '2026-11-03T10:15:01.000Z',
+  finishedAt: '2026-11-03T10:15:20.000Z',
+  sessions: [
+    {
+      number: 1,
+      startedAt: '2026-11-03T10:15:01.000Z',
+      video: 'video/session-1.webm',
+      durationMs: 9000,
+      videoDurationMs: 9000,
+    },
+    {
+      number: 2,
+      startedAt: '2026-11-03T10:15:11.000Z',
+      video: 'video/session-2.webm',
+      durationMs: 8000,
+      videoDurationMs: 8000,
+    },
+  ],
+  cases: [
+    {
+      id: 'note',
+      title: 'Adding a note',
+      status: 'passed',
+      session: 1,
+      startMs: 100,
+      endMs: 8000,
+      steps: [
+        { index: 1, startMs: 100, endMs: 1500 },
+        { index: 2, startMs: 1500, endMs: 3000 },
+        { index: 3, startMs: 3000, endMs: 4000 },
+      ],
+      evidence: ['evidence/01/01-step2.png', 'evidence/01/02-step3.png'],
+      shots: [
+        shot('01-01', 'evidence/01/01-step2.png', 2, 2900),
+        shot('01-02', 'evidence/01/02-step3.png', 3, 3900),
+      ],
+    },
+    {
+      id: 'saved',
+      title: 'The note shows in the list',
+      status: 'failed',
+      reason: 'Step 2 (expectText "a line"): The text did not appear within 5 s.',
+      step: 2,
+      session: 2,
+      startMs: 50,
+      endMs: 7000,
+      steps: [
+        { index: 1, startMs: 50, endMs: 900 },
+        { index: 2, startMs: 900, endMs: 6000 },
+      ],
+      evidence: [
+        'evidence/02/01-step1.png',
+        'evidence/02/02-step1.png',
+        'evidence/02/03-step1.png',
+        'evidence/02/04-step2-failed.png',
+      ],
+      shots: [
+        shot('02-01', 'evidence/02/01-step1.png', 1, 100),
+        shot('02-02', 'evidence/02/02-step1.png', 1, 200),
+        shot('02-03', 'evidence/02/03-step1.png', 1, 300),
+        shot('02-04', 'evidence/02/04-step2-failed.png', 2, 5900),
+      ],
+    },
+  ],
+};
+
+const bundle: ReportBundle = {
+  ...reportBundleOf(job, ledger, { findings: { headline: 'Saving works.', fixes: [], cases: [] } }),
+  files: {
+    ledger: runFiles.ledger,
+    html: runFiles.html,
+    evidenceDir: runFiles.evidenceDir,
+    walkthrough: runFiles.walkthrough,
+  },
+};
+
+const BASE = 'https://media.screwbugs.dev/runs/20261103-101500-ab12/';
+const ORIGIN = 'https://media.screwbugs.dev';
+const assetBaseUrl = Schema.decodeUnknownSync(AssetBaseUrl)(BASE);
+
+/** Every `src`, `href` and `data-session-src` value on a page, unescaped. */
+const links = (page: string) =>
+  [...page.matchAll(/\s(src|href|data-session-src)="([^"]*)"/g)].map((m) =>
+    m[2]!.replaceAll('&amp;', '&'),
+  );
+
+/** The page's policy, from its meta tag. */
+const cspOf = (page: string) =>
+  /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(page)![1]!.replaceAll('&#39;', "'");
+
+/** Links that are not to a file of the run: in the page, data URLs, the web, the other page. */
+const notAFile = (link: string) =>
+  link.startsWith('#') ||
+  link.startsWith('data:') ||
+  /^https:\/\/(fonts\.(googleapis|gstatic)\.com|screwbugs\.dev|github\.com|a\.dev)\b/.test(link) ||
+  link === 'walkthrough.html' ||
+  link === 'report.html';
+
+const pages = (options?: Parameters<typeof renderHtmlReport>[1]) => ({
+  report: renderHtmlReport(bundle, options),
+  walkthrough: renderWalkthrough(bundle, options),
+});
+
+describe('asset base URL', () => {
+  it('leaves both pages as they are without it', () => {
+    const plain = pages();
+    expect(pages({})).toEqual(plain);
+    expect(pages({ assetBaseUrl: undefined })).toEqual(plain);
+    expect(cspOf(plain.report)).toBe(REPORT_CSP);
+    expect(cspOf(plain.walkthrough)).toBe(WALKTHROUGH_CSP);
+    expect(reportCsp()).toBe(REPORT_CSP);
+    expect(walkthroughCsp()).toBe(WALKTHROUGH_CSP);
+    // Files by relative path, as before.
+    expect(plain.report).toContain('src="evidence/02/04-step2-failed.png"');
+    expect(plain.report).toContain('href="ledger.json"');
+    expect(plain.walkthrough).toContain('src="video/session-1.webm#t=0"');
+  });
+
+  it('links every file of the run under it, and the other page relatively', () => {
+    const hosted = pages({ assetBaseUrl });
+    for (const page of [hosted.report, hosted.walkthrough]) {
+      const files = links(page).filter((link) => !notAFile(link));
+      expect(files.length).toBeGreaterThan(0);
+      for (const link of files) expect(link.startsWith(BASE), link).toBe(true);
+      expect(page).not.toMatch(/(src|href|data-session-src)="(evidence|video)\//);
+    }
+    const { report, walkthrough } = hosted;
+    // Screenshots: the frame's image and link, the viewer's file link, the "+N more" link.
+    expect(report).toContain(`src="${BASE}evidence/02/04-step2-failed.png"`);
+    expect(report).toContain(
+      `href="${BASE}evidence/01/02-step3.png" target="_blank" rel="noopener">evidence/01/02-step3.png</a>`,
+    );
+    expect(report).toMatch(new RegExp(`class="more-shots"\\s+href="${BASE}evidence/02/`));
+    // The videos, timecodes with their fragment, and the session list.
+    expect(report).toContain(`src="${BASE}video/session-1.webm#t=0.1"`);
+    expect(report).toContain(`data-session-src="${BASE}video/session-1.webm"`);
+    expect(report).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
+    expect(walkthrough).toContain(`src="${BASE}video/session-1.webm#t=0"`);
+    expect(walkthrough).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
+    // The raw files, named by their paths.
+    for (const file of [runFiles.ledger, runFiles.job, runFiles.evidence, runFiles.findings])
+      expect(report).toContain(`href="${BASE}${file}">${file}</a>`);
+    // The pages link each other relatively: the host serves them side by side.
+    expect(report).toContain('<a href="walkthrough.html">Walkthrough</a>');
+    expect(walkthrough).toContain('<a class="wt-report" href="report.html">Full report</a>');
+  });
+
+  it('lets images and media, and nothing else, load from its origin', () => {
+    const hosted = pages({ assetBaseUrl });
+    const expected = {
+      report: [REPORT_CSP, reportCsp(ORIGIN)],
+      walkthrough: [WALKTHROUGH_CSP, walkthroughCsp(ORIGIN)],
+    } as const;
+    for (const name of ['report', 'walkthrough'] as const) {
+      const [local, policy] = expected[name];
+      expect(cspOf(hosted[name])).toBe(policy);
+      const directives = new Map(
+        policy.split('; ').map((d) => [d.split(' ')[0]!, d.split(' ').slice(1)]),
+      );
+      const before = new Map(
+        local.split('; ').map((d) => [d.split(' ')[0]!, d.split(' ').slice(1)]),
+      );
+      expect([...directives.keys()]).toEqual([...before.keys()]);
+      for (const [directive, sources] of directives) {
+        expect(sources, directive).toEqual(
+          directive === 'img-src' || directive === 'media-src'
+            ? [...before.get(directive)!, ORIGIN]
+            : before.get(directive),
+        );
+      }
+    }
+  });
+
+  it('joins percent-escaped bases and keeps the origin without the path', () => {
+    const base = Schema.decodeUnknownSync(AssetBaseUrl)('https://cdn.example:8443/a%20b/run-1/');
+    const report = renderHtmlReport(bundle, { assetBaseUrl: base });
+    expect(report).toContain('src="https://cdn.example:8443/a%20b/run-1/evidence/02/');
+    expect(cspOf(report)).toContain("img-src 'self' file: data: https://cdn.example:8443;");
+    expect(cspOf(report)).toContain("media-src 'self' file: https://cdn.example:8443;");
+  });
+
+  it('takes only canonical https URLs that end with a slash and cannot break out', () => {
+    for (const good of [
+      'https://media.screwbugs.dev/',
+      BASE,
+      'https://localhost:8443/x/',
+      'https://media.example/a%20b/',
+    ])
+      expect(Schema.is(AssetBaseUrl)(good), good).toBe(true);
+    for (const bad of [
+      '',
+      'http://media.example/',
+      'file:///runs/',
+      'javascript:alert(1)//',
+      'data:,x/',
+      '//media.example/',
+      'https://media.example',
+      'https://media.example/runs',
+      'https://media.example/a"b/',
+      "https://media.example/a'b/",
+      'https://media.example/a;b/',
+      'https://media.example/a,b/',
+      'https://media.example/a b/',
+      'https://media.example/a\nb/',
+      'https://media.example/a<b/',
+      'https://media.example/a\\b/',
+      'https://media.example/%zz/',
+      ' https://media.example/',
+      'https://user:pw@media.example/',
+      'https://media.example/?q=1/',
+      'https://media.example/#x/',
+      'https://MEDIA.example/',
+      'https://media.example/./',
+      'https://media.example/a/../',
+      'https://media.example:443/',
+      "https://media.example/'; script-src *; /",
+    ])
+      expect(Schema.is(AssetBaseUrl)(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('refuses to render with an unchecked base URL', () => {
+    const forged = { assetBaseUrl: 'https://evil.example/"><script>/' as AssetBaseUrl };
+    expect(() => renderHtmlReport(bundle, forged)).toThrow();
+    expect(() => renderWalkthrough(bundle, forged)).toThrow();
+  });
+});

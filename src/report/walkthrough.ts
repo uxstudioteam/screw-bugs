@@ -29,6 +29,7 @@ import {
   share,
   toggleButton,
 } from './player.js';
+import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import { cspHash } from './sha256.js';
 import { styles } from './styles.js';
 import {
@@ -161,10 +162,11 @@ const scriptTag = new Markup(`<script>${WALKTHROUGH_SCRIPT}</script>`);
  * As the report's: the video by relative path, one script by hash, and from the network only
  * Google Fonts' stylesheet and its fonts.
  */
-export const WALKTHROUGH_CSP =
-  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
-  "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
-  `script-src ${cspHash(WALKTHROUGH_SCRIPT)}; base-uri 'none'; form-action 'none'`;
+export const WALKTHROUGH_CSP = contentPolicy(cspHash(WALKTHROUGH_SCRIPT));
+
+/** The walkthrough's policy when its files load from `assetOrigin` (see `RenderOptions`). */
+export const walkthroughCsp = (assetOrigin?: string): string =>
+  contentPolicy(cspHash(WALKTHROUGH_SCRIPT), assetOrigin);
 
 const walkthroughStyles = /* css */ `
 .wt { max-width: 1440px; margin: 0 auto; padding-bottom: 56px; }
@@ -562,17 +564,21 @@ const expandIcon = html`${icon('chevrons-up-down', { size: 13, className: 'i-exp
 /**
  * The run's walkthrough as a self-contained page, written next to its `report.html`: inline CSS,
  * one inline script, and from the network only Geist and Geist Mono from Google Fonts (system
- * fonts offline). Code decides everything on it; nothing from the agent's write-up is shown. Every piece of text from the job or the page is escaped.
+ * fonts offline). The video loads by relative path, or under `options.assetBaseUrl` (see
+ * `RenderOptions`); with no options the page is exactly the local one. Code decides everything
+ * on it; nothing from the agent's write-up is shown. Every piece of text from the job or the page is escaped.
  */
-export const renderWalkthrough = (bundle: ReportBundle): string => {
+export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions): string => {
   const { spec, ledger } = bundle;
+  const assets = assetsOf(options);
   const views = caseViews(bundle);
-  const playable = playableSessions(bundle);
+  const playable = playableSessions(bundle, assets);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
   const firstCase = ledger.cases.find((c) => sessions.has(sessionOf(c)) && c.startMs !== undefined);
   const first =
     playable.find((p) => p.number === (firstCase && sessionOf(firstCase))) ?? playable[0];
   const timed = ledger.cases.some((c) => (c.steps ?? []).length > 0);
+  // A page, not a file to load: relative even with an asset base URL (see `assets.ts`).
   const report = safeRelative(bundle.files.html) ?? runFiles.html;
   const missingVideo = (ledger.sessions ?? []).filter((s) => s.videoProblem || !s.video);
   const actions = views.reduce((n, v) => n + v.steps.length, 0);
@@ -651,7 +657,7 @@ export const renderWalkthrough = (bundle: ReportBundle): string => {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="${WALKTHROUGH_CSP}" />
+        <meta http-equiv="Content-Security-Policy" content="${walkthroughCsp(assets.origin)}" />
         ${favicon} ${webFonts}
         <title>${`Walkthrough · screw-bugs ${bundle.jobId}`}</title>
         <style>

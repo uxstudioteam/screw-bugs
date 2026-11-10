@@ -1,6 +1,7 @@
 import { Layer } from 'effect';
 import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
 import { type CaseStatus, isWebUrl, type ReportBundle, runFiles } from '../schema/index.js';
+import { type Assets, assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import {
   favicon,
   html,
@@ -197,12 +198,14 @@ const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
  * Images and video load from the run folder by relative path (`'self'`, and `file:` for a report
  * opened from disk); styles are inline, but for Google Fonts' stylesheet, whose fonts come from
  * its font host; the only script is {@link REPORT_SCRIPT}, by its hash. Nothing else loads from
- * the network.
+ * the network. A report rendered with an asset base URL also allows images and media (only) from
+ * its origin (`reportCsp`).
  */
-export const REPORT_CSP =
-  "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
-  "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
-  `script-src ${cspHash(REPORT_SCRIPT)}; base-uri 'none'; form-action 'none'`;
+export const REPORT_CSP = contentPolicy(cspHash(REPORT_SCRIPT));
+
+/** The report's policy when its files load from `assetOrigin` (see `RenderOptions`). */
+export const reportCsp = (assetOrigin?: string): string =>
+  contentPolicy(cspHash(REPORT_SCRIPT), assetOrigin);
 
 const reportStyles = /* css */ `
 .rp { max-width: 1440px; margin: 0 auto; padding-bottom: 32px; }
@@ -569,17 +572,19 @@ const caseCard = (
   position: number,
   span: CaseSpan | undefined,
   sessions: ReadonlyMap<number, string>,
+  assets: Assets,
 ) => {
   const { entry } = view;
   const shots = caseShots(view);
   const { large, small, more } = cardShots(shots);
   const shown = [...large, ...small];
   const firstHidden = shots.findIndex((s) => !shown.includes(s));
+  const hiddenFile = firstHidden >= 0 ? safeRelative(shots[firstHidden]!.shot.path) : undefined;
   const moreLink =
     more > 0 && firstHidden >= 0
       ? html`<a
           class="more-shots"
-          href="${safeRelative(shots[firstHidden]!.shot.path) ?? '#'}"
+          href="${hiddenFile === undefined ? '#' : assets.url(hiddenFile)}"
           target="_blank"
           rel="noopener"
           data-shot="${String(firstHidden)}"
@@ -587,6 +592,7 @@ const caseCard = (
           >+${more}</a
         >`
       : '';
+  const thumbs = shown.map((s) => cardShot(view, s, shots.indexOf(s), large.includes(s), assets));
   const success = view.spec?.success?.trim();
   const session = entry.session ?? 1;
   const timed = span !== undefined && sessions.has(span.session);
@@ -620,7 +626,7 @@ const caseCard = (
         ? html`<div
             class="${`thumbs${large.length > 0 ? ' large' : ''}${large.length === 1 ? ' one' : ''}`}"
           >
-            ${shown.map((s) => cardShot(view, s, shots.indexOf(s), large.includes(s)))} ${moreLink}
+            ${thumbs} ${moreLink}
           </div>`
         : ''
     }
@@ -654,6 +660,7 @@ const caseCard = (
         viewerShot(
           s,
           s.shot.shot?.atMs !== undefined ? timecode(sessions, session, s.shot.shot.atMs) : '',
+          assets,
         ),
       )}</template
     >
@@ -826,7 +833,7 @@ const playerBlock = (
     ${notes}`;
 };
 
-const videoSummary = (bundle: ReportBundle) => {
+const videoSummary = (bundle: ReportBundle, assets: Assets) => {
   const sessions = bundle.ledger.sessions ?? [];
   if (sessions.length === 0) return html`<span class="note">none recorded</span>`;
   return sessions.map((session) => {
@@ -834,7 +841,7 @@ const videoSummary = (bundle: ReportBundle) => {
     const length =
       session.videoDurationMs !== undefined ? ` (${formatTimecode(session.videoDurationMs)})` : '';
     return html`<span class="video-line"
-      >${href ? html`<a class="file" href="${href}">${href}</a>${length}` : html`<span class="note">no video</span>`}${
+      >${href ? html`<a class="file" href="${assets.url(href)}">${href}</a>${length}` : html`<span class="note">no video</span>`}${
         session.videoProblem || !href
           ? html` Video missing or incomplete:
             ${session.videoProblem ?? 'the video file was not saved.'}`
@@ -849,7 +856,7 @@ const detail = (term: string, value: Value) =>
     <dd>${value}</dd>`;
 
 /** The run's details, all from the run: what it checks, where, when, and its raw files. */
-const runDetails = (bundle: ReportBundle) => {
+const runDetails = (bundle: ReportBundle, assets: Assets) => {
   const { spec, ledger, summary } = bundle;
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
   return html`<section class="details" aria-labelledby="details-title">
@@ -871,15 +878,16 @@ const runDetails = (bundle: ReportBundle) => {
           : html`<span class="note">not yet</span>`,
       )}
       ${detail('Duration', duration ?? html`<span class="note">n/a</span>`)}
-      ${detail('Video', videoSummary(bundle))}
+      ${detail('Video', videoSummary(bundle, assets))}
       ${detail('screw-bugs', ledger.version ?? html`<span class="note">unknown</span>`)}
       ${detail(
         'Raw data',
-        html`<a class="file" href="${bundle.files.ledger}">${bundle.files.ledger}</a> ·
-          <a class="file" href="${runFiles.job}">${runFiles.job}</a> ·
-          <a class="file" href="${runFiles.evidence}">${runFiles.evidence}</a>${
+        html`<a class="file" href="${assets.url(bundle.files.ledger)}">${bundle.files.ledger}</a> ·
+          <a class="file" href="${assets.url(runFiles.job)}">${runFiles.job}</a> ·
+          <a class="file" href="${assets.url(runFiles.evidence)}">${runFiles.evidence}</a>${
             bundle.findings
-              ? html` · <a class="file" href="${runFiles.findings}">${runFiles.findings}</a>`
+              ? html` ·
+                  <a class="file" href="${assets.url(runFiles.findings)}">${runFiles.findings}</a>`
               : ''
           }`,
       )}
@@ -909,17 +917,20 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
  * A self-contained HTML report: inline CSS, one inline script, and from the network only Geist
  * and Geist Mono from Google Fonts (system fonts offline). Screenshots and the video are linked by
  * paths relative to the run folder, so the page works from disk and after the folder is zipped or
- * moved. Code lays out every part and decides every status; the
+ * moved; or, with `options.assetBaseUrl`, under that URL (see `RenderOptions`). With no options
+ * the page is exactly the local one. Code lays out every part and decides every status; the
  * agent's write-up, when it submitted one, fills fixed slots and is labelled as its own. Every
  * piece of text from the job, the page or the agent is escaped.
  */
-export const renderHtmlReport = (bundle: ReportBundle): string => {
+export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions): string => {
   const { spec, ledger, findings } = bundle;
+  const assets = assetsOf(options);
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
-  const playable = playableSessions(bundle);
+  const playable = playableSessions(bundle, assets);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
   const nextTests = findings?.nextTests ?? [];
+  // A page, not a file to load: relative even with an asset base URL (see `assets.ts`).
   const walkthrough = safeRelative(bundle.files.walkthrough);
   const length = runMs(bundle);
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
@@ -929,7 +940,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}" />
+        <meta http-equiv="Content-Security-Policy" content="${reportCsp(assets.origin)}" />
         ${favicon} ${webFonts}
         <title>
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
@@ -972,7 +983,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
             <div class="rp-right">
               ${evaluationBlock(bundle, views)}
               <section class="cases" aria-label="Cases">
-                ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions))}
+                ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions, assets))}
               </section>
               <div class="after">
                 ${
@@ -986,7 +997,7 @@ export const renderHtmlReport = (bundle: ReportBundle): string => {
                       </section>`
                     : ''
                 }
-                ${runDetails(bundle)}
+                ${runDetails(bundle, assets)}
                 <footer class="foot">
                   <p>
                     Statuses decided by code in a real browser; write-up by the agent.
