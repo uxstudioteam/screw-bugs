@@ -192,8 +192,8 @@ const walkthroughStyles = /* css */ `
 .wt-stage .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .wt-stage .controls { width: min(810px, 100%); }
 .device-mobile .wt-stage { --win-cap: min(360px, 100cqw); width: min(540px, 100%); }
-.wt.expanded .wt-stage { --win-cap: min(640px, 100cqw, calc((50vh - 160px) * var(--arw, 1.6))); }
-.device-mobile.wt.expanded .wt-stage { --win-cap: min(260px, 100cqw, calc((60vh - 200px) * var(--arw, .46) + var(--win-w))); }
+.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: min(640px, 100cqw, calc((50vh - 160px) * var(--arw, 1.6))); }
+.device-mobile.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: min(260px, 100cqw, calc((60vh - 200px) * var(--arw, .46) + var(--win-w))); }
 .wt-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); text-align: center; }
 .wt-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 .wt-panel { width: min(708px, 100%); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 16px 0; }
@@ -327,8 +327,8 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .device-mobile .wt-stage { --win-cap: min(224px, 100cqw); --player-pad: 20px; --player-cap: calc(44vh - 60px + var(--win-h) + var(--player-pad)); }
   .device-mobile .wt-stage .player { padding: 10px 0; border-radius: 14px; background: var(--subtle); }
   .device-mobile .wt-stage .window { box-shadow: var(--shadow); }
-  .wt.expanded .wt-stage { --win-cap: 100cqw; --player-cap: calc(96px + var(--win-h)); }
-  .device-mobile.wt.expanded .wt-stage { --win-cap: 120px; --player-cap: none; }
+  .wt.expanded:not(:fullscreen) .wt-stage { --win-cap: 100cqw; --player-cap: calc(96px + var(--win-h)); }
+  .device-mobile.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: 120px; --player-cap: none; }
   .wt-stage .controls { gap: 8px; margin-top: 10px; }
   .wt-panel { padding: 10px 8px 0; }
   .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; min-height: 46px; padding: 6px 8px; font: var(--t-body); }
@@ -657,7 +657,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
     ${cursorSvg}
     <span class="wt-act" id="wt-act" hidden></span>`;
   // The step playing now, under the video in fullscreen; the page's script copies its words in.
-  const caption = html`<p class="wt-cap" id="wt-cap" aria-hidden="true" hidden></p>`;
+  const caption = html`<p class="wt-cap" id="wt-cap" hidden></p>`;
   const notes = html`${
     first !== undefined && !timed
       ? html`<li>This run recorded no step times, so the steps cannot be played from here.</li>`
