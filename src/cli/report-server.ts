@@ -125,13 +125,18 @@ export const loadSecret = (realRoot: string, options: { readonly windows?: boole
         flag: 'wx',
         mode: 0o600,
       });
-      yield* fs.link(temporary, file).pipe(
+      const linked = yield* fs.link(temporary, file).pipe(
         Effect.catchIf(
           (error) => error.reason._tag === 'AlreadyExists',
           () => Effect.void,
         ),
-        Effect.ensuring(fs.remove(temporary).pipe(Effect.ignore)),
+        Effect.exit,
       );
+      // Not `Effect.ensuring`, whose cleanup is uninterruptible: a stalled filesystem must never
+      // hold up an interruption (a CLI command's `LINK_WAIT`, a server's shutdown). When this is
+      // interrupted the temporary file may stay; nothing reads it.
+      yield* fs.remove(temporary).pipe(Effect.ignore);
+      return yield* linked;
     });
     if (!(yield* fs.exists(file))) yield* create;
     return yield* read;
