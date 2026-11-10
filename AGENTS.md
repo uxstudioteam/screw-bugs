@@ -79,7 +79,7 @@ All code must:
 - Wherever a reply gives the report, the run's `walkthrough.html` follows on its own line the
   same way (its URL, else its path), when the run has one, and the reply's sentence names it as
   where to watch the run (`submit_findings`: `…; the report now shows them, and walkthrough.html
-  plays the run step by step (the URLs below).`).
+  plays the run step by step (the links below).`).
 - The server's `instructions` (sent once, when a session connects) are empty, except for one
   sentence when the update-check cache already knows a newer version: `screw-bugs <latest> is
   available (you have <current>). To update, run \`<command>\` (ask the user first), then restart
