@@ -1,7 +1,7 @@
 import { expect } from '@effect/vitest';
 import { Effect } from 'effect';
 import { type Browser as Chromium, chromium } from 'playwright-core';
-import { newSession } from '../src/browser-playwright/page.js';
+import { newSession, widgetAtOrigin } from '../src/browser-playwright/page.js';
 import { type ActionTrace, type PageActionFailed } from '../src/core/index.js';
 import { type Point } from '../src/schema/index.js';
 import { fixtureUrl, pages } from './browser-fixture.js';
@@ -77,18 +77,33 @@ export const recorded = (browser: Chromium, dir: string, ms: number) =>
 /**
  * A session on a real browser, on a served page made of `html`, with Playwright's own handle on
  * it to read what the page got. Without `observed`, the input it gets is not watched.
+ *
+ * With `settled`, the page gets no pointer events but the ones its steps cause. Chromium's
+ * headless shell hovers the screen's origin, (0, 0), on the first page a tab loads, a moment
+ * after it loads: always a `pointerover` and `mouseover` on the root, mostly a `pointermove`
+ * and `mousemove` too, and sometimes neither, by how its tasks fall (more often in the first
+ * tab of a browser just started). So the tab first loads an empty page and waits until that is
+ * hovered; the page itself then gets none of it, as in Chrome, which never hovers there (and
+ * would never answer the wait). Boundary: Playwright's API is promises.
  */
 export const sessionOn = (
   html: string,
   observed = true,
   given?: Chromium,
   device: 'desktop' | 'mobile' = 'desktop',
+  settled = false,
 ) =>
   Effect.gen(function* () {
     const browser = given ?? (yield* launched);
     const session = yield* newSession(browser, device, undefined, observed);
-    yield* session.page.goto(servedPage(html));
     const pw = browser.contexts().at(-1)!.pages()[0]!;
+    if (settled && (yield* widgetAtOrigin(browser))) {
+      yield* session.page.goto(servedPage(''));
+      yield* Effect.tryPromise(() =>
+        pw.waitForFunction(`document.documentElement.matches(':hover')`),
+      );
+    }
+    yield* session.page.goto(servedPage(html));
     const read = <A>(expression: string) => Effect.tryPromise(() => pw.evaluate<A>(expression));
     return { session, read, pw, viewport: pw.viewportSize()! };
   });
@@ -142,7 +157,7 @@ export const unchanged = <A extends { readonly error: string | undefined }>(
     const browser = yield* launched;
     const runs = [];
     for (const observed of [true, false]) {
-      const on = yield* sessionOn(html + GOT, observed, browser);
+      const on = yield* sessionOn(html + GOT, observed, browser, 'desktop', true);
       const result = yield* act(on);
       const got = yield* on.read<ReadonlyArray<ReadonlyArray<unknown>>>('got');
       const seen = yield* on.read<Record<string, ReadonlyArray<unknown>>>('seen');
