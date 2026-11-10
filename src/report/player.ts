@@ -69,6 +69,8 @@ export const playerWindow = (options: {
   readonly initialUrl: string | undefined;
   /** Drawn over the video (the walkthrough's boxes and cursor). */
   readonly overlay?: Value;
+  /** In the window, after the screen (the walkthrough's caption). */
+  readonly below?: Value;
   /** What the player says in the video's place while what is chosen has no video (`none`). */
   readonly none?: Value;
   readonly extraClass?: string;
@@ -113,6 +115,7 @@ export const playerWindow = (options: {
           ? ''
           : html`<p class="unloaded-video" id="${`${prefix}-none`}" hidden>${options.none}</p>`
       }
+      ${options.below ?? ''}
     </div>
     <ul hidden>
       ${sessions.map(
@@ -139,7 +142,11 @@ const playIcons = html`${icon('play', { size: 16, filled: true, className: 'i-pl
   { size: 16, filled: true, className: 'i-pause' },
 )}`;
 
-const fullIcon = icon('maximize', { size: 18, strokeWidth: 2.25 });
+/* Enter and leave fullscreen; one shows at a time (`.out` while fullscreen). */
+const fullIcon = html`${icon('maximize', { size: 18, strokeWidth: 2.25, className: 'i-full' })}${icon(
+  'minimize',
+  { size: 18, strokeWidth: 2.25, className: 'i-out' },
+)}`;
 
 /** A switch: a button whose state is `aria-pressed`. */
 export const toggleButton = (id: string, label: Value, on: boolean) =>
@@ -224,7 +231,8 @@ export const share = (ms: number, of: number | undefined) =>
  * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
  * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
  * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
- * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen, the space bar,
+ * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen (of the video, or
+ * of the element `full` names; its button turns into "Exit fullscreen" while it is), the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play). `none` stops the
@@ -311,9 +319,10 @@ const player=(p,o)=>{
     const k=e.key,t=v.currentTime,by={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}[k];
     const to=by!==undefined?t+by:k==='Home'?0:k==='End'?len():null;if(to===null)return;e.preventDefault();seek(to);
   });
-  const full=c.querySelector('.full'),screen=fig.querySelector('.screen');
+  const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
   if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
-  else full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
+  else{full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
+  d.addEventListener('fullscreenchange',()=>{const f=d.fullscreenElement===screen;full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()})}
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
   return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };

@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-3Bvlctue2DTnj3XNtaZoAKy+UsdYUCAku3CpZrI26TE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-6srzSFPLyq53q3gzkd2lqAp7y0/RYebbcGYjrRckN68=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -27,6 +27,7 @@
   --input: var(--border-strong); --ring: var(--header);
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
+  --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   color-scheme: light;
 
   --video: #111210;
@@ -68,6 +69,7 @@
   --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
+  --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   color-scheme: dark;
  } }
 :root[data-theme="dark"] { 
@@ -80,6 +82,7 @@
   --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
+  --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   color-scheme: dark;
  }
 * { box-sizing: border-box; }
@@ -221,6 +224,8 @@ figure { margin: 0; }
 label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
+.full .i-out, .full.out .i-full { display: none; }
+.full.out .i-out { display: block; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
@@ -576,9 +581,10 @@ const player=(p,o)=>{
     const k=e.key,t=v.currentTime,by={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}[k];
     const to=by!==undefined?t+by:k==='Home'?0:k==='End'?len():null;if(to===null)return;e.preventDefault();seek(to);
   });
-  const full=c.querySelector('.full'),screen=fig.querySelector('.screen');
+  const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
   if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
-  else full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
+  else{full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
+  d.addEventListener('fullscreenchange',()=>{const f=d.fullscreenElement===screen;full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()})}
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
   return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
