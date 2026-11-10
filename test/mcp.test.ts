@@ -488,7 +488,7 @@ layer(platform)('MCP server', (it) => {
       expect(response.result.isError).toBeFalsy();
       expect(text(response)).toBe(
         'Findings saved for job job-1; the report now shows them, and walkthrough.html plays ' +
-          'the run step by step (the paths below).\n' +
+          'the run step by step (the links below).\n' +
           '1 of 2 highlights could not be drawn (01-01 text "Gone": element not found on this ' +
           'screenshot); the report says so in words.\n' +
           '/p/.screw-bugs/runs/job-1/findings.json\n' +
@@ -551,7 +551,7 @@ layer(platform)('MCP server', (it) => {
         );
         expect(saved.split('\n')[0]).toBe(
           'Findings saved for job job-1; the report now shows them, and walkthrough.html plays ' +
-            'the run step by step (the URLs below).',
+            'the run step by step (the links below).',
         );
         expect(saved).toContain(
           '/p/.screw-bugs/runs/job-1/findings.json\n' +

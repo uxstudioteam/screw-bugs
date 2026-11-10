@@ -233,9 +233,8 @@ export const formatFindings = (result: FindingsResult, walkthrough?: Walkthrough
         ? 'the report shows them once it is written.'
         : walkthrough === undefined
           ? 'the report now shows them.'
-          : `the report now shows them, and walkthrough.html plays the run step by step (the ${
-              walkthrough === 'url' ? 'URLs' : 'paths'
-            } below).`
+          : // "links": the report's and the walkthrough's may each be a URL or a path.
+            'the report now shows them, and walkthrough.html plays the run step by step (the links below).'
     }`,
     unplacedLine(result.marks),
   ]
