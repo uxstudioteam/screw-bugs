@@ -2682,6 +2682,57 @@ const pageOperations = (
   };
 };
 
+/** How long a new recorded tab may take to paint its video's first frame. */
+export const FIRST_FRAME_TIMEOUT_MS = 2_000;
+/** How often the blank tab is repainted until its video has a first frame. */
+const REPAINT_EVERY_MS = 50;
+
+/**
+ * When a recorded tab's video starts, in epoch ms; undefined when no frame came in time.
+ *
+ * Playwright's video starts at the first frame the browser sends, not when the tab opens, and
+ * every frame sits on the video at its paint time from there. Steps are timed from the video's
+ * start, so it has to be known. The blank tab's own paint often comes before the browser starts
+ * sending frames; then the first frame was the first page's, after its load, and every step came
+ * up on the video early by that long: a field filled on the video while the walkthrough still
+ * played the step before. So the blank tab is repainted (white and almost white, by turns) until
+ * a frame comes, before any page of the run loads. A listener that starts after a frame is
+ * handed the latest one at once, which for a blank tab is its first. Frame times are the
+ * browser's wall clock, the one `Clock` reads in a run.
+ *
+ * Boundary: Playwright's screencast is promises and a callback.
+ */
+const firstFrameAt = (page: Page) =>
+  Effect.tryPromise(async (signal) => {
+    let frame: number | undefined;
+    let seen: () => void = () => undefined;
+    const first = new Promise<void>((resolve) => {
+      seen = resolve;
+    });
+    signal.addEventListener('abort', () => seen());
+    const listening = await page.screencast.start({
+      onFrame: ({ timestamp }) => {
+        frame ??= timestamp;
+        seen();
+      },
+    });
+    try {
+      for (let turn = 0; frame === undefined && !signal.aborted; turn++) {
+        await page.evaluate(
+          `document.documentElement.style.backgroundColor = '${turn % 2 === 1 ? '#fff' : '#fefefe'}'`,
+        );
+        await Promise.race([first, new Promise((wait) => setTimeout(wait, REPAINT_EVERY_MS))]);
+      }
+      return frame;
+    } finally {
+      await listening.dispose().catch(() => undefined);
+    }
+  }).pipe(
+    Effect.timeoutOption(FIRST_FRAME_TIMEOUT_MS),
+    Effect.map((first) => (first._tag === 'Some' ? first.value : undefined)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 /**
  * One session: a fresh context (no cookies or storage from other runs) with one tab that every
  * case of the session runs in, recorded as one continuous video. Tabs and windows a case opens
@@ -2735,7 +2786,9 @@ export const newSession = (
               }),
           ),
         );
-    const videoStartedAt = clock.currentTimeMillisUnsafe();
+    const tabOpenedAt = clock.currentTimeMillisUnsafe();
+    const videoStartedAt =
+      video === undefined ? tabOpenedAt : ((yield* firstFrameAt(page)) ?? tabOpenedAt);
 
     // Boundary: Playwright reports crashes and closes through event callbacks.
     let closing = false;
