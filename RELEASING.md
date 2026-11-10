@@ -111,29 +111,62 @@ If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached
 npm can never be published again; release the next patch version instead.
 
-## Next builds (every merge to main)
+## Next builds (the `next` tag)
 
-Every push to `main` runs `.github/workflows/next.yml`, the one workflow that runs automatically.
-It runs `pnpm check`, sets the version to the next patch with the run number and the commit
-(`0.1.0` → `0.1.1-next.57.gfa82ee8`; nothing is committed or tagged), packs the tarball once,
-installs that tarball in an empty folder and runs its `screw-bugs --version` and
-`screw-bugs doctor --json` (the version and commit must show), then publishes it with
-`npm publish <tarball> --tag next`. It never moves `latest`, so `npx screw-bugs` and
-`npm i screw-bugs` still get the stable release. It can also be started by hand on `main`:
+`.github/workflows/next.yml` publishes a prerelease of a commit on `main` to npm under the
+dist-tag `next`. It runs when someone moves the git tag `next` to a commit (only repository admins
+can), or by hand on `main`. It first checks that the commit is on `main` as `main` is on GitHub
+then, and fails before installing anything when it is not. Then it runs `pnpm check`, sets the
+version to the next patch with the run number and the commit (`0.1.0` → `0.1.1-next.57.gfa82ee8`;
+nothing is committed, and no version tag is made), packs the tarball once, installs that tarball
+in an empty folder and runs its `screw-bugs --version` and `screw-bugs doctor --json` (the version
+and commit must show), then publishes it with `npm publish <tarball> --tag next`. It never moves
+`latest`, so `npx screw-bugs` and `npm i screw-bugs` still get the stable release. The repository
+is private, so npm adds no provenance to `next` builds.
+
+The git tag `next` marks the commit that the newest `screw-bugs@next` was built from (once its run
+published).
+
+### Publish a next build
+
+Publish the head of `main`:
+
+```sh
+git fetch origin && git tag -f next origin/main && git push -f origin next
+```
+
+Or a specific commit on `main`:
+
+```sh
+git fetch origin && git tag -f next <commit> && git push -f origin next
+```
+
+A commit that is not on `main` fails the run and publishes nothing. Or start it by hand on `main`
+(this builds the head of `main` and leaves the tag where it is):
 
 ```sh
 gh workflow run Next -R uxstudioteam/screw-bugs --ref main
 ```
 
+Moving the tag to the commit it already points to pushes nothing, so no run starts. Re-run the
+last run instead, on its page under **Actions** or with:
+
+```sh
+gh run list -R uxstudioteam/screw-bugs --workflow Next --limit 1
+gh run rerun <run-id> -R uxstudioteam/screw-bugs
+```
+
+A re-run keeps its run number, and so its version, so it only works when that run did not publish
+already: a version that reached npm can never be published again. To publish the same commit
+again, start the workflow by hand on `main` (when `main`'s head is that commit).
+
 `package.json`'s version must be a plain `x.y.z` (the last stable release); the workflow fails on
-a prerelease version. After a stable release, `next` builds count from the new version. A re-run
-of the same workflow run has the same run number, so it cannot publish again once that run's
-version reached npm; push again (or start it by hand) for a new one.
+a prerelease version. After a stable release, `next` builds count from the new version.
 
 ### Set up publishing `next` (once)
 
 A new trusted publisher must publish successfully within 2 days, or it expires. So merge
-`next.yml` to `main`, do these steps, and then let a push (or a manual start) publish right away.
+`next.yml` to `main`, do these steps, and then publish a next build right away.
 
 1. On npmjs.com, open the package's **Settings → Trusted publishing**
    (https://www.npmjs.com/package/screw-bugs/access) and add a **second** GitHub Actions
@@ -146,17 +179,31 @@ A new trusted publisher must publish successfully within 2 days, or it expires. 
      package waits for someone to approve it by hand.
 
    Add it on the website, not with `npm trust`: its documentation still says a package has one
-   configuration.
+   configuration. npm checks only the workflow file name and the environment, so it works for
+   runs started by the tag and by hand.
 
 2. In GitHub, open **Settings → Environments**
    (https://github.com/uxstudioteam/screw-bugs/settings/environments) and create `npm-next`:
-   - No required reviewers (every merge publishes on its own).
-   - **Deployment branches and tags**: "Selected branches and tags", with only `main`. Then no
-     other branch can publish, even if someone edits the workflow there.
+   - No required reviewers (moving the tag is the approval).
+   - **Deployment branches and tags**: "Selected branches and tags", with the branch `main` and
+     the tag `next` (add it as a tag rule, not a branch rule). No other branch or tag can publish.
+
+3. In GitHub, open **Settings → Rules → Rulesets**
+   (https://github.com/uxstudioteam/screw-bugs/settings/rules) and add a tag ruleset named
+   "next tag":
+   - Enforcement status: Active.
+   - Target tags: include the pattern `next` (only `refs/tags/next`).
+   - Rules: **Restrict creations**, **Restrict updates** and **Restrict deletions**.
+   - Bypass list: **Repository admin** only.
+
+   A tag push runs `next.yml` as it is in the tagged commit, not as it is on `main`. Without this
+   rule anyone who can push could tag a commit of their own branch whose `next.yml` skips the
+   on-main check, and the environment would let it publish.
 
 If npm ever refuses a second configuration: give the package one configuration, for `release.yml`
-without an environment, and move the `next` job into `release.yml` (keeping its push trigger and
-its `main`-only guard) so both publish from that one workflow file.
+without an environment, and move the `next` job into `release.yml` (keeping its tag trigger, its
+`next`-tag-or-`main`-only guard and its on-main check) so both publish from that one workflow
+file.
 
 ### Try a next build
 

@@ -1,25 +1,26 @@
 name: Next
 
-# Publishes a prerelease of screw-bugs to npm under the dist-tag `next` on every push to main, so
-# anyone can run the newest build with `npx -y screw-bugs@next mcp`. This is the one workflow that
-# runs automatically; CI and stable releases (release.yml) are still started by hand only.
+# Publishes a prerelease of screw-bugs to npm under the dist-tag `next`, so anyone can run a newer
+# build than the stable release with `npx -y screw-bugs@next mcp`. Like every workflow here, a
+# person starts it: by moving the git tag `next` to a commit on main (only repository admins may,
+# by the "next tag" ruleset), or by hand on main. It only ever publishes a commit that is on main.
 #
 # The version is the next patch after package.json's, with the run number and the commit:
 # 0.1.0 -> 0.1.1-next.57.gfa82ee8. It sorts above the current stable release and below the next
 # one, and is never committed or tagged. `pnpm check` must pass before anything is published.
 # It publishes through npm trusted publishing (OIDC, no stored token) from the `npm-next`
-# environment, which only main may use; see "Next builds" in RELEASING.md for the one-time setup.
+# environment, which only main and the tag `next` may use; see "Next builds" in RELEASING.md.
 on:
   push:
-    branches: [main]
+    tags: [next]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # One run at a time, never cancelled: cancelling could stop `npm publish` after npm accepted the
-# version, and that version can never be published again. A newer push waits, and replaces any run
-# still waiting, so a burst of merges builds the running one and the last.
+# version, and that version can never be published again. A newer start waits, and replaces any
+# run still waiting, so a burst of tag moves builds the running one and the last.
 concurrency:
   group: next
   cancel-in-progress: false
@@ -27,16 +28,47 @@ concurrency:
 jobs:
   publish:
     name: Check, pack, smoke-test, publish to npm as next
-    # Only main publishes (also when started by hand), and never from a fork.
-    if: github.ref == 'refs/heads/main' && github.repository == 'uxstudioteam/screw-bugs'
+    # Only the tag `next` (not when it is deleted) or main started by hand, and never from a fork.
+    # The step "Check that the commit is on main" then refuses any commit that is not on main.
+    if: >-
+      (github.ref == 'refs/tags/next' || github.ref == 'refs/heads/main') &&
+      github.repository == 'uxstudioteam/screw-bugs' &&
+      github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm-next
     permissions:
       contents: read
-      id-token: write # npm trusted publishing and provenance
+      id-token: write # npm trusted publishing
     steps:
+      # All history, so the check below can tell whether the commit is on main however old it is.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Before anything is installed or run: the commit must be on main as main is now. A tag push
+      # runs this file as it is in the tagged commit, which is why only admins may move `next`.
+      # Never give this step `continue-on-error`; every later step uses its `commit` output.
+      - name: Check that the commit is on main
+        id: commit
+        run: |
+          # `^{commit}` peels an annotated tag to the commit it points to.
+          if ! commit=$(git rev-parse --verify --quiet "$GITHUB_SHA^{commit}"); then
+            echo "::error::$GITHUB_SHA ($GITHUB_REF) is not a commit. Tag a commit on main."
+            exit 1
+          fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::Commit $commit ($GITHUB_REF) is not on main, so it is not published. Tag a commit on main: git fetch origin && git tag -f next origin/main && git push -f origin next"
+            exit 1
+          fi
+          head=$(git rev-parse --verify HEAD)
+          if [ "$head" != "$commit" ]; then
+            echo "::error::The checkout is at $head, not at the checked commit $commit."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "short=${commit:0:7}" >> "$GITHUB_OUTPUT"
+          echo "Commit $commit is on main."
       - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0 (version from packageManager)
       # Node 24 ships npm 11, which trusted publishing needs (npm 11.5.1 or newer).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -56,7 +88,13 @@ jobs:
       - run: pnpm check
       - name: Set the next version
         id: version
+        env:
+          SHORT: ${{ steps.commit.outputs.short }}
         run: |
+          if ! printf '%s\n' "$SHORT" | grep -Eq '^[0-9a-f]{7}$'; then
+            echo "::error::No commit from the step that checks it is on main; nothing is published."
+            exit 1
+          fi
           base=$(node -p "require('./package.json').version")
           if ! printf '%s\n' "$base" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
             echo "::error::package.json's version is $base; next builds need a plain x.y.z (no prerelease or build metadata) to count from."
@@ -64,7 +102,7 @@ jobs:
           fi
           IFS=. read -r major minor patch <<< "$base"
           # The `g` keeps a hash of only digits a valid semver identifier (no leading zeros).
-          version="$major.$minor.$((patch + 1))-next.$GITHUB_RUN_NUMBER.g${GITHUB_SHA:0:7}"
+          version="$major.$minor.$((patch + 1))-next.$GITHUB_RUN_NUMBER.g$SHORT"
           # Changes package.json only: no commit, no tag.
           npm version "$version" --no-git-tag-version
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -90,6 +128,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
           mkdir smoke && cd smoke
           npm init -y > /dev/null
@@ -98,9 +137,9 @@ jobs:
           printed=$("$bin" --version)
           echo "$printed"
           case "$printed" in
-            "screw-bugs v$VERSION (commit ${GITHUB_SHA:0:7})") ;;
+            "screw-bugs v$VERSION (commit ${COMMIT:0:7})") ;;
             *)
-              echo "::error::screw-bugs --version printed '$printed', not version $VERSION with commit ${GITHUB_SHA:0:7}."
+              echo "::error::screw-bugs --version printed '$printed', not version $VERSION with commit ${COMMIT:0:7}."
               exit 1
               ;;
           esac
@@ -121,8 +160,9 @@ jobs:
               console.error(`::error::doctor version check is ${JSON.stringify(check)}; expected a detail starting "${expected}".`);
               process.exit(1);
             }
-          ' doctor.json "$VERSION" "$GITHUB_SHA"
-      # Provenance comes with trusted publishing; no token.
+          ' doctor.json "$VERSION" "$COMMIT"
+      # Trusted publishing; no token. npm adds provenance only for a public repository, and this
+      # one is private, so `next` builds have none.
       - name: Publish to npm as next
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
