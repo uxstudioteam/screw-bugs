@@ -1,8 +1,13 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
-import type { Browser as PlaywrightBrowser } from 'playwright-core';
-import { newSession } from '../src/browser-playwright/page.js';
+import { Effect, Fiber } from 'effect';
+import { TestClock } from 'effect/testing';
+import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
+import {
+  FIRST_FRAME_TIMEOUT_MS,
+  firstFrameAt,
+  newSession,
+} from '../src/browser-playwright/page.js';
 
 /**
  * A Playwright browser that cannot record, as when its ffmpeg is gone: a context asked to record
@@ -39,5 +44,35 @@ describe('a session that cannot be recorded', () => {
       // Only the recorded context was asked for: no second, unrecorded try.
       expect(asked).toEqual([{ recorded: true }]);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("the video's first frame", () => {
+  it.effect('lets go of its listener when no frame comes, even while a repaint is stuck', () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      // A tab that never sends a frame, and whose first repaint never answers.
+      const page = {
+        screencast: {
+          start: async () => {
+            calls.push('start');
+            return { dispose: async () => void calls.push('dispose') };
+          },
+        },
+        evaluate: (expression: string) => {
+          calls.push(`evaluate ${expression}`);
+          return new Promise(() => undefined);
+        },
+      } as unknown as Page;
+      const fiber = yield* Effect.forkChild(firstFrameAt(page));
+      yield* TestClock.adjust(FIRST_FRAME_TIMEOUT_MS);
+      expect(yield* Fiber.join(fiber)).toBeUndefined();
+      expect(calls[0]).toBe('start');
+      expect(calls.at(-1)).toBe('dispose');
+      // Only one repaint was asked for, and only of a blank tab.
+      expect(calls.filter((c) => c.startsWith('evaluate'))).toEqual([
+        "evaluate location.href === 'about:blank' && (document.documentElement.style.backgroundColor = '#fefefe')",
+      ]);
+    }),
   );
 });
