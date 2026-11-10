@@ -3,6 +3,7 @@ import { describe, expect, it, layer } from '@effect/vitest';
 import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import {
+  AppVersion,
   type Browser,
   BrowserNotFound,
   Engine,
@@ -1840,6 +1841,58 @@ layer(NodeServices.layer)('Engine', (it) => {
           ),
         ),
       );
+    }),
+  );
+
+  it.effect('records the version that built each report bundle, apart from the one that ran', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const storage = storageAt(root);
+      const withVersion = (version: string) =>
+        Layer.merge(
+          engineWith(root, browserWith(site, [])).pipe(
+            Layer.provide(Layer.succeed(AppVersion, version)),
+          ),
+          storage,
+        );
+      // The run's own report and walkthrough: built by the version that ran it.
+      const jobId = yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.version).toBe('0.1.0');
+        const runDir = (yield* Storage).runDir(jobId);
+        for (const file of ['report.html', 'walkthrough.html'])
+          expect(yield* readText(`${runDir}/${file}`)).toContain(
+            '<meta name="generator" content="screw-bugs 0.1.0" />',
+          );
+        expect((yield* engine.bundle(jobId)).generator).toEqual({
+          name: 'screw-bugs',
+          version: '0.1.0',
+        });
+        return jobId;
+      }).pipe(Effect.provide(withVersion('0.1.0')));
+      // Re-rendered later by a newer version (`screw-bugs report`, then findings): the newer
+      // version built the bundle, while the ledger keeps the one that ran the job.
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const report = yield* engine.writeReport(jobId);
+        expect(report.bundle.generator).toEqual({ name: 'screw-bugs', version: '0.2.0' });
+        expect(report.bundle.ledger.version).toBe('0.1.0');
+        const html = yield* readText(report.path);
+        expect(html).toContain('<meta name="generator" content="screw-bugs 0.2.0" />');
+        expect(html).toContain('report built with 0.2.0');
+        yield* engine.submitFindings(jobId, { headline: 'Seen.', fixes: [], cases: [] });
+        const withFindings = yield* engine.writeReport(jobId);
+        expect(withFindings.bundle.findings?.headline).toBe('Seen.');
+        expect(withFindings.bundle.generator?.version).toBe('0.2.0');
+        expect(withFindings.bundle.ledger.version).toBe('0.1.0');
+      }).pipe(Effect.provide(withVersion('0.2.0')));
+      // A build that does not know its version leaves `generator` out.
+      const unknown = yield* Engine.use((engine) => engine.bundle(jobId)).pipe(
+        Effect.provide(Layer.merge(engineWith(root, browserWith(site, [])), storage)),
+      );
+      expect(unknown.generator).toBeUndefined();
     }),
   );
 

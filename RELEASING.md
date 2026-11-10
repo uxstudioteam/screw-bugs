@@ -3,6 +3,17 @@
 screw-bugs is published to npm as `screw-bugs`. Versions are bumped by hand and every release has
 a section in `CHANGELOG.md`. Run each command from the repository root on an up-to-date `main`.
 
+## Versions and the report bundle
+
+screw-bugs Cloud renders shared reports with the renderer of the version line that built them, so
+the version number tells it whether it can read a bundle (`ReportBundle` in
+`src/schema/ledger.ts`; every bundle records the version that built it in `generator`):
+
+- A patch release (`0.1.x`) may change how the report looks, but never the bundle's data: fields
+  may only be added, as optional ones, and `formatVersion` stays the same.
+- Any breaking change to `ReportBundle` (a field removed, renamed, made required or given another
+  meaning) bumps the minor version (the major one from 1.0 on) and `formatVersion`.
+
 ## First release (once, from your machine)
 
 The first version is published by hand to claim the package name. Trusted publishing can only be

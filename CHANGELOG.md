@@ -21,6 +21,10 @@ All notable changes to screw-bugs are listed here. The format follows
   the report's heading: through `start_run`, a `--spec` file or `screw-bugs run --title`. Without
   one, the report is headed with the app's page title as the run recorded it, else the target's
   host, as before.
+- The report bundle records the screw-bugs version that built it (`generator`), which can be
+  newer than the one that ran the job (`ledger.version`) when `screw-bugs report` or findings
+  re-render an older run. `report.html` and `walkthrough.html` carry it as
+  `<meta name="generator">`, and the report's run details name it when it differs.
 
 ### Changed
 
