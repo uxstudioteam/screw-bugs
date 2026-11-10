@@ -28,12 +28,15 @@ concurrency:
 jobs:
   publish:
     name: Check, pack, smoke-test, publish to npm as next
-    # Only the tag `next` (not when it is deleted) or main started by hand, and never from a fork.
-    # The step "Check that the commit is on main" then refuses any commit that is not on main.
+    # Only a push of the tag `next` (not its deletion), or a start by hand on main (not on the tag
+    # or another ref), and never from a fork. The step "Check that the commit is on main" then
+    # refuses any commit that is not on main.
     if: >-
-      (github.ref == 'refs/tags/next' || github.ref == 'refs/heads/main') &&
-      github.repository == 'uxstudioteam/screw-bugs' &&
-      github.event.deleted != true
+      github.repository == 'uxstudioteam/screw-bugs' && (
+        (github.event_name == 'push' && github.ref == 'refs/tags/next' &&
+          github.event.deleted != true) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm-next
@@ -163,7 +166,16 @@ jobs:
           ' doctor.json "$VERSION" "$COMMIT"
       # Trusted publishing; no token. npm adds provenance only for a public repository, and this
       # one is private, so `next` builds have none.
+      # main may have moved during the checks; check again, as late as possible. (The ruleset on
+      # main forbids force-pushes and deletion, so a commit on main stays on main.)
       - name: Publish to npm as next
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npm publish "$TARBALL" --tag next --access public
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [ -z "$COMMIT" ] || ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
+            echo "::error::Commit $COMMIT is no longer on main, so it is not published."
+            exit 1
+          fi
+          npm publish "$TARBALL" --tag next --access public

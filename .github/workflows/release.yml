@@ -23,7 +23,7 @@ jobs:
     environment: npm
     permissions:
       contents: write # create the GitHub Release
-      id-token: write # npm trusted publishing and provenance
+      id-token: write # npm trusted publishing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0 (version from packageManager)
@@ -58,7 +58,9 @@ jobs:
       - run: pnpm check
       - run: pnpm build
       # prepack builds again from a clean dist/.
-      - run: npm publish --provenance --access public
+      # No --provenance: npm refuses it for a private repository. Add it back (or rely on trusted
+      # publishing, which adds provenance by itself) once the repository is public.
+      - run: npm publish --access public
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
