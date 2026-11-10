@@ -139,7 +139,8 @@ export const MEASURE_TIMEOUT_MS = 1_000;
  * faded out, and an element painted over it at `coverAlpha` or more covers it. At most
  * `matchesMax` matches of a check are measured, each look `pollMs` after the last, for at most
  * `settleMs` (or the step's timeout, when shorter) while it does not show: long enough for a
- * menu or dialog to finish moving into place, short enough that a flag costs a run little.
+ * menu or dialog to finish moving into place, short enough that a flag costs a run little. The
+ * first match always gets one whole look; every call after it fits in the time left.
  */
 export const ON_SCREEN = {
   minPx: 4,
@@ -1424,14 +1425,16 @@ const pageOperations = (
       return why === undefined ? undefined : { count, why };
     });
 
-  /** One look at how `locator`'s element shows (see `measureOnScreen`); undefined if unread. */
-  const measureOne = (locator: Locator) =>
+  /**
+   * One look at how `locator`'s element shows (see `measureOnScreen`), within `ms`; undefined if
+   * unread.
+   */
+  const measureOne = (locator: Locator, ms: number) =>
     within(
-      MEASURE_TIMEOUT_MS,
-      attempt(
-        () => locator.evaluate(measureOnScreen, ON_SCREEN, { timeout: MEASURE_TIMEOUT_MS }),
-        firstLine,
-      ).pipe(decodedAs(MeasuredOnScreen)),
+      ms,
+      attempt(() => locator.evaluate(measureOnScreen, ON_SCREEN, { timeout: ms }), firstLine).pipe(
+        decodedAs(MeasuredOnScreen),
+      ),
     );
 
   /** What is recorded of a measurement: no problem for what a step may scroll to by itself. */
@@ -1452,32 +1455,50 @@ const pageOperations = (
       const deadline =
         (yield* Clock.currentTimeMillis) +
         Math.min(wait?.timeoutMs ?? DEFAULT_WAIT_MS, ON_SCREEN.settleMs);
+      // The first match gets one whole look (counting, measuring, scrolling to it, measuring
+      // again), however short the wait; every call after it fits in what is left before the
+      // deadline, so a slow page or many matches never hold the step much past it.
+      let first = true;
+      const timeLeft = Effect.map(Clock.currentTimeMillis, (now) =>
+        first ? MEASURE_TIMEOUT_MS : Math.min(MEASURE_TIMEOUT_MS, deadline - now),
+      );
       const visible = matches(page, target).visible();
       let best: MeasuredOnScreen | undefined;
+      const done = () => (best === undefined ? undefined : recorded(best));
       for (;;) {
+        let ms = yield* timeLeft;
+        if (ms <= 0) return done();
         const count =
           (yield* within(
-            MEASURE_TIMEOUT_MS,
+            ms,
             attempt(() => visible.count(), firstLine),
           )) ?? 0;
         // An action takes the first visible match; a check holds when any is visible.
         const measured = Math.min(count, use === 'act' ? 1 : ON_SCREEN.matchesMax);
         for (let i = 0; i < measured; i++) {
           const match = visible.nth(i);
-          let seen = yield* measureOne(match);
-          if (seen === undefined) continue;
+          ms = yield* timeLeft;
+          if (ms <= 0) return done();
+          let seen = yield* measureOne(match, ms);
           // Only the page's scrolling keeps it away: a person scrolls there, as the step's
           // screenshot does next. Anything around it that clips it stays as it is.
-          if (use === 'check' && seen.problem === 'offscreen' && seen.reachable === true) {
-            yield* within(
-              MEASURE_TIMEOUT_MS + 250,
-              attempt(
-                () => match.scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
-                firstLine,
-              ),
-            );
-            seen = (yield* measureOne(match)) ?? seen;
+          if (
+            seen !== undefined &&
+            use === 'check' &&
+            seen.problem === 'offscreen' &&
+            seen.reachable === true
+          ) {
+            ms = yield* timeLeft;
+            if (ms > 0)
+              yield* within(
+                ms + 250,
+                attempt(() => match.scrollIntoViewIfNeeded({ timeout: ms }), firstLine),
+              );
+            ms = yield* timeLeft;
+            if (ms > 0) seen = (yield* measureOne(match, ms)) ?? seen;
           }
+          first = false;
+          if (seen === undefined) continue;
           // An action scrolls to its element through the page and anything that scrolls.
           if (
             use === 'act' &&
@@ -1488,8 +1509,8 @@ const pageOperations = (
           if (seen.problem === undefined) return recorded(seen);
           if (best === undefined || seen.shown > best.shown) best = seen;
         }
-        if ((yield* Clock.currentTimeMillis) >= deadline || count === 0)
-          return best === undefined ? undefined : recorded(best);
+        first = false;
+        if ((yield* Clock.currentTimeMillis) >= deadline || count === 0) return done();
         yield* Effect.sleep(ON_SCREEN.pollMs);
       }
     });

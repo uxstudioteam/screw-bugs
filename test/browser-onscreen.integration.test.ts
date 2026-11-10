@@ -46,6 +46,12 @@ describe.skipIf(!found)('how elements show on the screen, in a real browser', ()
             target: { frame: { css: 'iframe.framed' }, ...button('Framed below') },
             ...brief,
           },
+          {
+            action: 'waitFor',
+            target: { frame: { css: 'iframe.faded' }, ...button('In a faded frame') },
+            ...brief,
+          },
+          { action: 'waitFor', target: button('Beside a small cover') },
           { action: 'waitFor', target: button('Below the fold') },
           { action: 'click', target: { css: '#control' } },
         ] as const;
@@ -56,6 +62,14 @@ describe.skipIf(!found)('how elements show on the screen, in a real browser', ()
             url: `${url}onscreen`,
             cases: [
               { id: 'checks', title: 'What shows and what does not', steps: checks },
+              {
+                id: 'slow',
+                title: 'Measuring ten matches that each take long to measure',
+                steps: [
+                  { action: 'goto', url: `${url}onscreen-slow` },
+                  { action: 'waitFor', target: button('Clipped copy'), timeoutMs: 500 },
+                ],
+              },
               {
                 id: 'hidden-wait',
                 title: 'Waiting for an element that never shows',
@@ -69,7 +83,7 @@ describe.skipIf(!found)('how elements show on the screen, in a real browser', ()
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
-          const [checked, waited, clicked] = ledger.cases;
+          const [checked, slow, waited, clicked] = ledger.cases;
           // Statuses come from the steps alone: every check held.
           expect(checked?.status).toBe('passed');
           const seen = new Map(checked!.steps!.map((s) => [s.index, s.onScreen]));
@@ -91,11 +105,21 @@ describe.skipIf(!found)('how elements show on the screen, in a real browser', ()
           });
           // In its own document it would show; the box around its frame cuts it off.
           expect(seen.get(8)).toEqual({ shown: 0, problem: 'offscreen', by: 'its frame' });
+          // Its frame is faded out: the opacity walk goes on through the frame's element.
+          expect(seen.get(9)).toEqual({ shown: 1, problem: 'transparent', by: 'iframe.faded' });
+          // What overflows a small opaque box is transparent: the box paints only inside itself.
+          expect(seen.get(10)).toEqual({ shown: 1 });
           // Below the fold: scrolled to, as a person would, then on screen.
-          expect(seen.get(9)).toEqual({ shown: 1 });
+          expect(seen.get(11)).toEqual({ shown: 1 });
           // The page is scrolled to its end now: a click scrolls to its element itself, so the
           // control above the view is not flagged.
-          expect(seen.get(10)).toEqual({ shown: 0 });
+          expect(seen.get(12)).toEqual({ shown: 0 });
+
+          // Every look after the first fits in what is left of the wait: not ten looks of 500 ms.
+          expect(slow?.status).toBe('passed');
+          const measuredSlowly = slow!.steps!.find((s) => s.index === 2)!;
+          expect(measuredSlowly.onScreen).toMatchObject({ shown: 0, problem: 'clipped' });
+          expect(measuredSlowly.endMs - measuredSlowly.startMs).toBeLessThan(2_500);
 
           // An element that is in the page but never shows: why, in the step's own words.
           expect(waited?.status).toBe('failed');

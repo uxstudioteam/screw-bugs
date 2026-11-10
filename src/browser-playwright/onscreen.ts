@@ -201,12 +201,20 @@ export const measureOnScreen = async (
   }
   const shown = area(box) > 0 ? Math.min(1, area(onScreen) / area(box)) : 0;
 
-  // Faded out with what holds it.
+  // Faded out with what holds it, and the frames it is in (those this page may read: a frame
+  // from another origin hides its element).
+  const outerFrame = (n: any): any => {
+    try {
+      return n.ownerDocument?.defaultView?.frameElement ?? null;
+    } catch {
+      return null;
+    }
+  };
   let opacity = 1;
   let faintest: any;
   let faintestOwn = 1;
-  for (let n = el; n && n.nodeType === 1; n = up(n)) {
-    const own = Number.parseFloat(style(n).opacity);
+  for (let n = el; n && n.nodeType === 1; n = up(n) ?? outerFrame(n)) {
+    const own = Number.parseFloat(n.ownerDocument.defaultView.getComputedStyle(n).opacity);
     if (Number.isFinite(own)) {
       opacity *= own;
       if (own < faintestOwn) [faintest, faintestOwn] = [n, own];
@@ -239,8 +247,11 @@ export const measureOnScreen = async (
     'textarea',
     'select',
   ]);
-  /** The outermost element from `hit` up to what holds both that paints over the point. */
-  const painter = (hit: any): any => {
+  /**
+   * The outermost element from `hit` up to what holds both that paints over the point `x`, `y`:
+   * an element paints only inside its own box, whatever its children overflow onto.
+   */
+  const painter = (hit: any, x: number, y: number): any => {
     const chain: Array<any> = [];
     for (let n = hit; n && n.nodeType === 1 && !holds(n, el); n = up(n)) chain.push(n);
     let found: any;
@@ -252,6 +263,8 @@ export const measureOnScreen = async (
       opacityAbove *= Number.isFinite(own) ? own : 1;
       if (opacityAbove < options.minOpacity) break;
       const solid = opacityAbove >= options.coverAlpha;
+      const r = n.getBoundingClientRect();
+      if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
       if (
         (s.backdropFilter !== undefined && s.backdropFilter !== 'none') ||
         alphaOf(s.backgroundColor) * opacityAbove >= options.coverAlpha ||
@@ -273,7 +286,7 @@ export const measureOnScreen = async (
       const y = onScreen.top + height(onScreen) * fy;
       const hit = at.elementFromPoint(x, y);
       if (!hit || holds(el, hit) || holds(hit, el)) return { shown };
-      const over = painter(hit);
+      const over = painter(hit, x, y);
       if (over === undefined) return { shown };
       cover ??= over;
     }
