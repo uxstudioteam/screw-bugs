@@ -451,6 +451,11 @@ describe('walkthrough', () => {
       /<div class="screen">[\s\S]*<p class="wt-cap" id="wt-cap" aria-hidden="true" hidden><\/p>/,
     );
     expect(WALKTHROUGH_SCRIPT).toContain('on=a;say(a);');
+    // A step that gives the page input has its icon, shown only in the caption.
+    expect(page).toMatch(
+      /<span class="wt-ico"><svg\s+class="icon"[^>]*>[\s\S]*?<\/svg><\/span>Click /,
+    );
+    expect(page).toContain('.wt-ico { display: none; }');
     // Its button turns into "Exit fullscreen" while it is.
     expect(page).toContain('class="icon i-out"');
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");

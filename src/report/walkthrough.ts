@@ -30,6 +30,7 @@ import {
   share,
   toggleButton,
 } from './player.js';
+import type { IconName } from './icons.js';
 import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import { cspHash } from './sha256.js';
 import { styles } from './styles.js';
@@ -299,6 +300,9 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt:fullscreen .url:has(span:empty) { visibility: hidden; }
 .wt:fullscreen .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 18px/26px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .wt:fullscreen .wt-cap code { font-size: .85em; }
+.wt-ico { display: none; }
+.wt:fullscreen .wt-cap .wt-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
+.wt:fullscreen .wt-cap .wt-ico svg { display: block; }
 .wt:fullscreen .player.broken .wt-cap { display: none; }
 .wt:fullscreen .wt-stage .controls { width: min(810px, 100%); }
 @media (max-width: 900px) {
@@ -501,6 +505,17 @@ const why = (entry: CaseEntry, extraClass = '') =>
     ${statusTag(entry.status)}<span>${entry.reason}</span>
   </p>`;
 
+/**
+ * The input a step gives the page, as an icon by its words in the fullscreen caption: a left
+ * click, typing, a key or the mouse wheel. Steps that only look or wait have none.
+ */
+const stepIcon: Partial<Record<Step['action'], IconName>> = {
+  click: 'mouse-left',
+  fill: 'text-cursor',
+  press: 'keyboard',
+  scroll: 'mouse',
+};
+
 const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
   const session = sessionOf(entry);
@@ -517,6 +532,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
       ? { ...acted, tb: box.box }
       : acted;
   const decided = step.state === 'decided';
+  const kind = stepIcon[step.step.action];
   return html`<li
     class="wt-step st-${step.state}${decided ? ` s-${entry.status}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
@@ -537,7 +553,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   >
     ${pill(sessions, session, ms, plain)}
     <span class="wt-text"
-      >${textParts(parts)}${
+      >${kind ? html`<span class="wt-ico">${icon(kind, { size: 20 })}</span>` : ''}${textParts(parts)}${
         step.implicit
           ? html` <span class="wt-state">(added: every case starts at the job URL)</span>`
           : ''
