@@ -8,9 +8,9 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
-- A `next` channel: every merge to `main` publishes a prerelease to npm under the tag `next`
-  (`<next patch>-next.<run>.g<commit>`, for example `0.1.1-next.57.gfa82ee8`), after `pnpm check`
-  and a smoke test of the exact tarball. Try it with `npx -y screw-bugs@next mcp`. Stable releases
+- A `next` channel: a commit on `main` is published, when the maintainers choose, as a prerelease
+  to npm under the tag `next` (`<next patch>-next.<run>.g<commit>`, for example
+  `0.1.1-next.57.gfa82ee8`), after `pnpm check` and a smoke test of the exact tarball. Try it with `npx -y screw-bugs@next mcp`. Stable releases
   are unchanged. A `next` build's update check asks for the newest `next` build, keeps its own
   cache, and suggests `@next` commands.
 - `doctor` starts with a `version` check naming the version running and the commit and time it

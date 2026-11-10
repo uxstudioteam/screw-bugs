@@ -30,9 +30,9 @@ Without it no run starts: `start_run` and `screw-bugs run` reply with the same c
 claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
 ```
 
-To try the newest build of `main` instead, use the `next` channel: every merge to `main` is
-published as a prerelease under the npm tag `next` (for example `0.1.1-next.57.gfa82ee8`, which
-names its commit), with `npx -y screw-bugs@next mcp`. `doctor` shows the version and commit that is
+To try a newer build of `main` instead, use the `next` channel: builds of `main` are published
+from time to time as prereleases under the npm tag `next` (for example `0.1.1-next.57.gfa82ee8`,
+which names its commit), with `npx -y screw-bugs@next mcp`. `doctor` shows the version and commit that is
 running. A `next` build checks for, and suggests, newer `next` builds only.
 
 Tools: `doctor`, `start_run` (returns a job ID right away; the run continues inside the MCP

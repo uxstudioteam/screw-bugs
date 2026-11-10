@@ -210,17 +210,21 @@ All code must:
 
 ## CI and repo
 
-- CI never runs automatically; it is started by hand only, because it is expensive. The one
-  deliberate exception is `.github/workflows/next.yml` (below).
+- No workflow runs automatically; a person starts every one. CI is started by hand only, because
+  it is expensive.
 - Don't push or open PRs unless asked.
 - Releases go to npm only through `.github/workflows/release.yml`, started by hand on a version
   tag (see `RELEASING.md`), never on push or tag. Never publish, bump the version, tag or start
   that workflow unless asked.
-- The one exception: `.github/workflows/next.yml` runs on every push to `main` (and by hand on
-  `main`). It runs `pnpm check`, packs a prerelease `<major>.<minor>.<patch+1>-next.<run
+- `.github/workflows/next.yml` runs when someone moves the git tag `next` to a commit (only
+  repository admins may: the "next tag" ruleset), or by hand on `main`. Its first step after the
+  checkout refuses any commit that is not on `main`; it only ever publishes commits on `main`.
+  Never add a trigger that runs it on its own (a push to a branch, a schedule), and never weaken
+  that check. It runs `pnpm check`, packs a prerelease `<major>.<minor>.<patch+1>-next.<run
   number>.g<short commit>` (never committed or tagged), smoke-tests that tarball and publishes it
   to npm under the dist-tag `next` (environment `npm-next`, trusted publishing). It never touches
-  `latest`; stable releases are unchanged. Don't change it to publish anything else.
+  `latest`; stable releases are unchanged. Don't change it to publish anything else, and never
+  move the `next` tag or start it unless asked.
 - Ask before adding a dependency.
 
 ## Commands

@@ -179,7 +179,7 @@ const addFlag = (manager: PackageManager, section: DependencySection | undefined
 
 /**
  * The npm dist-tag a copy follows: `next` for a prerelease of the `next` channel (a version like
- * `0.1.1-next.57.gfa82ee8`, published on every merge to main), else `latest`.
+ * `0.1.1-next.57.gfa82ee8`, published from main by `next.yml`), else `latest`.
  */
 export type Channel = 'latest' | 'next';
 
