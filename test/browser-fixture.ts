@@ -167,8 +167,16 @@ export const pages: Record<string, string> = {
     <span class="sr" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap">Screen reader note</span>
     <div class="box" style="overflow: hidden; height: 30px"><iframe class="framed" style="height: 120px; border: 0"
       srcdoc="<body style='margin: 0'><div style='height: 60px'></div><button>Framed below</button></body>"></iframe></div>
+    <iframe class="faded" style="opacity: 0; height: 40px; border: 0" srcdoc="<button>In a faded frame</button>"></iframe>
+    <div class="box" style="position: relative; height: 40px"><button>Beside a small cover</button><div class="corner"
+      style="position: absolute; left: 0; top: 0; width: 6px; height: 6px; background: #000; z-index: 1"><div style="width: 240px; height: 40px"></div></div></div>
     <div style="display: none"><button>Never shown</button></div>
     <div style="height: 2000px"></div><button>Below the fold</button>`,
+  // Ten clipped copies of a button, on a page whose IntersectionObserver never answers: every
+  // look at one waits out its whole observe time.
+  '/onscreen-slow': `<!doctype html><title>Slow to measure</title>
+    <script>window.IntersectionObserver = class { observe() {} disconnect() {} }</script>
+    ${Array.from({ length: 10 }, () => '<div style="overflow: hidden; height: 4px"><div style="height: 20px"></div><button>Clipped copy</button></div>').join('')}`,
   // The same button twice: one at the top, and a copy far below the fold.
   '/twice': `<!doctype html><title>Twice</title>
     <button onclick="document.body.append('Generating')">Generate</button>
