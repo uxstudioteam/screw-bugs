@@ -447,10 +447,13 @@ describe('walkthrough', () => {
       /\.wt:fullscreen :is\([^)]*\.wt-panel[^)]*\) \{ display: none !important; \}/,
     );
     // The caption is in the window, empty until the script copies the playing step's words in.
-    expect(page).toMatch(
-      /<div class="screen">[\s\S]*<p class="wt-cap" id="wt-cap" aria-hidden="true" hidden><\/p>/,
-    );
+    expect(page).toMatch(/<div class="screen">[\s\S]*<p class="wt-cap" id="wt-cap" hidden><\/p>/);
     expect(WALKTHROUGH_SCRIPT).toContain('on=a;say(a);');
+    // Screen readers get the caption too, in place of the hidden script.
+    expect(page).not.toMatch(/class="wt-cap"[^>]*aria-hidden/);
+    // An expanded script's smaller video never holds the video small in fullscreen.
+    expect(page).not.toMatch(/\.wt\.expanded \.wt-stage/);
+    expect(page.match(/\.expanded:not\(:fullscreen\) \.wt-stage \{/g)).toHaveLength(4);
     // A step that gives the page input has its icon, shown only in the caption.
     expect(page).toMatch(
       /<span class="wt-ico"><svg\s+class="icon"[^>]*>[\s\S]*?<\/svg><\/span>Click /,
