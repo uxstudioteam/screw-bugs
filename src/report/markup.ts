@@ -1,4 +1,4 @@
-import type { CaseStatus } from '../schema/index.js';
+import type { CaseStatus, ReportBundle } from '../schema/index.js';
 import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
 import { iconSvg, type IconName, type IconOptions } from './icons.js';
 import { GITHUB_MARK } from './logos.js';
@@ -72,6 +72,17 @@ const FAVICON_SVG =
   "<rect width='15' height='15'/>" +
   "<path d='M5 2h5v2H5zM4 4h7v1H4zM4 5h2v2H4zM1 6h2v2H1zM12 6h2v2h-2zM4 7h7v5H4zM2 8h11v1H2zM4 12h3v2H4zM9 12h2v2H9z'/>" +
   '</svg>';
+
+/**
+ * `<meta name="generator">` with the screw-bugs version that built the page's bundle, so whoever
+ * serves or shares the page can tell which version made it without the bundle; nothing when the
+ * bundle does not know it.
+ */
+export const generatorMeta = ({ generator }: ReportBundle) => {
+  if (generator === undefined) return '';
+  const content = `${generator.name} ${generator.version}`;
+  return html`<meta name="generator" content="${content}" />`;
+};
 
 export const favicon = html`<link
   rel="icon"

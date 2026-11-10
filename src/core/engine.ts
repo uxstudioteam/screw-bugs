@@ -280,7 +280,7 @@ export class Engine extends Context.Service<
           const urls = yield* urlsOf(job.jobId, ledger);
           if (saved === undefined) {
             const elements = yield* elementsOf(job, ledger, {});
-            return { bundle: reportBundleOf(job, ledger, { elements, urls }), inputs: '' };
+            return { bundle: reportBundleOf(job, ledger, { elements, urls }, version), inputs: '' };
           }
           const { findings, revision } = saved;
           const marks = yield* marksOf(job, ledger, findings);
@@ -292,7 +292,12 @@ export class Engine extends Context.Service<
             if ((yield* storage.probe(job.jobId, file, 0)) !== undefined) annotated[id] = file;
           }
           return {
-            bundle: reportBundleOf(job, ledger, { findings, marks, annotated, elements, urls }),
+            bundle: reportBundleOf(
+              job,
+              ledger,
+              { findings, marks, annotated, elements, urls },
+              version,
+            ),
             inputs: JSON.stringify([revision, annotated]),
           };
         });

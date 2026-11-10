@@ -4,6 +4,7 @@ import { type CaseStatus, isWebUrl, type ReportBundle, runFiles } from '../schem
 import { type Assets, assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import {
   favicon,
+  generatorMeta,
   html,
   icon,
   Markup,
@@ -855,6 +856,19 @@ const detail = (term: string, value: Value) =>
   html`<dt>${term}</dt>
     <dd>${value}</dd>`;
 
+/**
+ * The version that ran the job, and the one that built this report when that is another (a run
+ * re-rendered later by a newer version, say).
+ */
+const versionDetail = (bundle: ReportBundle) => {
+  const ran = bundle.ledger.version;
+  const built = bundle.generator?.version;
+  const run = ran ?? html`<span class="note">unknown</span>`;
+  return built === undefined || built === ran
+    ? run
+    : html`${run} <span class="note">· report built with ${built}</span>`;
+};
+
 /** The run's details, all from the run: what it checks, where, when, and its raw files. */
 const runDetails = (bundle: ReportBundle, assets: Assets) => {
   const { spec, ledger, summary } = bundle;
@@ -880,7 +894,7 @@ const runDetails = (bundle: ReportBundle, assets: Assets) => {
       )}
       ${detail('Duration', duration ?? html`<span class="note">n/a</span>`)}
       ${detail('Video', videoSummary(bundle, assets))}
-      ${detail('screw-bugs', ledger.version ?? html`<span class="note">unknown</span>`)}
+      ${detail('screw-bugs', versionDetail(bundle))}
       ${detail(
         'Raw data',
         html`<a class="file" href="${assets.url(bundle.files.ledger)}">${bundle.files.ledger}</a> ·
@@ -940,6 +954,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
+        ${generatorMeta(bundle)}
         <meta http-equiv="Content-Security-Policy" content="${reportCsp(assets.origin)}" />
         ${favicon} ${webFonts}
         <title>

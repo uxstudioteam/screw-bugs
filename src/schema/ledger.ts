@@ -119,6 +119,15 @@ export type PlacedMark = typeof PlacedMark.Type;
  */
 export const ReportBundle = Schema.Struct({
   formatVersion: Schema.Literal(1),
+  /**
+   * The screw-bugs version that built this bundle: the run, or a later `screw-bugs report`,
+   * `submit_findings` or `screw-bugs findings`, which may be a newer version than the one that ran
+   * the job (`ledger.version`). Missing in bundles built before it was kept, or by a build that
+   * does not know its version.
+   */
+  generator: Schema.optionalKey(
+    Schema.Struct({ name: Schema.Literal('screw-bugs'), version: Schema.String }),
+  ),
   jobId: JobId,
   spec: JobSpec,
   ledger: CaseLedger,
@@ -216,14 +225,19 @@ const deviceOf = (spec: JobSpec, ledger: CaseLedger) => {
   return { kind, label: ledger.deviceLabel ?? (kind === 'mobile' ? 'Mobile' : 'Desktop') };
 };
 
-/** The report bundle of a run, from its job record and (current or final) ledger. */
+/**
+ * The report bundle of a run, from its job record and (current or final) ledger. `version` is
+ * the screw-bugs version building it (`generator`); undefined leaves that out.
+ */
 export const reportBundleOf = (
   job: JobRecord,
   ledger: CaseLedger,
   writeUp: Pick<ReportBundle, 'findings' | 'marks' | 'annotated' | 'elements' | 'urls'> = {},
+  version?: string,
 ): ReportBundle => ({
   ...writeUp,
   formatVersion: 1,
+  ...(version !== undefined ? { generator: { name: 'screw-bugs', version } } : {}),
   jobId: job.jobId,
   spec: job.spec,
   ledger,
