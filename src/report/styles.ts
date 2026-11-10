@@ -23,6 +23,7 @@ const light = `
   --input: var(--border-strong); --ring: var(--header);
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
+  --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   color-scheme: light;
 `;
 
@@ -36,6 +37,7 @@ const dark = `
   --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
+  --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   color-scheme: dark;
 `;
 
@@ -210,6 +212,8 @@ figure { margin: 0; }
 label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
+.full .i-out, .full.out .i-full { display: none; }
+.full.out .i-out { display: block; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */

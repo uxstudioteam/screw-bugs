@@ -428,6 +428,34 @@ describe('walkthrough', () => {
     expect(WALKTHROUGH_SCRIPT).toContain('cover()-panel.getBoundingClientRect().top');
   });
 
+  it('puts the script beside the player on a wide screen, as tall as the player and its controls', () => {
+    expect(page).toContain('Script · ');
+    expect(page).not.toContain('· decided by code');
+    expect(page).toMatch(
+      /@media \(min-width: 1100px\) \{\s*\.wt:not\(\.device-mobile\):not\(\.expanded\) \.wt-main \{ grid-template-columns:/,
+    );
+    expect(page).toMatch(
+      /\.wt\.live:not\(\.device-mobile\):not\(\.expanded\) \.wt-panel \{[^}]*contain: size;/,
+    );
+  });
+
+  it('makes the whole page fullscreen, with the step playing now as a caption under the video', () => {
+    // The page, not only the video: the top bar and the controls stay, the script is left out.
+    expect(WALKTHROUGH_SCRIPT).toContain("P=player('wt',{tick,full:w,");
+    expect(WALKTHROUGH_SCRIPT).toContain("d.addEventListener('fullscreenchange',refit)");
+    expect(page).toMatch(
+      /\.wt:fullscreen :is\([^)]*\.wt-panel[^)]*\) \{ display: none !important; \}/,
+    );
+    // The caption is in the window, empty until the script copies the playing step's words in.
+    expect(page).toMatch(
+      /<div class="screen">[\s\S]*<p class="wt-cap" id="wt-cap" aria-hidden="true" hidden><\/p>/,
+    );
+    expect(WALKTHROUGH_SCRIPT).toContain('on=a;say(a);');
+    // Its button turns into "Exit fullscreen" while it is.
+    expect(page).toContain('class="icon i-out"');
+    expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");
+  });
+
   it('without video still lists the steps and the error, with times that cannot be played', () => {
     const plain = renderWalkthrough(
       reportBundleOf(job, {
