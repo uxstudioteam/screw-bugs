@@ -93,8 +93,8 @@ with the values above, and release within 2 days.
    ```
 
 4. Start the release workflow on the tag. It runs `pnpm check` and `pnpm build`, checks that the
-   tag matches `package.json` and that `CHANGELOG.md` has the version's section, publishes with
-   provenance and creates the GitHub Release:
+   tag matches `package.json` and that `CHANGELOG.md` has the version's section, publishes
+   (without provenance: npm adds it only for a public repository) and creates the GitHub Release:
 
    ```sh
    gh workflow run Release -R uxstudioteam/screw-bugs --ref v<x.y.z>
@@ -125,7 +125,7 @@ and commit must show), then publishes it with `npm publish <tarball> --tag next`
 is private, so npm adds no provenance to `next` builds.
 
 The git tag `next` marks the commit that the newest `screw-bugs@next` was built from (once its run
-published).
+published), unless a later build was started by hand on `main`, which leaves the tag where it is.
 
 ### Publish a next build
 
