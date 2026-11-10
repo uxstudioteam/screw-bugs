@@ -859,6 +859,7 @@ const detail = (term: string, value: Value) =>
 const runDetails = (bundle: ReportBundle, assets: Assets) => {
   const { spec, ledger, summary } = bundle;
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
+  const findings = assets.url(runFiles.findings);
   return html`<section class="details" aria-labelledby="details-title">
     <h2 id="details-title">Run details</h2>
     <dl>
@@ -886,8 +887,7 @@ const runDetails = (bundle: ReportBundle, assets: Assets) => {
           <a class="file" href="${assets.url(runFiles.job)}">${runFiles.job}</a> ·
           <a class="file" href="${assets.url(runFiles.evidence)}">${runFiles.evidence}</a>${
             bundle.findings
-              ? html` ·
-                  <a class="file" href="${assets.url(runFiles.findings)}">${runFiles.findings}</a>`
+              ? html` · <a class="file" href="${findings}">${runFiles.findings}</a>`
               : ''
           }`,
       )}

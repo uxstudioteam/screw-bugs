@@ -18,35 +18,70 @@ import { Schema } from 'effect';
 const SEGMENT = '(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+';
 
 /**
- * `https://`, a lowercase host, an optional port, then a path of plain segments ending in `/`: no
- * credentials, query, fragment, quotes, `;`, `,`, spaces or anything else that could end an HTML
- * attribute or a CSP source, or change how a file's path joins onto it.
+ * What the URL parser must make of a base: `https://`, a lowercase (punycode for an IDN) host, an
+ * optional port, then a path of plain segments ending in `/`: no credentials, query, fragment,
+ * quotes, `;`, `,`, spaces or anything else that could end an HTML attribute or a CSP source, or
+ * change how a file's path joins onto it.
  */
 const SHAPE = new RegExp(`^https://[a-z0-9-]+(?:\\.[a-z0-9-]+)*(?::[0-9]{1,5})?/(?:${SEGMENT}/)*$`);
 
-/** What the URL parser makes of it is exactly it: no `.` segments, default port or other forms. */
-const isCanonical = (text: string): boolean => {
+/**
+ * Characters a base may not hold before parsing, though the parser would escape or drop them:
+ * quotes, `;`, `,`, `<`, `>`, `\`, whitespace and control characters. Asking for them is a mistake
+ * (or an attempt to get out of an attribute or the policy), never something to quietly repair.
+ */
+// oxlint-disable-next-line no-control-regex -- control characters are exactly what is refused
+const FORBIDDEN = /["';,<>\\\s\u0000-\u001f\u007f]/;
+
+/** A `.` or `..` segment, also percent-escaped, which the parser would quietly resolve away. */
+const DOT_SEGMENT = /\/(?:\.|%2e){1,2}(?:\/|$)/i;
+
+/**
+ * The base as the URL parser writes it (lowercase or punycode host, no default port), when it is
+ * a safe one; otherwise why not.
+ */
+const normalize = (text: string): { readonly href: string } | { readonly error: string } => {
+  if (FORBIDDEN.test(text) || DOT_SEGMENT.test(text))
+    return {
+      error:
+        'An asset base URL may not hold quotes, ";", ",", "<", ">", "\\", whitespace, control characters or "." segments',
+    };
+  let url: URL;
   try {
-    const url = new URL(text);
-    return url.href === text && url.protocol === 'https:';
+    url = new URL(text);
   } catch {
-    return false;
+    return { error: 'An asset base URL must be an absolute https: URL' };
   }
+  if (url.protocol !== 'https:') return { error: 'An asset base URL must use https:' };
+  if (!text.endsWith('/')) return { error: 'An asset base URL must end with "/"' };
+  if (
+    url.username !== '' ||
+    url.password !== '' ||
+    url.search !== '' ||
+    url.hash !== '' ||
+    text.includes('?') ||
+    text.includes('#')
+  )
+    return { error: 'An asset base URL may not hold credentials, a query or a fragment' };
+  if (!SHAPE.test(url.href))
+    return {
+      error:
+        'An asset base URL is https://<host>[:port]/<path>/ with only letters, digits, ".", "_", "~", "-" and percent escapes in its path, ending with "/"',
+    };
+  return { href: url.href };
 };
 
 /**
  * An asset base URL, for example `https://media.screwbugs.dev/runs/20261103-101500-ab12/`: an
- * `https:` URL in its canonical form, ending with `/`, with nothing in it that could get out of an
- * attribute or the Content Security Policy.
+ * `https:` URL ending with `/`, with nothing in it that could get out of an attribute or the
+ * Content Security Policy. An uppercase or international host and an explicit `:443` are fine:
+ * the pages use the base as the URL parser normalizes it (`assetsOf`).
  */
 export const AssetBaseUrl = Schema.String.check(
-  Schema.isPattern(SHAPE, {
-    message:
-      'An asset base URL is https://<host>[:port]/<path>/ with only letters, digits, ".", "_", "~", "-" and percent escapes, ending with "/"',
+  Schema.makeFilter((text: string) => {
+    const result = normalize(text);
+    return 'href' in result ? true : result.error;
   }),
-  Schema.makeFilter((text: string) =>
-    isCanonical(text) ? true : 'An asset base URL must be a canonical https: URL',
-  ),
 ).pipe(Schema.brand('AssetBaseUrl'));
 export type AssetBaseUrl = typeof AssetBaseUrl.Type;
 
@@ -73,7 +108,10 @@ export const LOCAL_ASSETS: Assets = { url: (path) => path, origin: undefined };
  */
 export const assetsOf = (options: RenderOptions | undefined): Assets => {
   if (options?.assetBaseUrl === undefined) return LOCAL_ASSETS;
-  const base = Schema.decodeUnknownSync(AssetBaseUrl)(options.assetBaseUrl);
+  const result = normalize(Schema.decodeUnknownSync(AssetBaseUrl)(options.assetBaseUrl));
+  // Decoding just checked it, so this only narrows the type.
+  if (!('href' in result)) throw new Error(result.error);
+  const base = result.href;
   return {
     url: (path) => base + path.split('/').map(encodeURIComponent).join('/'),
     origin: new URL(base).origin,

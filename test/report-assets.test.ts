@@ -178,6 +178,10 @@ describe('asset base URL', () => {
     expect(plain.report).toContain('src="evidence/02/04-step2-failed.png"');
     expect(plain.report).toContain('href="ledger.json"');
     expect(plain.walkthrough).toContain('src="video/session-1.webm#t=0"');
+    // The findings link, on the same line as the other raw files, as before.
+    expect(plain.report).toContain(
+      'href="evidence.json">evidence.json</a> · <a class="file" href="findings.json">findings.json</a>',
+    );
   });
 
   it('links every file of the run under it, and the other page relatively', () => {
@@ -243,12 +247,34 @@ describe('asset base URL', () => {
     expect(cspOf(report)).toContain("media-src 'self' file: https://cdn.example:8443;");
   });
 
-  it('takes only canonical https URLs that end with a slash and cannot break out', () => {
+  it('uses the base as the URL parser normalizes it', () => {
+    for (const [given, base, origin] of [
+      ['https://MEDIA.Example/Runs/', 'https://media.example/Runs/', 'https://media.example'],
+      ['https://media.example:443/r/', 'https://media.example/r/', 'https://media.example'],
+      [
+        'https://bücher.example/r/',
+        'https://xn--bcher-kva.example/r/',
+        'https://xn--bcher-kva.example',
+      ],
+    ] as const) {
+      const report = renderHtmlReport(bundle, {
+        assetBaseUrl: Schema.decodeUnknownSync(AssetBaseUrl)(given),
+      });
+      expect(report).toContain(`src="${base}evidence/02/04-step2-failed.png"`);
+      expect(cspOf(report)).toContain(`img-src 'self' file: data: ${origin};`);
+      expect(cspOf(report)).toContain(`media-src 'self' file: ${origin};`);
+    }
+  });
+
+  it('takes only https URLs that end with a slash and cannot break out', () => {
     for (const good of [
       'https://media.screwbugs.dev/',
       BASE,
       'https://localhost:8443/x/',
       'https://media.example/a%20b/',
+      'https://MEDIA.example/',
+      'https://media.example:443/',
+      'https://bücher.example/',
     ])
       expect(Schema.is(AssetBaseUrl)(good), good).toBe(true);
     for (const bad of [
@@ -273,10 +299,11 @@ describe('asset base URL', () => {
       'https://user:pw@media.example/',
       'https://media.example/?q=1/',
       'https://media.example/#x/',
-      'https://MEDIA.example/',
       'https://media.example/./',
+      'https://media.example/%2E/',
+      'https://media.example/a?/',
+      'https://media.example/a#/',
       'https://media.example/a/../',
-      'https://media.example:443/',
       "https://media.example/'; script-src *; /",
     ])
       expect(Schema.is(AssetBaseUrl)(bad), JSON.stringify(bad)).toBe(false);
