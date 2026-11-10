@@ -1,5 +1,6 @@
 import { clampBox, clipBox, contentWithin, outsetBox, placeLabels } from '../core/index.js';
 import type { Box, PlacedMark } from '../schema/index.js';
+import type { Assets } from './assets.js';
 import { html, icon, Markup, safeRelative } from './markup.js';
 import {
   type CaseShot,
@@ -152,6 +153,8 @@ const sameCrop = (a: Box | undefined, b: Box | undefined) =>
  */
 export const framesOf = (options: {
   readonly src: string;
+  /** The image's path in the run folder, as the page says it when the image cannot load. */
+  readonly file: string;
   readonly link: string;
   /** Opens the image itself in a new tab, not a place in the report. */
   readonly external: boolean;
@@ -185,7 +188,7 @@ export const framesOf = (options: {
       ${external ? html` target="_blank" rel="noopener"` : ''}
       ${frame ? html` style="${`aspect-ratio:${frame.width} / ${frame.height}`}"` : ''}
       ${options.attrs ?? ''}
-      >${unloadedShot(src)}<img
+      >${unloadedShot(options.file)}<img
         src="${src}"
         alt="${alt(crop !== undefined)}"
         loading="lazy"
@@ -280,14 +283,22 @@ export const shotCaption = (shot: CaseShot): string =>
  * the screenshot viewer at it (`n`, its place in the case), or the image itself without script.
  * `large` ones (Actual, Expected) carry their label under them.
  */
-export const cardShot = (view: CaseView, shot: CaseShot, n: number, large: boolean) => {
-  const href = safeRelative(shot.shot.path);
+export const cardShot = (
+  view: CaseView,
+  shot: CaseShot,
+  n: number,
+  large: boolean,
+  assets: Assets,
+) => {
+  const file = safeRelative(shot.shot.path);
   const label = shotCaption(shot);
-  if (href === undefined)
+  if (file === undefined)
     return html`<span class="thumb missing">${label}: ${shot.shot.path} (not shown)</span>`;
+  const href = assets.url(file);
   const marks = shotMarks(shot.shot);
   const { frames } = framesOf({
     src: href,
+    file,
     link: href,
     external: true,
     size: marks.size,
@@ -307,19 +318,21 @@ export const cardShot = (view: CaseView, shot: CaseShot, n: number, large: boole
  * them, with no script), its name, ID and when it was taken (`time`, a link that plays the video
  * from there), the file, and the legend of its marks.
  */
-export const viewerShot = (shot: CaseShot, time: Markup | string) => {
-  const href = safeRelative(shot.shot.path);
+export const viewerShot = (shot: CaseShot, time: Markup | string, assets: Assets) => {
+  const file = safeRelative(shot.shot.path);
   const caption = shotCaption(shot);
-  if (href === undefined)
+  if (file === undefined)
     return html`<figure class="vshot missing" data-cap="${caption}">
       <figcaption>${shot.shot.path} (not shown)</figcaption>
     </figure>`;
   const marks = shotMarks(shot.shot);
   const { record } = marks;
-  const toggleId = `marks-${record?.id ?? href.replace(/[^A-Za-z0-9]/g, '-')}`;
+  const href = assets.url(file);
+  const toggleId = `marks-${record?.id ?? file.replace(/[^A-Za-z0-9]/g, '-')}`;
   const hasMarks = marks.drawn.length > 0 || marks.targetBox !== undefined;
   const { frames } = framesOf({
     src: href,
+    file,
     link: href,
     external: true,
     size: marks.size,
@@ -347,7 +360,7 @@ export const viewerShot = (shot: CaseShot, time: Markup | string) => {
               >`
             : ''
         }
-        <a class="file" href="${href}" target="_blank" rel="noopener">${href}</a>
+        <a class="file" href="${href}" target="_blank" rel="noopener">${file}</a>
       </span>
       ${legendOf(marks)}
     </figcaption>
