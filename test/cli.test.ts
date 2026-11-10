@@ -1448,8 +1448,11 @@ describe('cli signals', () => {
       // Once the first case has its result, the run is stuck opening the second one.
       const runs = path.join(root, '.screw-bugs', 'runs');
       const ledgerFile = Effect.gen(function* () {
+        // The run makes the runs folder a moment before its own folder in it, so it can be
+        // empty when looked at: not there yet, like the folders and the ledger themselves.
         const [jobId] = yield* fs.readDirectory(runs);
-        return yield* readText(path.join(runs, jobId!, 'ledger.json')).pipe(
+        if (jobId === undefined) return yield* Effect.fail('no run folder yet');
+        return yield* readText(path.join(runs, jobId, 'ledger.json')).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CaseLedger))),
         );
       }).pipe(Effect.option);
