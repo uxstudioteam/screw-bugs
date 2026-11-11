@@ -464,6 +464,13 @@ describe('walkthrough', () => {
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");
   });
 
+  it('plays and pauses when the video is clicked, as the play button does', () => {
+    expect(WALKTHROUGH_SCRIPT).toContain(
+      "v.addEventListener('click',()=>{if(down===null)play.click()});",
+    );
+    expect(page).toMatch(/\.screen video \{[^}]*cursor: pointer;/);
+  });
+
   it("on a wide screen lays the page out as fullscreen without taking the browser's screen", () => {
     expect(WALKTHROUGH_SCRIPT).toContain("inPage:()=>matchMedia('(min-width: 901px)').matches,");
     // The class, not the Fullscreen API, and Escape leaves it as it leaves fullscreen.

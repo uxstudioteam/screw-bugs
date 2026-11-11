@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-XbEZwygM65p2hs/THnOg15TUTem4d/S8d4poiGBJvHQ=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-LobhaVbalcUA58P4HYExu/E6E2ZheFpiaEXsu4KPjMk=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -167,7 +167,7 @@ figure { margin: 0; }
 .url span { overflow: hidden; text-overflow: ellipsis; }
 .url:empty::before, .url span:empty::before { content: "\00a0"; }
 .screen { position: relative; aspect-ratio: var(--ar, 16 / 10); background: var(--video); }
-.screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); }
+.screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); cursor: pointer; }
 .device-mobile .window { border-radius: 28px; padding: 8px 8px 10px; background: var(--subtle); }
 .device-mobile .toolbar { height: 38px; border: 0; padding: 0; margin-bottom: 8px; }
 .device-mobile .dots { display: none; }
@@ -575,6 +575,7 @@ const player=(p,o)=>{
   v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
+  v.addEventListener('click',()=>{if(down===null)play.click()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
   const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);v.currentTime=t;if(o.seek)o.seek(t);update()};
   const at=e=>{const b=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*len()};

@@ -236,7 +236,7 @@ export const share = (ms: number, of: number | undefined) =>
  * of the element `full` names; where `inPage()` says so, or the browser has no fullscreen, that
  * element gets the class `focus` instead, the page laying itself out as fullscreen would without
  * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
- * while it is), the space bar,
+ * while it is), the space bar, a click on the video (plays or pauses it, as the play button does),
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play). `none` stops the
@@ -314,6 +314,7 @@ const player=(p,o)=>{
   v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
+  v.addEventListener('click',()=>{if(down===null)play.click()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
   const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);v.currentTime=t;if(o.seek)o.seek(t);update()};
   const at=e=>{const b=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*len()};
