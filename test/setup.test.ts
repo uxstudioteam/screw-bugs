@@ -314,6 +314,17 @@ describe('mergeOpencodeConfig', () => {
     });
   });
 
+  it('takes a server named servers for a server, not for the map of servers', () => {
+    const text = JSON.stringify({ mcp: { servers: { type: 'local', command: ['x'] } } });
+    const merged = mergeOpencodeConfig(text, 'screw-bugs', launch);
+    expect(merged.change !== 'unreadable' && JSON.parse(merged.text)).toEqual({
+      mcp: {
+        servers: { type: 'local', command: ['x'] },
+        'screw-bugs': { type: 'local', command },
+      },
+    });
+  });
+
   it('leaves alone what is not plain JSON of the expected shape', () => {
     for (const text of ['// mine\n{}', '{"mcp": []}', '{"mcp": {"servers": 1}}']) {
       expect(mergeOpencodeConfig(text, 'screw-bugs', launch).change).toBe('unreadable');
