@@ -20,7 +20,8 @@ All code must:
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
   (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
-  and `process.execPath` for the CLI's detached report server in `src/cli/app.ts`), and `node:http`'s `createServer` for the report
+  and `process.execPath` for the CLI's detached report server in `src/cli/app.ts` and for
+  Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
@@ -220,6 +221,16 @@ All code must:
   (drive letter or UNC) it is never `cd …&&`: in cmd that does not change the drive, and `cd /d`
   is not PowerShell's or Git Bash's. The command is given alone, with `in the folder <path>` in
   the text (doctor's action, the MCP instructions' sentence, the CLI line).
+- `screw-bugs setup` is the one-command install: it adds the MCP server (`npx -y <name>@<channel>
+  mcp`, the channel of the copy running it; `cmd /c npx …` for Claude Code on Windows) to each
+  agent's project config (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`,
+  `.vscode/mcp.json`; the agents found by their folder in the project or command on the PATH, or
+  `--agent`), writes `screw-bugs.json` when missing, downloads what doctor finds missing (ffmpeg;
+  Chromium only without a browser) with the bundled Playwright's CLI unless `--no-downloads`, and
+  ends with doctor's report (exit 4 when not ready). It never prompts. It keeps every other key
+  and server in those files and edits Codex's TOML as lines; a file it cannot edit safely is left
+  untouched, and it prints the entry to add (`SetupIncomplete`, 8). Running it again changes only
+  what is out of date. Project scope only: it never writes a user-wide config.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
   check) never fails doctor or changes its exit code.
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it

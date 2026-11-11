@@ -8,6 +8,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- `screw-bugs setup`: one command (`npx -y screw-bugs@latest setup`) sets a project up. It adds the
+  MCP server to the project config of each coding agent it finds (Claude Code's `.mcp.json`,
+  Codex's `.codex/config.toml`, Cursor's `.cursor/mcp.json`, VS Code's `.vscode/mcp.json`; or the
+  ones named with `--agent`), keeping everything else in those files, on the channel it was run
+  from (`@latest` or `@next`). It writes `screw-bugs.json` when there is none, downloads
+  Playwright's ffmpeg (and Chromium, when there is no browser) unless `--no-downloads`, and ends
+  with doctor's report. A config it cannot edit safely is left alone, with the entry to add
+  printed and exit code 8 (new).
 - A `next` channel: a commit on `main` is published, when the maintainers choose, as a prerelease
   to npm under the tag `next` (`<next patch>-next.<run>.g<commit>`, for example
   `0.1.1-next.57.gfa82ee8`), after `pnpm check` and a smoke test of the exact tarball. Try it with `npx -y screw-bugs@next mcp`. Stable releases

@@ -6,8 +6,35 @@ screw-bugs has no AI of its own and never calls a model. Your coding agent (or y
 test and writes the cases as structured steps. screw-bugs runs them in a real headless browser,
 saves screenshots, and reports a status for each case.
 
-> **Status: early.** `doctor`, `init`, `run`, `status`, `report` and `runs` work. `answer`,
+> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report` and `runs` work. `answer`,
 > `accounts`, `share` and `analytics on|off` exit with code 5 and say they are not implemented yet.
+
+## Install
+
+In your project folder, run:
+
+```sh
+npx -y screw-bugs@latest setup
+```
+
+That one command:
+
+- adds the screw-bugs MCP server (`npx -y screw-bugs@latest mcp`) to the project config of each
+  coding agent it finds, in this project (`.cursor/`, `.vscode/`, …) or on the PATH: Claude Code
+  (`.mcp.json`), Codex (`.codex/config.toml`), Cursor (`.cursor/mcp.json`) and VS Code
+  (`.vscode/mcp.json`). With none found, Claude Code. Choose them yourself with `--agent claude`,
+  `--agent codex`, `--agent cursor` or `--agent vscode` (repeatable). Other servers and settings in
+  those files are kept. A file it cannot edit safely (JSON with comments, say) is left as it is,
+  and it prints the entry to add yourself (exit code 8);
+- writes `screw-bugs.json` when there is none (`--url <url>` sets its default URL);
+- downloads Playwright's ffmpeg when it is missing, and Playwright's Chromium when there is no
+  Chrome, Edge or Chromium (`--no-downloads` skips both);
+- ends with `doctor`'s report (exit code 4 when something is still missing).
+
+It never asks anything, and running it again changes only what is out of date. Then restart your
+agent in the project. Claude Code asks once to approve the servers in `.mcp.json`; Codex reads
+`.codex/config.toml` only in a project it trusts. Run `npx -y screw-bugs@next setup` to set the
+project up with the `next` channel instead (see below).
 
 ## Requirements
 
@@ -25,6 +52,9 @@ fails (exit code 4) and prints the command that downloads it,
 Without it no run starts: `start_run` and `screw-bugs run` reply with the same command (exit code 4).
 
 ## Use from a coding agent (MCP)
+
+`setup` (see [Install](#install)) registers the server for you. To add it by hand instead, for
+Claude Code across all your projects:
 
 ```sh
 claude mcp add screw-bugs -- npx -y screw-bugs@latest mcp
@@ -600,22 +630,23 @@ navigation to a `data:` URL; nothing happens then.
 
 ## CLI
 
-| Command                               | What it does                                   |
-| ------------------------------------- | ---------------------------------------------- |
-| `doctor`                              | Check Node, browser, video, disk and updates   |
-| `run [--spec job.json] [--url <url>]` | Run cases and wait; exit 1 unless all passed   |
-| `status <job-id>`                     | State and case results of a run                |
-| `answer <job-id> <question-id>`       | Answer a question a waiting run asked          |
-| `mcp`                                 | Serve the MCP server over stdio                |
-| `init`                                | Write `screw-bugs.json` for this project       |
-| `accounts`                            | Manage test accounts for logins                |
-| `report <job-id> [--format markdown]` | Write the report, or print a PR summary        |
-| `report <job-id> --serve [--port N]`  | Serve the report at a `http://127.0.0.1` URL   |
-| `walkthrough <job-id> [--serve]`      | Write (or serve) the run's video walkthrough   |
-| `findings <job-id> <file\|->`         | Submit an agent's write-up of an ended run     |
-| `share <job-id>`                      | Share a report through screw-bugs Cloud        |
-| `runs`                                | List recent runs                               |
-| `analytics`                           | Show whether analytics are on (off by default) |
+| Command                                   | What it does                                   |
+| ----------------------------------------- | ---------------------------------------------- |
+| `doctor`                                  | Check Node, browser, video, disk and updates   |
+| `run [--spec job.json] [--url <url>]`     | Run cases and wait; exit 1 unless all passed   |
+| `status <job-id>`                         | State and case results of a run                |
+| `answer <job-id> <question-id>`           | Answer a question a waiting run asked          |
+| `mcp`                                     | Serve the MCP server over stdio                |
+| `setup [--agent <name>] [--no-downloads]` | Set up this project in one command (above)     |
+| `init`                                    | Write `screw-bugs.json` for this project       |
+| `accounts`                                | Manage test accounts for logins                |
+| `report <job-id> [--format markdown]`     | Write the report, or print a PR summary        |
+| `report <job-id> --serve [--port N]`      | Serve the report at a `http://127.0.0.1` URL   |
+| `walkthrough <job-id> [--serve]`          | Write (or serve) the run's video walkthrough   |
+| `findings <job-id> <file\|->`             | Submit an agent's write-up of an ended run     |
+| `share <job-id>`                          | Share a report through screw-bugs Cloud        |
+| `runs`                                    | List recent runs                               |
+| `analytics`                               | Show whether analytics are on (off by default) |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.
@@ -898,6 +929,7 @@ error, not a prompt. Exit codes:
 | 5    | Not implemented yet                  |
 | 6    | Findings do not fit the run          |
 | 7    | Upload files missing or unusable     |
+| 8    | `setup` left an agent's config alone |
 | 70   | Internal error (please report it)    |
 | 130  | Stopped by Ctrl+C or SIGTERM         |
 

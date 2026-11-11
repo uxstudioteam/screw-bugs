@@ -132,6 +132,19 @@ export const installFfmpegCommand = playwrightVersion.pipe(
   Effect.map((version) => `npx -y playwright-core@${version} install ffmpeg`),
 );
 
+/**
+ * The bundled Playwright's own CLI (`cli.js` beside its package.json), which `setup` runs with
+ * this Node to download ffmpeg or Chromium: the exact Playwright screw-bugs uses, with no npx.
+ */
+export const playwrightCli = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const file = yield* path.fromFileUrl(
+    new URL(import.meta.resolve('playwright-core/package.json')),
+  );
+  return path.join(path.dirname(file), 'cli.js');
+  // Playwright is part of the install; failing to find it is a defect.
+}).pipe(Effect.orDie);
+
 /** Where Playwright's ffmpeg is, and whether it is there. `path` is undefined when unknown. */
 export interface FfmpegLookup {
   readonly found: boolean;

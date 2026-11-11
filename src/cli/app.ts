@@ -12,6 +12,7 @@ import { PackageInfo } from './package-info.js';
 import { RunningBuild, short } from './build-info.js';
 import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './report-links.js';
 import { ReportServer } from './report-server.js';
+import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
@@ -50,15 +51,14 @@ const ReportServerLauncherLive = Layer.unwrap(
 );
 
 /**
- * The production wiring: the engine on top of the local adapters, and the report server, for one
- * project folder. It
- * needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
+ * The production wiring: the engine on top of the local adapters, the report server and `setup`,
+ * for one project folder. It needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
  */
 export const appLayer = (projectRoot: string) => {
   const engine = engineLayer(projectRoot);
   // What the report servers share runs with: the same engine as everything else.
   const share = ShareSource.layer.pipe(Layer.provide(engine));
-  return Operations.layer(projectRoot).pipe(
+  const operations = Operations.layer(projectRoot).pipe(
     Layer.provide(engine),
     // Starts nothing until the MCP server first gives a report URL.
     Layer.merge(ReportServer.layer(projectRoot).pipe(Layer.provide(share))),
@@ -69,6 +69,10 @@ export const appLayer = (projectRoot: string) => {
     Layer.provideMerge(PackageInfo.layer),
     // Starts nothing until a CLI command first gives a report URL.
     Layer.merge(ReportLinks.layer(projectRoot).pipe(Layer.provide(ReportServerLauncherLive))),
+  );
+  return Setup.layer(projectRoot).pipe(
+    Layer.provide(PlaywrightDownloads.layer),
+    Layer.provideMerge(operations),
   );
 };
 
