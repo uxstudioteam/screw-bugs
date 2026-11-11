@@ -217,6 +217,42 @@ describe('walkthrough', () => {
     expect(row(page, 'note-1')).not.toContain('data-box');
   });
 
+  it('leaves out checks that held, but keeps the one that decided a case', () => {
+    const [note, saved] = ledger.cases;
+    const [noteCase, savedCase] = job.spec.cases ?? [];
+    const checked = renderWalkthrough(
+      reportBundleOf(
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            cases: [
+              {
+                ...noteCase!,
+                steps: [...noteCase!.steps, { action: 'expectUrl', includes: '/notes' }],
+              },
+              savedCase!,
+            ],
+          },
+        },
+        {
+          ...ledger,
+          cases: [
+            {
+              ...note!,
+              steps: [...(note!.steps ?? []), { index: 4, startMs: 93_000, endMs: 93_100 }],
+            },
+            saved!,
+          ],
+        },
+      ),
+    );
+    expect(checked).not.toContain('id="wt-note-4"');
+    expect(checked).toContain('Script · 5 actions');
+    expect(row(checked, 'saved-2')).toContain('Expect the text');
+    expect(checked).not.toContain('Statuses decided by code');
+  });
+
   it('draws no box from an older run that did not record when the element was measured', () => {
     const [note, saved] = ledger.cases;
     const older = renderWalkthrough(
