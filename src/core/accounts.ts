@@ -11,17 +11,21 @@ import {
 export const RENEW_GRACE_MS = 10 * 60_000;
 
 /**
- * Whether the browser sends a cookie of `domain` to `origin`'s host: the host is the domain, or a
- * name under it (RFC 6265 domain matching; a leading dot does not count). Browsers never keep a
- * cookie for a public suffix (`co.uk`, `github.io`), so this never takes in another site that
- * shares one; a cookie of a sibling host (`api.acme.dev` for `app.acme.dev`) is not kept either.
+ * Whether the browser sends a cookie of `domain` (as Playwright gives it) to `origin`'s host. A
+ * host-only cookie (no leading dot) goes to its own host alone; a domain cookie (`.acme.dev`) to
+ * that host and every name under it (RFC 6265 domain matching). Browsers never keep a cookie for
+ * a public suffix (`co.uk`, `github.io`), so this never takes in another site that shares one;
+ * a sibling's cookie (`api.acme.dev` for `app.acme.dev`), or the parent's own host-only one, is
+ * not kept either.
  */
 export const sentTo = (origin: string, domain: string): boolean => {
   const host = URL.parse(origin)
     ?.hostname.toLowerCase()
     .replace(/^\[|\]$/g, '');
-  const bare = domain.toLowerCase().replace(/^\./, '').replace(/\.$/, '');
-  return host !== undefined && bare !== '' && (host === bare || host.endsWith(`.${bare}`));
+  const lower = domain.toLowerCase().replace(/\.$/, '');
+  const bare = lower.replace(/^\./, '');
+  if (host === undefined || bare === '') return false;
+  return host === bare || (lower.startsWith('.') && host.endsWith(`.${bare}`));
 };
 
 /** The origin of a job URL, such as `http://localhost:3000`; undefined for one that is not a URL. */
