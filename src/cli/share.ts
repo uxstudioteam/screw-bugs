@@ -12,9 +12,11 @@ import {
   Path,
   Ref,
   Schema,
+  Stream,
 } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import {
+  HttpBody,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
@@ -216,6 +218,43 @@ const answer = <S extends Schema.Constraint & { readonly DecodingServices: never
       )
     : refusal(response);
 
+/** How much of a file is read at a time while it uploads. */
+const CHUNK = 64 * 1024;
+
+/**
+ * A request body of the file at `path`, read from a handle opened here (without following a
+ * symlink at its end), but only when that handle is the very file `checked` described: the same
+ * device, inode and size. Otherwise undefined: something replaced it, or a folder on its way,
+ * since it was checked. Reads exactly its checked size; the handle closes with the scope.
+ */
+const openChecked = (fs: FileSystem.FileSystem, path: string, checked: FileSystem.File.Info) =>
+  Effect.gen(function* () {
+    const handle = yield* fs.open(path, { flag: 'r', noFollow: true });
+    const info = yield* handle.stat;
+    const same =
+      info.type === 'File' &&
+      info.dev === checked.dev &&
+      Option.isSome(info.ino) &&
+      Option.isSome(checked.ino) &&
+      info.ino.value === checked.ino.value &&
+      info.size === checked.size;
+    if (!same) return undefined;
+    const size = Number(info.size);
+    const bytes = Stream.unfold(size, (left) =>
+      left <= 0
+        ? Effect.succeed(undefined)
+        : handle.readAlloc(Math.min(CHUNK, left)).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.fail(new Error('The file got shorter while it was read')),
+                onSome: (chunk) => Effect.succeed([chunk, left - chunk.length] as const),
+              }),
+            ),
+          ),
+    );
+    return HttpBody.stream(bytes, 'application/octet-stream', size);
+  });
+
 /**
  * Uploads the run `jobId` of the runs folder `root` with `ticket`: the scrubbed bundle, then each
  * file, then completes it; the share's page on Cloud. `progress` hears how many files are up.
@@ -267,7 +306,9 @@ export const uploadShare = (input: {
       });
     const generator = bundle.generator;
     // Each file by its real path, and only one that really is a file Cloud takes inside the run
-    // folder, itself inside the runs folder: a symlink never brings in a file from elsewhere.
+    // folder, itself inside the runs folder: a symlink never brings in a file from elsewhere. Its
+    // identity (device and inode) is kept, and the upload reads from a handle proven to be that
+    // same file (`openChecked`), so swapping in a symlink after this check uploads nothing.
     const unreadable = new ShareFailed({ message: `Could not read the run ${input.jobId}.` });
     const realRoot = yield* fs.realPath(input.root).pipe(Effect.mapError(() => unreadable));
     const runDir = yield* fs
@@ -275,8 +316,8 @@ export const uploadShare = (input: {
       .pipe(Effect.mapError(() => unreadable));
     if (!runDir.startsWith(realRoot + path.sep)) return yield* unreadable;
     const files: Array<{ readonly path: string; readonly size: number }> = [];
-    /** The real path of each file to upload, by its path in the bundle. */
-    const real = new Map<string, string>();
+    /** Each file to upload, by its path in the bundle: its real path and what it was. */
+    const real = new Map<string, { readonly path: string; readonly info: FileSystem.File.Info }>();
     for (const file of shareFiles(bundle)) {
       const found = yield* fs.realPath(path.join(runDir, ...file.split('/'))).pipe(Effect.option);
       if (Option.isNone(found)) continue;
@@ -285,7 +326,7 @@ export const uploadShare = (input: {
       const info = yield* fs.stat(found.value).pipe(Effect.option);
       if (Option.isNone(info) || info.value.type !== 'File') continue;
       files.push({ path: file, size: Number(info.value.size) });
-      real.set(file, found.value);
+      real.set(file, { path: found.value, info: info.value });
     }
     yield* input.progress(0, files.length);
     const authorized = HttpClientRequest.bearerToken(input.ticket);
@@ -312,23 +353,28 @@ export const uploadShare = (input: {
     for (const upload of created.uploads) {
       const file = real.get(upload.path);
       if (file === undefined || !onOrigin(upload.url, input.cloud)) return yield* wrongPlace;
-      yield* client
-        .execute(
-          yield* HttpClientRequest.put(upload.url).pipe(
-            authorized,
-            HttpClientRequest.bodyFile(file),
-            Effect.mapError(
-              () => new ShareFailed({ message: `Could not read ${upload.path} to upload it.` }),
-            ),
+      const changed = new ShareFailed({
+        message: `${upload.path} changed while it was being shared; the share was not made.`,
+      });
+      yield* Effect.gen(function* () {
+        const body = yield* openChecked(fs, file.path, file.info).pipe(
+          Effect.mapError(() => changed),
+          Effect.flatMap((body) =>
+            body === undefined ? Effect.fail(changed) : Effect.succeed(body),
           ),
-        )
-        .pipe(
-          Effect.mapError(unreachable),
-          Effect.flatMap((response) =>
-            response.status >= 200 && response.status < 300 ? Effect.void : refusal(response),
-          ),
-          answeredWithin(FILE_UPLOAD_TIMEOUT),
         );
+        yield* client
+          .execute(
+            HttpClientRequest.put(upload.url).pipe(authorized, HttpClientRequest.setBody(body)),
+          )
+          .pipe(
+            Effect.mapError(unreachable),
+            Effect.flatMap((response) =>
+              response.status >= 200 && response.status < 300 ? Effect.void : refusal(response),
+            ),
+            answeredWithin(FILE_UPLOAD_TIMEOUT),
+          );
+      }).pipe(Effect.scoped);
       done++;
       yield* input.progress(done, files.length);
     }
