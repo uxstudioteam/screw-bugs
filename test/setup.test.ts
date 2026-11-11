@@ -4,6 +4,8 @@ import { ConfigProvider, Effect, FileSystem, Layer, Path } from 'effect';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import {
+  AGENTS,
+  type AgentId,
   detectAgents,
   entryToAdd,
   type Download,
@@ -15,6 +17,8 @@ import {
 } from '../src/cli/setup.js';
 import type { DoctorReport } from '../src/schema/index.js';
 import { tempRoot } from './fakes.js';
+
+const agent = (id: AgentId) => AGENTS.find((a) => a.id === id) ?? AGENTS[0]!;
 
 const launch = { command: 'npx', args: ['-y', 'screw-bugs@next', 'mcp'] };
 
@@ -151,6 +155,49 @@ describe('mergeCodexConfig', () => {
     }
   });
 
+  it('never takes text inside strings or arrays for a table or key', () => {
+    const header = '[mcp_servers.screw-bugs]';
+    for (const text of [
+      `notes = """\n${header}\ncommand = "x"\n"""\n`,
+      `notes = '''\n${header}\n'''\n`,
+      `notes = """a \\""" still\n${header}\n"""\n`,
+      `list = [\n  ["a"],\n  "${header}",\n]\n`,
+    ]) {
+      const merged = mergeCodexConfig(text, 'screw-bugs', launch);
+      expect(merged.change).toBe('added');
+      expect(merged.change !== 'unreadable' && merged.text.startsWith(text)).toBe(true);
+    }
+  });
+
+  it('ends the table at the next header, not at an array line starting with [', () => {
+    const text = '[mcp_servers.screw-bugs]\nenv_vars = [\n  ["A"],\n]\nargs = ["x"]\n';
+    const merged = mergeCodexConfig(text, 'screw-bugs', launch);
+    expect(merged.change !== 'unreadable' && merged.text).toBe(
+      '[mcp_servers.screw-bugs]\ncommand = "npx"\nenv_vars = [\n  ["A"],\n]\nargs = ["-y", "screw-bugs@next", "mcp"]\n',
+    );
+  });
+
+  it('knows the table under any quoting, and refuses what a table would clash with', () => {
+    for (const spelling of [
+      '["mcp_servers"."screw-bugs"]',
+      "['mcp_servers'.'screw-bugs']",
+      '[ mcp_servers . "screw-bugs" ] # mine',
+    ]) {
+      expect(mergeCodexConfig(`${spelling}\nargs = ["x"]\n`, 'screw-bugs', launch).change).toBe(
+        'updated',
+      );
+    }
+    for (const text of [
+      '[[mcp_servers]]\nname = "a"\n',
+      '[[mcp_servers.screw-bugs]]\n',
+      'mcp_servers = { other = { command = "x" } }\n',
+      '"mcp_servers".screw-bugs.command = "npx"\n',
+      '[mcp_servers.screw-bugs]\ncommand = """\nnpx\n"""\n',
+    ]) {
+      expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('unreadable');
+    }
+  });
+
   it('ignores other servers that mention screw-bugs in their values', () => {
     const text = '[mcp_servers.other]\nargs = ["screw-bugs"]\n';
     expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('added');
@@ -159,23 +206,11 @@ describe('mergeCodexConfig', () => {
 
 describe('entryToAdd', () => {
   it('is the TOML table for Codex and the JSON entry for the others', () => {
-    const codex = {
-      id: 'codex',
-      name: 'Codex',
-      file: [],
-      binary: 'codex',
-      format: 'toml',
-    } as const;
+    const codex = agent('codex');
     expect(entryToAdd(codex, launch)).toBe(
       '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@next", "mcp"]',
     );
-    const vscode = {
-      id: 'vscode',
-      name: 'VS Code',
-      file: [],
-      binary: 'code',
-      format: 'servers',
-    } as const;
+    const vscode = agent('vscode');
     expect(entryToAdd(vscode, launch)).toBe(
       '"screw-bugs": {"type":"stdio","command":"npx","args":["-y","screw-bugs@next","mcp"]}',
     );
@@ -252,6 +287,7 @@ layer(NodeServices.layer)('setup', (it) => {
       const root = yield* tempRoot;
       const bin = yield* tempRoot;
       yield* fs.makeDirectory(path.join(root, '.cursor'));
+      yield* fs.makeDirectory(path.join(root, '.claude'));
       yield* fs.writeFileString(path.join(bin, 'codex'), '');
       const withPath = (value: string) =>
         Effect.provideService(
@@ -259,6 +295,7 @@ layer(NodeServices.layer)('setup', (it) => {
           ConfigProvider.fromEnv({ env: { PATH: value } }),
         );
       expect(yield* detectAgents(root).pipe(withPath(`/nowhere:${bin}`))).toEqual([
+        'claude',
         'codex',
         'cursor',
       ]);

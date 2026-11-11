@@ -580,10 +580,12 @@ const setup = Command.make(
         quiet: flags.json,
       });
       const incomplete = result.agents.some((agent) => agent.entry !== undefined);
+      const configFailed = result.config.change === 'failed';
       yield* flags.json
-        ? printJson({ ok: result.doctor.ok && !incomplete, ...result })
+        ? printJson({ ok: result.doctor.ok && !incomplete && !configFailed, ...result })
         : Console.log(formatSetupHuman(result));
       if (!result.doctor.ok) return yield* new ExitWith({ code: ExitCode.NotReady });
+      if (configFailed) return yield* new ExitWith({ code: ExitCode.Config });
       if (incomplete) return yield* new ExitWith({ code: ExitCode.SetupIncomplete });
     }),
 ).pipe(
