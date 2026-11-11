@@ -23,7 +23,7 @@ const job = (cases: ReadonlyArray<{ id: string; title: string }>, instructions?:
       ...(instructions === undefined ? {} : { instructions }),
       cases: cases.map((c) => ({
         ...c,
-        steps: [{ action: 'expectText' as const, text: 'Fixture' }],
+        steps: [{ action: 'scroll' as const, by: 100 }],
       })),
     },
   }) satisfies JobRecord;

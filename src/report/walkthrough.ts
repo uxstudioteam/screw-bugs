@@ -250,7 +250,6 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-problems .wt-pill { min-width: 64px; padding: 4px 8px; }
 .wt-problems .why { overflow-wrap: anywhere; color: var(--muted); }
 .wt-problems .why a { color: var(--text); }
-.wt .foot { width: min(708px, 100%); margin: 28px auto 0; padding: 0 16px; font: var(--t-small); color: var(--muted); }
 
 /* What is drawn over the video: the step's box, the cursor, ripples, typing rings, labels. */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
@@ -290,7 +289,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-cap { display: none; }
 .wt:fullscreen { overflow: auto; }
 .wt:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
-.wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes, .foot, .wt-act) { display: none !important; }
+.wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes, .wt-act) { display: none !important; }
 .wt:is(:fullscreen, .focus) .wt-main { display: block; padding: 0 24px; }
 .wt:is(:fullscreen, .focus) .wt-stage { --fit-top: var(--wt-top, var(--bar)); --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; padding: 0; background: none; }
 .wt:is(:fullscreen, .focus) .wt-stage::after { display: none; }
@@ -566,10 +565,23 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   </li>`;
 };
 
+/** Steps that only check the page, left out of the walkthrough's script unless one decided the case. */
+const checks: ReadonlySet<Step['action']> = new Set([
+  'expectText',
+  'expectNoText',
+  'expectUrl',
+  'expectLink',
+]);
+
+/** The steps the walkthrough lists: what the run did, plus a check only where it decided the case. */
+const scriptSteps = (view: CaseView): ReadonlyArray<StepView> =>
+  view.steps.filter((s) => s.state === 'decided' || !checks.has(s.step.action));
+
 const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
   const session = sessionOf(entry);
-  const decidedShown = view.steps.some((s) => s.state === 'decided');
+  const steps = scriptSteps(view);
+  const decidedShown = steps.some((s) => s.state === 'decided');
   const timedButNoVideo =
     view.steps.some((s) => s.timing !== undefined) && !sessions.has(session)
       ? html`<p class="wt-case-note">
@@ -587,9 +599,9 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
     </div>
     ${timedButNoVideo}${entry.reason && !decidedShown ? why(entry, ' wt-case-why') : ''}
     ${
-      view.steps.length > 0
+      steps.length > 0
         ? html`<ol class="wt-steps">
-            ${view.steps.map((step) => stepRow(view, step, sessions))}
+            ${steps.map((step) => stepRow(view, step, sessions))}
           </ol>`
         : html`<p class="wt-case-note">No steps recorded for this case.</p>`
     }
@@ -651,7 +663,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
   // A page, not a file to load: relative even with an asset base URL (see `assets.ts`).
   const report = safeRelative(bundle.files.html) ?? runFiles.html;
   const missingVideo = (ledger.sessions ?? []).filter((s) => s.videoProblem || !s.video);
-  const actions = views.reduce((n, v) => n + v.steps.length, 0);
+  const actions = views.reduce((n, v) => n + scriptSteps(v).length, 0);
   const urls = urlTimeline(bundle, views);
   const idle = idleStretches(bundle);
   const overlay = html`<div class="wt-box" id="wt-box" hidden><span></span></div>
@@ -778,12 +790,6 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
             </section>
             ${problemsBlock(views, sessions)}
           </main>
-          <p class="foot">
-            Statuses decided by code in a real browser. Boxes over the video mark the element a step
-            acted on, measured as it ran; none is drawn where it was not measured. The cursor,
-            clicks and labels over it are drawn here from where each action was recorded; they are
-            not in the video itself.
-          </p>
         </div>
       </body>
     </html> `;

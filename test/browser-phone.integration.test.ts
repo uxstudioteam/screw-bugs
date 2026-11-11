@@ -691,7 +691,7 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
             cases: sessions.map((n) => ({
               id: `s${n}`,
               title: `Session ${n}`,
-              steps: [{ action: 'expectText' as const, text: 'Fixture' }],
+              steps: [{ action: 'scroll' as const, by: 100 }],
             })),
           },
         };
