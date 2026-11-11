@@ -11,6 +11,12 @@ import {
 } from '../src/core/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { SavedSession } from '../src/schema/index.js';
+
+/** What the browser gives: the cookies and storage, before the account book adds where and when. */
+const BrowserState = Schema.Struct({
+  cookies: SavedSession.fields.cookies,
+  origins: SavedSession.fields.origins,
+});
 import { AccountBookLocal } from '../src/store-local/index.js';
 import { NotifierSilent, storageAt, tempRoot } from './fakes.js';
 import { found, fixtureUrl, useFixtureSite } from './browser-fixture.js';
@@ -65,7 +71,7 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
             return yield* live.save(origin);
           }),
         );
-        const saved = Schema.decodeUnknownSync(Schema.fromJsonString(SavedSession))(session);
+        const saved = Schema.decodeUnknownSync(Schema.fromJsonString(BrowserState))(session);
         expect(saved.cookies.map((c) => c.name)).toEqual(['who']);
 
         yield* Effect.gen(function* () {

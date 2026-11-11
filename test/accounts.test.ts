@@ -35,6 +35,11 @@ const saved = (
   sessionPath: '/p/.screw-bugs/accounts/trial-user.json',
   sessionText: '{"cookies":[],"origins":[]}',
   session: {
+    account: {
+      label: 'trial-user',
+      origin: overrides.origin ?? 'http://localhost:3000',
+      savedAt: overrides.savedAt ?? '2026-11-01T12:00:00.000Z',
+    },
     cookies: [{ name: 'sid', domain: 'localhost', expires: overrides.expires ?? -1 }],
     origins: [],
   },
@@ -115,7 +120,7 @@ describe('account rules', () => {
   });
 
   it('a session with no cookies has not expired', () => {
-    expect(sessionExpired({ cookies: [], origins: [] }, NOW)).toBe(false);
+    expect(sessionExpired({ cookies: [] }, NOW)).toBe(false);
   });
 
   it('a job takes a label, or a label with what kind of user it is', () => {
@@ -180,6 +185,17 @@ layer(NodeServices.layer)('account book on disk', (it) => {
         // Saving again replaces it.
         yield* book.save({ ...entry, about: 'Trial ended' }, '{"cookies":[],"origins":[]}');
         expect((yield* book.list).map((a) => a.about)).toEqual(['Trial ended']);
+        // A list behind its session (its write failed, or another process is mid-save): where
+        // and when come from the session file, written with it.
+        yield* book.save(
+          { ...entry, origin: 'https://staging.acme.dev', savedAt: '2026-11-11T13:00:00.000Z' },
+          '{"cookies":[],"origins":[]}',
+        );
+        yield* fs.writeFileString(book.file, JSON.stringify({ version: 1, accounts: [entry] }));
+        const behind = yield* book.find('trial-user');
+        expect(behind?.entry.origin).toBe('https://staging.acme.dev');
+        expect(behind?.entry.savedAt).toBe('2026-11-11T13:00:00.000Z');
+        expect(behind?.session?.account.origin).toBe('https://staging.acme.dev');
         expect(yield* book.remove('trial-user')).toBe(true);
         expect(yield* book.list).toEqual([]);
         expect(yield* fs.exists(session)).toBe(false);
