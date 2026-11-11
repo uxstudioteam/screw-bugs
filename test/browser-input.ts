@@ -167,11 +167,19 @@ export const unchanged = <A extends { readonly error: string | undefined }>(
     const [watched, plain] = runs as [(typeof runs)[0], (typeof runs)[0]];
     expect(watched.result.error).toEqual(plain.result.error);
     // Every event, in order, on the same element at the same point; when is the page's own
-    // business. Every observer record and logged error, the same.
+    // business. Every observer record and logged error, the same. Scrolling's events are compared
+    // apart, in their own order: the browser sends them in the animation frame after the scroll,
+    // which falls before or after the input that follows it by timing alone (seen in CI: a click
+    // on a button just scrolled to got its scroll events first in one run, last in the other).
     const selection = 'selectionchange';
+    const scrolling = (type: unknown) => type === 'scroll' || type === 'scrollend';
+    const shape = ([type, x, y, , ...rest]: ReadonlyArray<unknown>) => [type, x, y, ...rest];
     const events = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
-      got.filter((e) => e[0] !== selection).map(([type, x, y, , ...rest]) => [type, x, y, ...rest]);
+      got.filter((e) => e[0] !== selection && !scrolling(e[0])).map(shape);
+    const scrolls = (got: ReadonlyArray<ReadonlyArray<unknown>>) =>
+      got.filter((e) => scrolling(e[0])).map(shape);
     expect(events(watched.got)).toEqual(events(plain.got));
+    expect(scrolls(watched.got)).toEqual(scrolls(plain.got));
     expect(watched.seen).toEqual(plain.seen);
     // The selection and focus they ended with, exactly.
     expect(watched.selection).toEqual(plain.selection);
