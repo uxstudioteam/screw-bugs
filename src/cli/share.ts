@@ -4,6 +4,7 @@ import {
   Config,
   Context,
   Data,
+  Duration,
   Effect,
   FileSystem,
   Layer,
@@ -20,7 +21,7 @@ import {
   HttpIncomingMessage,
   HttpServerResponse,
 } from 'effect/http';
-import { Engine, scrubBundle, shareFiles } from '../core/index.js';
+import { Engine, scrubBundle, shareable, shareFiles } from '../core/index.js';
 import { hex, SHARE_START_PATH } from '../report/index.js';
 import {
   CompletedShare,
@@ -81,8 +82,17 @@ export const originOf = (text: string): string | undefined => {
 /** How long a share may wait for the person to confirm it on Cloud (a ticket lives 30 minutes). */
 export const SHARE_WAIT_MS = 60 * 60 * 1000;
 
-/** The most shares one server remembers at once; the oldest goes first. */
+/** The most shares one server remembers at once; the oldest that is not uploading goes first. */
 export const SHARES_KEPT = 32;
+
+/** How long Cloud may take to answer the start or the end of an upload. */
+export const CLOUD_ANSWER_TIMEOUT = Duration.seconds(60);
+
+/** How long one file may take to upload (Cloud takes files up to 95 MB). */
+export const FILE_UPLOAD_TIMEOUT = Duration.minutes(15);
+
+/** How long a whole upload may take: Cloud refuses files once an upload is an hour old. */
+export const UPLOAD_DEADLINE = Duration.hours(1);
 
 /** How often the progress page reloads itself while files upload, in seconds. */
 export const PROGRESS_REFRESH_S = 1;
@@ -226,6 +236,21 @@ export const uploadShare = (input: {
       new ShareFailed({
         message: `Could not reach screw-bugs Cloud at ${input.cloud}: ${String(error)}.`,
       });
+    /** `effect`, failing as Cloud not answering after `duration`. */
+    const answeredWithin =
+      (duration: Duration.Input) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.timeoutOrElse({
+            duration,
+            orElse: () =>
+              Effect.fail(
+                new ShareFailed({
+                  message: `screw-bugs Cloud at ${input.cloud} stopped answering; the share was not made.`,
+                }),
+              ),
+          }),
+        );
     const bundle = scrubBundle(
       yield* source
         .bundle(input.jobId)
@@ -241,12 +266,26 @@ export const uploadShare = (input: {
           'This screw-bugs build does not know its version, which screw-bugs Cloud needs to show the report.',
       });
     const generator = bundle.generator;
-    const runDir = path.join(input.root, input.jobId);
+    // Each file by its real path, and only one that really is a file Cloud takes inside the run
+    // folder, itself inside the runs folder: a symlink never brings in a file from elsewhere.
+    const unreadable = new ShareFailed({ message: `Could not read the run ${input.jobId}.` });
+    const realRoot = yield* fs.realPath(input.root).pipe(Effect.mapError(() => unreadable));
+    const runDir = yield* fs
+      .realPath(path.join(input.root, input.jobId))
+      .pipe(Effect.mapError(() => unreadable));
+    if (!runDir.startsWith(realRoot + path.sep)) return yield* unreadable;
     const files: Array<{ readonly path: string; readonly size: number }> = [];
+    /** The real path of each file to upload, by its path in the bundle. */
+    const real = new Map<string, string>();
     for (const file of shareFiles(bundle)) {
-      const info = yield* fs.stat(path.join(runDir, ...file.split('/'))).pipe(Effect.option);
-      if (Option.isSome(info) && info.value.type === 'File')
-        files.push({ path: file, size: Number(info.value.size) });
+      const found = yield* fs.realPath(path.join(runDir, ...file.split('/'))).pipe(Effect.option);
+      if (Option.isNone(found)) continue;
+      const inside = path.relative(runDir, found.value);
+      if (path.isAbsolute(inside) || !shareable(inside.split(path.sep).join('/'))) continue;
+      const info = yield* fs.stat(found.value).pipe(Effect.option);
+      if (Option.isNone(info) || info.value.type !== 'File') continue;
+      files.push({ path: file, size: Number(info.value.size) });
+      real.set(file, found.value);
     }
     yield* input.progress(0, files.length);
     const authorized = HttpClientRequest.bearerToken(input.ticket);
@@ -264,20 +303,20 @@ export const uploadShare = (input: {
       .pipe(
         Effect.mapError(unreachable),
         Effect.flatMap((response) => answer(response, CreatedShare)),
+        answeredWithin(CLOUD_ANSWER_TIMEOUT),
       );
-    const declared = new Map(files.map((file) => [file.path, file]));
     const wrongPlace = new ShareFailed({
       message: 'screw-bugs Cloud asked for an upload somewhere else; nothing more was sent.',
     });
     let done = 0;
     for (const upload of created.uploads) {
-      if (!declared.has(upload.path) || !onOrigin(upload.url, input.cloud))
-        return yield* wrongPlace;
+      const file = real.get(upload.path);
+      if (file === undefined || !onOrigin(upload.url, input.cloud)) return yield* wrongPlace;
       yield* client
         .execute(
           yield* HttpClientRequest.put(upload.url).pipe(
             authorized,
-            HttpClientRequest.bodyFile(path.join(runDir, ...upload.path.split('/'))),
+            HttpClientRequest.bodyFile(file),
             Effect.mapError(
               () => new ShareFailed({ message: `Could not read ${upload.path} to upload it.` }),
             ),
@@ -288,6 +327,7 @@ export const uploadShare = (input: {
           Effect.flatMap((response) =>
             response.status >= 200 && response.status < 300 ? Effect.void : refusal(response),
           ),
+          answeredWithin(FILE_UPLOAD_TIMEOUT),
         );
       done++;
       yield* input.progress(done, files.length);
@@ -298,10 +338,22 @@ export const uploadShare = (input: {
       .pipe(
         Effect.mapError(unreachable),
         Effect.flatMap((response) => answer(response, CompletedShare)),
+        answeredWithin(CLOUD_ANSWER_TIMEOUT),
       );
     if (!onOrigin(completed.resultUrl, input.cloud)) return yield* wrongPlace;
     return completed;
-  }).pipe(Effect.scoped);
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOrElse({
+      duration: UPLOAD_DEADLINE,
+      orElse: () =>
+        Effect.fail(
+          new ShareFailed({
+            message: 'The upload took longer than screw-bugs Cloud allows; the share was not made.',
+          }),
+        ),
+    }),
+  );
 
 /** A route's answer, or none for a request that is not one of them. */
 export type ShareRoutes = (request: {
@@ -323,6 +375,9 @@ export const makeShareRoutes = (root: string) =>
     const scope = yield* Effect.scope;
     const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const shares = yield* Ref.make(new Map<string, Pending>());
+    // One upload at a time: a stalled one cannot pile up others behind it, and its entry is never
+    // dropped while it runs (it ends by its deadlines, or with the server's scope).
+    const uploading = yield* Ref.make(false);
     const set = (state: string, phase: Phase) =>
       Ref.update(shares, (map) => {
         const entry = map.get(state);
@@ -362,9 +417,14 @@ export const makeShareRoutes = (root: string) =>
         );
         const now = yield* Clock.currentTimeMillis;
         yield* Ref.update(shares, (map) => {
-          const kept = [...map].filter(([, entry]) => now - entry.created < SHARE_WAIT_MS);
+          const running = (entry: Pending) => entry.phase._tag === 'uploading';
+          const kept = [...map].filter(
+            ([, entry]) => running(entry) || now - entry.created < SHARE_WAIT_MS,
+          );
+          const others = kept.filter(([, entry]) => !running(entry));
           return new Map([
-            ...kept.slice(-(SHARES_KEPT - 1)),
+            ...kept.filter(([, entry]) => running(entry)),
+            ...others.slice(-(SHARES_KEPT - 2)),
             [state, { jobId: jobId.value, created: now, phase: { _tag: 'waiting' } }],
           ]);
         });
@@ -400,6 +460,13 @@ export const makeShareRoutes = (root: string) =>
             `The ticket is for another screw-bugs Cloud than ${cloud}; nothing was sent.`,
             { status: 400, back: back(entry.jobId) },
           );
+        const free = yield* Ref.modify(uploading, (busy) => [!busy, true] as const);
+        if (!free)
+          return sharePage(
+            'Another share is uploading',
+            'This server uploads one share at a time. Reload this page once the other one is done.',
+            { status: 409, back: back(entry.jobId) },
+          );
         yield* set(state, { _tag: 'uploading', done: 0, total: 0 });
         yield* uploadShare({
           root,
@@ -416,6 +483,7 @@ export const makeShareRoutes = (root: string) =>
                 message: error instanceof ShareFailed ? error.message : 'The upload failed.',
               }),
           }),
+          Effect.ensuring(Ref.set(uploading, false)),
           Effect.provideService(ShareSource, source.value),
           Effect.provide(NodeHttpClient.layerNodeHttp),
           Effect.provide(services),
