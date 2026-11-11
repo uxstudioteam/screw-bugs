@@ -457,8 +457,11 @@ export interface SignInBrowser {
    * undefined when none came (the page sends a frame only when something changed).
    */
   readonly frame: (after: number, waitMs: number) => Effect.Effect<SignInFrame | undefined>;
-  /** Plays one input into the active tab; one that cannot be played is dropped. */
-  readonly input: (input: SignInInput) => Effect.Effect<void>;
+  /**
+   * Plays one input into the active tab; false when it could not be played (Playwright failed or
+   * it took too long), so the person is told before saving.
+   */
+  readonly input: (input: SignInInput) => Effect.Effect<boolean>;
   /**
    * The session as Playwright's storage state (JSON text), with only the cookies the browser sends
    * to `origin` (see `sentTo`) and that origin's storage, so another site's sign-in (such as

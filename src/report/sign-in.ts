@@ -149,13 +149,31 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     const modifiers = [e.altKey && 'Alt', e.ctrlKey && 'Control', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean);
     send({ type: 'key', key: e.key, modifiers });
   });
+  // The box always holds one invisible character, so a phone keyboard's Backspace (often only
+  // keyCode 229 or 'Unidentified' on keydown) has something to delete, which shows below.
+  const MARK = '\u200b';
+  const reset = () => {
+    kb.value = MARK;
+    kb.setSelectionRange(1, 1);
+  };
   const typed = () => {
     if (composing) return;
-    const text = kb.value;
-    kb.value = '';
+    const value = kb.value;
+    const text = value.split(MARK).join('');
+    if (!value.includes(MARK) && !text) send({ type: 'key', key: 'Backspace', modifiers: [] });
     if (text) send({ type: 'text', text: text.slice(0, 2000) });
+    reset();
   };
+  kb.addEventListener('beforeinput', (e) => {
+    // Deleting, as keyboards that send no key for it say it: played as the key itself.
+    const key = e.inputType === 'deleteContentBackward' ? 'Backspace' : e.inputType === 'deleteContentForward' ? 'Delete' : undefined;
+    if (key === undefined || !e.cancelable) return;
+    e.preventDefault();
+    send({ type: 'key', key, modifiers: [] });
+  });
   kb.addEventListener('input', typed);
+  kb.addEventListener('focus', reset);
+  reset();
 
   $('back').addEventListener('click', () => send({ type: 'nav', kind: 'back' }));
   $('reload').addEventListener('click', () => send({ type: 'nav', kind: 'reload' }));
