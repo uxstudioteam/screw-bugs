@@ -350,6 +350,8 @@ layer(NodeServices.layer)('cli', (it) => {
         'cursor',
         '--agent',
         'vscode',
+        '--agent',
+        'opencode',
       ];
       const { printed, run } = capturing();
       expect(
@@ -364,6 +366,9 @@ layer(NodeServices.layer)('cli', (it) => {
       });
       expect(yield* readJson(path.join(root, '.vscode', 'mcp.json'))).toEqual({
         servers: { 'screw-bugs': { type: 'stdio', command: 'npx', args } },
+      });
+      expect(yield* readJson(path.join(root, 'opencode.json'))).toEqual({
+        mcp: { 'screw-bugs': { type: 'local', command: ['npx', ...args] } },
       });
       expect(yield* readText(path.join(root, '.codex', 'config.toml'))).toBe(
         '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@latest", "mcp"]\n',
@@ -385,12 +390,14 @@ layer(NodeServices.layer)('cli', (it) => {
         'added',
         'added',
         'added',
+        'added',
       ]);
 
       printed.length = 0;
       expect(yield* run(exitCodeIn(root, ['setup', ...all, '--json']))).toBe(ExitCode.Ok);
       const second = JSON.parse(printed.join('\n'));
       expect(second.agents.map((a: { change: string }) => a.change)).toEqual([
+        'unchanged',
         'unchanged',
         'unchanged',
         'unchanged',

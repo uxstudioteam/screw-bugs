@@ -10,7 +10,7 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - `screw-bugs setup`: one command (`npx -y screw-bugs@latest setup`) sets a project up. It adds the
   MCP server to the project config of each coding agent it finds (Claude Code's `.mcp.json`,
-  Codex's `.codex/config.toml`, Cursor's `.cursor/mcp.json`, VS Code's `.vscode/mcp.json`; or the
+  Codex's `.codex/config.toml`, Cursor's `.cursor/mcp.json`, VS Code's `.vscode/mcp.json`, OpenCode's `opencode.json`; or the
   ones named with `--agent`), keeping everything else in those files, on the channel it was run
   from (`@latest` or `@next`). It writes `screw-bugs.json` when there is none, downloads
   Playwright's ffmpeg (and Chromium, when there is no browser) unless `--no-downloads`, and ends

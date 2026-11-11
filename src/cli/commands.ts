@@ -590,7 +590,7 @@ const setup = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
+    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code, OpenCode), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
   ),
 );
 
