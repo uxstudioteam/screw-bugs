@@ -60,12 +60,13 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    browser to check this machine. In a sandbox it can hang or report a missing browser.
    If you can tell this app's local dev server URL (from package.json scripts or the README),
    add --url <that URL>.
-2. Read the output (exit code 0 means all done):
-   - A line "Add this to <file> yourself:" (exit code 8): setup left your config file alone.
-     Add the entry printed under it to that file yourself, keeping everything else in it
-     (comments included) as it is.
-   - Lines marked ✗ with "Fix:" and "Run:" (exit code 4): something this machine needs is
-     missing. Show them to me, and ask me before running any of them.
+2. Read all of its output, whatever the exit code, and act on every line of these kinds:
+   - "Add this to <file> yourself:": setup left your config file alone. Add the entry printed
+     under it to that file yourself, keeping everything else in it (comments included) as it is.
+   - A line marked ✗ or ! with "Fix:" (and often "Run:") under it: something this machine needs
+     is missing or out of date. Show these to me, and ask me before running any command.
+   - "✗ screw-bugs.json …": the project file could not be written. Tell me why.
+   It is all done only when no line is marked ✗ (exit code 0).
    Install nothing else, and do not edit any other files.
 3. Tell me what changed, and how to start the server in you:
    - Claude Code: run /mcp (or restart in this project) and approve "screw-bugs" from .mcp.json.
