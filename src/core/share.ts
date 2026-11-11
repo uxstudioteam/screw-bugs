@@ -72,8 +72,16 @@ const SECRET_FIELD =
 const SECRET_PARAM =
   /token|secret|pass|pwd|auth|key|sig|session|sess|sid|code|otp|jwt|credential|nonce|ticket|state|cookie/i;
 
-/** URLs inside any text: `http:` or `https:` up to whitespace, a quote or a closing bracket. */
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>`)\]}]+/gi;
+/**
+ * URLs inside any text: `http:` or `https:` up to whitespace. What ends one in prose (`.`, `,`, a
+ * closing bracket or quote) is left out only at its very end, so a secret holding such characters
+ * is hidden whole.
+ */
+const URL_IN_TEXT = /\bhttps?:\/\/\S+/gi;
+const URL_END = /[.,;:!?)\]}'"`>]+$/;
+
+/** A string that is a URL and nothing else, scrubbed whole. */
+const WHOLE_URL = /^https?:\/\/\S+$/i;
 
 /** `params` with the values of secret-looking names hidden, in place and order; or undefined. */
 const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
@@ -120,12 +128,14 @@ export const scrubUrl = (url: string): string => {
   return changed ? parsed.href : url;
 };
 
-/** `text` with every URL in it scrubbed (`scrubUrl`); punctuation that ends a sentence stays. */
+/** `text` with every URL in it scrubbed (`scrubUrl`). */
 export const scrubText = (text: string): string =>
-  text.replace(URL_IN_TEXT, (found) => {
-    const end = /[.,;:!?]+$/.exec(found)?.[0] ?? '';
-    return scrubUrl(found.slice(0, found.length - end.length)) + end;
-  });
+  WHOLE_URL.test(text)
+    ? scrubUrl(text)
+    : text.replace(URL_IN_TEXT, (found) => {
+        const end = URL_END.exec(found)?.[0] ?? '';
+        return scrubUrl(found.slice(0, found.length - end.length)) + end;
+      });
 
 /** Every string in `value` (a JSON value), scrubbed (`scrubText`). */
 const scrubStrings = (value: unknown): unknown => {

@@ -98,6 +98,17 @@ describe('what a share holds', () => {
       `https://a.dev/cb#access_token=${HIDDEN}&state=${HIDDEN}&scope=read`,
     );
     expect(scrubUrl('not a url')).toBe('not a url');
+    // A secret holding characters that end a URL in prose is hidden whole.
+    expect(scrubText('https://example.test/?token=abc)def')).toBe(
+      `https://example.test/?token=${HIDDEN}`,
+    );
+    expect(scrubText('See https://example.test/?token=abc)def]ghi" now.')).toBe(
+      `See https://example.test/?token=${HIDDEN}" now.`,
+    );
+    expect(scrubText('https://us)er:p]w@a.dev/x')).toBe('https://a.dev/x');
+    expect(scrubText('Open <https://a.dev/?key=k1>, "https://a.dev/?key=k2".')).toBe(
+      `Open <https://a.dev/?key=${HIDDEN}>, "https://a.dev/?key=${HIDDEN}".`,
+    );
     expect(scrubText('Failed at https://a.dev/?sig=abc, then (https://b.dev/?code=1).')).toBe(
       `Failed at https://a.dev/?sig=${HIDDEN}, then (https://b.dev/?code=${HIDDEN}).`,
     );
@@ -174,10 +185,11 @@ interface Received {
 
 /**
  * A fake screw-bugs Cloud on a free port, speaking the upload protocol; `mode` makes it refuse the
- * share, ask for files somewhere else or not answer its start until `release`. Everything it got,
+ * share, ask for files somewhere else, or not answer its start until `release` (`stall`: then with
+ * an error; `hold`: then as usual). Everything it got,
  * in order.
  */
-const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' = 'ok') =>
+const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' | 'hold' = 'ok') =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
     const origin = `http://127.0.0.1:${'port' in server.address ? server.address.port : 0}`;
@@ -196,10 +208,8 @@ const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' = 'ok') =>
         if (path === '/api/shares') {
           const body = (yield* request.json) as { files: Array<{ path: string }> };
           received.push({ method: 'POST', path, auth, body, size: 0 });
-          if (mode === 'stall') {
-            yield* Deferred.await(stalled);
-            return HttpServerResponse.text('Stopped', { status: 503 });
-          }
+          if (mode === 'stall' || mode === 'hold') yield* Deferred.await(stalled);
+          if (mode === 'stall') return HttpServerResponse.text('Stopped', { status: 503 });
           if (mode === 'refuse')
             return HttpServerResponse.jsonUnsafe(
               { error: 'daily_limit', message: 'You can share 10 reports a day.' },
@@ -471,6 +481,35 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
           ]);
         }
       }).pipe(Effect.scoped),
+  );
+
+  it.effect('uploads nothing a file was swapped for after it was checked', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cloud = yield* fakeCloud('hold');
+      let place = { file: '', runs: '' };
+      const { base, get } = yield* sharing(cloud.origin, bundle, ({ file, runs }) => {
+        place = { file, runs };
+        return fs.writeFile(file, VIDEO);
+      });
+      const { back } = yield* confirm(get, base, cloud.origin);
+      // Checked and declared; now, while Cloud thinks, the video turns into a link elsewhere.
+      while (cloud.received.length === 0) yield* TestClock.withLive(Effect.sleep('10 millis'));
+      const secret = `${place.runs}-private.webm`;
+      yield* fs.writeFile(
+        secret,
+        VIDEO.map(() => 7),
+      );
+      yield* fs.remove(place.file);
+      yield* fs.symlink(secret, place.file);
+      yield* cloud.release;
+      const { page, text } = yield* settle(get, location(back));
+      expect(page.status).toBe(502);
+      expect(text).toContain('video/session-1.webm changed while it was being shared');
+      expect(cloud.received.filter((r) => r.method === 'PUT').map((r) => r.path)).toEqual([
+        '/api/shares/abc/files/evidence/01/01-step4-failed.png',
+      ]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect('gives up on a Cloud that stops answering, and uploads one share at a time', () =>
