@@ -219,8 +219,13 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     end('Cancelled. Nothing was saved. You can close this tab.');
   });
 
-  resize();
-  frames();
+  // The explainer comes first; the browser shows (and its frames start) once the person starts.
+  $('start').addEventListener('click', () => {
+    document.body.classList.remove('intro');
+    resize();
+    frames();
+  });
+  $('decline').addEventListener('click', () => $('cancel').click());
 })();`;
 
 /** The live view's Content-Security-Policy: its own script, frames as data URLs, its own routes. */
@@ -250,6 +255,26 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
 .over #stage, .over .bar, .over #save, .over #cancel { opacity: 0.4; pointer-events: none; }
 .saving #stage, .saving .bar, .saving #save { opacity: 0.6; pointer-events: none; }
+#intro { display: none; }
+.intro #intro { display: block; flex: 1; overflow: auto; padding: 32px 16px 48px; }
+.intro header, .intro #note, .intro .bar, .intro #stage { display: none; }
+.intro.over #intro .actions { display: none; }
+.intro.over #intro::after { content: attr(data-ended); display: block; max-width: 620px; margin: 16px auto 0; color: var(--muted); }
+#intro .card { max-width: 620px; margin: 0 auto; }
+#intro .eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 13px; letter-spacing: 0.02em; }
+#intro h1 { margin: 0 0 12px; font-size: 24px; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
+#intro .ask { margin: 0 0 24px; font-size: 16px; }
+#intro .ask .about { color: var(--muted); }
+#intro ol { margin: 0 0 24px; padding: 0; list-style: none; counter-reset: step; }
+#intro li { counter-increment: step; position: relative; padding: 0 0 16px 40px; font-size: 15px; line-height: 1.5; }
+#intro li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--stage); font-size: 13px; font-weight: 650; }
+#intro .kept { margin: 0 0 24px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; line-height: 1.5; }
+#intro .kept h2 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+#intro .kept p { margin: 0 0 8px; color: var(--muted); }
+#intro .kept p:last-child { margin: 0; }
+#intro code { font-family: ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+#intro .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#intro .actions button { padding: 10px 18px; font-size: 15px; }
 `;
 
 /** Exactly the script its hash allows: no whitespace around it. */
@@ -272,7 +297,54 @@ export const renderSignInPage = (account: {
         ${new Markup(signInStyles)}
       </style>
     </head>
-    <body>
+    <body class="intro">
+      <main id="intro" data-ended="Nothing was saved. You can close this tab.">
+        <div class="card">
+          <p class="eyebrow">screw-bugs · test account sign-in</p>
+          <h1>${`Your coding agent wants to test ${account.origin} signed in`}</h1>
+          <p class="ask">
+            It asked for the test account <strong>${account.label}</strong>${
+              account.about ? html`<span class="about"> (${account.about})</span>` : ''
+            }.
+            Sign in to it once here, and its tests run signed in from then on.
+          </p>
+          <ol>
+            <li>
+              Press <strong>Start</strong>. You'll see ${account.origin} in a browser that
+              screw-bugs runs on the computer your agent works on, shown here live. Click, scroll
+              and type in it as usual.
+            </li>
+            <li>
+              Sign in as that kind of user. Use a test account rather than your own, if you have
+              one.
+            </li>
+            <li>
+              Once you're signed in, press <strong>Save sign-in</strong> at the top. Then tell your
+              agent to start its tests again.
+            </li>
+          </ol>
+          <section class="kept">
+            <h2>What is kept</h2>
+            <p>
+              ${
+                `Only the cookies and storage ${account.origin} itself gets: not your password, ` +
+                'nothing you type, and not the sign-in pages of other sites (such as GitHub).'
+              }
+            </p>
+            <p>
+              They stay on that computer, in
+              <code>${`.screw-bugs/accounts/${account.label}.json`}</code> in the project, readable
+              only by you. Remove them any time with
+              <code>${`npx screw-bugs accounts remove ${account.label}`}</code>.
+            </p>
+            <p>Passkeys and security keys don't work here; sign in with a password and a code.</p>
+          </section>
+          <div class="actions">
+            <button id="start" type="button" class="primary">Start</button>
+            <button id="decline" type="button">Not now</button>
+          </div>
+        </div>
+      </main>
       <header>
         <h1>${`Sign in as ${account.label}`}</h1>
         ${account.about ? html`<span class="about">${account.about}</span>` : ''}

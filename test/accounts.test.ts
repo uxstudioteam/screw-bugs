@@ -304,6 +304,13 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect(page.headers.get('referrer-policy')).toBe('no-referrer');
       expect(page.text).toContain('Sign in as trial-user');
       expect(page.text).toContain('On a trial');
+      // It opens on what is going to happen, before any browser shows.
+      expect(page.text).toContain('<body class="intro">');
+      expect(page.text).toContain(
+        'Your coding agent wants to test http://localhost:3000 signed in',
+      );
+      expect(page.text).toContain('.screw-bugs/accounts/trial-user.json');
+      expect(page.text).toContain('id="start"');
       expect((yield* call(`/${'b'.repeat(64)}/`)).status).toBe(404);
       expect((yield* call('/')).status).toBe(404);
       expect((yield* call(`/${TOKEN}/`, { headers: { host: 'evil.test:41500' } })).status).toBe(
