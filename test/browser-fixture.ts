@@ -497,6 +497,9 @@ const freePort = () =>
     });
   });
 
+/** How many `/held` requests the client closed. */
+export const heldClosed = { count: 0 };
+
 const serve = () =>
   new Promise<Server>((resolve) => {
     const server = createServer((request, response) => {
@@ -511,6 +514,13 @@ const serve = () =>
           'content-disposition': 'attachment; filename="file.bin"',
         });
         return response.end('file');
+      }
+      if (path === '/held') {
+        // Headers, then a body that never ends, until the client closes it.
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.write('<p>');
+        request.on('close', () => heldClosed.count++);
+        return;
       }
       if (path === '/big.png') {
         response.writeHead(200, { 'content-type': 'image/png' });

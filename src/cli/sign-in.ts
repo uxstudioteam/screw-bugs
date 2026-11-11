@@ -115,12 +115,13 @@ export interface SignInSiteView {
 /**
  * The app's icon as a `data:image/…` URL: the first of `urls` on `origin` that answers 200 with a
  * shown image type (`siteIconType`), unencoded, of 1 to `SITE_ICON_BYTES_MAX` bytes. Fetched
- * without cookies and without following redirects, reading no more than one byte past the limit,
- * and given up after `SIGN_IN_ICON_TIMEOUT` in all; undefined when none.
+ * without cookies and without following redirects, reading no further than the chunk that crosses
+ * the limit, and given up after `SIGN_IN_ICON_TIMEOUT` in all; undefined when none.
  */
 export const fetchSiteIcon = (origin: string, urls: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
+    // Each request ends with its attempt's scope, also one whose body was never read.
+    const client = HttpClient.withScope(yield* HttpClient.HttpClient);
     for (const url of urls) {
       if (URL.parse(url)?.origin !== origin) continue;
       const icon = yield* client
