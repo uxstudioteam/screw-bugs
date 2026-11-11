@@ -2935,6 +2935,8 @@ export const newSession = (
   video: { readonly dir: string; readonly path: string } | undefined,
   /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
   observed = true,
+  /** A saved session (an account's storage state file) the context starts from. */
+  savedSession?: string,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
@@ -2947,6 +2949,7 @@ export const newSession = (
           () =>
             browser.newContext({
               ...options,
+              ...(savedSession !== undefined ? { storageState: savedSession } : {}),
               ...(record && video !== undefined
                 ? { recordVideo: { dir: video.dir, size: videoSize(options.viewport) } }
                 : {}),

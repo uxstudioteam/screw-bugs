@@ -26,6 +26,12 @@ export const ExitCode = {
    * safely, or not writable), so it left the file alone. The output gives the entry to add.
    */
   SetupIncomplete: 8,
+  /**
+   * The job's test account has no session a run can start from (none saved, saved for another
+   * origin, expired, or `renew`), so nothing was started. The message gives the link (MCP) or
+   * the command (CLI) for a person to sign in; then start the run again.
+   */
+  SignInNeeded: 9,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**

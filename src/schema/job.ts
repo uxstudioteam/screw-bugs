@@ -1,4 +1,5 @@
 import { Schema } from 'effect';
+import { JobAccount } from './accounts.js';
 
 /** Sortable by creation time and safe as a folder name, for example `20261029-104857-3f9a01c2`. */
 export const JobId = Schema.String.check(
@@ -606,8 +607,19 @@ export const JobSpec = Schema.Struct({
       }),
   ),
   device: Schema.optionalKey(Device),
-  /** Label of an account in the account book to log in with. */
-  account: Schema.optionalKey(Schema.NonEmptyString),
+  /**
+   * The test account the session starts signed in as (see `JobAccount`): a session a person saved
+   * once for this origin. Its cases run signed in from the first step.
+   */
+  account: Schema.optionalKey(
+    JobAccount.annotate({
+      description:
+        'A test account to run signed in as: a label from .screw-bugs/accounts.json whose about ' +
+        'fits what the cases need (such as a user on a trial, or a paying one), or a new ' +
+        '{"label":"paid-user","about":"Pro plan, paying monthly"} for the user to sign in to. ' +
+        'Without a saved session nothing starts and the reply gives a link for the user.',
+    }),
+  ),
 });
 export type JobSpec = typeof JobSpec.Type;
 

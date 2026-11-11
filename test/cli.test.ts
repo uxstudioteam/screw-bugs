@@ -212,7 +212,7 @@ layer(NodeServices.layer)('cli', (it) => {
 
       // A command that fails keeps its exit code too.
       calls.length = 0;
-      const stub = yield* Effect.forkChild(cli(['accounts', '--json']));
+      const stub = yield* Effect.forkChild(cli(['share', '--json']));
       yield* waitUntil(() => calls.includes('check started'));
       yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
       yield* TestClock.adjust(Duration.seconds(3));
@@ -240,7 +240,7 @@ layer(NodeServices.layer)('cli', (it) => {
       const { run } = capturing();
       const stub = yield* Effect.forkChild(
         run(
-          runCli(['accounts', '--json']).pipe(
+          runCli(['share', '--json']).pipe(
             Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
             Effect.provideService(
               ConfigProvider.ConfigProvider,
@@ -307,10 +307,28 @@ layer(NodeServices.layer)('cli', (it) => {
 
   it.effect('stubs exit with the not-implemented code', () =>
     Effect.gen(function* () {
-      for (const command of ['accounts', 'share']) {
+      for (const command of ['share']) {
         expect(yield* exitCodeOf([command, '--json'])).toBe(ExitCode.NotImplemented);
       }
     }),
+  );
+
+  it.effect(
+    'accounts lists none, refuses to sign in in CI, and says when there is none to remove',
+    () =>
+      Effect.gen(function* () {
+        expect(yield* exitCodeOf(['accounts', '--json'])).toBe(ExitCode.Ok);
+        expect(
+          yield* exitCodeOf(
+            ['accounts', 'sign-in', 'trial-user', '--url', 'http://localhost:3000'],
+            {
+              CI: 'true',
+            },
+          ),
+        ).toBe(ExitCode.Usage);
+        expect(yield* exitCodeOf(['accounts', 'remove', 'trial-user'])).toBe(ExitCode.Usage);
+        expect(yield* exitCodeOf(['accounts', 'remove', 'Not A Label'])).toBe(ExitCode.Usage);
+      }),
   );
 
   it.effect('run in CI without screw-bugs.json is a config error', () =>

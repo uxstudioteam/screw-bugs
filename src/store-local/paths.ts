@@ -11,8 +11,13 @@ export const dataDir = (projectRoot: string) =>
 export const runsDir = (projectRoot: string) =>
   Path.Path.useSync((path) => path.join(projectRoot, '.screw-bugs', 'runs'));
 
-export const accountBookPath = (projectRoot: string) =>
-  Path.Path.useSync((path) => path.join(projectRoot, '.screw-bugs', 'accounts.sqlite'));
+/** The saved test accounts, for agents to pick from: labels and what each user is, no secrets. */
+export const accountsFile = (projectRoot: string) =>
+  Path.Path.useSync((path) => path.join(projectRoot, '.screw-bugs', 'accounts.json'));
+
+/** One session file per account, readable by the user alone. */
+export const accountsDir = (projectRoot: string) =>
+  Path.Path.useSync((path) => path.join(projectRoot, '.screw-bugs', 'accounts'));
 
 export const ensureDataDir = (projectRoot: string) =>
   Effect.gen(function* () {

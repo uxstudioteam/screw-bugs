@@ -1,4 +1,5 @@
 import { Data } from 'effect';
+import type { SignInWhy } from '../schema/index.js';
 
 /** A planned feature that this version does not have yet. */
 export class NotImplemented extends Data.TaggedError('NotImplemented')<{
@@ -49,3 +50,18 @@ export class FindingsRejected extends Data.TaggedError('FindingsRejected')<{
     return this.problems.join('\n');
   }
 }
+
+/**
+ * A job's account has no session a run can start from (see `needsSignIn`): nothing was started,
+ * and a person has to sign in to it first.
+ */
+export class SignInNeeded extends Data.TaggedError('SignInNeeded')<{
+  readonly label: string;
+  /** What kind of user it is: the job's `about`, else the saved one. */
+  readonly about: string | undefined;
+  /** The origin of the job URL, where the person signs in. */
+  readonly origin: string;
+  /** The job URL, where the live view opens. */
+  readonly url: string;
+  readonly why: SignInWhy;
+}> {}

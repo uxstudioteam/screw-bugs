@@ -6,8 +6,9 @@ screw-bugs has no AI of its own and never calls a model. Your coding agent (or y
 test and writes the cases as structured steps. screw-bugs runs them in a real headless browser,
 saves screenshots, and reports a status for each case.
 
-> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report` and `runs` work. `answer`,
-> `accounts`, `share` and `analytics on|off` exit with code 5 and say they are not implemented yet.
+> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts` and `runs`
+> work. `answer`, `share` and `analytics on|off` exit with code 5 and say they are not implemented
+> yet.
 
 ## Install
 
@@ -672,25 +673,71 @@ navigation to a `data:` URL; nothing happens then.
 | `blocked`      | A step could not run, such as a target not found or a failed page load |
 | `not_verified` | Never reached: no browser, or the run was stopped                      |
 
+### Test accounts
+
+A job can run signed in as a test user. You sign in to the account once, in a live view of a
+browser screw-bugs runs, and screw-bugs saves the session; every later run of a job with that
+account starts signed in. What you type there goes to that browser and nowhere else: it is never
+logged, recorded or saved; only the session (the app's cookies and storage) is kept.
+
+```json
+{ "url": "http://localhost:3000/billing", "account": "trial-user", "cases": [] }
+```
+
+`account` is a label, or `{ "label": "paid-user", "about": "Pro plan, paying monthly" }` to name a
+new one and say what kind of user it is. The saved accounts are listed in
+`.screw-bugs/accounts.json` (label, `about`, origin, when it was saved; never a secret), so your
+agent can pick the one whose `about` fits what it tests, such as a user on a trial or a paying one.
+
+When the account has no saved session for the job URL's origin, nothing starts. Over MCP, the
+reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`); open it, sign in as that
+user (OAuth redirects and codes by email or an app work; passkeys and security keys do not, since
+they need your own device), press **Save sign-in**, then
+have your agent start the job again. From the CLI, `screw-bugs run` exits with code 9
+(`SignInNeeded`) and prints the command that opens the live view:
+
+```sh
+npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "On a 14-day trial"
+```
+
+- **On another device.** The live view listens on 127.0.0.1, so by default it opens only on this
+  machine (in your coding tool's browser, for example). To sign in from your phone or another
+  computer on your network or tailnet, set `SCREW_BUGS_SIGN_IN_HOST` to an address of this machine
+  that it can reach, such as its Tailscale IP (`tailscale ip -4`); the link then uses that address.
+  It never listens on every interface. The link holds a random token and works only while that
+  sign-in is open; it closes when you save or cancel, after 15 minutes without use, or when the
+  MCP server or the command stops.
+- **Keeping it current.** A session is saved for one origin; a job on another origin (staging
+  instead of localhost) asks you to sign in again, and saving replaces the session. A session whose
+  cookies have all expired asks too. When a session stops working sooner (the run lands on a sign-in
+  page), the agent sends `{ "label": "trial-user", "renew": true }` once, and you sign in again;
+  `renew` does not ask again for 10 minutes after a save. Signing in again with another `--about`
+  updates what the account is. `screw-bugs accounts` lists them and `accounts remove <label>`
+  removes one.
+- **Where it is kept.** `.screw-bugs/accounts/<label>.json`, readable by you alone (mode 0600, in a
+  0700 folder; on Windows it has the folder's access), and never committed (`.screw-bugs/` ignores
+  itself). Only cookies and storage of the app's site are kept, so the sign-in page of another site
+  (GitHub's, for an OAuth sign-in) is not.
+
 ## CLI
 
-| Command                                   | What it does                                   |
-| ----------------------------------------- | ---------------------------------------------- |
-| `doctor`                                  | Check Node, browser, video, disk and updates   |
-| `run [--spec job.json] [--url <url>]`     | Run cases and wait; exit 1 unless all passed   |
-| `status <job-id>`                         | State and case results of a run                |
-| `answer <job-id> <question-id>`           | Answer a question a waiting run asked          |
-| `mcp`                                     | Serve the MCP server over stdio                |
-| `setup [--agent <name>] [--no-downloads]` | Set up this project in one command (above)     |
-| `init`                                    | Write `screw-bugs.json` for this project       |
-| `accounts`                                | Manage test accounts for logins                |
-| `report <job-id> [--format markdown]`     | Write the report, or print a PR summary        |
-| `report <job-id> --serve [--port N]`      | Serve the report at a `http://127.0.0.1` URL   |
-| `walkthrough <job-id> [--serve]`          | Write (or serve) the run's video walkthrough   |
-| `findings <job-id> <file\|->`             | Submit an agent's write-up of an ended run     |
-| `share <job-id>`                          | Share a report through screw-bugs Cloud        |
-| `runs`                                    | List recent runs                               |
-| `analytics`                               | Show whether analytics are on (off by default) |
+| Command                                        | What it does                                   |
+| ---------------------------------------------- | ---------------------------------------------- |
+| `doctor`                                       | Check Node, browser, video, disk and updates   |
+| `run [--spec job.json] [--url <url>]`          | Run cases and wait; exit 1 unless all passed   |
+| `status <job-id>`                              | State and case results of a run                |
+| `answer <job-id> <question-id>`                | Answer a question a waiting run asked          |
+| `mcp`                                          | Serve the MCP server over stdio                |
+| `setup [--agent <name>] [--no-downloads]`      | Set up this project in one command (above)     |
+| `init`                                         | Write `screw-bugs.json` for this project       |
+| `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts       |
+| `report <job-id> [--format markdown]`          | Write the report, or print a PR summary        |
+| `report <job-id> --serve [--port N]`           | Serve the report at a `http://127.0.0.1` URL   |
+| `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough   |
+| `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run     |
+| `share <job-id>`                               | Share a report through screw-bugs Cloud        |
+| `runs`                                         | List recent runs                               |
+| `analytics`                                    | Show whether analytics are on (off by default) |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.

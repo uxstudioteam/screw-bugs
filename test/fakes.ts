@@ -364,6 +364,7 @@ export const browserWith = (
   options: {
     readonly annotate?: Browser['Service']['annotate'];
     readonly videoSupport?: Browser['Service']['videoSupport'];
+    readonly signIn?: Browser['Service']['signIn'];
   } = {},
 ) =>
   Layer.succeed(Browser, {
@@ -376,6 +377,7 @@ export const browserWith = (
       }),
     deviceLabel: fakeDeviceLabel,
     annotate: options.annotate ?? fakeAnnotate(log),
+    signIn: options.signIn ?? (() => Effect.die('No sign-in browser in this test')),
   });
 
 /**
@@ -394,6 +396,7 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
       }),
     deviceLabel: fakeDeviceLabel,
     annotate: fakeAnnotate([]),
+    signIn: () => Effect.die('No sign-in browser in this test'),
   });
 };
 
@@ -414,9 +417,16 @@ export const BrowserMissing = Layer.succeed(Browser, {
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   deviceLabel: fakeDeviceLabel,
   annotate: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
+  signIn: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
 });
 
-export const AccountBookEmpty = Layer.succeed(AccountBook, { list: Effect.succeed([]) });
+export const AccountBookEmpty = Layer.succeed(AccountBook, {
+  file: '/p/.screw-bugs/accounts.json',
+  list: Effect.succeed([]),
+  find: () => Effect.succeed(undefined),
+  save: () => Effect.die('No account book in this test'),
+  remove: () => Effect.succeed(false),
+});
 
 export const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
 
