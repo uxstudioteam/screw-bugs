@@ -853,6 +853,35 @@ serve only the project's run folders, read-only: reports, screenshots, videos an
 never list folders or serve dotfiles, anything outside `.screw-bugs/runs` or symlinks out of it.
 Videos are served with HTTP range requests, so they play and seek (unlike `python3 -m
 http.server`). A URL works as long as some process serves the project on its port.
+The one other thing they answer is the Share button's routes, under `/.screw-bugs/share/` (below).
+
+### Sharing
+
+A report or walkthrough opened through the report server (its `http://127.0.0.1` URL) has a
+**Share** button that puts the run on screw-bugs Cloud: a link anyone can open for 7 days. Opened
+from disk, or on Cloud itself, the page has no server to share it, so the button is not there.
+
+1. Share sends the browser to `screwbugs.dev`, which signs you in with GitHub and shows what will
+   be uploaded. Nothing has left your machine yet.
+2. When you confirm, Cloud sends the browser back to the report server with a one-time ticket. The
+   server uploads the run's report data, screenshots and videos (no HTML or other JSON), showing
+   its progress, then sends the browser to the share's page on Cloud: its link, when it expires,
+   and a button to delete it.
+
+Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
+starts only from a click in a page of the same server, the ticket goes only to the Cloud the
+server was set up with, and a ticket works once, for the share it was made for. The `share`
+command is not implemented; there is no agent or CLI path.
+
+Before uploading, the server takes out what it can tell is a secret: what was typed into a field
+named like a password, code, PIN, token, key or card number (shown as `hidden`), and the user name,
+password and secret-looking parameters (`token`, `key`, `code`, `session`, `sig`, …) of every URL
+in the report. It cannot tell a secret in a URL's path or in free text, or one typed into a field
+named like any other, and it never changes the screenshots or video: check what they show before
+you share.
+
+`SCREW_BUGS_CLOUD_URL` sets where Cloud is (default `https://screwbugs.dev`; `http:` only on this
+machine, for developing Cloud).
 
 ### CI
 
