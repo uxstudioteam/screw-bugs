@@ -40,7 +40,7 @@ export const pages: Record<string, string> = {
   '/remember': `<!doctype html><title>Remember</title>
     <script>document.cookie = 'who=ada; path=/'</script><p>Remembered</p>`,
   // A sign-in form that remembers who signed in, for the live view's tests.
-  '/sign-in': `<!doctype html><title>Sign in</title>
+  '/sign-in': `<!doctype html><title>Sign in</title><link rel="icon" href="/pic.png">
     <form onsubmit="event.preventDefault(); document.cookie = 'who=ada; path=/; max-age=3600'; location = '/who'">
       <label for="e">Email</label><input id="e" name="e"><button type="submit">Sign in</button>
     </form>`,

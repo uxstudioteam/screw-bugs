@@ -446,12 +446,22 @@ export interface SignInFrame {
   readonly url: string;
 }
 
+/** How the app names itself where the sign-in opened, for the live view to show the person. */
+export interface SignInSite {
+  /** Its page's title, on one line; undefined when it had none or the page was another site's. */
+  readonly title: string | undefined;
+  /** Its icon as a `data:image/…` URL; undefined when none could be read. */
+  readonly icon: string | undefined;
+}
+
 /**
  * A headless browser a person drives from a web page (the live view) to sign in to an account:
  * frames of the active tab out; their mouse, wheel, keys and text in. Popups are followed: the
  * newest open tab is the active one. Nothing typed is recorded or kept.
  */
 export interface SignInBrowser {
+  /** The app's title and icon, read once when the first page loaded. */
+  readonly site: SignInSite;
   /**
    * The newest frame if it is newer than `after`, else the next one, waiting up to `waitMs`;
    * undefined when none came (the page sends a frame only when something changed).

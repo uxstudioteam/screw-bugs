@@ -142,7 +142,11 @@ export const makeSignInApp = (options: {
     if (request.method === 'GET') {
       if (route === '/')
         return HttpServerResponse.text(
-          renderSignInPage({ ...options.request, privateFile: options.privateFile }),
+          renderSignInPage({
+            ...options.request,
+            privateFile: options.privateFile,
+            site: options.live.site,
+          }),
           {
             contentType: 'text/html; charset=utf-8',
             headers: { ...noStore, 'content-security-policy': SIGN_IN_CSP },
