@@ -169,8 +169,12 @@ export const makeSignInApp = (options: {
       const inputs = yield* decodeInputs(body).pipe(Effect.option);
       if (inputs._tag === 'None') return text('Not a list of inputs', 400);
       return yield* alone(
-        Effect.forEach(inputs.value, options.live.input, { discard: true }).pipe(
-          Effect.as(HttpServerResponse.empty({ status: 204, headers: noStore })),
+        Effect.forEach(inputs.value, options.live.input).pipe(
+          Effect.map((played) =>
+            played.every(Boolean)
+              ? HttpServerResponse.empty({ status: 204, headers: noStore })
+              : text('Some input could not be played in the browser.', 502),
+          ),
         ),
       );
     }

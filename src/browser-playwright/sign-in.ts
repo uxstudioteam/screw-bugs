@@ -139,14 +139,18 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
     // A page that is slow or fails to load still opens: the person sees what it shows.
     yield* attempt(() => first.goto(url, { timeout: SIGN_IN_LOAD_TIMEOUT_MS })).pipe(Effect.ignore);
 
-    /** Runs one input against the active tab, giving it up after a while. */
+    /**
+     * Runs one input against the active tab, giving it up after a while; whether it was played
+     * (false when Playwright failed or it timed out, so the live view can say so).
+     */
     const play = (run: (page: Page) => Promise<unknown>) =>
       attempt(() => run(active)).pipe(
         Effect.timeout(Duration.millis(SIGN_IN_INPUT_TIMEOUT_MS)),
-        Effect.ignore,
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
       );
 
-    const input = (event: SignInInput): Effect.Effect<void> => {
+    const input = (event: SignInInput): Effect.Effect<boolean> => {
       switch (event.type) {
         case 'mouse':
           return play(async (page) => {
@@ -184,7 +188,7 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
               height: clamp(event.height, SIGN_IN_VIEWPORT_RANGE.height),
             };
             if (next.width === viewport.width && next.height === viewport.height)
-              return Effect.void;
+              return Effect.succeed(true);
             viewport = next;
             return Effect.forEach(open, (page) => attempt(() => page.setViewportSize(next)), {
               discard: true,
@@ -192,7 +196,9 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
               // The screencast keeps the size it started with; start it again at the new one.
               Effect.andThen(attempt(() => stream(active))),
               Effect.timeout(Duration.millis(SIGN_IN_INPUT_TIMEOUT_MS)),
+              // A viewport that could not change loses nothing the person did.
               Effect.ignore,
+              Effect.as(true),
             );
           });
       }

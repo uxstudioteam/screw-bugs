@@ -194,7 +194,12 @@ const fakeLive = (inputs: Array<SignInInput>): SignInBrowser => ({
         ? { seq: 1, jpeg: 'AAAA', width: 1280, height: 800, url: 'http://localhost:3000/login' }
         : undefined,
     ),
-  input: (input) => Effect.sync(() => void inputs.push(input)),
+  input: (input) =>
+    Effect.sync(() => {
+      inputs.push(input);
+      // A key the browser cannot press, to see the failure reach the page.
+      return !(input.type === 'key' && input.key === 'Unplayable');
+    }),
   save: (origin) => Effect.succeed(`{"cookies":[],"origins":[{"origin":"${origin}"}]}`),
 });
 
@@ -329,6 +334,11 @@ layer(NodeServices.layer)('sign-in server', (it) => {
         (yield* call(`/${TOKEN}/input`, { method: 'POST', body: '[{"type":"eval"}]' })).status,
       ).toBe(400);
       expect(inputs).toHaveLength(3);
+      const unplayable = yield* call(`/${TOKEN}/input`, {
+        method: 'POST',
+        body: JSON.stringify([{ type: 'key', key: 'Unplayable', modifiers: [] }]),
+      });
+      expect(unplayable.status).toBe(502);
     }),
   );
 
