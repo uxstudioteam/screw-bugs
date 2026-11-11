@@ -155,7 +155,7 @@ figure { margin: 0; }
 .url span { overflow: hidden; text-overflow: ellipsis; }
 .url:empty::before, .url span:empty::before { content: "\\00a0"; }
 .screen { position: relative; aspect-ratio: var(--ar, 16 / 10); background: var(--video); }
-.screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); }
+.screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); cursor: pointer; }
 .device-mobile .window { border-radius: 28px; padding: 8px 8px 10px; background: var(--subtle); }
 .device-mobile .toolbar { height: 38px; border: 0; padding: 0; margin-bottom: 8px; }
 .device-mobile .dots { display: none; }

@@ -41,6 +41,8 @@ All notable changes to screw-bugs are listed here. The format follows
   caption, the script hidden) inside the window, and the button or Escape brings the page back.
   On a phone it is still real fullscreen.
 
+- Clicking the video in the report or the walkthrough plays or pauses it, as the play button does.
+
 - Doctor's passing `update` check no longer repeats the version (the `version` check has it); it
   says `Up to date`, `No newer version known` or `Update check off`.
 
