@@ -74,8 +74,9 @@ const SECRET_PARAM =
 
 /**
  * URLs inside any text: `http:` or `https:` up to whitespace. What ends one in prose (`.`, `,`, a
- * closing bracket or quote) is left out only at its very end, so a secret holding such characters
- * is hidden whole.
+ * closing bracket or quote) stays outside it, unless the URL ends with a secret's value, which
+ * that punctuation could belong to: then the whole match is scrubbed as one URL, so the secret is
+ * hidden whole (and the prose loses that punctuation).
  */
 const URL_IN_TEXT = /\bhttps?:\/\/\S+/gi;
 const URL_END = /[.,;:!?)\]}'"`>]+$/;
@@ -128,13 +129,33 @@ export const scrubUrl = (url: string): string => {
   return changed ? parsed.href : url;
 };
 
+/** Whether `url` ends with the value of a secret-looking parameter (of its fragment, else query). */
+const endsWithSecret = (url: string): boolean => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const params =
+    parsed.hash !== ''
+      ? parsed.hash.includes('=')
+        ? new URLSearchParams(parsed.hash.slice(1))
+        : undefined
+      : new URLSearchParams(parsed.search);
+  const last = params === undefined ? undefined : [...params.keys()].at(-1);
+  return last !== undefined && SECRET_PARAM.test(last);
+};
+
 /** `text` with every URL in it scrubbed (`scrubUrl`). */
 export const scrubText = (text: string): string =>
   WHOLE_URL.test(text)
     ? scrubUrl(text)
     : text.replace(URL_IN_TEXT, (found) => {
         const end = URL_END.exec(found)?.[0] ?? '';
-        return scrubUrl(found.slice(0, found.length - end.length)) + end;
+        const url = found.slice(0, found.length - end.length);
+        if (end === '' || !endsWithSecret(url)) return scrubUrl(url) + end;
+        return scrubUrl(found);
       });
 
 /** Every string in `value` (a JSON value), scrubbed (`scrubText`). */

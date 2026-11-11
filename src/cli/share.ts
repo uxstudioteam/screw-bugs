@@ -307,8 +307,12 @@ export const uploadShare = (input: {
     const generator = bundle.generator;
     // Each file by its real path, and only one that really is a file Cloud takes inside the run
     // folder, itself inside the runs folder: a symlink never brings in a file from elsewhere. Its
-    // identity (device and inode) is kept, and the upload reads from a handle proven to be that
-    // same file (`openChecked`), so swapping in a symlink after this check uploads nothing.
+    // identity (device and inode) is taken from a handle opened there (not following a symlink at
+    // its end), and its real path checked again once it is open; the upload then reads from a
+    // handle proven to be that same file (`openChecked`), so a symlink swapped in later uploads
+    // nothing. What this cannot stop: another process of the same user that swaps a folder on the
+    // path back and forth in the moment between those checks. Such a process can already read
+    // and send anything the user can; Node has no `openat` to walk the path by handles.
     const unreadable = new ShareFailed({ message: `Could not read the run ${input.jobId}.` });
     const realRoot = yield* fs.realPath(input.root).pipe(Effect.mapError(() => unreadable));
     const runDir = yield* fs
@@ -318,13 +322,31 @@ export const uploadShare = (input: {
     const files: Array<{ readonly path: string; readonly size: number }> = [];
     /** Each file to upload, by its path in the bundle: its real path and what it was. */
     const real = new Map<string, { readonly path: string; readonly info: FileSystem.File.Info }>();
+    const realInside = (file: string) =>
+      fs.realPath(path.join(runDir, ...file.split('/'))).pipe(
+        Effect.option,
+        Effect.map(
+          Option.filter((found) => {
+            const inside = path.relative(runDir, found);
+            return !path.isAbsolute(inside) && shareable(inside.split(path.sep).join('/'));
+          }),
+        ),
+      );
     for (const file of shareFiles(bundle)) {
-      const found = yield* fs.realPath(path.join(runDir, ...file.split('/'))).pipe(Effect.option);
+      const found = yield* realInside(file);
       if (Option.isNone(found)) continue;
-      const inside = path.relative(runDir, found.value);
-      if (path.isAbsolute(inside) || !shareable(inside.split(path.sep).join('/'))) continue;
-      const info = yield* fs.stat(found.value).pipe(Effect.option);
-      if (Option.isNone(info) || info.value.type !== 'File') continue;
+      const info = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* fs.open(found.value, { flag: 'r', noFollow: true });
+          const info = yield* handle.stat;
+          // Still the same place once open: nothing on the way was swapped meanwhile.
+          const again = yield* realInside(file);
+          return Option.isSome(again) && again.value === found.value && info.type === 'File'
+            ? Option.some(info)
+            : Option.none<FileSystem.File.Info>();
+        }),
+      ).pipe(Effect.orElseSucceed(() => Option.none<FileSystem.File.Info>()));
+      if (Option.isNone(info)) continue;
       files.push({ path: file, size: Number(info.value.size) });
       real.set(file, { path: found.value, info: info.value });
     }
