@@ -1,0 +1,61 @@
+import { Schema } from 'effect';
+
+/*
+ * screw-bugs Cloud's upload protocol, as the local report server speaks it (the Share button).
+ * The Cloud repo's `docs/upload-protocol.md` is the reference: a person clicks Share in a report
+ * the local server served; the server sends the browser to Cloud's `/share/new` with a loopback
+ * `callback` and a random `state`; Cloud signs the person in, asks them to confirm, and sends the
+ * browser back to the callback with the `state` and a one-time upload `ticket`; the server then
+ * uploads with the ticket as a bearer token:
+ *
+ *   1. POST /api/shares                     the scrubbed bundle and its files -> `CreatedShare`
+ *   2. PUT  <upload url>                    each file's bytes
+ *   3. POST <complete url>                  -> `CompletedShare`
+ *
+ * and sends the browser to `resultUrl`, the share's page on Cloud.
+ */
+
+/** The `state` the server makes per share: 16-128 of `A-Za-z0-9_-` (ours: 64 hex digits). */
+export const ShareState = Schema.String.check(
+  Schema.makeFilter((text: string) =>
+    /^[A-Za-z0-9_-]{16,128}$/.test(text) ? undefined : 'Must be 16-128 of A-Za-z0-9_-',
+  ),
+);
+
+/** A one-time upload ticket: 43 characters of base64url (32 random bytes). */
+export const ShareTicket = Schema.String.check(
+  Schema.makeFilter((text: string) =>
+    /^[A-Za-z0-9_-]{43}$/.test(text) ? undefined : 'Must be 43 characters of base64url',
+  ),
+);
+
+/** What Cloud's callback brings back to the local server, in its query. */
+export const ShareCallback = Schema.Struct({
+  state: ShareState,
+  ticket: ShareTicket,
+  api: Schema.String,
+});
+export type ShareCallback = typeof ShareCallback.Type;
+
+/** Cloud's reply to the start of an upload: where each file goes, and where to complete. */
+export const CreatedShare = Schema.Struct({
+  slug: Schema.String,
+  /** Where to PUT each file, in the order they were given. */
+  uploads: Schema.Array(Schema.Struct({ path: Schema.String, url: Schema.String })),
+  completeUrl: Schema.String,
+  expiresAt: Schema.String,
+});
+export type CreatedShare = typeof CreatedShare.Type;
+
+/** Cloud's reply once every file is stored: the link to give out, and the share's own page. */
+export const CompletedShare = Schema.Struct({
+  slug: Schema.String,
+  url: Schema.String,
+  resultUrl: Schema.String,
+  expiresAt: Schema.String,
+});
+export type CompletedShare = typeof CompletedShare.Type;
+
+/** Every error reply of Cloud: a stable code and one sentence for people. */
+export const ShareErrorReply = Schema.Struct({ error: Schema.String, message: Schema.String });
+export type ShareErrorReply = typeof ShareErrorReply.Type;

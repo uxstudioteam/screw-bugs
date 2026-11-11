@@ -12,6 +12,7 @@ import { PackageInfo } from './package-info.js';
 import { RunningBuild, short } from './build-info.js';
 import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './report-links.js';
 import { ReportServer } from './report-server.js';
+import { ShareSource } from './share.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
@@ -53,10 +54,31 @@ const ReportServerLauncherLive = Layer.unwrap(
  * project folder. It
  * needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
  */
-export const appLayer = (projectRoot: string) =>
-  Operations.layer(projectRoot).pipe(
-    Layer.provide(Engine.layer),
-    Layer.provide(
+export const appLayer = (projectRoot: string) => {
+  const engine = engineLayer(projectRoot);
+  // What the report servers share runs with: the same engine as everything else.
+  const share = ShareSource.layer.pipe(Layer.provide(engine));
+  return Operations.layer(projectRoot).pipe(
+    Layer.provide(engine),
+    // Starts nothing until the MCP server first gives a report URL.
+    Layer.merge(ReportServer.layer(projectRoot).pipe(Layer.provide(share))),
+    // For `report --serve` and `walkthrough --serve`.
+    Layer.merge(share),
+    // Built first, so `RunningBuild` records the build this process started with.
+    Layer.provideMerge(UpdateCheckLive),
+    Layer.provideMerge(PackageInfo.layer),
+    // Starts nothing until a CLI command first gives a report URL.
+    Layer.merge(ReportLinks.layer(projectRoot).pipe(Layer.provide(ReportServerLauncherLive))),
+  );
+};
+
+/**
+ * The engine on top of the local adapters (which it gives too), for one project folder; it needs
+ * `PackageInfo` (for the version) and the platform from outside.
+ */
+const engineLayer = (projectRoot: string) =>
+  Engine.layer.pipe(
+    Layer.provideMerge(
       Layer.mergeAll(
         BrowserPlaywright,
         StorageLocal(projectRoot),
@@ -67,14 +89,14 @@ export const appLayer = (projectRoot: string) =>
         AppVersionLive,
       ),
     ),
-    // Built first, so `RunningBuild` records the build this process started with.
-    Layer.provideMerge(UpdateCheckLive),
-    Layer.provideMerge(PackageInfo.layer),
-    // Starts nothing until the MCP server first gives a report URL.
-    Layer.merge(ReportServer.layer(projectRoot)),
-    // Starts nothing until a CLI command first gives a report URL.
-    Layer.merge(ReportLinks.layer(projectRoot).pipe(Layer.provide(ReportServerLauncherLive))),
   );
+
+/**
+ * What the detached report server (`serveDetached`) shares runs with: the engine of the project whose
+ * folder is `projectRoot`.
+ */
+export const detachedShareLayer = (projectRoot: string) =>
+  ShareSource.layer.pipe(Layer.provide(engineLayer(projectRoot)), Layer.provide(PackageInfo.layer));
 
 /**
  * Before a command: the line about a newer version (when one is known and due), and, when a check

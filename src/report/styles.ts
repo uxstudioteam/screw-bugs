@@ -116,6 +116,9 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .links a:hover { color: var(--muted); text-decoration: underline; }
 .links .sep { width: 1px; height: 12px; background: currentColor; opacity: .7; }
 /* A toggle group, like the player's speed buttons, smaller. */
+.share-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 4px; padding: 0 12px; border-radius: 999px; background: var(--accent); color: var(--on-accent) !important; font: var(--t-control); text-decoration: none !important; }
+.share-btn:hover { filter: brightness(.95); }
+.share-btn[hidden] { display: none; }
 .theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
 .theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
 .theme button:hover { color: var(--text); background: var(--subtle-hover); }

@@ -29,6 +29,7 @@ import { SecureRandom } from 'effect/crypto';
 import { hex, hmacSha256, sha256 } from '../report/index.js';
 import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
+import { makeShareRoutes, type ShareRoutes, ShareSource } from './share.js';
 import { Failure } from './failure.js';
 
 /**
@@ -36,7 +37,9 @@ import { Failure } from './failure.js';
  * coding tools). It binds 127.0.0.1 only and serves the runs folder read-only: only files with
  * the extensions a report uses, never a directory listing, a dotfile, or anything outside the
  * folder (also through symlinks). Range requests (206, 416) come from `HttpStaticServer`, so
- * videos seek and play.
+ * videos seek and play. In a process that can share (see `ShareSource`), it also answers the
+ * Share button's routes (`src/cli/share.ts`), which put a run on screw-bugs Cloud after the person
+ * confirms it there.
  */
 
 export const REPORT_HOST = '127.0.0.1';
@@ -217,6 +220,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
   root: string,
   port: number | (() => number),
   secret?: Uint8Array,
+  share?: ShareRoutes,
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
   const fs = yield* FileSystem.FileSystem;
@@ -271,6 +275,14 @@ export const makeReportApp = Effect.fnUntraced(function* (
     }
     const proof = identity(request.url);
     if (proof) return proof;
+    if (share && request.method === 'GET') {
+      const shared = yield* share({
+        url: request.url,
+        headers: request.headers,
+        base: `http://${host}`,
+      });
+      if (shared) return shared;
+    }
     const file = yield* canonical(request.url);
     if (!file) return notFound;
     // The static server gets the canonical path alone, encoded so it decodes back to exactly it.
@@ -347,7 +359,9 @@ export const listen = (
 ) =>
   Effect.gen(function* () {
     let bound = port;
-    const app = yield* makeReportApp(root, () => bound, secret);
+    // The Share button's routes, when this process can share (see `ShareSource`).
+    const share = yield* makeShareRoutes(root);
+    const app = yield* makeReportApp(root, () => bound, secret, share);
     // Requests that arrive before the handler is attached are held.
     const holding = holdingServer();
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host: REPORT_HOST });
@@ -560,7 +574,12 @@ export class ReportServer extends Context.Service<
         if (!(yield* serveEnabled)) return { urlOf: () => Effect.succeed(undefined) };
         const scope = yield* Scope.Scope;
         const fs = yield* FileSystem.FileSystem;
-        const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+        // The share source too, when the app has one, so its servers answer the Share button.
+        const share = yield* Effect.serviceOption(ShareSource);
+        const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+        const services = Option.isSome(share)
+          ? Context.add(platform, ShareSource, share.value)
+          : platform;
         const lock = yield* Semaphore.make(1);
         /** This process's server on the preferred port, once it has one. */
         let preferred: string | undefined;

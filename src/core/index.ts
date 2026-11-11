@@ -10,3 +10,4 @@ export * from './liveness.js';
 export * from './video.js';
 export * from './uploads.js';
 export * from './viewport.js';
+export * from './share.js';
