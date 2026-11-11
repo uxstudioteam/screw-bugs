@@ -13,8 +13,12 @@ import {
   Schema,
 } from 'effect';
 import {
+  AccountBook,
   Browser,
+  describeSignInWhy,
   Engine,
+  originOf,
+  type SignInNeeded,
   evidencePackOf,
   REPORT_STALE_MS,
   type RunNotFound,
@@ -24,6 +28,9 @@ import {
   type StorageFailed,
 } from '../core/index.js';
 import {
+  type AccountEntry,
+  AccountAbout,
+  AccountLabel,
   type CaseLedger,
   type Device,
   type DoctorReport,
@@ -44,6 +51,8 @@ import { Failure, fromNotImplemented } from './failure.js';
 import { PackageInfo } from './package-info.js';
 import { UpdateCheck } from './update-check.js';
 import { checkUploads, filesNeeded } from './uploads.js';
+import { shellWord } from './install-method.js';
+import { type SignInOutcome, SignIns } from './sign-in.js';
 
 /** How often a status call that waits rereads the ledger. */
 export const STATUS_POLL_MS = 500;
@@ -74,6 +83,13 @@ export interface AnswerInput {
   readonly jobId: string;
   readonly questionId: string;
   readonly text: string;
+}
+
+export interface SignInInput {
+  readonly label: string;
+  /** Where the browser opens; the account is saved for its origin. */
+  readonly url: string;
+  readonly about?: string | undefined;
 }
 
 export interface InitInput {
@@ -120,10 +136,32 @@ export class Operations extends Context.Service<
   {
     readonly doctor: Effect.Effect<DoctorReport>;
     readonly init: (input: InitInput) => Effect.Effect<{ readonly path: string }, Failure>;
+    /**
+     * Starts a run. A job whose test account needs a person to sign in first starts nothing and
+     * fails with `SignInNeeded`: with `signIn: 'serve'` (a process that lives on, the MCP
+     * server), a sign-in is opened and its link given; otherwise the command that opens one.
+     */
     readonly startRun: (
       input: StartRunInput,
-      options: { readonly requireConfig: boolean },
+      options: { readonly requireConfig: boolean; readonly signIn?: 'serve' | 'command' },
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
+    /** The saved test accounts and the file that lists them. */
+    readonly accounts: Effect.Effect<
+      { readonly file: string; readonly accounts: ReadonlyArray<AccountEntry> },
+      Failure
+    >;
+    /**
+     * Opens a sign-in for an account (see `SignIns`): resolves with its link, and with the wait
+     * until the person saves, cancels or leaves it.
+     */
+    readonly signIn: (
+      input: SignInInput,
+    ) => Effect.Effect<
+      { readonly link: string; readonly done: Effect.Effect<SignInOutcome | undefined> },
+      Failure
+    >;
+    /** Removes a saved account and its session; false when there was none. */
+    readonly removeAccount: (label: string) => Effect.Effect<boolean, Failure>;
     /** Waits for a run started by this process to end. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<RunResult, Failure>;
     /** Stops a run started by this process and waits for its final report and ledger. */
@@ -192,6 +230,8 @@ export class Operations extends Context.Service<
         const path = yield* Path.Path;
         const packageInfo = yield* PackageInfo;
         const updateCheck = yield* Effect.serviceOption(UpdateCheck);
+        const accountBook = yield* AccountBook;
+        const signIns = yield* Effect.serviceOption(SignIns);
         /** What the operations below read and write the project with. */
         const platform = <A, E>(
           effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | PackageInfo>,
@@ -399,6 +439,76 @@ export class Operations extends Context.Service<
             details: { command: video.command },
           });
 
+        const decodeLabel = (raw: string) =>
+          Schema.decodeUnknownEffect(AccountLabel)(raw).pipe(
+            Effect.mapError(
+              () =>
+                new Failure({
+                  code: ExitCode.Usage,
+                  reason: 'invalid_account',
+                  message: `"${raw}" is not an account label: use 1-40 lower-case letters, digits or dashes.`,
+                }),
+            ),
+          );
+
+        /** The command a person runs to sign in to the account a job needs. */
+        const signInCommand = (needed: SignInNeeded) =>
+          [
+            'npx screw-bugs accounts sign-in',
+            needed.label,
+            '--url',
+            shellWord(needed.url),
+            ...(needed.about !== undefined ? ['--about', shellWord(needed.about)] : []),
+          ].join(' ');
+
+        /**
+         * Nothing started: a person has to sign in to the job's account first. A process that
+         * stays (`serve`) opens the sign-in now and gives its link; otherwise the command.
+         */
+        const signInNeeded = (needed: SignInNeeded, mode: 'serve' | 'command') =>
+          Effect.gen(function* () {
+            const account =
+              `test account "${needed.label}"` +
+              (needed.about !== undefined ? ` (${needed.about})` : '');
+            const why = describeSignInWhy(needed.why);
+            const details = {
+              account: needed.label,
+              ...(needed.about !== undefined ? { about: needed.about } : {}),
+              origin: needed.origin,
+              why: needed.why._tag,
+              accountsFile: accountBook.file,
+            };
+            if (mode === 'serve' && Option.isSome(signIns)) {
+              const { link } = yield* signIns.value.begin({
+                label: needed.label,
+                about: needed.about,
+                origin: needed.origin,
+                url: needed.url,
+              });
+              return yield* new Failure({
+                code: ExitCode.SignInNeeded,
+                reason: 'sign_in_needed',
+                message:
+                  `Nothing was started: ${account} ${why}. Ask the user to open the link below, ` +
+                  'sign in there as that user and press Save sign-in, then start the same job again.',
+                paths: [link, accountBook.file],
+                details: { ...details, signInUrl: link },
+              });
+            }
+            const command = signInCommand(needed);
+            return yield* new Failure({
+              code: ExitCode.SignInNeeded,
+              reason: 'sign_in_needed',
+              message:
+                `Nothing was started: ${account} ${why}. Run \`${command}\`, sign in as that ` +
+                'user in the page it links and press Save sign-in, then start the run again.',
+              paths: [accountBook.file],
+              details: { ...details, command },
+            });
+          });
+
+        const accountsFailure = (error: StorageFailed) => storageFailure(error);
+
         return Operations.of({
           doctor: runDoctor(
             projectRoot,
@@ -470,7 +580,7 @@ export class Operations extends Context.Service<
               if (uploads.needed.length > 0) return yield* filesNeeded(projectRoot, uploads.needed);
               const jobId = yield* engine.startRun(spec, { uploads: uploads.sources }).pipe(
                 Effect.catchTags({
-                  NotImplemented: (e) => Effect.fail(fromNotImplemented(e)),
+                  SignInNeeded: (e) => signInNeeded(e, options.signIn ?? 'command'),
                   StorageFailed: (e) => Effect.fail(storageFailure(e)),
                 }),
               );
@@ -587,6 +697,59 @@ export class Operations extends Context.Service<
               const path = yield* engine.writeWalkthrough(jobId).pipe(orRunNotFound(jobId));
               return { path, reportPath: found };
             }),
+
+          accounts: accountBook.list.pipe(
+            Effect.map((accounts) => ({ file: accountBook.file, accounts })),
+            Effect.mapError(accountsFailure),
+          ),
+
+          signIn: (input) =>
+            Effect.gen(function* () {
+              const label = yield* decodeLabel(input.label);
+              const about =
+                input.about === undefined
+                  ? undefined
+                  : yield* Schema.decodeUnknownEffect(AccountAbout)(input.about).pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new Failure({
+                            code: ExitCode.Usage,
+                            reason: 'invalid_account',
+                            message: `--about: ${error.message}`,
+                          }),
+                      ),
+                    );
+              const origin = originOf(input.url);
+              if (origin === undefined || !/^https?:$/.test(URL.parse(input.url)?.protocol ?? ''))
+                return yield* new Failure({
+                  code: ExitCode.Usage,
+                  reason: 'missing_url',
+                  message: `"${input.url}" is not an http or https URL to sign in on.`,
+                });
+              if (Option.isNone(signIns))
+                return yield* new Failure({
+                  code: ExitCode.Internal,
+                  reason: 'sign_in_unavailable',
+                  message: 'This process cannot open a sign-in.',
+                });
+              const saved = (yield* accountBook.list.pipe(Effect.mapError(accountsFailure))).find(
+                (a) => a.label === label,
+              );
+              const { link } = yield* signIns.value.begin({
+                label,
+                about: about ?? saved?.about,
+                origin,
+                url: input.url,
+              });
+              return { link, done: signIns.value.wait(label) };
+            }),
+
+          removeAccount: (raw) =>
+            decodeLabel(raw).pipe(
+              Effect.flatMap((label) =>
+                accountBook.remove(label).pipe(Effect.mapError(accountsFailure)),
+              ),
+            ),
 
           listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
 

@@ -12,6 +12,7 @@ import {
   type EvidenceCase,
   type EvidencePack,
   Findings,
+  JobAccount,
   type PlacedMark,
   REASON_MAX,
 } from '../schema/index.js';
@@ -28,7 +29,9 @@ import { UpdateCheck } from './update-check.js';
  * and reason, screenshot IDs, timecodes, a few page facts and the steps whose element did not show
  * on the screen (see `formatEvidence`), each field capped; the full pack is evidence.json. start_run whose upload files are missing or
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
- * one sentence asking the agent to create them, then the project folder.
+ * one sentence asking the agent to create them, then the project folder. start_run whose test
+ * account has no session to start from starts nothing either: one sentence, then the link of the
+ * sign-in it opened for the user, then `accounts.json`.
  * Wherever the report is given, it is its http://127.0.0.1 URL (see `ReportServer`) in place of
  * its path, for browsers built into coding tools, which cannot open file:// pages and whose file
  * viewers do not play its video; the path only when there is no URL. Then the run's walkthrough
@@ -323,6 +326,18 @@ const StartRunInput = Schema.Struct({
     }),
   ),
   device: Schema.optionalKey(Device),
+  account: Schema.optionalKey(
+    JobAccount.annotate({
+      description:
+        'Run signed in as a test account: the label of one in .screw-bugs/accounts.json (in the ' +
+        'project; read it to pick the one whose about fits, such as a user on a trial or a paying ' +
+        'one), or {"label":"paid-user","about":"Pro plan, paying monthly"} for one the user signs ' +
+        "in to first. Every case starts signed in. When it has no saved session for this URL's " +
+        'origin, nothing starts and the reply gives a link: ask the user to sign in there, then ' +
+        'start the same job again. If its session stopped working (the run lands on a sign-in ' +
+        'page), give {"label":…,"renew":true} once to have the user sign in again.',
+    }),
+  ),
 });
 
 const RunStatusInput = Schema.Struct({
@@ -421,8 +436,9 @@ export const makeMcpServer = Effect.gen(function* () {
       inputSchema: input(StartRunInput),
     },
     (args) =>
-      run(ops.startRun({ spec: args }, { requireConfig: false }), ({ jobId, runDir }) =>
-        reply(`Started job ${jobId}; check it with run_status.`, [runDir]),
+      run(
+        ops.startRun({ spec: args }, { requireConfig: false, signIn: 'serve' }),
+        ({ jobId, runDir }) => reply(`Started job ${jobId}; check it with run_status.`, [runDir]),
       ),
   );
 

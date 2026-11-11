@@ -10,6 +10,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- Test accounts: a job's `account` (a label from `.screw-bugs/accounts.json`, or `{ label, about }`
+  for a new one) runs every case signed in, from a session a person saved once. When there is none
+  for the job URL's origin, nothing starts: `start_run` replies with a link to a live view of a
+  browser, where the person signs in (OAuth included) and presses Save sign-in; `screw-bugs run`
+  exits with code 9 (new, `SignInNeeded`) and prints `screw-bugs accounts sign-in`, which opens one.
+  Set `SCREW_BUGS_SIGN_IN_HOST` (such as to a Tailscale IP) to sign in from another device. Only the
+  app's own cookies and storage are kept, readable by the user alone; `renew` asks for a fresh
+  sign-in, and `screw-bugs accounts` lists or removes accounts.
 - `screw-bugs setup`: one command (`npx -y screw-bugs@latest setup`) sets a project up. It adds the
   MCP server to the project config of each coding agent it finds (Claude Code's `.mcp.json`,
   Codex's `.codex/config.toml`, Cursor's `.cursor/mcp.json`, VS Code's `.vscode/mcp.json`, OpenCode's `opencode.json`; or the

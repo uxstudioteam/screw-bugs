@@ -14,6 +14,7 @@ import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './repo
 import { ReportServer } from './report-server.js';
 import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
+import { SignIns } from './sign-in.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
@@ -59,6 +60,8 @@ export const appLayer = (projectRoot: string) => {
   // What the report servers share runs with: the same engine as everything else.
   const share = ShareSource.layer.pipe(Layer.provide(engine));
   const operations = Operations.layer(projectRoot).pipe(
+    // Sign-ins open on first need, with the engine's browser and account book.
+    Layer.provide(SignIns.layer),
     Layer.provide(engine),
     // Starts nothing until the MCP server first gives a report URL.
     Layer.merge(ReportServer.layer(projectRoot).pipe(Layer.provide(share))),

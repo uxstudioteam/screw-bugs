@@ -1,0 +1,334 @@
+import { NodeHttpServer, NodeServices } from '@effect/platform-node';
+import { describe, expect, it, layer } from '@effect/vitest';
+import { Deferred, Effect, FileSystem, Path, Schema } from 'effect';
+import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { stateOfSite } from '../src/browser-playwright/sign-in.js';
+import { makeSignInApp, type SignInOutcome } from '../src/cli/sign-in.js';
+import {
+  AccountBook,
+  needsSignIn,
+  RENEW_GRACE_MS,
+  type SavedAccount,
+  sameSite,
+  sessionExpired,
+  siteOf,
+  type SignInBrowser,
+} from '../src/core/index.js';
+import { JobSpec, type SignInInput } from '../src/schema/index.js';
+import { AccountBookLocal } from '../src/store-local/index.js';
+import { tempRoot } from './fakes.js';
+
+const NOW = Date.parse('2026-11-11T12:00:00.000Z');
+
+const saved = (
+  overrides: {
+    readonly origin?: string;
+    readonly savedAt?: string;
+    readonly expires?: number;
+  } = {},
+): SavedAccount => ({
+  entry: {
+    label: 'trial-user',
+    about: 'On a trial',
+    origin: overrides.origin ?? 'http://localhost:3000',
+    savedAt: overrides.savedAt ?? '2026-11-01T12:00:00.000Z',
+  },
+  sessionPath: '/p/.screw-bugs/accounts/trial-user.json',
+  session: {
+    cookies: [{ name: 'sid', domain: 'localhost', expires: overrides.expires ?? -1 }],
+    origins: [],
+  },
+});
+
+describe('account rules', () => {
+  it('keeps a session to its own site', () => {
+    expect(siteOf('app.acme.dev')).toBe('acme.dev');
+    expect(siteOf('.acme.dev')).toBe('acme.dev');
+    expect(siteOf('localhost')).toBe('localhost');
+    expect(siteOf('127.0.0.1')).toBe('127.0.0.1');
+    expect(sameSite('https://app.acme.dev', 'api.acme.dev')).toBe(true);
+    expect(sameSite('https://app.acme.dev', '.github.com')).toBe(false);
+    expect(sameSite('http://localhost:3000', 'localhost')).toBe(true);
+    expect(sameSite('http://127.0.0.1:3000', 'localhost')).toBe(false);
+  });
+
+  it('drops the cookies and storage of other sites from a saved session', () => {
+    const cookie = (name: string, domain: string) => ({
+      name,
+      domain,
+      value: 'v',
+      path: '/',
+      expires: -1,
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax' as const,
+    });
+    const kept = stateOfSite(
+      {
+        cookies: [cookie('sid', 'app.acme.dev'), cookie('user_session', 'github.com')],
+        origins: [
+          { origin: 'https://app.acme.dev', localStorage: [] },
+          { origin: 'https://github.com', localStorage: [] },
+        ],
+      },
+      'https://app.acme.dev',
+    );
+    expect(kept.cookies.map((c) => c.name)).toEqual(['sid']);
+    expect(kept.origins.map((o) => o.origin)).toEqual(['https://app.acme.dev']);
+  });
+
+  it('says when a job needs a person to sign in first', () => {
+    const url = 'http://localhost:3000/dashboard';
+    expect(needsSignIn('trial-user', url, undefined, NOW)).toEqual({ _tag: 'none' });
+    expect(needsSignIn('trial-user', url, { ...saved(), session: undefined }, NOW)).toEqual({
+      _tag: 'none',
+    });
+    expect(needsSignIn('trial-user', url, saved(), NOW)).toBeUndefined();
+    expect(needsSignIn('trial-user', 'https://staging.acme.dev', saved(), NOW)).toEqual({
+      _tag: 'origin',
+      saved: 'http://localhost:3000',
+    });
+    // Every cookie expired: the browser would start with none of them.
+    expect(needsSignIn('trial-user', url, saved({ expires: NOW / 1000 - 60 }), NOW)).toEqual({
+      _tag: 'expired',
+    });
+    expect(
+      needsSignIn('trial-user', url, saved({ expires: NOW / 1000 + 60 }), NOW),
+    ).toBeUndefined();
+    // `renew` asks once: a session saved just now is the one it asked for.
+    const renew = { label: 'trial-user', renew: true };
+    expect(needsSignIn(renew, url, saved(), NOW)).toEqual({ _tag: 'renew' });
+    const justNow = new Date(NOW - RENEW_GRACE_MS / 2).toISOString();
+    expect(needsSignIn(renew, url, saved({ savedAt: justNow }), NOW)).toBeUndefined();
+  });
+
+  it('a session with no cookies has not expired', () => {
+    expect(sessionExpired({ cookies: [], origins: [] }, NOW)).toBe(false);
+  });
+
+  it('a job takes a label, or a label with what kind of user it is', () => {
+    const decode = Schema.decodeUnknownSync(JobSpec);
+    expect(decode({ version: 1, url: 'https://a.dev', account: 'trial-user' }).account).toBe(
+      'trial-user',
+    );
+    expect(
+      decode({
+        version: 1,
+        url: 'https://a.dev',
+        account: { label: 'paid-user', about: 'Pro plan, paying monthly', renew: true },
+      }).account,
+    ).toEqual({ label: 'paid-user', about: 'Pro plan, paying monthly', renew: true });
+    expect(() => decode({ version: 1, url: 'https://a.dev', account: 'Trial User' })).toThrow();
+    expect(() =>
+      decode({ version: 1, url: 'https://a.dev', account: { label: 'a', about: 'x\ny' } }),
+    ).toThrow();
+  });
+});
+
+layer(NodeServices.layer)('account book on disk', (it) => {
+  it.effect('saves, lists, finds and removes accounts, with private session files', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const book = yield* AccountBook;
+        expect(yield* book.list).toEqual([]);
+        expect(yield* book.find('trial-user')).toBeUndefined();
+        const entry = {
+          label: 'trial-user',
+          about: 'On a trial',
+          origin: 'http://localhost:3000',
+          savedAt: '2026-11-11T12:00:00.000Z',
+        };
+        yield* book.save(
+          entry,
+          JSON.stringify({
+            cookies: [{ name: 'sid', domain: 'localhost', expires: -1 }],
+            origins: [],
+          }),
+        );
+        expect(book.file).toBe(path.join(root, '.screw-bugs', 'accounts.json'));
+        expect(yield* book.list).toEqual([entry]);
+        const found = yield* book.find('trial-user');
+        expect(found?.entry).toEqual(entry);
+        expect(found?.session?.cookies).toHaveLength(1);
+        const session = path.join(root, '.screw-bugs', 'accounts', 'trial-user.json');
+        expect(found?.sessionPath).toBe(session);
+        if (path.sep === '/') {
+          expect((yield* fs.stat(session)).mode & 0o777).toBe(0o600);
+          expect((yield* fs.stat(path.dirname(session))).mode & 0o777).toBe(0o700);
+        }
+        // The list never holds the session.
+        expect(yield* fs.readFileString(book.file)).not.toContain('sid');
+        // The data folder ignores itself, so none of it is committed.
+        expect(yield* fs.readFileString(path.join(root, '.screw-bugs', '.gitignore'))).toBe('*\n');
+        // Saving again replaces it.
+        yield* book.save({ ...entry, about: 'Trial ended' }, '{"cookies":[],"origins":[]}');
+        expect((yield* book.list).map((a) => a.about)).toEqual(['Trial ended']);
+        expect(yield* book.remove('trial-user')).toBe(true);
+        expect(yield* book.list).toEqual([]);
+        expect(yield* fs.exists(session)).toBe(false);
+        expect(yield* book.remove('trial-user')).toBe(false);
+      }).pipe(Effect.provide(AccountBookLocal(root)));
+    }).pipe(Effect.scoped),
+  );
+});
+
+/** A browser that records the inputs it gets and gives one frame. */
+const fakeLive = (inputs: Array<SignInInput>): SignInBrowser => ({
+  frame: (after) =>
+    Effect.succeed(
+      after < 1
+        ? { seq: 1, jpeg: 'AAAA', width: 1280, height: 800, url: 'http://localhost:3000/login' }
+        : undefined,
+    ),
+  input: (input) => Effect.sync(() => void inputs.push(input)),
+  save: (origin) => Effect.succeed(`{"cookies":[],"origins":[{"origin":"${origin}"}]}`),
+});
+
+const TOKEN = 'a'.repeat(64);
+const HOST = '127.0.0.1:41500';
+
+layer(NodeServices.layer)('sign-in server', (it) => {
+  const setup = Effect.gen(function* () {
+    const inputs: Array<SignInInput> = [];
+    const saves: Array<string> = [];
+    const done = yield* Deferred.make<SignInOutcome>();
+    const app = makeSignInApp({
+      token: TOKEN,
+      hosts: new Set([HOST]),
+      request: {
+        label: 'trial-user',
+        about: 'On a trial',
+        origin: 'http://localhost:3000',
+        url: 'http://localhost:3000/',
+      },
+      live: fakeLive(inputs),
+      done,
+      seen: Effect.void,
+      save: (session) => Effect.sync(() => void saves.push(session)),
+    });
+    const call = (
+      route: string,
+      options: {
+        readonly method?: string;
+        readonly headers?: Record<string, string>;
+        readonly body?: string;
+      } = {},
+    ) =>
+      Effect.gen(function* () {
+        const method = options.method ?? 'GET';
+        const request = HttpServerRequest.fromWeb(
+          new Request(`http://${HOST}${route}`, {
+            method,
+            ...(options.body !== undefined ? { body: options.body } : {}),
+          }),
+        ).modify({
+          headers: Headers.fromInput({
+            host: HOST,
+            ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+            ...options.headers,
+          }),
+        });
+        const response = yield* app.pipe(
+          Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+        );
+        const web = HttpServerResponse.toWeb(response);
+        return {
+          status: web.status,
+          headers: web.headers,
+          text: yield* Effect.promise(() => web.text()),
+        };
+      }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
+    return { inputs, saves, done, call };
+  });
+
+  it.effect('serves the live view only under its token and to its own host', () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup;
+      const page = yield* call(`/${TOKEN}/`);
+      expect(page.status).toBe(200);
+      expect(page.headers.get('content-type')).toContain('text/html');
+      expect(page.headers.get('content-security-policy')).toContain("connect-src 'self'");
+      expect(page.headers.get('x-frame-options')).toBe('DENY');
+      expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(page.text).toContain('Sign in as trial-user');
+      expect(page.text).toContain('On a trial');
+      expect((yield* call(`/${'b'.repeat(64)}/`)).status).toBe(404);
+      expect((yield* call('/')).status).toBe(404);
+      expect((yield* call(`/${TOKEN}/`, { headers: { host: 'evil.test:41500' } })).status).toBe(
+        403,
+      );
+      expect((yield* call(`/${TOKEN}`)).status).toBe(302);
+    }),
+  );
+
+  it.effect('gives the next frame, then 204 when none came', () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup;
+      const first = yield* call(`/${TOKEN}/frame?after=0`);
+      expect(first.status).toBe(200);
+      expect(JSON.parse(first.text)).toMatchObject({ seq: 1, jpeg: 'AAAA', width: 1280 });
+      expect((yield* call(`/${TOKEN}/frame?after=1`)).status).toBe(204);
+    }),
+  );
+
+  it.effect('plays inputs, and refuses posts from other pages', () =>
+    Effect.gen(function* () {
+      const { call, inputs } = yield* setup;
+      const body = JSON.stringify([
+        { type: 'mouse', kind: 'down', x: 10, y: 20, button: 'left', clickCount: 1 },
+        { type: 'text', text: 'ada@example.com' },
+        { type: 'key', key: 'Enter', modifiers: [] },
+      ]);
+      expect((yield* call(`/${TOKEN}/input`, { method: 'POST', body })).status).toBe(204);
+      expect(inputs.map((i) => i.type)).toEqual(['mouse', 'text', 'key']);
+      const cross = yield* call(`/${TOKEN}/input`, {
+        method: 'POST',
+        body,
+        headers: { 'sec-fetch-site': 'cross-site' },
+      });
+      expect(cross.status).toBe(403);
+      const otherOrigin = yield* call(`/${TOKEN}/input`, {
+        method: 'POST',
+        body,
+        headers: { origin: 'http://evil.test' },
+      });
+      expect(otherOrigin.status).toBe(403);
+      const form = yield* call(`/${TOKEN}/input`, {
+        method: 'POST',
+        body,
+        headers: { 'content-type': 'text/plain' },
+      });
+      expect(form.status).toBe(403);
+      expect(
+        (yield* call(`/${TOKEN}/input`, { method: 'POST', body: '[{"type":"eval"}]' })).status,
+      ).toBe(400);
+      expect(inputs).toHaveLength(3);
+    }),
+  );
+
+  it.effect('saves the session once, then every route says it ended', () =>
+    Effect.gen(function* () {
+      const { call, saves, done } = yield* setup;
+      const saved = yield* call(`/${TOKEN}/save`, { method: 'POST', body: '{}' });
+      expect(saved.status).toBe(200);
+      expect(saves).toEqual(['{"cookies":[],"origins":[{"origin":"http://localhost:3000"}]}']);
+      expect(yield* Deferred.await(done)).toBe('saved');
+      expect((yield* call(`/${TOKEN}/`)).status).toBe(410);
+      expect((yield* call(`/${TOKEN}/frame?after=0`)).status).toBe(410);
+      expect((yield* call(`/${TOKEN}/save`, { method: 'POST', body: '{}' })).status).toBe(410);
+      expect(saves).toHaveLength(1);
+    }),
+  );
+
+  it.effect('cancels without saving', () =>
+    Effect.gen(function* () {
+      const { call, saves, done } = yield* setup;
+      expect((yield* call(`/${TOKEN}/cancel`, { method: 'POST', body: '{}' })).status).toBe(200);
+      expect(yield* Deferred.await(done)).toBe('cancelled');
+      expect(saves).toEqual([]);
+    }),
+  );
+});

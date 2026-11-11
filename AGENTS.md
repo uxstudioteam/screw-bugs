@@ -22,10 +22,12 @@ All code must:
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
   and `process.execPath` for the CLI's detached report server in `src/cli/app.ts` and for
   Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
-  server (`src/cli/report-server.ts`; `NodeHttpServer` serves a Node server). Functions that run inside the page under test
+  server (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`;
+  `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
-  `src/browser-playwright/input.ts`) are plain browser code.
+  `src/browser-playwright/input.ts`) are plain browser code, and so is the live view's script
+  (`SIGN_IN_SCRIPT` in `src/report/sign-in.ts`), which runs in the person's own browser.
 
 ## Module boundaries
 
@@ -63,6 +65,14 @@ All code must:
   with synthetic test content and start again; then the project folder. Never DOM or logs.
   `screw-bugs run` exits with `FilesNeeded` (7), and `--json` lists the files. screw-bugs never
   creates the files itself.
+- `start_run` (and `screw-bugs run`) whose test account has no session a run can start from
+  (`needsSignIn`: none saved, saved for another origin, every cookie expired, or `renew` and not
+  saved in the last `RENEW_GRACE_MS`) starts nothing and records nothing. `start_run` opens a
+  sign-in (`SignIns`) and replies with one sentence (`Nothing was started: test account "<label>"
+  (<about>) <why>. Ask the user to open the link below, sign in there as that user and press Save
+  sign-in, then start the same job again.`), then the live view's link, then `accounts.json`.
+  `screw-bugs run` opens nothing: it exits with `SignInNeeded` (9) and gives the `npx screw-bugs
+  accounts sign-in <label> --url <url> [--about <about>]` command (`--json`: `command`).
 - Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's
   `http://127.0.0.1:<port>/…` URL on the MCP server's report server in place of its path, on its
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
@@ -109,6 +119,29 @@ All code must:
   never changes a status. A check scrolls the page to an element that only the page's own
   scrolling keeps away, as the step's screenshot does next; an action's measurement does not
   scroll, and does not flag what the action scrolls to by itself.
+
+## Test accounts
+
+- A job's `account` (a label, or `{label, about?, renew?}`) makes its session start from a session
+  a person saved: Playwright's storage state at `.screw-bugs/accounts/<label>.json` (mode 0600, in
+  a 0700 folder), listed without secrets in `.screw-bugs/accounts.json` (label, about, origin,
+  savedAt) for agents to pick from. The agent picks; screw-bugs never decides which user a test
+  needs, never signs in by itself and never stores a password. Only a person saves a session,
+  by pressing Save in the live view.
+- The live view (`renderSignInPage`) drives a headless browser of its own (`Browser.signIn`): its
+  active tab (popups followed) streamed as JPEG frames through CDP's screencast, the person's
+  pointer, wheel, keys, text and back/reload played in with Playwright's mouse and keyboard, its
+  viewport fit to theirs. What they type is never logged, recorded or saved. Saving keeps only the
+  cookies and storage of the origin's site (`sameSite`), so another site's sign-in (GitHub's) is
+  dropped.
+- Each sign-in has its own server (`src/cli/sign-in.ts`) on a free port, bound to
+  `SCREW_BUGS_SIGN_IN_HOST` (127.0.0.1 by default; one address, never every interface), so a
+  person can sign in from another device on their tailnet. It answers only under a 256-bit token,
+  only to its own Host, posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
+  `no-store`, `no-referrer`, `nosniff`, `DENY` and its script allowed by hash; every route answers
+  410 once it ended. It ends on save or cancel, after `SIGN_IN_IDLE` (15 minutes) without a
+  request, or with its process. The MCP server keeps one open per label and gives the same link
+  again for the same origin.
 
 ## Run files
 
@@ -171,6 +204,10 @@ All code must:
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
+- `screw-bugs accounts` lists the test accounts; `accounts sign-in <label> --url <url> [--about
+  <text>]` opens a live view, prints its link (to stderr with `--json`) and waits until the person
+  saves (exit 0) or cancels or leaves it (`SignInNeeded`, 9); never in CI. `accounts remove
+  <label>` removes one and its session.
 - `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites only the walkthrough, not the report;
   `--serve` shares `report --serve`'s code and port.
 - Wherever a command's output gives the report or walkthrough (`run`, `status`, `report`,

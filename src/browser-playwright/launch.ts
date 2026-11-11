@@ -3,6 +3,7 @@ import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind, type VideoSupport } from '../core/index.js';
 import { annotateAll } from './annotate.js';
+import { signInBrowser } from './sign-in.js';
 import { deviceLabel, newSession } from './page.js';
 
 interface Candidate {
@@ -68,7 +69,8 @@ const open = (options: { readonly headed: boolean }) =>
       newSession: (session: {
         readonly device: Device;
         readonly video: { readonly dir: string; readonly path: string } | undefined;
-      }) => newSession(browser, session.device, session.video),
+        readonly session?: string | undefined;
+      }) => newSession(browser, session.device, session.video, true, session.session),
     })),
   );
 
@@ -98,6 +100,8 @@ export const BrowserPlaywright = Layer.effect(
         Effect.scoped(
           launchAny(false).pipe(Effect.flatMap(({ browser }) => annotateAll(browser, jobs))),
         ),
+      signIn: (url) =>
+        launchAny(false).pipe(Effect.flatMap(({ browser }) => signInBrowser(browser, url))),
     };
   }),
 );

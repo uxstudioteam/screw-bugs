@@ -9,6 +9,7 @@ import { formatDoctor, formatStatus, makeMcpServer } from '../src/cli/mcp.js';
 import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { ReportServer } from '../src/cli/report-server.js';
+import { SignIns } from '../src/cli/sign-in.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
 import {
   Engine,
@@ -42,6 +43,9 @@ const ops: Operations['Service'] = {
     started.push(input.spec);
     return Effect.succeed({ jobId: 'job-1' as never, runDir: '/p/.screw-bugs/runs/job-1' });
   },
+  accounts: Effect.succeed({ file: '/p/.screw-bugs/accounts.json', accounts: [] }),
+  signIn: () => Effect.die('MCP never signs in by itself'),
+  removeAccount: () => Effect.die('MCP never removes an account'),
   awaitRun: () => Effect.die('MCP never waits for a run'),
   stopRun: () => Effect.die('MCP never stops a run'),
   runStatus: (jobId) =>
@@ -901,6 +905,101 @@ layer(platform)('MCP server', (it) => {
           '"/etc/passwd" is absolute; give a path relative to the project',
         );
       }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run opens a sign-in for an account with no session, and gives its link', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const begun: Array<unknown> = [];
+      const signIns = Layer.succeed(SignIns, {
+        begin: (request) =>
+          Effect.sync(() => {
+            begun.push(request);
+            return { link: 'http://127.0.0.1:43210/tok/' };
+          }),
+        wait: () => Effect.succeed(undefined),
+      });
+      const app = Operations.layer(root).pipe(
+        Layer.provide(signIns),
+        Layer.provide(Engine.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            browserHangingAfterFirstPage({}),
+            storageAt(root),
+            AccountBookLocal(root),
+            NotifierSilent,
+            ReportRendererHtml,
+          ),
+        ),
+        Layer.provideMerge(platform),
+      );
+      yield* Effect.gen(function* () {
+        const request = yield* connect(yield* Operations);
+        const response = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: {
+            url: 'http://localhost:3000/billing',
+            summary: 'A trial user sees the upgrade banner.',
+            account: { label: 'trial-user', about: 'On a 14-day trial, no card' },
+          },
+        });
+        expect(response.result.isError).toBe(true);
+        const accounts = (yield* Path.Path).join(root, '.screw-bugs', 'accounts.json');
+        expect(text(response)).toBe(
+          [
+            'Nothing was started: test account "trial-user" (On a 14-day trial, no card) has no ' +
+              'saved sign-in yet. Ask the user to open the link below, sign in there as that user ' +
+              'and press Save sign-in, then start the same job again.',
+            'http://127.0.0.1:43210/tok/',
+            accounts,
+          ].join('\n'),
+        );
+        expect(begun).toEqual([
+          {
+            label: 'trial-user',
+            about: 'On a 14-day trial, no card',
+            origin: 'http://localhost:3000',
+            url: 'http://localhost:3000/billing',
+          },
+        ]);
+        // Nothing was recorded for the run that did not start.
+        expect(yield* (yield* Operations).listRuns(10)).toEqual([]);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('the CLI says which command signs in to an account', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const app = Operations.layer(root).pipe(
+        Layer.provide(Engine.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            browserHangingAfterFirstPage({}),
+            storageAt(root),
+            AccountBookLocal(root),
+            NotifierSilent,
+            ReportRendererHtml,
+          ),
+        ),
+        Layer.provideMerge(platform),
+      );
+      const failure = yield* Operations.use((ops) =>
+        ops.startRun(
+          {
+            spec: {
+              url: "http://localhost:3000/it's",
+              account: { label: 'trial-user', about: 'On a trial' },
+            },
+          },
+          { requireConfig: false },
+        ),
+      ).pipe(Effect.flip, Effect.provide(app));
+      expect(failure.code).toBe(ExitCode.SignInNeeded);
+      expect(failure.message).toContain(
+        "Run `npx screw-bugs accounts sign-in trial-user --url 'http://localhost:3000/it'\\''s' --about 'On a trial'`",
+      );
     }),
   );
 

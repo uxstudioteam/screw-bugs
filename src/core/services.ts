@@ -1,5 +1,6 @@
 import { Context, type Effect, type Scope } from 'effect';
 import type {
+  AccountEntry,
   Box,
   Candidate,
   CaseLedger,
@@ -14,19 +15,15 @@ import type {
   PageNode,
   Point,
   ReportBundle,
+  SavedSession,
   ShotFrame,
+  SignInInput,
   Target,
   Truncated,
   VisualViewport,
   WaitState,
 } from '../schema/index.js';
-import type {
-  BrowserNotFound,
-  NotImplemented,
-  PageActionFailed,
-  RunNotFound,
-  StorageFailed,
-} from './errors.js';
+import type { BrowserNotFound, PageActionFailed, RunNotFound, StorageFailed } from './errors.js';
 
 export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium';
 
@@ -376,6 +373,8 @@ export interface BrowserSession {
   readonly newSession: (options: {
     readonly device: Device;
     readonly video: { readonly dir: string; readonly path: string } | undefined;
+    /** Absolute path of a saved session (an account's) the context starts from. */
+    readonly session?: string | undefined;
   }) => Effect.Effect<BrowserSessionPage, PageActionFailed, Scope.Scope>;
 }
 
@@ -424,8 +423,48 @@ export class Browser extends Context.Service<
     readonly annotate: (
       jobs: ReadonlyArray<AnnotateJob>,
     ) => Effect.Effect<ReadonlyArray<string>, BrowserNotFound>;
+    /**
+     * A browser for a person to sign in with from the live view (see `SignInBrowser`), open at
+     * `url` in a fresh context. Closed with the scope.
+     */
+    readonly signIn: (
+      url: string,
+    ) => Effect.Effect<SignInBrowser, BrowserNotFound | PageActionFailed, Scope.Scope>;
   }
 >()('screw-bugs/Browser') {}
+
+/** A frame of the live view: what the active tab shows, as a JPEG. */
+export interface SignInFrame {
+  /** Counts up with every frame, so a viewer can ask for the next one. */
+  readonly seq: number;
+  /** The JPEG, base64-encoded, as the browser sent it. */
+  readonly jpeg: string;
+  /** The viewport the frame shows, in CSS pixels. */
+  readonly width: number;
+  readonly height: number;
+  /** The address of the tab it shows. */
+  readonly url: string;
+}
+
+/**
+ * A headless browser a person drives from a web page (the live view) to sign in to an account:
+ * frames of the active tab out; their mouse, wheel, keys and text in. Popups are followed: the
+ * newest open tab is the active one. Nothing typed is recorded or kept.
+ */
+export interface SignInBrowser {
+  /**
+   * The newest frame if it is newer than `after`, else the next one, waiting up to `waitMs`;
+   * undefined when none came (the page sends a frame only when something changed).
+   */
+  readonly frame: (after: number, waitMs: number) => Effect.Effect<SignInFrame | undefined>;
+  /** Plays one input into the active tab; one that cannot be played is dropped. */
+  readonly input: (input: SignInInput) => Effect.Effect<void>;
+  /**
+   * The session as Playwright's storage state (JSON text), with only the cookies and storage of
+   * `origin`'s site (see `sameSite`), so another site's sign-in (such as GitHub's) is not kept.
+   */
+  readonly save: (origin: string) => Effect.Effect<string, PageActionFailed>;
+}
 
 /** A run as listed by `screw-bugs runs`. */
 export interface RunSummary {
@@ -510,17 +549,30 @@ export class ReportRenderer extends Context.Service<
   }
 >()('screw-bugs/ReportRenderer') {}
 
-/** A saved login. Listings never include secrets. */
-export interface AccountSummary {
-  readonly label: string;
-  readonly origin: string;
+/** A saved account and where its session is. */
+export interface SavedAccount {
+  readonly entry: AccountEntry;
+  /** Absolute path of its session (Playwright's storage state), which runs start from. */
+  readonly sessionPath: string;
+  /** What the session file says about itself; undefined when it is missing or unreadable. */
+  readonly session: SavedSession | undefined;
 }
 
-/** Test accounts the engine can log in with. */
+/**
+ * The project's test accounts: `accounts.json` (labels, what each user is, where and when it was
+ * signed in; never a secret) and one session file each, readable by the user alone.
+ */
 export class AccountBook extends Context.Service<
   AccountBook,
   {
-    readonly list: Effect.Effect<ReadonlyArray<AccountSummary>, NotImplemented>;
+    /** Absolute path of `accounts.json`, which agents read to pick an account. */
+    readonly file: string;
+    readonly list: Effect.Effect<ReadonlyArray<AccountEntry>, StorageFailed>;
+    readonly find: (label: string) => Effect.Effect<SavedAccount | undefined, StorageFailed>;
+    /** Saves a session (storage state as JSON text) for `entry`, replacing any for its label. */
+    readonly save: (entry: AccountEntry, session: string) => Effect.Effect<void, StorageFailed>;
+    /** Removes an account and its session; false when there was none. */
+    readonly remove: (label: string) => Effect.Effect<boolean, StorageFailed>;
   }
 >()('screw-bugs/AccountBook') {}
 

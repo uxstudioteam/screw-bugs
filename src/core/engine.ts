@@ -1,5 +1,6 @@
 import { Cause, Clock, Context, DateTime, Effect, Fiber, Layer, Schema, Semaphore } from 'effect';
 import {
+  accountLabel,
   type Answer,
   annotatedFile,
   type Box,
@@ -25,8 +26,10 @@ import {
   NotImplemented,
   RunNotEnded,
   type RunNotFound,
+  SignInNeeded,
   StorageFailed,
 } from './errors.js';
+import { aboutOf, needsSignIn, originOf } from './accounts.js';
 import { checkFindings, evidencePackOf } from './evidence.js';
 import {
   AppVersion,
@@ -89,12 +92,13 @@ export class Engine extends Context.Service<
     /**
      * Returns as soon as the job is recorded; the run continues in the background. `uploads` are
      * the files its upload steps send, checked by the caller beforehand; an upload step whose
-     * file is not among them is blocked.
+     * file is not among them is blocked. A job with an account starts only from a session that
+     * may still work (see `needsSignIn`); otherwise nothing is recorded or started.
      */
     readonly startRun: (
       spec: JobSpec,
       options?: { readonly uploads?: ReadonlyArray<UploadSource> | undefined },
-    ) => Effect.Effect<JobId, NotImplemented | StorageFailed>;
+    ) => Effect.Effect<JobId, SignInNeeded | StorageFailed>;
     /** Waits for a run this process started, then returns its final ledger. */
     readonly awaitRun: (jobId: JobId) => Effect.Effect<CaseLedger, RunNotFound | StorageFailed>;
     /**
@@ -149,7 +153,7 @@ export class Engine extends Context.Service<
     Effect.gen(function* () {
       const browser = yield* Browser;
       const storage = yield* Storage;
-      yield* AccountBook;
+      const accounts = yield* AccountBook;
       const notifier = yield* Notifier;
       const renderer = yield* ReportRenderer;
       const pid = yield* ProcessId;
@@ -415,7 +419,12 @@ export class Engine extends Context.Service<
         }));
 
       /** Every case starts not verified; each is replaced by its result as soon as it ends. */
-      const execute = (jobId: JobId, spec: JobSpec, uploads: ReadonlyArray<UploadSource>) =>
+      const execute = (
+        jobId: JobId,
+        spec: JobSpec,
+        uploads: ReadonlyArray<UploadSource>,
+        savedSession: string | undefined,
+      ) =>
         Effect.gen(function* () {
           const cases = casesOf(spec);
           const sources = new Map(uploads.map((source) => [source.path, source]));
@@ -534,6 +543,7 @@ export class Engine extends Context.Service<
               const video = videoFile(1);
               const session: BrowserSessionPage = yield* browserSession.newSession({
                 device: spec.device ?? 'desktop',
+                session: savedSession,
                 video: {
                   dir: storage.filePath(jobId, runFiles.videoDir),
                   path: storage.filePath(jobId, video),
@@ -549,7 +559,7 @@ export class Engine extends Context.Service<
                   {
                     number: 1,
                     startedAt,
-                    ...(spec.account !== undefined ? { account: spec.account } : {}),
+                    ...(spec.account !== undefined ? { account: accountLabel(spec.account) } : {}),
                   },
                 ],
               }));
@@ -671,16 +681,35 @@ export class Engine extends Context.Service<
           return yield* browser.annotate(jobs).pipe(Effect.orElseSucceed(() => []));
         });
 
+      /**
+       * The session file a job's run starts from: none without an account, else its saved
+       * session, if that may still work (see `needsSignIn`).
+       */
+      const sessionFor = (spec: JobSpec) =>
+        Effect.gen(function* () {
+          if (spec.account === undefined) return undefined;
+          const label = accountLabel(spec.account);
+          const saved = yield* accounts.find(label);
+          const why = needsSignIn(spec.account, spec.url, saved, yield* Clock.currentTimeMillis);
+          if (why === undefined && saved !== undefined) return saved.sessionPath;
+          return yield* new SignInNeeded({
+            label,
+            about: aboutOf(spec.account, saved),
+            origin: originOf(spec.url) ?? spec.url,
+            url: spec.url,
+            why: why ?? { _tag: 'none' },
+          });
+        });
+
       return Engine.of({
         startRun: (spec, options) =>
           Effect.gen(function* () {
-            if (spec.account !== undefined)
-              return yield* new NotImplemented({ feature: 'Logging in with a saved account' });
+            const session = yield* sessionFor(spec);
             const jobId = yield* storage.createRun(spec);
             yield* storage.writeLedger(
               yield* stamped({ jobId, state: 'queued', cases: notVerified(spec), ...device(spec) }),
             );
-            const fiber = yield* execute(jobId, spec, options?.uploads ?? []).pipe(
+            const fiber = yield* execute(jobId, spec, options?.uploads ?? [], session).pipe(
               Effect.ensuring(Effect.sync(() => running.delete(jobId))),
               Effect.forkIn(scope),
             );

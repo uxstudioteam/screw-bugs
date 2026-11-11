@@ -1,9 +1,9 @@
-import { Console, Data, Effect, Option, Path } from 'effect';
+import { Console, Data, Duration, Effect, Option, Path } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
 import { readFindingsFile, readSpecFile } from './config.js';
-import { analyticsEnabled, isNonInteractive } from './environment.js';
+import { analyticsEnabled, isCi, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure, notImplemented } from './failure.js';
 import {
@@ -15,6 +15,7 @@ import {
   type WalkthroughLink,
 } from './mcp.js';
 import { Operations } from './operations.js';
+import { SIGN_IN_IDLE } from './sign-in.js';
 import { ReportLinks } from './report-links.js';
 import { fileUrl, startReportServer } from './report-server.js';
 import { AGENT_IDS, type Change, DOWNLOAD_NAMES, Setup, type SetupResult } from './setup.js';
@@ -646,6 +647,112 @@ const answer = Command.make(
     ),
 ).pipe(Command.withDescription('Answer a question a waiting run has asked'));
 
+const accountsList = Command.make('accounts', { json }, (flags) =>
+  handle(flags.json)(
+    Effect.gen(function* () {
+      const { file, accounts } = yield* (yield* Operations).accounts;
+      if (flags.json) return yield* printJson({ ok: true, file, accounts });
+      if (accounts.length === 0)
+        return yield* Console.log(
+          'No test accounts yet. Sign in to one with `npx screw-bugs accounts sign-in <label> --url <url> --about "<what kind of user>"`.',
+        );
+      const width = Math.max(...accounts.map((a) => a.label.length));
+      yield* Console.log(
+        [
+          ...accounts.map(
+            (a) =>
+              `${a.label.padEnd(width)}  ${a.origin}  saved ${a.savedAt.slice(0, 16).replace('T', ' ')} UTC` +
+              (a.about !== undefined ? `  ${a.about}` : ''),
+          ),
+          file,
+        ].join('\n'),
+      );
+    }),
+  ),
+);
+
+const accountSignIn = Command.make(
+  'sign-in',
+  {
+    json,
+    label: Argument.String('label'),
+    url: Flag.String('url').pipe(
+      Flag.withDescription('URL of the app to sign in on; the account is saved for its origin'),
+    ),
+    about: Flag.String('about').pipe(
+      Flag.withDescription(
+        'What kind of user this is, such as "On a 14-day trial", for agents picking an account',
+      ),
+      Flag.optional,
+    ),
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        if (yield* isCi)
+          return yield* new Failure({
+            code: ExitCode.Usage,
+            reason: 'sign_in_in_ci',
+            message: 'Signing in to a test account needs a person, so it never runs in CI.',
+          });
+        const { link, done } = yield* (yield* Operations).signIn({
+          label: flags.label,
+          url: flags.url,
+          about: Option.getOrUndefined(flags.about),
+        });
+        // The link goes out before the wait, also with --json (to stderr, so stdout stays JSON).
+        const lines = [
+          `Open this link, sign in as ${flags.label} and press Save sign-in. It closes after ` +
+            `${Duration.toMinutes(SIGN_IN_IDLE)} minutes without use, or with Ctrl+C.`,
+          link,
+        ].join('\n');
+        yield* flags.json ? Console.error(lines) : Console.log(lines);
+        const outcome = yield* done;
+        if (outcome !== 'saved')
+          return yield* new Failure({
+            code: ExitCode.SignInNeeded,
+            reason: 'sign_in_not_saved',
+            message:
+              outcome === 'idle'
+                ? `Nothing was saved: the sign-in page was not used for ${Duration.toMinutes(SIGN_IN_IDLE)} minutes.`
+                : 'Nothing was saved: the sign-in was cancelled.',
+          });
+        const { file } = yield* (yield* Operations).accounts;
+        yield* flags.json
+          ? printJson({ ok: true, label: flags.label, file })
+          : Console.log(`Saved test account ${flags.label}.\n${file}`);
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    'Sign in to a test account in a live view of a browser (any browser that reaches this machine), and save its session',
+  ),
+);
+
+const accountRemove = Command.make('remove', { json, label: Argument.String('label') }, (flags) =>
+  handle(flags.json)(
+    Effect.gen(function* () {
+      const removed = yield* (yield* Operations).removeAccount(flags.label);
+      if (!removed)
+        return yield* new Failure({
+          code: ExitCode.Usage,
+          reason: 'account_not_found',
+          message: `There is no test account ${flags.label}.`,
+        });
+      yield* flags.json
+        ? printJson({ ok: true, label: flags.label })
+        : Console.log(`Removed test account ${flags.label} and its session.`);
+    }),
+  ),
+).pipe(Command.withDescription('Remove a test account and its saved session'));
+
+const accounts = accountsList.pipe(
+  Command.withDescription(
+    'List the test accounts runs can start signed in as; sign in to one, or remove one',
+  ),
+  Command.withSubcommands([accountSignIn, accountRemove]),
+);
+
 const mcp = Command.make('mcp', {}, () => serveMcp).pipe(
   Command.withDescription('Serve the screw-bugs MCP server over stdio, for coding agents'),
 );
@@ -678,7 +785,7 @@ export const root = Command.make('screw-bugs').pipe(
     mcp,
     setup,
     init,
-    stub('accounts', 'Manage the test accounts runs can log in with'),
+    accounts,
     report,
     walkthrough,
     findings,

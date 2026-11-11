@@ -39,6 +39,11 @@ export const pages: Record<string, string> = {
   // A cookie set in one case, and a page that says whether it is there.
   '/remember': `<!doctype html><title>Remember</title>
     <script>document.cookie = 'who=ada; path=/'</script><p>Remembered</p>`,
+  // A sign-in form that remembers who signed in, for the live view's tests.
+  '/sign-in': `<!doctype html><title>Sign in</title>
+    <form onsubmit="event.preventDefault(); document.cookie = 'who=ada; path=/; max-age=3600'; location = '/who'">
+      <label for="e">Email</label><input id="e" name="e"><button type="submit">Sign in</button>
+    </form>`,
   '/who': `<!doctype html><title>Who</title><p id="who"></p>
     <script>document.getElementById('who').textContent = document.cookie.includes('who=ada') ? 'Hello Ada' : 'Hello stranger'</script>`,
   // Links to error pages, and things that must not count as one: a hash link, a missing image
