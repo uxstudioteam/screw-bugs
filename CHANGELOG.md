@@ -36,6 +36,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Changed
 
+- On a wide screen, the walkthrough's fullscreen button no longer takes the browser's whole
+  screen: it lays the page out as fullscreen did (the video as big as fits, the step playing as a
+  caption, the script hidden) inside the window, and the button or Escape brings the page back.
+  On a phone it is still real fullscreen.
+
 - Doctor's passing `update` check no longer repeats the version (the `version` check has it); it
   says `Up to date`, `No newer version known` or `Update check off`.
 

@@ -79,7 +79,8 @@ export const GLIDE_S = 0.6;
  * measured, makes timecodes and rows seek (and switch session videos) instead of opening the file,
  * and, with "Skip inactive" on, jumps over the stretches where no step ran while it plays.
  * "Expand" shows the whole script and makes the video smaller. Fullscreen takes the whole page
- * (`.wt`), not only the video: the top bar, the video as big as fits with its address over it and
+ * (`.wt`), not only the video; on a wide screen (a desktop) it never takes the browser's screen,
+ * only lays the page out again (`.focus`, see `PLAYER_JS`): the top bar, the video as big as fits with its address over it and
  * the step playing now as a caption under it, and the controls; the prompt and the script are left
  * out. A session video that does not load
  * is remembered as broken on its own (see `PLAYER_JS`). Without script, timecodes open the video
@@ -147,7 +148,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;say(a);if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');anchor(a)}}
     const g=geo();draw(t,g);fx(t,g);
   };
-  P=player('wt',{tick,full:w,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
+  P=player('wt',{tick,full:w,inPage:()=>matchMedia('(min-width: 901px)').matches,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
   if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}P.update()})}
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip))});
   if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});
@@ -192,8 +193,8 @@ const walkthroughStyles = /* css */ `
 .wt-stage .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .wt-stage .controls { width: min(810px, 100%); }
 .device-mobile .wt-stage { --win-cap: min(360px, 100cqw); width: min(540px, 100%); }
-.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: min(640px, 100cqw, calc((50vh - 160px) * var(--arw, 1.6))); }
-.device-mobile.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: min(260px, 100cqw, calc((60vh - 200px) * var(--arw, .46) + var(--win-w))); }
+.wt.expanded:not(:fullscreen, .focus) .wt-stage { --win-cap: min(640px, 100cqw, calc((50vh - 160px) * var(--arw, 1.6))); }
+.device-mobile.wt.expanded:not(:fullscreen, .focus) .wt-stage { --win-cap: min(260px, 100cqw, calc((60vh - 200px) * var(--arw, .46) + var(--win-w))); }
 .wt-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); text-align: center; }
 .wt-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 .wt-panel { width: min(708px, 100%); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 12px 16px 0; }
@@ -284,30 +285,32 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 
 /* Fullscreen is the whole page: the top bar, the video in a dark card as big as fits, its address
    over it and the step playing now as a caption across its foot, then the controls. The prompt,
-   the script and the notes stay out; the caption takes the place of the label by the cursor. */
+   the script and the notes stay out; the caption takes the place of the label by the cursor. On a
+   wide screen it is \`.focus\`: the same layout in the browser's window, never its whole screen. */
 .wt-cap { display: none; }
-.wt:fullscreen { overflow: auto; padding-bottom: 0; background: var(--bg); }
-.wt:fullscreen > .prompt, .wt:fullscreen :is(.alert, .wt-panel, .wt-problems, .wt-notes, .foot, .wt-act) { display: none !important; }
-.wt:fullscreen .wt-main { display: block; padding: 0 24px; }
-.wt:fullscreen .wt-stage { --fit-top: var(--wt-top, var(--bar)); --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; padding: 0; background: none; }
-.wt:fullscreen .wt-stage::after { display: none; }
-.wt:fullscreen .wt-stage .player { padding: 0; background: none; }
-.wt:fullscreen .window { padding: 0 0 58px; border-radius: 12px; border-color: var(--video-edge); background: var(--video); box-shadow: none; }
-.wt:fullscreen .screen { border-radius: 0; }
-.wt:fullscreen .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
-.wt:fullscreen .dots { display: none; }
-.wt:fullscreen .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
-.wt:fullscreen .url:has(span:empty) { visibility: hidden; }
-.wt:fullscreen .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 18px/26px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.wt:fullscreen .wt-cap code { font-size: .85em; }
+.wt:fullscreen { overflow: auto; }
+.wt:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
+.wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes, .foot, .wt-act) { display: none !important; }
+.wt:is(:fullscreen, .focus) .wt-main { display: block; padding: 0 24px; }
+.wt:is(:fullscreen, .focus) .wt-stage { --fit-top: var(--wt-top, var(--bar)); --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; padding: 0; background: none; }
+.wt:is(:fullscreen, .focus) .wt-stage::after { display: none; }
+.wt:is(:fullscreen, .focus) .wt-stage .player { padding: 0; background: none; }
+.wt:is(:fullscreen, .focus) .window { padding: 0 0 58px; border-radius: 12px; border-color: var(--video-edge); background: var(--video); box-shadow: none; }
+.wt:is(:fullscreen, .focus) .screen { border-radius: 0; }
+.wt:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
+.wt:is(:fullscreen, .focus) .dots { display: none; }
+.wt:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+.wt:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
+.wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 18px/26px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.wt:is(:fullscreen, .focus) .wt-cap code { font-size: .85em; }
 .wt-ico { display: none; }
-.wt:fullscreen .wt-cap .wt-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
-.wt:fullscreen .wt-cap .wt-ico svg { display: block; }
-.wt:fullscreen .player.broken .wt-cap { display: none; }
-.wt:fullscreen .wt-stage .controls { width: min(810px, 100%); }
+.wt:is(:fullscreen, .focus) .wt-cap .wt-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
+.wt:is(:fullscreen, .focus) .wt-cap .wt-ico svg { display: block; }
+.wt:is(:fullscreen, .focus) .player.broken .wt-cap { display: none; }
+.wt:is(:fullscreen, .focus) .wt-stage .controls { width: min(810px, 100%); }
 @media (max-width: 900px) {
-  .wt:fullscreen .wt-main { padding: 0 12px; }
-  .wt:fullscreen .wt-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
+  .wt:is(:fullscreen, .focus) .wt-main { padding: 0 12px; }
+  .wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
 }
 
 /* A run on a phone, on a wide screen: the phone and its controls on the left, the script beside. */
@@ -327,8 +330,8 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .device-mobile .wt-stage { --win-cap: min(224px, 100cqw); --player-pad: 20px; --player-cap: calc(44vh - 60px + var(--win-h) + var(--player-pad)); }
   .device-mobile .wt-stage .player { padding: 10px 0; border-radius: 14px; background: var(--subtle); }
   .device-mobile .wt-stage .window { box-shadow: var(--shadow); }
-  .wt.expanded:not(:fullscreen) .wt-stage { --win-cap: 100cqw; --player-cap: calc(96px + var(--win-h)); }
-  .device-mobile.wt.expanded:not(:fullscreen) .wt-stage { --win-cap: 120px; --player-cap: none; }
+  .wt.expanded:not(:fullscreen, .focus) .wt-stage { --win-cap: 100cqw; --player-cap: calc(96px + var(--win-h)); }
+  .device-mobile.wt.expanded:not(:fullscreen, .focus) .wt-stage { --win-cap: 120px; --player-cap: none; }
   .wt-stage .controls { gap: 8px; margin-top: 10px; }
   .wt-panel { padding: 10px 8px 0; }
   .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; min-height: 46px; padding: 6px 8px; font: var(--t-body); }
