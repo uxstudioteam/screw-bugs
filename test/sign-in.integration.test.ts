@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from '@effect/vitest';
-import { NodeServices } from '@effect/platform-node';
+import { NodeHttpClient, NodeServices } from '@effect/platform-node';
+import { fetchSiteIcon } from '../src/cli/sign-in.js';
 import { Effect, Layer, Schema } from 'effect';
 import { BrowserPlaywright } from '../src/browser-playwright/index.js';
 import {
@@ -58,8 +59,10 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
           Effect.gen(function* () {
             const live = yield* (yield* Browser).signIn(`${url}sign-in`);
             // The app names itself in the live view: its title and icon.
-            expect(live.site.title).toBe('Sign in');
-            expect(live.site.icon).toMatch(/^data:image\/png;base64,/);
+            expect(live.site).toEqual({
+              title: 'Sign in',
+              icons: [`${origin}/pic.png`, `${origin}/favicon.ico`],
+            });
             const first = yield* frameAt(live, '/sign-in');
             expect(first.width).toBe(1280);
             expect(first.jpeg.length).toBeGreaterThan(100);
@@ -120,5 +123,24 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
         );
       }).pipe(Effect.provide(BrowserPlaywright), Effect.provide(NodeServices.layer)),
     60_000,
+  );
+
+  it.live(
+    "fetches the app's icon only from its origin, small, as an image, without redirects",
+    () =>
+      Effect.gen(function* () {
+        const origin = new URL(url).origin;
+        const icon = (urls: ReadonlyArray<string>) => fetchSiteIcon(origin, urls);
+        expect(yield* icon([`${origin}/pic.png`])).toMatch(
+          /^data:image\/png;base64,[A-Za-z0-9+/=]+$/,
+        );
+        // Another origin is never asked, nor a redirect followed, nor a page or a big image taken.
+        expect(yield* icon(['http://127.0.0.2:1/pic.png'])).toBeUndefined();
+        expect(yield* icon([`${origin}/moved`])).toBeUndefined();
+        expect(yield* icon([`${origin}/sign-in`])).toBeUndefined();
+        expect(yield* icon([`${origin}/big.png`])).toBeUndefined();
+        // The first that works, after those that do not.
+        expect(yield* icon([`${origin}/big.png`, `${origin}/pic.png`])).toMatch(/^data:image\/png/);
+      }).pipe(Effect.provide(NodeHttpClient.layerNodeHttp)),
   );
 });

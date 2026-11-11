@@ -91,6 +91,9 @@ export const siteTitle = (raw: string): string | undefined => {
   return line.length > SITE_TITLE_MAX ? `${line.slice(0, SITE_TITLE_MAX - 1)}…` : line;
 };
 
+/** At most this many icon addresses are tried, best first. */
+export const SITE_ICONS_MAX = 4;
+
 /** The largest icon the live view shows, in bytes. */
 export const SITE_ICON_BYTES_MAX = 64 * 1024;
 

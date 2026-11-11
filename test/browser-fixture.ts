@@ -512,6 +512,10 @@ const serve = () =>
         });
         return response.end('file');
       }
+      if (path === '/big.png') {
+        response.writeHead(200, { 'content-type': 'image/png' });
+        return response.end(Buffer.alloc(200 * 1024));
+      }
       if (path === '/pic.png') {
         response.writeHead(200, { 'content-type': 'image/png' });
         return response.end(PIXEL);

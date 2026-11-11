@@ -450,8 +450,8 @@ export interface SignInFrame {
 export interface SignInSite {
   /** Its page's title, on one line; undefined when it had none or the page was another site's. */
   readonly title: string | undefined;
-  /** Its icon as a `data:image/…` URL; undefined when none could be read. */
-  readonly icon: string | undefined;
+  /** Addresses of its icons on the app's own origin, best first, for the live view to fetch. */
+  readonly icons: ReadonlyArray<string>;
 }
 
 /**
