@@ -5,7 +5,7 @@ import type {
   CDPSession,
   Page,
 } from 'playwright-core';
-import { PageActionFailed, sameSite, type SignInBrowser, type SignInFrame } from '../core/index.js';
+import { PageActionFailed, sentTo, type SignInBrowser, type SignInFrame } from '../core/index.js';
 import type { SignInInput } from '../schema/index.js';
 
 /** The live view's viewport until the viewer says how much room it has. */
@@ -49,18 +49,18 @@ interface ScreencastFrame {
 }
 
 /**
- * The storage state of `context` with only `origin`'s site in it: its cookies (by the cookie's
- * domain) and its origins' storage. Another site's sign-in page (such as GitHub's) is dropped.
+ * The storage state of `context` with only what the app at `origin` gets: the cookies the browser
+ * sends to its host (`sentTo`) and its own origin's storage. Another site's sign-in page (such as
+ * GitHub's, for OAuth) is dropped.
  */
 export const stateOfSite = (
   state: Awaited<ReturnType<BrowserContext['storageState']>>,
   origin: string,
 ) => ({
-  cookies: state.cookies.filter((cookie) => sameSite(origin, cookie.domain)),
-  origins: state.origins.filter((entry) => {
-    const host = URL.parse(entry.origin)?.hostname;
-    return host !== undefined && sameSite(origin, host);
-  }),
+  cookies: state.cookies.filter((cookie) => sentTo(origin, cookie.domain)),
+  origins: state.origins.filter(
+    (entry) => URL.parse(entry.origin)?.origin === URL.parse(origin)?.origin,
+  ),
 });
 
 /**

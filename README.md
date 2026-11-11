@@ -716,8 +716,9 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
   removes one.
 - **Where it is kept.** `.screw-bugs/accounts/<label>.json`, readable by you alone (mode 0600, in a
   0700 folder; on Windows it has the folder's access), and never committed (`.screw-bugs/` ignores
-  itself). Only cookies and storage of the app's site are kept, so the sign-in page of another site
-  (GitHub's, for an OAuth sign-in) is not.
+  itself). Only the cookies the browser sends to the app's host and its own origin's storage are
+  kept, so another site's sign-in (GitHub's, for an OAuth sign-in) is not. A cookie of a sibling
+  host (`api.acme.dev` for an app at `app.acme.dev`) is not kept either.
 
 ## CLI
 

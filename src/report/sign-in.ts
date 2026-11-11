@@ -20,7 +20,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   const base = location.pathname.replace(/\\/+$/, '');
   const $ = (id) => document.getElementById(id);
   const img = $('screen'), stage = $('stage'), kb = $('keys'), addr = $('addr'), note = $('note');
-  let seq = 0, fw = 1280, fh = 800, over = false;
+  let seq = 0, fw = 1280, fh = 800, over = false, saving = false;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const end = (text) => {
@@ -49,6 +49,8 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     flush();
   };
   const send = (input) => {
+    // Nothing more goes in once Save was pressed: the session is what the inputs before it made.
+    if (saving || over) return;
     const last = queue[queue.length - 1];
     if (input.type === 'mouse' && input.kind === 'move' && last && last.type === 'mouse' && last.kind === 'move') queue[queue.length - 1] = input;
     else queue.push(input);
@@ -153,16 +155,27 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     const r = await fetch(base + '/' + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     return r;
   };
+  /** Until every input already given has been played (or the sign-in ended). */
+  const drained = async () => {
+    while (!over && (sending || queue.length > 0)) await sleep(50);
+  };
   $('save').addEventListener('click', async () => {
+    if (saving || over) return;
+    saving = true;
+    document.body.classList.add('saving');
     note.textContent = 'Saving…';
     try {
+      await drained();
+      if (over) return;
       const r = await post('save');
-      if (r.ok) end('Saved. You can close this tab; your coding agent can start the run again.');
-      else if (r.status === 410) end('This sign-in has ended. You can close this tab.');
-      else note.textContent = 'Could not save: ' + (await r.text());
+      if (r.ok) return end('Saved. You can close this tab; your coding agent can start the run again.');
+      if (r.status === 410) return end('This sign-in has ended. You can close this tab.');
+      note.textContent = 'Could not save: ' + (await r.text());
     } catch {
       note.textContent = 'Could not reach screw-bugs to save. Try again.';
     }
+    saving = false;
+    document.body.classList.remove('saving');
   });
   $('cancel').addEventListener('click', async () => {
     try { await post('cancel'); } catch {}
@@ -199,6 +212,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #screen { max-width: 100%; max-height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
 #keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
 .over #stage, .over .bar, .over #save, .over #cancel { opacity: 0.4; pointer-events: none; }
+.saving #stage, .saving .bar, .saving #save { opacity: 0.6; pointer-events: none; }
 `;
 
 /** Exactly the script its hash allows: no whitespace around it. */
@@ -232,7 +246,7 @@ export const renderSignInPage = (account: {
       <div id="note">
         ${
           `Sign in to ${account.origin} below as this test user, then press Save sign-in. ` +
-          'Only the cookies and storage of this site are kept; nothing you type is recorded.'
+          'Only what this site gets (its cookies and storage) is kept; nothing you type is recorded.'
         }
       </div>
       <div class="bar">

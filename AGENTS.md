@@ -132,8 +132,8 @@ All code must:
   active tab (popups followed) streamed as JPEG frames through CDP's screencast, the person's
   pointer, wheel, keys, text and back/reload played in with Playwright's mouse and keyboard, its
   viewport fit to theirs. What they type is never logged, recorded or saved. Saving keeps only the
-  cookies and storage of the origin's site (`sameSite`), so another site's sign-in (GitHub's) is
-  dropped.
+  cookies the browser sends to the origin's host (`sentTo`, RFC 6265 domain matching) and that
+  origin's own storage, so another site's sign-in (GitHub's) is dropped.
 - Each sign-in has its own server (`src/cli/sign-in.ts`) on a free port, bound to
   `SCREW_BUGS_SIGN_IN_HOST` (127.0.0.1 by default; one address, never every interface), so a
   person can sign in from another device on their tailnet. It answers only under a 256-bit token,
