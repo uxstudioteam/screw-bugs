@@ -80,3 +80,33 @@ export const describeSignInWhy = (why: SignInWhy): string => {
       return 'was asked to sign in again';
   }
 };
+
+/** At most this long, the app's title as the live view shows it. */
+export const SITE_TITLE_MAX = 120;
+
+/** A page title on one line, cut to `SITE_TITLE_MAX`; undefined when blank. */
+export const siteTitle = (raw: string): string | undefined => {
+  const line = raw.replace(/\s+/g, ' ').trim();
+  if (line === '') return undefined;
+  return line.length > SITE_TITLE_MAX ? `${line.slice(0, SITE_TITLE_MAX - 1)}…` : line;
+};
+
+/** The largest icon the live view shows, in bytes. */
+export const SITE_ICON_BYTES_MAX = 64 * 1024;
+
+/** Image types an icon is shown as. It goes in an `<img>`, where even an SVG runs no script. */
+const SITE_ICON_TYPES = new Set([
+  'image/png',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+  'image/svg+xml',
+  'image/gif',
+  'image/jpeg',
+  'image/webp',
+]);
+
+/** The image type of an icon from its `Content-Type`, or undefined when it is not one shown. */
+export const siteIconType = (contentType: string | undefined): string | undefined => {
+  const type = contentType?.split(';')[0]?.trim().toLowerCase();
+  return type !== undefined && SITE_ICON_TYPES.has(type) ? type : undefined;
+};

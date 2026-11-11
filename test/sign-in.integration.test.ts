@@ -57,6 +57,9 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
         const session = yield* Effect.scoped(
           Effect.gen(function* () {
             const live = yield* (yield* Browser).signIn(`${url}sign-in`);
+            // The app names itself in the live view: its title and icon.
+            expect(live.site.title).toBe('Sign in');
+            expect(live.site.icon).toMatch(/^data:image\/png;base64,/);
             const first = yield* frameAt(live, '/sign-in');
             expect(first.width).toBe(1280);
             expect(first.jpeg.length).toBeGreaterThan(100);

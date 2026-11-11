@@ -13,6 +13,9 @@ import {
   sentTo,
   sessionExpired,
   type SignInBrowser,
+  SITE_TITLE_MAX,
+  siteIconType,
+  siteTitle,
 } from '../src/core/index.js';
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
@@ -121,6 +124,16 @@ describe('account rules', () => {
     expect(needsSignIn(renew, url, saved({ savedAt: justNow }), NOW)).toBeUndefined();
   });
 
+  it("reads the app's title and icon type as the live view shows them", () => {
+    expect(siteTitle('  Acme\n  Dashboard ')).toBe('Acme Dashboard');
+    expect(siteTitle(' \n ')).toBeUndefined();
+    expect(siteTitle('x'.repeat(200))).toHaveLength(SITE_TITLE_MAX);
+    expect(siteIconType('image/PNG; charset=binary')).toBe('image/png');
+    expect(siteIconType('image/svg+xml')).toBe('image/svg+xml');
+    expect(siteIconType('text/html')).toBeUndefined();
+    expect(siteIconType(undefined)).toBeUndefined();
+  });
+
   it('a session with no cookies has not expired', () => {
     expect(sessionExpired({ cookies: [] }, NOW)).toBe(false);
   });
@@ -209,6 +222,7 @@ layer(NodeServices.layer)('account book on disk', (it) => {
 
 /** A browser that records the inputs it gets and gives one frame. */
 const fakeLive = (inputs: Array<SignInInput>): SignInBrowser => ({
+  site: { title: 'Acme <Dashboard>', icon: 'data:image/png;base64,iVBORw0KGgo=' },
   frame: (after) =>
     Effect.succeed(
       after < 1
@@ -307,9 +321,24 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect(page.text).toContain('On a trial');
       // It opens on what is going to happen, before any browser shows.
       expect(page.text).toContain('<body class="intro">');
+      // It names the app as the sign-in browser read it: its title (escaped) and icon.
+      expect(page.text).toContain('<strong>Acme &lt;Dashboard&gt;</strong>');
       expect(page.text).toContain(
         'Your coding agent wants to test http://localhost:3000 signed in',
       );
+      expect(page.text).toContain('<title>Sign in to Acme &lt;Dashboard&gt; as trial-user');
+      expect(page.text).toContain('<link rel="icon" href="data:image/png;base64,iVBORw0KGgo=" />');
+      // Without them, the origin; and an icon that is not an image data URL is never put in.
+      const plain = renderSignInPage({
+        label: 'trial-user',
+        about: undefined,
+        origin: 'http://localhost:3000',
+        privateFile: true,
+        site: { title: undefined, icon: 'javascript:alert(1)' },
+      });
+      expect(plain).toContain('<strong>localhost:3000</strong>');
+      expect(plain).toContain('<title>Sign in to localhost:3000 as trial-user');
+      expect(plain).not.toContain('javascript:');
       expect(page.text).toContain('.screw-bugs/accounts/trial-user.json');
       expect(page.text).toContain('id="start"');
       expect(page.text).toContain('readable only by you');

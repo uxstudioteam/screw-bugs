@@ -274,6 +274,13 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .intro.over #intro .actions { display: none; }
 .intro.over #intro::after { content: attr(data-ended); display: block; max-width: 620px; margin: 16px auto 0; color: var(--muted); }
 #intro .card { max-width: 620px; margin: 0 auto; }
+#intro .site { display: flex; align-items: center; gap: 12px; margin: 0 0 20px; min-width: 0; }
+#intro .site img, #intro .site .mark { flex: none; width: 40px; height: 40px; border-radius: 10px; object-fit: contain; }
+#intro .site .mark { display: grid; place-items: center; background: var(--stage); font-size: 18px; font-weight: 650; text-transform: uppercase; }
+#intro .site div { display: flex; flex-direction: column; min-width: 0; }
+#intro .site strong { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#intro .site span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+header .favicon { width: 18px; height: 18px; object-fit: contain; }
 #intro .eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 13px; letter-spacing: 0.02em; }
 #intro h1 { margin: 0 0 12px; font-size: 24px; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
 #intro .ask { margin: 0 0 24px; font-size: 16px; }
@@ -293,21 +300,32 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 /** Exactly the script its hash allows: no whitespace around it. */
 const scriptTag = new Markup(`<script>${SIGN_IN_SCRIPT}</script>`);
 
-/** The live view for signing in to the account `label`, which `about` describes. */
+/**
+ * The live view for signing in to the account `label`, which `about` describes, at the app that
+ * `site` names (its title and icon as the sign-in browser read them; the origin alone without).
+ */
 export const renderSignInPage = (account: {
   readonly label: string;
   readonly about: string | undefined;
   readonly origin: string;
   /** Whether the session file is private to the user (not on Windows, where modes do not apply). */
   readonly privateFile: boolean;
-}): string =>
-  `<!doctype html>\n${html`<html lang="en">
+  readonly site?: { readonly title: string | undefined; readonly icon: string | undefined };
+}): string => {
+  const title = account.site?.title;
+  // Only an image data URL: anything else is never put in the page.
+  const icon = /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/.test(account.site?.icon ?? '')
+    ? account.site?.icon
+    : undefined;
+  const host = URL.parse(account.origin)?.host ?? account.origin;
+  return `<!doctype html>\n${html`<html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="referrer" content="no-referrer" />
       <meta http-equiv="Content-Security-Policy" content="${SIGN_IN_CSP}" />
-      <title>${`Sign in as ${account.label} · screw-bugs`}</title>
+      <title>${`Sign in to ${title ?? host} as ${account.label} · screw-bugs`}</title>
+      ${icon ? html`<link rel="icon" href="${icon}" />` : ''}
       <style>
         ${new Markup(signInStyles)}
       </style>
@@ -316,6 +334,17 @@ export const renderSignInPage = (account: {
       <main id="intro" data-ended="Nothing was saved. You can close this tab.">
         <div class="card">
           <p class="eyebrow">screw-bugs · test account sign-in</p>
+          <div class="site">
+            ${
+              icon
+                ? html`<img src="${icon}" alt="" width="40" height="40" />`
+                : html`<span class="mark" aria-hidden="true">${host.charAt(0)}</span>`
+            }
+            <div>
+              <strong>${title ?? host}</strong>
+              <span>${account.origin}</span>
+            </div>
+          </div>
           <h1>${`Your coding agent wants to test ${account.origin} signed in`}</h1>
           <p class="ask">
             It asked for the test account <strong>${account.label}</strong>${
@@ -366,6 +395,7 @@ export const renderSignInPage = (account: {
         </div>
       </main>
       <header>
+        ${icon ? html`<img class="favicon" src="${icon}" alt="" width="18" height="18" />` : ''}
         <h1>${`Sign in as ${account.label}`}</h1>
         ${account.about ? html`<span class="about">${account.about}</span>` : ''}
         <span class="spacer"></span>
@@ -396,3 +426,4 @@ export const renderSignInPage = (account: {
       ${scriptTag}
     </body>
   </html>`}`;
+};
