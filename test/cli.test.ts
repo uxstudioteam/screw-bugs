@@ -25,6 +25,7 @@ import { ExitCode } from '../src/cli/exit-codes.js';
 import { ReportLinks, ReportServerLauncher } from '../src/cli/report-links.js';
 import { folderOf, stablePortOf, startReportServer } from '../src/cli/report-server.js';
 import { Operations } from '../src/cli/operations.js';
+import { PlaywrightDownloads, Setup } from '../src/cli/setup.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { RunningBuild } from '../src/cli/build-info.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
@@ -59,25 +60,37 @@ const testApp = (
     readonly renderer?: Layer.Layer<ReportRenderer>;
     readonly updateCheck?: UpdateCheck['Service'];
     readonly links?: Layer.Layer<ReportLinks, never, FileSystem.FileSystem | Path.Path>;
+    /** What `setup` downloads with; by default nothing is downloaded and every download fails. */
+    readonly downloads?: PlaywrightDownloads['Service'];
   } = {},
 ) =>
-  Operations.layer(root).pipe(
-    options.links ? Layer.merge(options.links) : (self) => self,
-    options.updateCheck
-      ? Layer.provideMerge(Layer.succeed(UpdateCheck, options.updateCheck))
-      : (self) => self,
-    Layer.provide(Engine.layer),
+  Setup.layer(root).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        browser,
-        options.storage ?? storageAt(root),
-        AccountBookLocal(root),
-        NotifierSilent,
-        options.renderer ?? ReportRendererHtml,
+      Layer.succeed(
+        PlaywrightDownloads,
+        options.downloads ?? { download: () => Effect.succeed(false) },
       ),
     ),
-    Layer.provideMerge(PackageInfo.layer),
-    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(
+      Operations.layer(root).pipe(
+        options.links ? Layer.merge(options.links) : (self) => self,
+        options.updateCheck
+          ? Layer.provideMerge(Layer.succeed(UpdateCheck, options.updateCheck))
+          : (self) => self,
+        Layer.provide(Engine.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            browser,
+            options.storage ?? storageAt(root),
+            AccountBookLocal(root),
+            NotifierSilent,
+            options.renderer ?? ReportRendererHtml,
+          ),
+        ),
+        Layer.provideMerge(PackageInfo.layer),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
   );
 
 const exitCodeIn = (
@@ -321,6 +334,90 @@ layer(NodeServices.layer)('cli', (it) => {
       });
       expect(yield* exitCodeIn(root, ['init', '--json'])).toBe(ExitCode.Usage);
       expect(yield* exitCodeIn(root, ['init', '--force', '--json'])).toBe(ExitCode.Ok);
+    }),
+  );
+
+  it.effect('setup registers the server with each agent, writes screw-bugs.json, and repeats', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const all = [
+        '--agent',
+        'claude',
+        '--agent',
+        'codex',
+        '--agent',
+        'cursor',
+        '--agent',
+        'vscode',
+      ];
+      const { printed, run } = capturing();
+      expect(
+        yield* run(exitCodeIn(root, ['setup', ...all, '--url', 'https://a.dev', '--json'])),
+      ).toBe(ExitCode.Ok);
+      const args = ['-y', 'screw-bugs@latest', 'mcp'];
+      expect(yield* readJson(path.join(root, '.mcp.json'))).toEqual({
+        mcpServers: { 'screw-bugs': { command: 'npx', args } },
+      });
+      expect(yield* readJson(path.join(root, '.cursor', 'mcp.json'))).toEqual({
+        mcpServers: { 'screw-bugs': { command: 'npx', args } },
+      });
+      expect(yield* readJson(path.join(root, '.vscode', 'mcp.json'))).toEqual({
+        servers: { 'screw-bugs': { type: 'stdio', command: 'npx', args } },
+      });
+      expect(yield* readText(path.join(root, '.codex', 'config.toml'))).toBe(
+        '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@latest", "mcp"]\n',
+      );
+      expect(yield* readJson(path.join(root, 'screw-bugs.json'))).toEqual({
+        version: 1,
+        baseUrl: 'https://a.dev',
+      });
+      const first = JSON.parse(printed.join('\n'));
+      expect(first).toMatchObject({
+        ok: true,
+        launch: 'npx -y screw-bugs@latest mcp',
+        detected: false,
+        config: { change: 'written' },
+        downloads: [],
+      });
+      expect(first.agents.map((a: { change: string }) => a.change)).toEqual([
+        'added',
+        'added',
+        'added',
+        'added',
+      ]);
+
+      printed.length = 0;
+      expect(yield* run(exitCodeIn(root, ['setup', ...all, '--json']))).toBe(ExitCode.Ok);
+      const second = JSON.parse(printed.join('\n'));
+      expect(second.agents.map((a: { change: string }) => a.change)).toEqual([
+        'unchanged',
+        'unchanged',
+        'unchanged',
+        'unchanged',
+      ]);
+      expect(second.config.change).toBe('kept');
+    }),
+  );
+
+  it.effect('setup leaves a config it cannot edit alone, says what to add and exits 8', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const file = path.join(root, '.vscode', 'mcp.json');
+      yield* fs.makeDirectory(path.dirname(file));
+      const text = '{\n  // mine\n  "servers": {}\n}\n';
+      yield* writeText(file, text);
+      const { printed, run } = capturing();
+      expect(yield* run(exitCodeIn(root, ['setup', '--agent', 'vscode']))).toBe(
+        ExitCode.SetupIncomplete,
+      );
+      expect(yield* readText(file)).toBe(text);
+      const out = printed.join('\n');
+      expect(out).toContain('✗ VS Code');
+      expect(out).toContain(`Add this to ${path.join('.vscode', 'mcp.json')} yourself:`);
+      expect(out).toContain('"screw-bugs": {"type":"stdio","command":"npx"');
     }),
   );
 

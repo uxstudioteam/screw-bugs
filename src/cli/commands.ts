@@ -17,6 +17,7 @@ import {
 import { Operations } from './operations.js';
 import { ReportLinks } from './report-links.js';
 import { fileUrl, startReportServer } from './report-server.js';
+import { AGENT_IDS, type Change, type Download, Setup, type SetupResult } from './setup.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -484,6 +485,113 @@ const init = Command.make(
     ),
 ).pipe(Command.withDescription('Set up screw-bugs in this project (writes screw-bugs.json)'));
 
+const changeText: Record<Change, (file: string) => string> = {
+  added: (file) => `added to ${file}`,
+  updated: (file) => `updated in ${file}`,
+  unchanged: (file) => `already in ${file}`,
+  unreadable: (file) =>
+    `${file} left alone: setup cannot edit it safely (comments, or an unusual layout)`,
+  failed: (file) => `${file} could not be read or written`,
+};
+
+const downloadNames: Record<Download, string> = {
+  ffmpeg: "Playwright's ffmpeg (for video)",
+  chromium: "Playwright's Chromium",
+};
+
+/** Agents named in the closing hint, joined as a list. */
+const listed = (names: ReadonlyArray<string>) =>
+  names.length <= 1
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+
+const formatSetupHuman = (result: SetupResult): string => {
+  const width = Math.max(
+    ...result.agents.map((agent) => agent.name.length),
+    'screw-bugs.json'.length,
+  );
+  const set = result.agents.filter((agent) => agent.entry === undefined);
+  return [
+    `MCP server: ${result.launch}`,
+    ...result.agents.flatMap((agent) => [
+      `${agent.entry === undefined ? '✓' : '✗'} ${agent.name.padEnd(width)} ${changeText[agent.change](agent.file)}`,
+      ...(agent.entry === undefined
+        ? []
+        : [
+            `  Add this to ${agent.file} yourself:`,
+            ...agent.entry.split('\n').map((l) => `    ${l}`),
+          ]),
+    ]),
+    result.config.change === 'failed'
+      ? `✗ ${'screw-bugs.json'.padEnd(width)} ${result.config.message ?? 'could not be written'}`
+      : `✓ ${'screw-bugs.json'.padEnd(width)} ${result.config.change === 'written' ? 'written' : 'already there, kept'}`,
+    ...result.downloads.map(
+      (download) =>
+        `${download.ok ? '✓' : '✗'} Downloaded ${downloadNames[download.what]}${download.ok ? '' : ': failed'}`,
+    ),
+    '',
+    formatDoctorHuman(result.doctor),
+    ...(set.length > 0
+      ? [
+          '',
+          `Restart ${listed(set.map((agent) => agent.name))} in this project (or reload their MCP servers) so they start screw-bugs.` +
+            (set.some((agent) => agent.id === 'claude')
+              ? ' Claude Code asks once to approve the servers in .mcp.json.'
+              : '') +
+            (set.some((agent) => agent.id === 'codex')
+              ? ' Codex reads .codex/config.toml only in a project it trusts.'
+              : ''),
+        ]
+      : []),
+    ...(result.detected
+      ? [`To choose the agents yourself: setup --agent <${AGENT_IDS.join('|')}>, repeatable.`]
+      : []),
+  ].join('\n');
+};
+
+const setup = Command.make(
+  'setup',
+  {
+    json,
+    agent: Flag.ChoiceWithValue(
+      'agent',
+      AGENT_IDS.map((id) => [id, id] as const),
+    ).pipe(
+      Flag.withDescription(
+        'An agent to set up (repeatable). Default: the ones found in this project or on the PATH',
+      ),
+      Flag.atLeast(0),
+    ),
+    url: Flag.String('url').pipe(
+      Flag.withDescription('Default URL to test, for a new screw-bugs.json'),
+      Flag.optional,
+    ),
+    noDownloads: Flag.Boolean('no-downloads').pipe(
+      Flag.withDescription("Download nothing; doctor's report says what is missing"),
+      Flag.withDefault(false),
+    ),
+  },
+  (flags) =>
+    Effect.gen(function* () {
+      const result = yield* (yield* Setup).run({
+        agents: flags.agent,
+        baseUrl: Option.getOrUndefined(flags.url),
+        downloads: !flags.noDownloads,
+        quiet: flags.json,
+      });
+      const incomplete = result.agents.some((agent) => agent.entry !== undefined);
+      yield* flags.json
+        ? printJson({ ok: result.doctor.ok && !incomplete, ...result })
+        : Console.log(formatSetupHuman(result));
+      if (!result.doctor.ok) return yield* new ExitWith({ code: ExitCode.NotReady });
+      if (incomplete) return yield* new ExitWith({ code: ExitCode.SetupIncomplete });
+    }),
+).pipe(
+  Command.withDescription(
+    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
+  ),
+);
+
 const runs = Command.make(
   'runs',
   {
@@ -571,6 +679,7 @@ export const root = Command.make('screw-bugs').pipe(
     status,
     answer,
     mcp,
+    setup,
     init,
     stub('accounts', 'Manage the test accounts runs can log in with'),
     report,

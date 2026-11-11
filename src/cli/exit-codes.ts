@@ -21,6 +21,11 @@ export const ExitCode = {
    * message (and `--json`) lists each with why; create them and start the run again.
    */
   FilesNeeded: 7,
+  /**
+   * `setup` could not add the MCP server to an agent's config (not plain JSON or TOML it can edit
+   * safely, or not writable), so it left the file alone. The output gives the entry to add.
+   */
+  SetupIncomplete: 8,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**

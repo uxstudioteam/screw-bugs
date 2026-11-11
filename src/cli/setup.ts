@@ -1,0 +1,456 @@
+import { Config, Context, Effect, FileSystem, Layer, Option, Path, Schema } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { playwrightCli } from '../browser-playwright/index.js';
+import type { DoctorReport } from '../schema/index.js';
+import { CONFIG_FILE } from './config.js';
+import { channelOf } from './install-method.js';
+import { Operations } from './operations.js';
+import { PackageInfo } from './package-info.js';
+
+/** The coding agents `setup` registers the MCP server with, each in the project's own config. */
+export type AgentId = 'claude' | 'codex' | 'cursor' | 'vscode';
+
+/** How an agent's project config holds MCP servers. */
+type ConfigFormat =
+  /** JSON with the servers under `mcpServers` (Claude Code's `.mcp.json`, Cursor). */
+  | 'mcpServers'
+  /** JSON with the servers under `servers`, each with a `type` (VS Code). */
+  | 'servers'
+  /** TOML with a `[mcp_servers.<name>]` table per server (Codex). */
+  | 'toml';
+
+export interface Agent {
+  readonly id: AgentId;
+  readonly name: string;
+  /** The project config's path, relative to the project, as parts. */
+  readonly file: ReadonlyArray<string>;
+  /** The agent's command; on the PATH, it counts as installed. */
+  readonly binary: string;
+  readonly format: ConfigFormat;
+}
+
+export const AGENTS: ReadonlyArray<Agent> = [
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    file: ['.mcp.json'],
+    binary: 'claude',
+    format: 'mcpServers',
+  },
+  { id: 'codex', name: 'Codex', file: ['.codex', 'config.toml'], binary: 'codex', format: 'toml' },
+  {
+    id: 'cursor',
+    name: 'Cursor',
+    file: ['.cursor', 'mcp.json'],
+    binary: 'cursor',
+    format: 'mcpServers',
+  },
+  {
+    id: 'vscode',
+    name: 'VS Code',
+    file: ['.vscode', 'mcp.json'],
+    binary: 'code',
+    format: 'servers',
+  },
+];
+
+export const AGENT_IDS: ReadonlyArray<AgentId> = AGENTS.map((agent) => agent.id);
+
+/** The name the MCP server is registered under. */
+export const SERVER_NAME = 'screw-bugs';
+
+/** How an agent starts the MCP server. */
+export interface Launch {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
+/**
+ * `npx -y <name>@<channel> mcp`, on the channel of the copy that runs `setup`: a `next` build
+ * registers `next`, so the project keeps the channel it was set up with. On Windows, Claude Code
+ * starts `npx` (a `.cmd`) only through `cmd /c`.
+ */
+export const launchFor = (
+  name: string,
+  version: string,
+  agent: AgentId,
+  windows: boolean,
+): Launch => {
+  const npx = npxLaunch(name, version);
+  return windows && agent === 'claude'
+    ? { command: 'cmd', args: ['/c', npx.command, ...npx.args] }
+    : npx;
+};
+
+/** `npx -y <name>@<channel> mcp`: what every agent runs, Claude Code on Windows aside. */
+export const npxLaunch = (name: string, version: string): Launch => ({
+  command: 'npx',
+  args: ['-y', `${name}@${channelOf(version)}`, 'mcp'],
+});
+
+export const commandLine = (launch: Launch): string => [launch.command, ...launch.args].join(' ');
+
+/**
+ * What `setup` did to one config file. `unreadable`: left alone, as it could not be edited safely
+ * (see `mergeJsonConfig`, `mergeCodexConfig`); `failed`: it could not be read or written.
+ */
+export type Change = 'added' | 'updated' | 'unchanged' | 'unreadable' | 'failed';
+
+export type Merge =
+  | { readonly change: 'added' | 'updated' | 'unchanged'; readonly text: string }
+  | { readonly change: 'unreadable' };
+
+const UNREADABLE: Merge = { change: 'unreadable' };
+
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const decodeJsonObject = Schema.decodeUnknownOption(Schema.fromJsonString(JsonObject));
+const isJsonObject = Schema.is(JsonObject);
+
+/** The server's entry in a JSON config: VS Code's needs its `type`. */
+const jsonEntry = (format: 'mcpServers' | 'servers', launch: Launch) => ({
+  ...(format === 'servers' ? { type: 'stdio' } : {}),
+  command: launch.command,
+  args: [...launch.args],
+});
+
+/**
+ * `text` (a JSON config, or none) with the server's entry set under `section`. Every other key is
+ * kept, also the entry's own (such as `env`). Not plain JSON (VS Code allows comments), or a shape
+ * it does not expect: `unreadable`, and the file is left as it is.
+ */
+export const mergeJsonConfig = (
+  text: string | undefined,
+  format: 'mcpServers' | 'servers',
+  name: string,
+  launch: Launch,
+): Merge => {
+  const parsed: Option.Option<{ readonly [key: string]: unknown }> =
+    text === undefined || text.trim() === '' ? Option.some({}) : decodeJsonObject(text);
+  if (Option.isNone(parsed)) return UNREADABLE;
+  const config = parsed.value;
+  const servers = config[format] ?? {};
+  if (!isJsonObject(servers)) return UNREADABLE;
+  const existing = servers[name];
+  if (existing !== undefined && !isJsonObject(existing)) return UNREADABLE;
+  const entry = { ...existing, ...jsonEntry(format, launch) };
+  const change =
+    existing === undefined
+      ? 'added'
+      : JSON.stringify(entry) === JSON.stringify(existing)
+        ? 'unchanged'
+        : 'updated';
+  const next = { ...config, [format]: { ...servers, [name]: entry } };
+  return { change, text: `${JSON.stringify(next, null, 2)}\n` };
+};
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A TOML value for a string (a basic string: JSON's escapes are TOML's). */
+const tomlString = (text: string) => JSON.stringify(text);
+
+const tomlLines = (launch: Launch) => [
+  `command = ${tomlString(launch.command)}`,
+  `args = [${launch.args.map(tomlString).join(', ')}]`,
+];
+
+const withoutSpaces = (line: string) => line.replace(/\s+/g, '');
+
+/**
+ * `text` (Codex's TOML config, or none) with a `[mcp_servers.<name>]` table whose `command` and
+ * `args` start the server; other keys of the table, and everything else, are kept as written.
+ * Edited as lines, not parsed: anything it cannot edit that way safely (the server given as a
+ * dotted key or inline table, `args` over several lines, the table twice) is `unreadable`.
+ */
+export const mergeCodexConfig = (text: string | undefined, name: string, launch: Launch): Merge => {
+  const newline = text?.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text === undefined || text === '' ? [] : text.split(/\r?\n/);
+  const key = `(?:${escapeRegExp(name)}|"${escapeRegExp(name)}"|'${escapeRegExp(name)}')`;
+  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${key}\\s*\\]\\s*(?:#.*)?$`);
+  // The server set some other way: `mcp_servers.<name>.command = …` or `<name> = { … }`.
+  const otherwise = new RegExp(`^\\s*(?:mcp_servers\\s*\\.\\s*)?${key}\\s*[.=]`);
+  const at = lines.flatMap((line, i) => (header.test(line) ? [i] : []));
+  if (at.length > 1) return UNREADABLE;
+  const start = at[0];
+  const end =
+    start === undefined
+      ? lines.length
+      : lines.findIndex((line, i) => i > start && line.trimStart().startsWith('['));
+  const stop = end < 0 ? lines.length : end;
+  const inTable = (i: number) => start !== undefined && i > start && i < stop;
+  if (lines.some((line, i) => !inTable(i) && otherwise.test(line))) return UNREADABLE;
+  const [command = '', args = ''] = tomlLines(launch);
+  if (start === undefined) {
+    const kept = lines.length > 0 && lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+    const added = [
+      ...kept,
+      ...(kept.length > 0 ? [''] : []),
+      `[mcp_servers.${name}]`,
+      command,
+      args,
+      '',
+    ];
+    return { change: 'added', text: added.join(newline) };
+  }
+  const commandAt = lines.findIndex((line, i) => inTable(i) && /^\s*command\s*=/.test(line));
+  const argsAt = lines.findIndex((line, i) => inTable(i) && /^\s*args\s*=/.test(line));
+  // An array over several lines: its rest would be left behind.
+  if (argsAt >= 0 && !/\]\s*(?:#.*)?$/.test(lines[argsAt] ?? '')) return UNREADABLE;
+  const same =
+    commandAt >= 0 &&
+    argsAt >= 0 &&
+    withoutSpaces(lines[commandAt] ?? '') === withoutSpaces(command) &&
+    withoutSpaces(lines[argsAt] ?? '') === withoutSpaces(args);
+  if (same) return { change: 'unchanged', text: lines.join(newline) };
+  const next = lines.flatMap((line, i) => {
+    if (i === commandAt) return [command];
+    if (i === argsAt) return [args];
+    if (i === start) {
+      return [line, ...(commandAt < 0 ? [command] : []), ...(argsAt < 0 ? [args] : [])];
+    }
+    return [line];
+  });
+  return { change: 'updated', text: next.join(newline) };
+};
+
+/** The entry to add by hand, for a config `setup` left alone. */
+export const entryToAdd = (agent: Agent, launch: Launch): string =>
+  agent.format === 'toml'
+    ? [`[mcp_servers.${SERVER_NAME}]`, ...tomlLines(launch)].join('\n')
+    : `"${SERVER_NAME}": ${JSON.stringify(jsonEntry(agent.format, launch))}`;
+
+/** What Playwright downloads: its ffmpeg (for video), or its Chromium (when no browser is found). */
+export type Download = 'ffmpeg' | 'chromium';
+
+/** Downloads with the bundled Playwright. Replaceable, so tests download nothing. */
+export class PlaywrightDownloads extends Context.Service<
+  PlaywrightDownloads,
+  {
+    /**
+     * Downloads `what`; whether it worked. With `quiet`, Playwright's progress goes nowhere
+     * instead of to standard output (which `--json` keeps for its JSON); errors still go to
+     * standard error.
+     */
+    readonly download: (what: Download, quiet: boolean) => Effect.Effect<boolean>;
+  }
+>()('screw-bugs/PlaywrightDownloads') {
+  /**
+   * Runs Playwright's own CLI with this Node. Boundary: `process.execPath`, the running Node
+   * executable, has no Effect service.
+   */
+  static readonly layer = Layer.effect(
+    PlaywrightDownloads,
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const cli = yield* playwrightCli;
+      return {
+        download: (what, quiet) =>
+          spawner
+            .exitCode(
+              ChildProcess.make(process.execPath, [cli, 'install', what], {
+                stdin: 'ignore',
+                stdout: quiet ? 'ignore' : 'inherit',
+                stderr: 'inherit',
+              }),
+            )
+            .pipe(
+              Effect.map((code) => code === 0),
+              Effect.orElseSucceed(() => false),
+            ),
+      };
+    }),
+  );
+}
+
+export interface SetupInput {
+  /** The agents to set up; none: the ones found (see `detectAgents`). */
+  readonly agents: ReadonlyArray<AgentId>;
+  /** The default URL for a new `screw-bugs.json`. */
+  readonly baseUrl?: string | undefined;
+  /** Whether to download what doctor finds missing (ffmpeg, or Chromium without a browser). */
+  readonly downloads: boolean;
+  /** Keep Playwright's download progress off standard output. */
+  readonly quiet: boolean;
+}
+
+export interface AgentSetup {
+  readonly id: AgentId;
+  readonly name: string;
+  /** The config file, relative to the project. */
+  readonly file: string;
+  readonly change: Change;
+  /** For a config left alone: the entry to add by hand. */
+  readonly entry?: string;
+}
+
+export interface SetupResult {
+  /** The command the agents start the server with (Claude Code's on Windows aside). */
+  readonly launch: string;
+  /** Whether the agents were the ones found, rather than named with `--agent`. */
+  readonly detected: boolean;
+  readonly agents: ReadonlyArray<AgentSetup>;
+  readonly config: {
+    readonly path: string;
+    readonly change: 'written' | 'kept' | 'failed';
+    readonly message?: string;
+  };
+  readonly downloads: ReadonlyArray<{ readonly what: Download; readonly ok: boolean }>;
+  /** Doctor's report after the downloads. */
+  readonly doctor: DoctorReport;
+}
+
+/** Whether `binary` is a file in one of the PATH's folders (with a PATHEXT ending on Windows). */
+const onPath = (binary: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const windows = path.sep === '\\';
+    const read = (name: string, fallback: string) =>
+      Config.String(name).pipe(Config.withDefault(fallback), Effect.orDie);
+    const folders = (yield* read('PATH', '')).split(windows ? ';' : ':').filter(Boolean);
+    const endings = windows
+      ? ['', ...(yield* read('PATHEXT', '.COM;.EXE;.BAT;.CMD')).split(';').filter(Boolean)]
+      : [''];
+    for (const folder of folders) {
+      for (const ending of endings) {
+        const found = yield* fs
+          .exists(path.join(folder, binary + ending))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (found) return true;
+      }
+    }
+    return false;
+  });
+
+/**
+ * The agents used in this project or on this machine: its config file or folder is in the
+ * project (`.cursor/`, `.vscode/`, …), or its command is on the PATH. None found: Claude Code.
+ */
+export const detectAgents = (projectRoot: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const found: Array<AgentId> = [];
+    for (const agent of AGENTS) {
+      const marker = path.join(projectRoot, agent.file[0] ?? '');
+      const there = yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => false));
+      if (there || (yield* onPath(agent.binary))) found.push(agent.id);
+    }
+    return found.length > 0 ? found : (['claude'] as const);
+  });
+
+/** Registers the server in one agent's project config. */
+const setUpAgent = (projectRoot: string, agent: Agent, launch: Launch) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(projectRoot, ...agent.file);
+    const relative = path.join(...agent.file);
+    const exists = yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+    const text = exists ? yield* fs.readFileString(file).pipe(Effect.option) : Option.some('');
+    const leftAlone = (change: 'unreadable' | 'failed'): AgentSetup => ({
+      id: agent.id,
+      name: agent.name,
+      file: relative,
+      change,
+      entry: entryToAdd(agent, launch),
+    });
+    if (Option.isNone(text)) return leftAlone('failed');
+    const merge =
+      agent.format === 'toml'
+        ? mergeCodexConfig(text.value, SERVER_NAME, launch)
+        : mergeJsonConfig(text.value, agent.format, SERVER_NAME, launch);
+    if (merge.change === 'unreadable') return leftAlone('unreadable');
+    if (merge.change !== 'unchanged') {
+      const written = yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
+        Effect.andThen(fs.writeFileString(file, merge.text)),
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!written) return leftAlone('failed');
+    }
+    return { id: agent.id, name: agent.name, file: relative, change: merge.change } as AgentSetup;
+  });
+
+/**
+ * One command to make a project ready: the MCP server in each agent's project config,
+ * `screw-bugs.json` when there is none, and Playwright's ffmpeg (and Chromium, without a browser)
+ * when doctor finds them missing. Never asks anything.
+ */
+export class Setup extends Context.Service<
+  Setup,
+  { readonly run: (input: SetupInput) => Effect.Effect<SetupResult> }
+>()('screw-bugs/Setup') {
+  static readonly layer = (projectRoot: string) =>
+    Layer.effect(
+      Setup,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const operations = yield* Operations;
+        const downloads = yield* PlaywrightDownloads;
+        const { name, version } = yield* PackageInfo;
+        const platform = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+          effect.pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+          );
+        const windows = path.sep === '\\';
+        return {
+          run: (input) =>
+            Effect.gen(function* () {
+              const detected = input.agents.length === 0;
+              const ids = detected ? yield* platform(detectAgents(projectRoot)) : input.agents;
+              const agents: Array<AgentSetup> = [];
+              for (const agent of AGENTS.filter((a) => ids.includes(a.id))) {
+                const launch = launchFor(name, version, agent.id, windows);
+                agents.push(yield* platform(setUpAgent(projectRoot, agent, launch)));
+              }
+
+              const configPath = path.join(projectRoot, CONFIG_FILE);
+              const hasConfig = yield* fs
+                .exists(configPath)
+                .pipe(Effect.orElseSucceed(() => false));
+              const config: SetupResult['config'] = hasConfig
+                ? { path: configPath, change: 'kept' }
+                : yield* operations.init({ baseUrl: input.baseUrl, force: false }).pipe(
+                    Effect.map(({ path: written }) => ({
+                      path: written,
+                      change: 'written' as const,
+                    })),
+                    Effect.catch((failure) =>
+                      Effect.succeed({
+                        path: configPath,
+                        change: 'failed' as const,
+                        message: failure.message,
+                      }),
+                    ),
+                  );
+
+              let doctor = yield* operations.doctor;
+              const done: Array<{ what: Download; ok: boolean }> = [];
+              if (input.downloads) {
+                const failing = (id: string) =>
+                  doctor.checks.some((check) => check.id === id && !check.ok);
+                const wanted: ReadonlyArray<Download> = [
+                  ...(failing('video') ? (['ffmpeg'] as const) : []),
+                  ...(failing('browser') ? (['chromium'] as const) : []),
+                ];
+                for (const what of wanted) {
+                  done.push({ what, ok: yield* downloads.download(what, input.quiet) });
+                }
+                if (wanted.length > 0) doctor = yield* operations.doctor;
+              }
+
+              return {
+                launch: commandLine(npxLaunch(name, version)),
+                detected,
+                agents,
+                config,
+                downloads: done,
+                doctor,
+              };
+            }),
+        };
+      }),
+    );
+}
