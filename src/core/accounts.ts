@@ -10,25 +10,18 @@ import {
 /** How recent a session counts as just signed in, so `renew` does not ask for it again. */
 export const RENEW_GRACE_MS = 10 * 60_000;
 
-/** Whether `host` is an IP address (v4, or v6 in brackets or bare). */
-const isIp = (host: string) => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':');
-
 /**
- * The site a host belongs to, for keeping a session to the app's own cookies: the host itself for
- * an IP address, `localhost` or a name without dots, else its last two labels (`app.acme.dev` →
- * `acme.dev`). Without a public suffix list, `shop.co.uk` gives `co.uk`, which keeps a little
- * more than the site, never less.
+ * Whether the browser sends a cookie of `domain` to `origin`'s host: the host is the domain, or a
+ * name under it (RFC 6265 domain matching; a leading dot does not count). Browsers never keep a
+ * cookie for a public suffix (`co.uk`, `github.io`), so this never takes in another site that
+ * shares one; a cookie of a sibling host (`api.acme.dev` for `app.acme.dev`) is not kept either.
  */
-export const siteOf = (host: string): string => {
-  const bare = host.toLowerCase().replace(/^\./, '').replace(/\.$/, '');
-  if (isIp(bare) || !bare.includes('.')) return bare;
-  return bare.split('.').slice(-2).join('.');
-};
-
-/** Whether a cookie domain or an origin's host is on the same site as `origin`. */
-export const sameSite = (origin: string, hostOrDomain: string): boolean => {
-  const host = URL.parse(origin)?.hostname;
-  return host !== undefined && siteOf(host) === siteOf(hostOrDomain);
+export const sentTo = (origin: string, domain: string): boolean => {
+  const host = URL.parse(origin)
+    ?.hostname.toLowerCase()
+    .replace(/^\[|\]$/g, '');
+  const bare = domain.toLowerCase().replace(/^\./, '').replace(/\.$/, '');
+  return host !== undefined && bare !== '' && (host === bare || host.endsWith(`.${bare}`));
 };
 
 /** The origin of a job URL, such as `http://localhost:3000`; undefined for one that is not a URL. */

@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Deferred, Effect, FileSystem, Path, Schema } from 'effect';
+import { Deferred, Effect, Fiber, FileSystem, Path, Schema, Semaphore } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { stateOfSite } from '../src/browser-playwright/sign-in.js';
 import { makeSignInApp, type SignInOutcome } from '../src/cli/sign-in.js';
@@ -9,9 +9,8 @@ import {
   needsSignIn,
   RENEW_GRACE_MS,
   type SavedAccount,
-  sameSite,
+  sentTo,
   sessionExpired,
-  siteOf,
   type SignInBrowser,
 } from '../src/core/index.js';
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
@@ -41,15 +40,17 @@ const saved = (
 });
 
 describe('account rules', () => {
-  it('keeps a session to its own site', () => {
-    expect(siteOf('app.acme.dev')).toBe('acme.dev');
-    expect(siteOf('.acme.dev')).toBe('acme.dev');
-    expect(siteOf('localhost')).toBe('localhost');
-    expect(siteOf('127.0.0.1')).toBe('127.0.0.1');
-    expect(sameSite('https://app.acme.dev', 'api.acme.dev')).toBe(true);
-    expect(sameSite('https://app.acme.dev', '.github.com')).toBe(false);
-    expect(sameSite('http://localhost:3000', 'localhost')).toBe(true);
-    expect(sameSite('http://127.0.0.1:3000', 'localhost')).toBe(false);
+  it('keeps only the cookies the browser sends to the app', () => {
+    expect(sentTo('https://app.acme.dev', 'app.acme.dev')).toBe(true);
+    expect(sentTo('https://app.acme.dev', '.acme.dev')).toBe(true);
+    expect(sentTo('https://app.acme.dev', 'api.acme.dev')).toBe(false);
+    expect(sentTo('https://app.acme.dev', '.github.com')).toBe(false);
+    // Hosts that only share a public suffix are other sites.
+    expect(sentTo('https://shop.co.uk', 'login.co.uk')).toBe(false);
+    expect(sentTo('https://me.github.io', 'other.github.io')).toBe(false);
+    expect(sentTo('https://evilacme.dev', 'acme.dev')).toBe(false);
+    expect(sentTo('http://localhost:3000', 'localhost')).toBe(true);
+    expect(sentTo('http://127.0.0.1:3000', 'localhost')).toBe(false);
   });
 
   it('drops the cookies and storage of other sites from a saved session', () => {
@@ -65,15 +66,21 @@ describe('account rules', () => {
     });
     const kept = stateOfSite(
       {
-        cookies: [cookie('sid', 'app.acme.dev'), cookie('user_session', 'github.com')],
+        cookies: [
+          cookie('sid', 'app.acme.dev'),
+          cookie('pref', '.acme.dev'),
+          cookie('other', 'api.acme.dev'),
+          cookie('user_session', 'github.com'),
+        ],
         origins: [
           { origin: 'https://app.acme.dev', localStorage: [] },
+          { origin: 'https://api.acme.dev', localStorage: [] },
           { origin: 'https://github.com', localStorage: [] },
         ],
       },
       'https://app.acme.dev',
     );
-    expect(kept.cookies.map((c) => c.name)).toEqual(['sid']);
+    expect(kept.cookies.map((c) => c.name)).toEqual(['sid', 'pref']);
     expect(kept.origins.map((o) => o.origin)).toEqual(['https://app.acme.dev']);
   });
 
@@ -195,6 +202,14 @@ layer(NodeServices.layer)('sign-in server', (it) => {
     const inputs: Array<SignInInput> = [];
     const saves: Array<string> = [];
     const done = yield* Deferred.make<SignInOutcome>();
+    /** Holds the browser's save until opened, for a cancel to arrive meanwhile. */
+    const gate = yield* Deferred.make<void>();
+    yield* Deferred.succeed(gate, undefined);
+    let held: Deferred.Deferred<void> = gate;
+    const holdSaves = Effect.gen(function* () {
+      held = yield* Deferred.make<void>();
+      return held;
+    });
     const app = makeSignInApp({
       token: TOKEN,
       hosts: new Set([HOST]),
@@ -204,8 +219,12 @@ layer(NodeServices.layer)('sign-in server', (it) => {
         origin: 'http://localhost:3000',
         url: 'http://localhost:3000/',
       },
-      live: fakeLive(inputs),
+      live: {
+        ...fakeLive(inputs),
+        save: (origin) => Deferred.await(held).pipe(Effect.andThen(fakeLive(inputs).save(origin))),
+      },
       done,
+      lock: yield* Semaphore.make(1),
       seen: Effect.void,
       save: (session) => Effect.sync(() => void saves.push(session)),
     });
@@ -241,7 +260,7 @@ layer(NodeServices.layer)('sign-in server', (it) => {
           text: yield* Effect.promise(() => web.text()),
         };
       }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
-    return { inputs, saves, done, call };
+    return { inputs, saves, done, call, holdSaves };
   });
 
   it.effect('serves the live view only under its token and to its own host', () =>
@@ -320,6 +339,36 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect((yield* call(`/${TOKEN}/frame?after=0`)).status).toBe(410);
       expect((yield* call(`/${TOKEN}/save`, { method: 'POST', body: '{}' })).status).toBe(410);
       expect(saves).toHaveLength(1);
+    }),
+  );
+
+  it.effect('a cancel waits for a save in progress, and a save after a cancel saves nothing', () =>
+    Effect.gen(function* () {
+      const first = yield* setup;
+      const gate = yield* first.holdSaves;
+      const saving = yield* Effect.forkChild(
+        first.call(`/${TOKEN}/save`, { method: 'POST', body: '{}' }),
+      );
+      yield* Effect.yieldNow;
+      const cancelling = yield* Effect.forkChild(
+        first.call(`/${TOKEN}/cancel`, { method: 'POST', body: '{}' }),
+      );
+      yield* Effect.yieldNow;
+      expect(yield* Deferred.isDone(first.done)).toBe(false);
+      yield* Deferred.succeed(gate, undefined);
+      expect((yield* Fiber.join(saving)).status).toBe(200);
+      expect((yield* Fiber.join(cancelling)).status).toBe(410);
+      expect(yield* Deferred.await(first.done)).toBe('saved');
+      expect(first.saves).toHaveLength(1);
+
+      const second = yield* setup;
+      expect((yield* second.call(`/${TOKEN}/cancel`, { method: 'POST', body: '{}' })).status).toBe(
+        200,
+      );
+      expect((yield* second.call(`/${TOKEN}/save`, { method: 'POST', body: '{}' })).status).toBe(
+        410,
+      );
+      expect(second.saves).toEqual([]);
     }),
   );
 

@@ -460,8 +460,9 @@ export interface SignInBrowser {
   /** Plays one input into the active tab; one that cannot be played is dropped. */
   readonly input: (input: SignInInput) => Effect.Effect<void>;
   /**
-   * The session as Playwright's storage state (JSON text), with only the cookies and storage of
-   * `origin`'s site (see `sameSite`), so another site's sign-in (such as GitHub's) is not kept.
+   * The session as Playwright's storage state (JSON text), with only the cookies the browser sends
+   * to `origin` (see `sentTo`) and that origin's storage, so another site's sign-in (such as
+   * GitHub's) is not kept.
    */
   readonly save: (origin: string) => Effect.Effect<string, PageActionFailed>;
 }

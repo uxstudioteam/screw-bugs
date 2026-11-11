@@ -30,7 +30,8 @@ import { Failure } from './failure.js';
  * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (127.0.0.1 unless set), answering only under a
  * random token and only to its own Host; it ends when the person saves or cancels, after
  * `SIGN_IN_IDLE` without a request, or with the process. Only the session is kept: the cookies
- * and storage of the app's site, in the account book. Nothing typed is recorded.
+ * the browser sends to the app and its origin's storage, in the account book. Nothing typed is
+ * recorded.
  */
 
 /** How long a sign-in waits without a request from its page before it ends. */
@@ -73,6 +74,8 @@ interface Pending {
   readonly origin: string;
   readonly link: string;
   readonly done: Deferred.Deferred<SignInOutcome>;
+  /** Ends it, after any input or save in progress (see `makeSignInApp`'s `lock`). */
+  readonly end: (outcome: SignInOutcome) => Effect.Effect<void>;
 }
 
 const randomToken = SecureRandom.SecureRandom.use((random) => random.randomBytes(32)).pipe(
@@ -105,7 +108,9 @@ const text = (body: string, status: number) =>
  * polled; 204 when none came), and the posts `input`, `save` and `cancel`. Posts must be JSON
  * (so another site's page cannot send one without a preflight, which is never answered) and come
  * from the page itself (`Sec-Fetch-Site`, `Origin`). Every route answers 410 once the sign-in
- * ended.
+ * ended. Inputs, the save and the cancel run one at a time under `lock` (which whatever else ends
+ * the sign-in takes too), each checking first that it has not ended: a save sees every input
+ * played before it, and nothing is saved once it was cancelled, replaced or left idle.
  */
 export const makeSignInApp = (options: {
   readonly token: string;
@@ -113,6 +118,7 @@ export const makeSignInApp = (options: {
   readonly request: SignInRequest;
   readonly live: SignInBrowser;
   readonly done: Deferred.Deferred<SignInOutcome>;
+  readonly lock: Semaphore.Semaphore;
   /** Called on every request with the token, for the idle timer. */
   readonly seen: Effect.Effect<void>;
   readonly save: (session: string) => Effect.Effect<void, Failure>;
@@ -152,25 +158,39 @@ export const makeSignInApp = (options: {
     if (origin !== undefined && origin !== `http://${host}`) return text('Forbidden', 403);
     const length = Number(request.headers['content-length'] ?? '0');
     if (!(length <= INPUT_BYTES_MAX)) return text('Too large', 413);
+    /** Runs `act` alone, unless the sign-in ended meanwhile. */
+    const alone = (act: Effect.Effect<HttpServerResponse.HttpServerResponse>) =>
+      Effect.gen(function* () {
+        if (yield* Deferred.isDone(options.done)) return text('This sign-in has ended.', 410);
+        return yield* act;
+      }).pipe(Semaphore.withPermit(options.lock));
     if (route === '/input') {
       const body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
       const inputs = yield* decodeInputs(body).pipe(Effect.option);
       if (inputs._tag === 'None') return text('Not a list of inputs', 400);
-      yield* Effect.forEach(inputs.value, options.live.input, { discard: true });
-      return HttpServerResponse.empty({ status: 204, headers: noStore });
+      return yield* alone(
+        Effect.forEach(inputs.value, options.live.input, { discard: true }).pipe(
+          Effect.as(HttpServerResponse.empty({ status: 204, headers: noStore })),
+        ),
+      );
     }
-    if (route === '/save') {
-      const session = yield* options.live.save(options.request.origin).pipe(Effect.option);
-      if (session._tag === 'None') return text('The browser could not give its session.', 500);
-      const saved = yield* options.save(session.value).pipe(Effect.result);
-      if (saved._tag === 'Failure') return text(saved.failure.message, 500);
-      yield* Deferred.succeed(options.done, 'saved');
-      return HttpServerResponse.jsonUnsafe({ ok: true }, { headers: noStore });
-    }
-    if (route === '/cancel') {
-      yield* Deferred.succeed(options.done, 'cancelled');
-      return HttpServerResponse.jsonUnsafe({ ok: true }, { headers: noStore });
-    }
+    if (route === '/save')
+      return yield* alone(
+        Effect.gen(function* () {
+          const session = yield* options.live.save(options.request.origin).pipe(Effect.option);
+          if (session._tag === 'None') return text('The browser could not give its session.', 500);
+          const saved = yield* options.save(session.value).pipe(Effect.result);
+          if (saved._tag === 'Failure') return text(saved.failure.message, 500);
+          yield* Deferred.succeed(options.done, 'saved');
+          return HttpServerResponse.jsonUnsafe({ ok: true }, { headers: noStore });
+        }),
+      );
+    if (route === '/cancel')
+      return yield* alone(
+        Deferred.succeed(options.done, 'cancelled').pipe(
+          Effect.as(HttpServerResponse.jsonUnsafe({ ok: true }, { headers: noStore })),
+        ),
+      );
     return text('Not found', 404);
   }).pipe(Effect.catchCause(() => Effect.succeed(text('Error', 500))));
 
@@ -227,6 +247,10 @@ export class SignIns extends Context.Service<
               ),
             );
             const done = yield* Deferred.make<SignInOutcome>();
+            const steps = yield* Semaphore.make(1);
+            /** Ends it once whatever input or save is in progress is over. */
+            const end = (outcome: SignInOutcome) =>
+              Deferred.succeed(done, outcome).pipe(Effect.asVoid, Semaphore.withPermit(steps));
             const token = yield* randomToken;
             let lastSeen = yield* Clock.currentTimeMillis;
             const seen = Clock.currentTimeMillis.pipe(
@@ -258,7 +282,16 @@ export class SignIns extends Context.Service<
                     }),
                 ),
               );
-            const app = makeSignInApp({ token, hosts, request, live, done, seen, save });
+            const app = makeSignInApp({
+              token,
+              hosts,
+              request,
+              live,
+              done,
+              lock: steps,
+              seen,
+              save,
+            });
             const server = yield* NodeHttpServer.make(() => createServer(), { port: 0, host }).pipe(
               Effect.mapError(
                 (error) =>
@@ -281,10 +314,10 @@ export class SignIns extends Context.Service<
               while (true) {
                 yield* Effect.sleep(Duration.seconds(30));
                 const idle = (yield* Clock.currentTimeMillis) - lastSeen;
-                if (idle >= Duration.toMillis(SIGN_IN_IDLE)) yield* Deferred.succeed(done, 'idle');
+                if (idle >= Duration.toMillis(SIGN_IN_IDLE)) yield* end('idle');
               }
             }).pipe(Effect.forkIn(own));
-            return { link: `http://${urlHost(host)}:${port}/${token}/`, done };
+            return { link: `http://${urlHost(host)}:${port}/${token}/`, done, end };
           }).pipe(
             Scope.provide(own),
             Effect.onError(() => Scope.close(own, Exit.void)),
@@ -311,7 +344,8 @@ export class SignIns extends Context.Service<
             const open_ = pending.get(request.label);
             if (open_ !== undefined && !(yield* Deferred.isDone(open_.done))) {
               if (open_.origin === request.origin) return { link: open_.link };
-              yield* Deferred.succeed(open_.done, 'cancelled');
+              // After a save in progress, which then stands until this one saves.
+              yield* open_.end('cancelled');
             }
             const opened = yield* open(request);
             return { link: opened.link };
