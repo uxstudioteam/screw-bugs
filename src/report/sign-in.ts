@@ -141,6 +141,10 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   kb.addEventListener('compositionend', () => { composing = false; typed(); });
   kb.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229 || ignored.has(e.key)) return;
+    // A character typed with AltGr (an @ on many European keyboards, where it also reports Ctrl
+    // and Alt) or with Option on a Mac is text, not a shortcut: the box gets it as input.
+    const altGraph = e.getModifierState && e.getModifierState('AltGraph');
+    if (e.key.length === 1 && (altGraph || (e.altKey && !e.ctrlKey && !e.metaKey))) return;
     const command = e.ctrlKey || e.metaKey || e.altKey;
     // Pasting goes in as text, from the paste itself.
     if (command && e.key.toLowerCase() === 'v') return;

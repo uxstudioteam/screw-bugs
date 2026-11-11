@@ -373,7 +373,7 @@ export interface BrowserSession {
   readonly newSession: (options: {
     readonly device: Device;
     readonly video: { readonly dir: string; readonly path: string } | undefined;
-    /** Absolute path of a saved session (an account's) the context starts from. */
+    /** A saved session (an account's storage state, as JSON text) the context starts from. */
     readonly session?: string | undefined;
   }) => Effect.Effect<BrowserSessionPage, PageActionFailed, Scope.Scope>;
 }
@@ -560,6 +560,11 @@ export interface SavedAccount {
   readonly sessionPath: string;
   /** What the session file says about itself; undefined when it is missing or unreadable. */
   readonly session: SavedSession | undefined;
+  /**
+   * The session file's whole text as it was read with `session`, which a run starts from: the
+   * file itself may be replaced (another sign-in) or removed meanwhile.
+   */
+  readonly sessionText: string | undefined;
 }
 
 /**

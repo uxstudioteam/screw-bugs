@@ -33,6 +33,7 @@ const saved = (
     savedAt: overrides.savedAt ?? '2026-11-01T12:00:00.000Z',
   },
   sessionPath: '/p/.screw-bugs/accounts/trial-user.json',
+  sessionText: '{"cookies":[],"origins":[]}',
   session: {
     cookies: [{ name: 'sid', domain: 'localhost', expires: overrides.expires ?? -1 }],
     origins: [],
@@ -166,6 +167,8 @@ layer(NodeServices.layer)('account book on disk', (it) => {
         expect(found?.session?.cookies).toHaveLength(1);
         const session = path.join(root, '.screw-bugs', 'accounts', 'trial-user.json');
         expect(found?.sessionPath).toBe(session);
+        // The text a run starts from is the file as it was read, not a path read again later.
+        expect(found?.sessionText).toBe(yield* fs.readFileString(session));
         if (path.sep === '/') {
           expect((yield* fs.stat(session)).mode & 0o777).toBe(0o600);
           expect((yield* fs.stat(path.dirname(session))).mode & 0o777).toBe(0o700);

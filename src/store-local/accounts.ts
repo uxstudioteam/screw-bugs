@@ -70,11 +70,18 @@ export const AccountBookLocal = (projectRoot: string) =>
           Effect.gen(function* () {
             const entry = (yield* read).accounts.find((a) => a.label === label);
             if (entry === undefined) return undefined;
-            const session = yield* fs.readFileString(sessionPath(label)).pipe(
-              Effect.flatMap(decodeSession),
+            const file = yield* fs.readFileString(sessionPath(label)).pipe(
+              Effect.flatMap((text) =>
+                decodeSession(text).pipe(Effect.map((session) => ({ text, session }))),
+              ),
               Effect.orElseSucceed(() => undefined),
             );
-            return { entry, sessionPath: sessionPath(label), session };
+            return {
+              entry,
+              sessionPath: sessionPath(label),
+              session: file?.session,
+              sessionText: file?.text,
+            };
           }),
 
         save: (entry, session) =>
