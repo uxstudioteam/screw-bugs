@@ -82,6 +82,30 @@ describe('mergeJsonConfig', () => {
     });
   });
 
+  it('turns an existing remote entry into a local one', () => {
+    const text = JSON.stringify({
+      mcpServers: {
+        'screw-bugs': {
+          type: 'http',
+          url: 'https://example.com/mcp',
+          headers: {},
+          env: { A: '1' },
+        },
+      },
+    });
+    const merged = mergeJsonConfig(text, 'mcpServers', 'screw-bugs', launch);
+    expect(merged.change !== 'unreadable' && JSON.parse(merged.text)).toEqual({
+      mcpServers: {
+        'screw-bugs': {
+          env: { A: '1' },
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', 'screw-bugs@next', 'mcp'],
+        },
+      },
+    });
+  });
+
   it('leaves alone what is not a plain JSON object of the expected shape', () => {
     for (const text of [
       '// comment\n{}',
@@ -207,6 +231,11 @@ describe('mergeCodexConfig', () => {
     expect(merged.change !== 'unreadable' && merged.text).toBe(
       '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@next", "mcp"]\n',
     );
+  });
+
+  it('leaves alone a table for a remote server', () => {
+    const text = '[mcp_servers.screw-bugs]\nurl = "https://example.com/mcp"\n';
+    expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('unreadable');
   });
 
   it('leaves alone a file with an escape in a key', () => {
