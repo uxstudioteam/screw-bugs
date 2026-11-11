@@ -66,7 +66,8 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    - A line marked ✗ or ! with "Fix:" (and often "Run:") under it: something this machine needs
      is missing or out of date. Show these to me, and ask me before running any command.
    - "✗ screw-bugs.json …": the project file could not be written. Tell me why.
-   It is all done only when no line is marked ✗ (exit code 0).
+   - Any other line marked ✗ (such as a download that failed): tell me what it says.
+   It is all done only when no line is marked ✗.
    Install nothing else, and do not edit any other files.
 3. Tell me what changed, and how to start the server in you:
    - Claude Code: run /mcp (or restart in this project) and approve "screw-bugs" from .mcp.json.
