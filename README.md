@@ -685,7 +685,9 @@ logged, recorded or saved; only the session (the app's cookies and storage) is k
 ```
 
 `account` is a label, or `{ "label": "paid-user", "about": "Pro plan, paying monthly" }` to name a
-new one and say what kind of user it is. The saved accounts are listed in
+new one and say what kind of user it is. Without `account`, a run is signed out: a fresh browser
+with no cookies or storage, whatever accounts are saved, for public pages, the sign-up or sign-in
+flow itself, or what a visitor sees. The saved accounts are listed in
 `.screw-bugs/accounts.json` (label, `about`, origin, when it was saved; never a secret), so your
 agent can pick the one whose `about` fits what it tests, such as a user on a trial or a paying one.
 

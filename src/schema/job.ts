@@ -614,7 +614,8 @@ export const JobSpec = Schema.Struct({
   account: Schema.optionalKey(
     JobAccount.annotate({
       description:
-        'A test account to run signed in as: a label from .screw-bugs/accounts.json whose about ' +
+        'Omit to run signed out (a fresh browser with no cookies or storage, whatever accounts ' +
+        'are saved). A test account to run signed in as: a label from .screw-bugs/accounts.json whose about ' +
         'fits what the cases need (such as a user on a trial, or a paying one), or a new ' +
         '{"label":"paid-user","about":"Pro plan, paying monthly"} for the user to sign in to. ' +
         'Without a saved session nothing starts and the reply gives a link for the user.',
