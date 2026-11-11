@@ -20,13 +20,15 @@ npx -y screw-bugs@latest setup
 That one command:
 
 - adds the screw-bugs MCP server (`npx -y screw-bugs@latest mcp`) to the project config of each
-  coding agent it finds, in this project (`.cursor/`, `.vscode/`, …) or on the PATH: Claude Code
+  coding agent it finds, in this project (`.claude/`, `CLAUDE.md`, `.cursor/`, `.vscode/`, …) or on
+  the PATH: Claude Code
   (`.mcp.json`), Codex (`.codex/config.toml`), Cursor (`.cursor/mcp.json`) and VS Code
   (`.vscode/mcp.json`). With none found, Claude Code. Choose them yourself with `--agent claude`,
   `--agent codex`, `--agent cursor` or `--agent vscode` (repeatable). Other servers and settings in
   those files are kept. A file it cannot edit safely (JSON with comments, say) is left as it is,
   and it prints the entry to add yourself (exit code 8);
-- writes `screw-bugs.json` when there is none (`--url <url>` sets its default URL);
+- writes `screw-bugs.json` when there is none (`--url <url>` sets its default URL; exit code 3
+  when it cannot);
 - downloads Playwright's ffmpeg when it is missing, and Playwright's Chromium when there is no
   Chrome, Edge or Chromium (`--no-downloads` skips both);
 - ends with `doctor`'s report (exit code 4 when something is still missing).

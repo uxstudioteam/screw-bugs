@@ -26,6 +26,8 @@ export interface Agent {
   readonly file: ReadonlyArray<string>;
   /** The agent's command; on the PATH, it counts as installed. */
   readonly binary: string;
+  /** Files or folders in a project that show the agent is used there. */
+  readonly markers: ReadonlyArray<string>;
   readonly format: ConfigFormat;
 }
 
@@ -35,14 +37,23 @@ export const AGENTS: ReadonlyArray<Agent> = [
     name: 'Claude Code',
     file: ['.mcp.json'],
     binary: 'claude',
+    markers: ['.claude', '.mcp.json', 'CLAUDE.md'],
     format: 'mcpServers',
   },
-  { id: 'codex', name: 'Codex', file: ['.codex', 'config.toml'], binary: 'codex', format: 'toml' },
+  {
+    id: 'codex',
+    name: 'Codex',
+    file: ['.codex', 'config.toml'],
+    binary: 'codex',
+    markers: ['.codex'],
+    format: 'toml',
+  },
   {
     id: 'cursor',
     name: 'Cursor',
     file: ['.cursor', 'mcp.json'],
     binary: 'cursor',
+    markers: ['.cursor'],
     format: 'mcpServers',
   },
   {
@@ -50,6 +61,7 @@ export const AGENTS: ReadonlyArray<Agent> = [
     name: 'VS Code',
     file: ['.vscode', 'mcp.json'],
     binary: 'code',
+    markers: ['.vscode'],
     format: 'servers',
   },
 ];
@@ -156,28 +168,89 @@ const tomlLines = (launch: Launch) => [
 const withoutSpaces = (line: string) => line.replace(/\s+/g, '');
 
 /**
+ * For each line, whether it starts outside any string and any array or inline table: only such
+ * lines can be a table header or start a key. A small TOML lexer (strings, multi-line strings with
+ * their escapes, comments, brackets), enough to never mistake text in a value for structure.
+ */
+export const structuralLines = (lines: ReadonlyArray<string>): ReadonlyArray<boolean> => {
+  type State = 'none' | 'basic' | 'literal' | 'multiBasic' | 'multiLiteral';
+  let state: State = 'none';
+  let depth = 0;
+  const run = (line: string, at: number, quote: string) => {
+    let n = 0;
+    while (line[at + n] === quote) n++;
+    return n;
+  };
+  return lines.map((line) => {
+    const structural = state === 'none' && depth === 0;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (state === 'none') {
+        if (c === '#') break;
+        if (c === '"' || c === "'") {
+          const multi = run(line, i, c) >= 3;
+          state = c === '"' ? (multi ? 'multiBasic' : 'basic') : multi ? 'multiLiteral' : 'literal';
+          if (multi) i += 2;
+        } else if (c === '[' || c === '{') depth++;
+        else if (c === ']' || c === '}') depth = Math.max(0, depth - 1);
+      } else if ((state === 'basic' || state === 'multiBasic') && c === '\\') {
+        i++;
+      } else if (state === 'basic' && c === '"') state = 'none';
+      else if (state === 'literal' && c === "'") state = 'none';
+      else if ((state === 'multiBasic' && c === '"') || (state === 'multiLiteral' && c === "'")) {
+        // A multi-line string ends at three quotes; up to two more belong to its text.
+        const n = run(line, i, c);
+        if (n >= 3) state = 'none';
+        i += n - 1;
+      }
+    }
+    // A one-line string ends with its line (anything else is not valid TOML).
+    if (state === 'basic' || state === 'literal') state = 'none';
+    return structural;
+  });
+};
+
+/** A TOML key part as a pattern: bare, or in either kind of quotes. */
+const keyPart = (part: string) => {
+  const escaped = escapeRegExp(part);
+  return `(?:${escaped}|"${escaped}"|'${escaped}')`;
+};
+
+/**
  * `text` (Codex's TOML config, or none) with a `[mcp_servers.<name>]` table whose `command` and
  * `args` start the server; other keys of the table, and everything else, are kept as written.
- * Edited as lines, not parsed: anything it cannot edit that way safely (the server given as a
- * dotted key or inline table, `args` over several lines, the table twice) is `unreadable`.
+ * Edited as lines (see `structuralLines`), not parsed: anything it cannot edit that way safely is
+ * `unreadable`: the server or `mcp_servers` given as a dotted key, an inline table or an array of
+ * tables, the table twice, or its `command` or `args` over several lines.
  */
 export const mergeCodexConfig = (text: string | undefined, name: string, launch: Launch): Merge => {
   const newline = text?.includes('\r\n') ? '\r\n' : '\n';
   const lines = text === undefined || text === '' ? [] : text.split(/\r?\n/);
-  const key = `(?:${escapeRegExp(name)}|"${escapeRegExp(name)}"|'${escapeRegExp(name)}')`;
-  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${key}\\s*\\]\\s*(?:#.*)?$`);
-  // The server set some other way: `mcp_servers.<name>.command = …` or `<name> = { … }`.
-  const otherwise = new RegExp(`^\\s*(?:mcp_servers\\s*\\.\\s*)?${key}\\s*[.=]`);
-  const at = lines.flatMap((line, i) => (header.test(line) ? [i] : []));
+  const structural = structuralLines(lines);
+  const servers = keyPart('mcp_servers');
+  const server = keyPart(name);
+  const header = new RegExp(`^\\s*\\[\\s*${servers}\\s*\\.\\s*${server}\\s*\\]\\s*(?:#.*)?$`);
+  // Set some other way, which a `[mcp_servers.<name>]` table would clash with.
+  const clashes = [
+    new RegExp(`^\\s*\\[\\[\\s*${servers}\\s*(?:\\]|\\.)`),
+    new RegExp(`^\\s*${servers}\\s*[.=]`),
+    new RegExp(`^\\s*${server}\\s*[.=]`),
+  ];
+  const at = lines.flatMap((line, i) => (structural[i] && header.test(line) ? [i] : []));
   if (at.length > 1) return UNREADABLE;
   const start = at[0];
   const end =
     start === undefined
-      ? lines.length
-      : lines.findIndex((line, i) => i > start && line.trimStart().startsWith('['));
+      ? -1
+      : lines.findIndex(
+          (line, i) => i > start && structural[i] && line.trimStart().startsWith('['),
+        );
   const stop = end < 0 ? lines.length : end;
-  const inTable = (i: number) => start !== undefined && i > start && i < stop;
-  if (lines.some((line, i) => !inTable(i) && otherwise.test(line))) return UNREADABLE;
+  const inTable = (i: number) => start !== undefined && i > start && i < stop && structural[i];
+  const clash = lines.some(
+    (line, i) => structural[i] && !inTable(i) && clashes.some((pattern) => pattern.test(line)),
+  );
+  if (clash) return UNREADABLE;
   const [command = '', args = ''] = tomlLines(launch);
   if (start === undefined) {
     const kept = lines.length > 0 && lines.at(-1) === '' ? lines.slice(0, -1) : lines;
@@ -193,8 +266,9 @@ export const mergeCodexConfig = (text: string | undefined, name: string, launch:
   }
   const commandAt = lines.findIndex((line, i) => inTable(i) && /^\s*command\s*=/.test(line));
   const argsAt = lines.findIndex((line, i) => inTable(i) && /^\s*args\s*=/.test(line));
-  // An array over several lines: its rest would be left behind.
-  if (argsAt >= 0 && !/\]\s*(?:#.*)?$/.test(lines[argsAt] ?? '')) return UNREADABLE;
+  // A value that goes on past its line: its rest would be left behind.
+  const continues = (i: number) => i >= 0 && i + 1 < lines.length && !structural[i + 1];
+  if (continues(commandAt) || continues(argsAt)) return UNREADABLE;
   const same =
     commandAt >= 0 &&
     argsAt >= 0 &&
@@ -322,8 +396,9 @@ const onPath = (binary: string) =>
   });
 
 /**
- * The agents used in this project or on this machine: its config file or folder is in the
- * project (`.cursor/`, `.vscode/`, …), or its command is on the PATH. None found: Claude Code.
+ * The agents used in this project or on this machine: one of its markers is in the project
+ * (`.claude/`, `CLAUDE.md`, `.cursor/`, `.vscode/`, …), or its command is on the PATH. None
+ * found: Claude Code.
  */
 export const detectAgents = (projectRoot: string) =>
   Effect.gen(function* () {
@@ -331,8 +406,12 @@ export const detectAgents = (projectRoot: string) =>
     const path = yield* Path.Path;
     const found: Array<AgentId> = [];
     for (const agent of AGENTS) {
-      const marker = path.join(projectRoot, agent.file[0] ?? '');
-      const there = yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => false));
+      let there = false;
+      for (const marker of agent.markers) {
+        there ||= yield* fs
+          .exists(path.join(projectRoot, marker))
+          .pipe(Effect.orElseSucceed(() => false));
+      }
       if (there || (yield* onPath(agent.binary))) found.push(agent.id);
     }
     return found.length > 0 ? found : (['claude'] as const);

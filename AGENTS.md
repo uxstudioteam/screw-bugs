@@ -224,11 +224,13 @@ All code must:
 - `screw-bugs setup` is the one-command install: it adds the MCP server (`npx -y <name>@<channel>
   mcp`, the channel of the copy running it; `cmd /c npx …` for Claude Code on Windows) to each
   agent's project config (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`,
-  `.vscode/mcp.json`; the agents found by their folder in the project or command on the PATH, or
-  `--agent`), writes `screw-bugs.json` when missing, downloads what doctor finds missing (ffmpeg;
+  `.vscode/mcp.json`; the agents found by a marker in the project (`.claude/`, `CLAUDE.md`,
+  `.codex/`, …) or their command on the PATH, or `--agent`), writes `screw-bugs.json` when missing
+  (exit 3 when it cannot), downloads what doctor finds missing (ffmpeg;
   Chromium only without a browser) with the bundled Playwright's CLI unless `--no-downloads`, and
   ends with doctor's report (exit 4 when not ready). It never prompts. It keeps every other key
-  and server in those files and edits Codex's TOML as lines; a file it cannot edit safely is left
+  and server in those files and edits Codex's TOML as lines, after a small lexer marks the lines that start outside strings
+  and arrays; a file it cannot edit safely is left
   untouched, and it prints the entry to add (`SetupIncomplete`, 8). Running it again changes only
   what is out of date. Project scope only: it never writes a user-wide config.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
