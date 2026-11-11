@@ -233,7 +233,10 @@ export const share = (ms: number, of: number | undefined) =>
  * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
  * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
  * custom controls, speed, a scrubber that seeks by pointer and by keys, fullscreen (of the video, or
- * of the element `full` names; its button turns into "Exit fullscreen" while it is), the space bar,
+ * of the element `full` names; where `inPage()` says so, or the browser has no fullscreen, that
+ * element gets the class `focus` instead, the page laying itself out as fullscreen would without
+ * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
+ * while it is), the space bar,
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play). `none` stops the
@@ -322,9 +325,13 @@ const player=(p,o)=>{
     const to=by!==undefined?t+by:k==='Home'?0:k==='End'?len():null;if(to===null)return;e.preventDefault();seek(to);
   });
   const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
-  if(!d.fullscreenEnabled||!screen.requestFullscreen)full.hidden=true;
-  else{full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else screen.requestFullscreen().catch(()=>{})});
-  d.addEventListener('fullscreenchange',()=>{const f=d.fullscreenElement===screen;full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()})}
+  const api=!!(d.fullscreenEnabled&&screen.requestFullscreen),inPage=()=>!!o.inPage&&(o.inPage()||!api);
+  const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()};
+  let back=0;const focus=on=>{if(on)back=scrollY;screen.classList.toggle('focus',on);scrollTo({top:on?0:back,behavior:'auto'});mark()};
+  if(!api&&!o.inPage)full.hidden=true;
+  else{full.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});else if(screen.classList.contains('focus'))focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
+  d.addEventListener('fullscreenchange',mark);
+  d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
   return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
