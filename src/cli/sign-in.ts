@@ -11,6 +11,7 @@ import {
   Effect,
   Exit,
   Layer,
+  Path,
   Schema,
   Scope,
   Semaphore,
@@ -119,6 +120,8 @@ export const makeSignInApp = (options: {
   readonly live: SignInBrowser;
   readonly done: Deferred.Deferred<SignInOutcome>;
   readonly lock: Semaphore.Semaphore;
+  /** Whether saved sessions are private to the user (see `AccountBookLocal`; not on Windows). */
+  readonly privateFile: boolean;
   /** Called on every request with the token, for the idle timer. */
   readonly seen: Effect.Effect<void>;
   readonly save: (session: string) => Effect.Effect<void, Failure>;
@@ -138,10 +141,15 @@ export const makeSignInApp = (options: {
     if (yield* Deferred.isDone(options.done)) return text('This sign-in has ended.', 410);
     if (request.method === 'GET') {
       if (route === '/')
-        return HttpServerResponse.text(renderSignInPage(options.request), {
-          contentType: 'text/html; charset=utf-8',
-          headers: { ...noStore, 'content-security-policy': SIGN_IN_CSP },
-        });
+        return HttpServerResponse.text(
+          renderSignInPage({ ...options.request, privateFile: options.privateFile }),
+          {
+            contentType: 'text/html; charset=utf-8',
+            headers: { ...noStore, 'content-security-policy': SIGN_IN_CSP },
+          },
+        );
+      // For the page to tell, before it starts, that the sign-in is still open (410 if not).
+      if (route === '/status') return HttpServerResponse.empty({ status: 204, headers: noStore });
       if (route === '/frame') {
         const after = Number.parseInt(new URLSearchParams(query).get('after') ?? '0', 10);
         const frame = yield* options.live.frame(Number.isFinite(after) ? after : 0, FRAME_WAIT_MS);
@@ -221,6 +229,8 @@ export class SignIns extends Context.Service<
       const browser = yield* Browser;
       const accounts = yield* AccountBook;
       const scope = yield* Scope.Scope;
+      // Modes make the session file private everywhere but Windows (see `AccountBookLocal`).
+      const privateFile = yield* Path.Path.useSync((path) => path.sep !== '\\');
       const lock = yield* Semaphore.make(1);
       const pending = new Map<string, Pending>();
 
@@ -293,6 +303,7 @@ export class SignIns extends Context.Service<
               live,
               done,
               lock: steps,
+              privateFile,
               seen,
               save,
             });
