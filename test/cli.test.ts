@@ -397,6 +397,20 @@ layer(NodeServices.layer)('cli', (it) => {
         'unchanged',
       ]);
       expect(second.config.change).toBe('kept');
+      // Written through a temporary file and a rename: none is left, and permissions are kept.
+      const fs = yield* FileSystem.FileSystem;
+      const mcp = path.join(root, '.mcp.json');
+      yield* fs.chmod(mcp, 0o600);
+      yield* writeText(mcp, '{"mcpServers": {"other": {"command": "x"}}}');
+      expect(yield* exitCodeIn(root, ['setup', '--agent', 'claude', '--json'])).toBe(ExitCode.Ok);
+      // Windows has no POSIX permissions to keep.
+      if (path.sep === '/') {
+        expect(((yield* fs.stat(mcp)).mode & 0o777).toString(8)).toBe('600');
+      }
+      expect((yield* fs.readDirectory(root)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+      expect(yield* readJson(mcp)).toEqual({
+        mcpServers: { other: { command: 'x' }, 'screw-bugs': { command: 'npx', args } },
+      });
     }),
   );
 
