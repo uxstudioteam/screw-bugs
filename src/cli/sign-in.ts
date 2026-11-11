@@ -11,14 +11,23 @@ import {
   Effect,
   Exit,
   Layer,
+  Option,
   Path,
   Schema,
   Scope,
   Semaphore,
+  Stream,
 } from 'effect';
-import { HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Base64 } from 'effect/encoding';
+import { HttpClient, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { SecureRandom } from 'effect/crypto';
-import { AccountBook, Browser, type SignInBrowser } from '../core/index.js';
+import {
+  AccountBook,
+  Browser,
+  SITE_ICON_BYTES_MAX,
+  siteIconType,
+  type SignInBrowser,
+} from '../core/index.js';
 import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
@@ -40,6 +49,9 @@ export const SIGN_IN_IDLE = Duration.minutes(15);
 
 /** How long a request for the next frame waits for one (the page asks again right away). */
 export const FRAME_WAIT_MS = 15_000;
+
+/** How long fetching the app's icon may take in all; the sign-in opens without it after. */
+export const SIGN_IN_ICON_TIMEOUT = Duration.seconds(3);
 
 /** The largest input request taken: a few hundred inputs. */
 const INPUT_BYTES_MAX = 256 * 1024;
@@ -94,6 +106,64 @@ const sameText = (a: string, b: string) => {
 
 const decodeInputs = Schema.decodeUnknownEffect(SignInInputs);
 
+/** The app as the live view shows it: its title and its icon as an image data URL. */
+export interface SignInSiteView {
+  readonly title: string | undefined;
+  readonly icon: string | undefined;
+}
+
+/**
+ * The app's icon as a `data:image/…` URL: the first of `urls` on `origin` that answers 200 with a
+ * shown image type (`siteIconType`), unencoded, of 1 to `SITE_ICON_BYTES_MAX` bytes. Fetched
+ * without cookies and without following redirects, reading no more than one byte past the limit,
+ * and given up after `SIGN_IN_ICON_TIMEOUT` in all; undefined when none.
+ */
+export const fetchSiteIcon = (origin: string, urls: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    for (const url of urls) {
+      if (URL.parse(url)?.origin !== origin) continue;
+      const icon = yield* client
+        .get(url, { headers: { accept: 'image/*', 'accept-encoding': 'identity' } })
+        .pipe(
+          Effect.flatMap((response) => {
+            const type = siteIconType(response.headers['content-type']);
+            const encoding = response.headers['content-encoding'];
+            if (
+              response.status !== 200 ||
+              type === undefined ||
+              (encoding !== undefined && encoding.toLowerCase() !== 'identity')
+            )
+              return Effect.succeed(undefined);
+            const chunks: Array<Uint8Array> = [];
+            let size = 0;
+            return Stream.runForEachWhile(response.stream, (chunk) =>
+              Effect.sync(() => {
+                size += chunk.length;
+                if (size <= SITE_ICON_BYTES_MAX) chunks.push(chunk);
+                return size <= SITE_ICON_BYTES_MAX;
+              }),
+            ).pipe(
+              Effect.map(() => {
+                if (size === 0 || size > SITE_ICON_BYTES_MAX) return undefined;
+                const bytes = new Uint8Array(size);
+                let at = 0;
+                for (const chunk of chunks) {
+                  bytes.set(chunk, at);
+                  at += chunk.length;
+                }
+                return `data:${type};base64,${Base64.encode(bytes)}`;
+              }),
+            );
+          }),
+          Effect.scoped,
+          Effect.orElseSucceed(() => undefined),
+        );
+      if (icon !== undefined) return icon;
+    }
+    return undefined;
+  }).pipe(Effect.timeoutOption(SIGN_IN_ICON_TIMEOUT), Effect.map(Option.getOrUndefined));
+
 const noStore = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
@@ -118,6 +188,8 @@ export const makeSignInApp = (options: {
   readonly hosts: ReadonlySet<string>;
   readonly request: SignInRequest;
   readonly live: SignInBrowser;
+  /** The app's title and icon, shown on the page. */
+  readonly site: SignInSiteView;
   readonly done: Deferred.Deferred<SignInOutcome>;
   readonly lock: Semaphore.Semaphore;
   /** Whether saved sessions are private to the user (see `AccountBookLocal`; not on Windows). */
@@ -145,7 +217,7 @@ export const makeSignInApp = (options: {
           renderSignInPage({
             ...options.request,
             privateFile: options.privateFile,
-            site: options.live.site,
+            site: options.site,
           }),
           {
             contentType: 'text/html; charset=utf-8',
@@ -232,6 +304,7 @@ export class SignIns extends Context.Service<
     Effect.gen(function* () {
       const browser = yield* Browser;
       const accounts = yield* AccountBook;
+      const http = yield* HttpClient.HttpClient;
       const scope = yield* Scope.Scope;
       // Modes make the session file private everywhere but Windows (see `AccountBookLocal`).
       const privateFile = yield* Path.Path.useSync((path) => path.sep !== '\\');
@@ -263,6 +336,9 @@ export class SignIns extends Context.Service<
                         : `The browser to sign in with could not open: ${error.message}`,
                   }),
               ),
+            );
+            const icon = yield* fetchSiteIcon(request.origin, live.site.icons).pipe(
+              Effect.provideService(HttpClient.HttpClient, http),
             );
             const done = yield* Deferred.make<SignInOutcome>();
             const steps = yield* Semaphore.make(1);
@@ -305,6 +381,7 @@ export class SignIns extends Context.Service<
               hosts,
               request,
               live,
+              site: { title: live.site.title, icon },
               done,
               lock: steps,
               privateFile,

@@ -222,7 +222,7 @@ layer(NodeServices.layer)('account book on disk', (it) => {
 
 /** A browser that records the inputs it gets and gives one frame. */
 const fakeLive = (inputs: Array<SignInInput>): SignInBrowser => ({
-  site: { title: 'Acme <Dashboard>', icon: 'data:image/png;base64,iVBORw0KGgo=' },
+  site: { title: 'Acme <Dashboard>', icons: [] },
   frame: (after) =>
     Effect.succeed(
       after < 1
@@ -267,6 +267,7 @@ layer(NodeServices.layer)('sign-in server', (it) => {
         ...fakeLive(inputs),
         save: (origin) => Deferred.await(held).pipe(Effect.andThen(fakeLive(inputs).save(origin))),
       },
+      site: { title: 'Acme <Dashboard>', icon: 'data:image/png;base64,iVBORw0KGgo=' },
       done,
       lock: yield* Semaphore.make(1),
       privateFile: true,

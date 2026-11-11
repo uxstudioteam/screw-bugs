@@ -8,8 +8,7 @@ import type {
 import {
   PageActionFailed,
   sentTo,
-  SITE_ICON_BYTES_MAX,
-  siteIconType,
+  SITE_ICONS_MAX,
   siteTitle,
   type SignInBrowser,
   type SignInFrame,
@@ -32,8 +31,8 @@ export const SIGN_IN_INPUT_TIMEOUT_MS = 5_000;
 /** How long the first page load may take; the view opens on whatever it got by then. */
 export const SIGN_IN_LOAD_TIMEOUT_MS = 15_000;
 
-/** How long reading the app's title and icon may take in all; the view opens without them after. */
-export const SIGN_IN_SITE_TIMEOUT_MS = 5_000;
+/** How long reading the app's title and icons may take; the view opens without them after. */
+export const SIGN_IN_SITE_TIMEOUT_MS = 3_000;
 
 /** How often a request for the next frame looks for one. */
 const FRAME_POLL_MS = 40;
@@ -77,11 +76,12 @@ export const stateOfSite = (
 
 /**
  * How the app at `origin` names itself (see `SignInSite`), from `page` once loaded: its title, and
- * the first icon its `<link rel="icon">` tags (or `/favicon.ico`) give that is a shown image type
- * of at most `SITE_ICON_BYTES_MAX`. Only from a page on `origin`: one that went on to another
- * site (such as GitHub's sign-in) gives no title, and only the app's `/favicon.ico` is tried.
+ * the addresses of its icons (its `<link rel="icon">` tags, then `/favicon.ico`) on `origin` only.
+ * A page that went on to another site (such as GitHub's sign-in) gives no title and only the
+ * app's `/favicon.ico`. Nothing is fetched here: the live view's server fetches the icon itself,
+ * without this browser's cookies.
  */
-const readSite = (context: BrowserContext, page: Page, origin: string) =>
+const readSite = (page: Page, origin: string) =>
   Effect.gen(function* () {
     const onSite = URL.parse(page.url())?.origin === origin;
     const title = onSite
@@ -95,27 +95,15 @@ const readSite = (context: BrowserContext, page: Page, origin: string) =>
           return hrefs;
         }).pipe(Effect.orElseSucceed((): Array<string> => []))
       : [];
-    const candidates = [...links, '/favicon.ico']
-      .map((href) => URL.parse(href, page.url())?.href)
-      .filter((href) => href !== undefined && /^https?:/.test(href))
-      .slice(0, 4);
-    let icon: string | undefined;
-    for (const href of candidates) {
-      icon = yield* attempt(async () => {
-        const response = await context.request.get(href!, { maxRedirects: 3 });
-        const type = siteIconType(response.headers()['content-type']);
-        if (!response.ok() || type === undefined) return undefined;
-        const body = await response.body();
-        if (body.length === 0 || body.length > SITE_ICON_BYTES_MAX) return undefined;
-        return `data:${type};base64,${body.toString('base64')}`;
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      if (icon !== undefined) break;
-    }
-    return { title, icon } satisfies SignInSite;
+    const icons = [
+      ...links.map((href) => URL.parse(href, page.url())?.href),
+      URL.parse('/favicon.ico', origin)?.href,
+    ].filter((href): href is string => href !== undefined && URL.parse(href)?.origin === origin);
+    return { title, icons: [...new Set(icons)].slice(0, SITE_ICONS_MAX) } satisfies SignInSite;
   }).pipe(
     Effect.timeoutOption(Duration.millis(SIGN_IN_SITE_TIMEOUT_MS)),
     Effect.map((site) =>
-      Option.getOrElse(site, (): SignInSite => ({ title: undefined, icon: undefined })),
+      Option.getOrElse(site, (): SignInSite => ({ title: undefined, icons: [] })),
     ),
   );
 
@@ -194,7 +182,7 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
     yield* attempt(() => stream(first));
     // A page that is slow or fails to load still opens: the person sees what it shows.
     yield* attempt(() => first.goto(url, { timeout: SIGN_IN_LOAD_TIMEOUT_MS })).pipe(Effect.ignore);
-    const site = yield* readSite(context, first, URL.parse(url)?.origin ?? url);
+    const site = yield* readSite(first, URL.parse(url)?.origin ?? url);
 
     /**
      * Runs one input against the active tab, giving it up after a while; whether it was played

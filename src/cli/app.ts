@@ -61,7 +61,7 @@ export const appLayer = (projectRoot: string) => {
   const share = ShareSource.layer.pipe(Layer.provide(engine));
   const operations = Operations.layer(projectRoot).pipe(
     // Sign-ins open on first need, with the engine's browser and account book.
-    Layer.provide(SignIns.layer),
+    Layer.provide(SignIns.layer.pipe(Layer.provide(NodeHttpClient.layerNodeHttp))),
     Layer.provide(engine),
     // Starts nothing until the MCP server first gives a report URL.
     Layer.merge(ReportServer.layer(projectRoot).pipe(Layer.provide(share))),
