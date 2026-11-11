@@ -17,7 +17,7 @@ import {
 import { Operations } from './operations.js';
 import { ReportLinks } from './report-links.js';
 import { fileUrl, startReportServer } from './report-server.js';
-import { AGENT_IDS, type Change, type Download, Setup, type SetupResult } from './setup.js';
+import { AGENT_IDS, type Change, DOWNLOAD_NAMES, Setup, type SetupResult } from './setup.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -494,11 +494,6 @@ const changeText: Record<Change, (file: string) => string> = {
   failed: (file) => `${file} could not be read or written`,
 };
 
-const downloadNames: Record<Download, string> = {
-  ffmpeg: "Playwright's ffmpeg (for video)",
-  chromium: "Playwright's Chromium",
-};
-
 /** Agents named in the closing hint, joined as a list. */
 const listed = (names: ReadonlyArray<string>) =>
   names.length <= 1
@@ -527,7 +522,7 @@ const formatSetupHuman = (result: SetupResult): string => {
       : `✓ ${'screw-bugs.json'.padEnd(width)} ${result.config.change === 'written' ? 'written' : 'already there, kept'}`,
     ...result.downloads.map(
       (download) =>
-        `${download.ok ? '✓' : '✗'} Downloaded ${downloadNames[download.what]}${download.ok ? '' : ': failed'}`,
+        `${download.ok ? '✓' : '✗'} Downloaded ${DOWNLOAD_NAMES[download.what]}${download.ok ? '' : ': failed'}`,
     ),
     '',
     formatDoctorHuman(result.doctor),

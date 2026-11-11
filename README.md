@@ -40,123 +40,43 @@ project up with the `next` channel instead (see below).
 
 ### Or ask your coding agent to do it
 
-Paste the prompt for your agent into it, in your project. It runs `setup` for that agent, handles
-what `setup` could not do itself, and tells you how to start the server.
-
-<details>
-<summary>Claude Code</summary>
+Paste this into your coding agent, in your project. It runs `setup` for itself, handles what
+`setup` could not do, and tells you how to start the server.
 
 ```text
 Set up screw-bugs (local browser QA for coding agents, over MCP) in this project.
 
-1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent claude
+1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent <id>
+   where <id> is the coding agent you are:
+   - Claude Code: claude    (config file: .mcp.json, entry under "mcpServers")
+   - Codex: codex           (config file: .codex/config.toml)
+   - Cursor: cursor         (config file: .cursor/mcp.json, entry under "mcpServers")
+   - VS Code / Copilot: vscode  (config file: .vscode/mcp.json, entry under "servers")
+   - OpenCode: opencode     (config file: opencode.json or opencode.jsonc, entry under "mcp",
+                             or under "mcp.servers" if the file already uses that)
+   If you are none of these, stop and tell me.
+   Run it outside any sandbox (ask me to approve that): it needs network access for npx and its
+   downloads, writes your config file (which sandboxes often make read-only) and starts a
+   browser to check this machine. In a sandbox it can hang or report a missing browser.
    If you can tell this app's local dev server URL (from package.json scripts or the README),
    add --url <that URL>.
-2. Read the output and the exit code:
-   - 0: done.
-   - 8: setup left a config file alone and printed the entry to add. Add that entry to the file
-     yourself, keeping everything else in it as it is.
-   - 4: something this machine needs is missing. Show me each "Fix:" and "Run:" line, and ask me
-     before running any of them.
+2. Read the output (exit code 0 means all done):
+   - A line "Add this to <file> yourself:" (exit code 8): setup left your config file alone.
+     Add the entry printed under it to that file yourself, keeping everything else in it
+     (comments included) as it is.
+   - Lines marked ✗ with "Fix:" and "Run:" (exit code 4): something this machine needs is
+     missing. Show them to me, and ask me before running any of them.
    Install nothing else, and do not edit any other files.
-3. Tell me what changed. Then tell me to run /mcp (or restart Claude Code in this project) and to
-   approve the "screw-bugs" server from .mcp.json when asked.
+3. Tell me what changed, and how to start the server in you:
+   - Claude Code: run /mcp (or restart in this project) and approve "screw-bugs" from .mcp.json.
+   - Codex: restart in this project, and trust this folder if asked (Codex loads
+     .codex/config.toml only in a trusted project).
+   - Cursor: open Cursor Settings > MCP and check "screw-bugs" is listed and turned on (reload
+     the window if it is not there yet).
+   - VS Code: open .vscode/mcp.json and click "Start" above "screw-bugs" (or run "MCP: List
+     Servers"), then use it from Copilot Chat in Agent mode.
+   - OpenCode: restart in this project.
 ```
-
-</details>
-
-<details>
-<summary>Codex</summary>
-
-```text
-Set up screw-bugs (local browser QA for coding agents, over MCP) in this project.
-
-1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent codex
-   It downloads the package with npx, so it needs network access: if the sandbox blocks it, ask
-   me to approve running it outside the sandbox.
-   If you can tell this app's local dev server URL (from package.json scripts or the README),
-   add --url <that URL>.
-2. Read the output and the exit code:
-   - 0: done.
-   - 8: setup left .codex/config.toml alone and printed the entry to add. Add that entry to the
-     file yourself, keeping everything else in it as it is.
-   - 4: something this machine needs is missing. Show me each "Fix:" and "Run:" line, and ask me
-     before running any of them.
-   Install nothing else, and do not edit any other files.
-3. Tell me what changed. Then tell me to restart Codex in this project: it loads
-   .codex/config.toml only in a project it trusts, so I should trust this folder if it asks.
-```
-
-</details>
-
-<details>
-<summary>Cursor</summary>
-
-```text
-Set up screw-bugs (local browser QA for coding agents, over MCP) in this project.
-
-1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent cursor
-   If you can tell this app's local dev server URL (from package.json scripts or the README),
-   add --url <that URL>.
-2. Read the output and the exit code:
-   - 0: done.
-   - 8: setup left .cursor/mcp.json alone and printed the entry to add. Add that entry under
-     "mcpServers" yourself, keeping everything else in the file as it is.
-   - 4: something this machine needs is missing. Show me each "Fix:" and "Run:" line, and ask me
-     before running any of them.
-   Install nothing else, and do not edit any other files.
-3. Tell me what changed. Then tell me to open Cursor Settings, go to MCP, and check that
-   "screw-bugs" is listed and turned on (reloading the window if it is not there yet).
-```
-
-</details>
-
-<details>
-<summary>VS Code (GitHub Copilot)</summary>
-
-```text
-Set up screw-bugs (local browser QA for coding agents, over MCP) in this project.
-
-1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent vscode
-   If you can tell this app's local dev server URL (from package.json scripts or the README),
-   add --url <that URL>.
-2. Read the output and the exit code:
-   - 0: done.
-   - 8: setup left .vscode/mcp.json alone (it may have comments) and printed the entry to add.
-     Add that entry under "servers" yourself, keeping everything else in the file, comments
-     included.
-   - 4: something this machine needs is missing. Show me each "Fix:" and "Run:" line, and ask me
-     before running any of them.
-   Install nothing else, and do not edit any other files.
-3. Tell me what changed. Then tell me to open .vscode/mcp.json and click "Start" above
-   "screw-bugs" (or run "MCP: List Servers" and start it), and to use it from Copilot Chat in
-   Agent mode.
-```
-
-</details>
-
-<details>
-<summary>OpenCode</summary>
-
-```text
-Set up screw-bugs (local browser QA for coding agents, over MCP) in this project.
-
-1. In the project's root folder, run: npx -y screw-bugs@latest setup --agent opencode
-   If you can tell this app's local dev server URL (from package.json scripts or the README),
-   add --url <that URL>.
-2. Read the output and the exit code:
-   - 0: done.
-   - 8: setup left opencode.json (or opencode.jsonc) alone and printed the entry to add. Add that
-     entry under "mcp" yourself (under "mcp.servers" if the file already uses that), keeping
-     everything else in the file as it is.
-   - 4: something this machine needs is missing. Show me each "Fix:" and "Run:" line, and ask me
-     before running any of them.
-   Install nothing else, and do not edit any other files.
-3. Tell me what changed. Then tell me to restart OpenCode in this project so it starts the
-   "screw-bugs" server.
-```
-
-</details>
 
 ## Requirements
 

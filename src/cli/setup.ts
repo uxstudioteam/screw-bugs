@@ -1,4 +1,15 @@
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Random, Schema } from 'effect';
+import {
+  Config,
+  Console,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Random,
+  Schema,
+} from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { playwrightCli } from '../browser-playwright/index.js';
 import type { DoctorReport } from '../schema/index.js';
@@ -417,6 +428,12 @@ export const entryToAdd = (agent: Agent, launch: Launch): string => {
 /** What Playwright downloads: its ffmpeg (for video), or its Chromium (when no browser is found). */
 export type Download = 'ffmpeg' | 'chromium';
 
+/** What each download is called in the output. */
+export const DOWNLOAD_NAMES: Record<Download, string> = {
+  ffmpeg: "Playwright's ffmpeg (for video)",
+  chromium: "Playwright's Chromium",
+};
+
 /** Downloads with the bundled Playwright. Replaceable, so tests download nothing. */
 export class PlaywrightDownloads extends Context.Service<
   PlaywrightDownloads,
@@ -670,6 +687,12 @@ export class Setup extends Context.Service<
                   ...(failing('browser') ? (['chromium'] as const) : []),
                 ];
                 for (const what of wanted) {
+                  // On standard error, so `--json` keeps standard output for its JSON, and a
+                  // download that stalls (no network, as in a coding agent's sandbox) is never
+                  // silent.
+                  yield* Console.error(
+                    `Downloading ${DOWNLOAD_NAMES[what]} (needs network; --no-downloads skips this)…`,
+                  );
                   done.push({ what, ok: yield* downloads.download(what, input.quiet) });
                 }
                 if (wanted.length > 0) doctor = yield* operations.doctor;
