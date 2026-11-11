@@ -1,11 +1,12 @@
 import { NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Deferred, Effect, Fiber, FileSystem, Path, Schema, Semaphore } from 'effect';
+import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema, Semaphore } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { stateOfSite } from '../src/browser-playwright/sign-in.js';
 import { makeSignInApp, type SignInOutcome } from '../src/cli/sign-in.js';
 import {
   AccountBook,
+  Engine,
   needsSignIn,
   RENEW_GRACE_MS,
   type SavedAccount,
@@ -15,7 +16,8 @@ import {
 } from '../src/core/index.js';
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
-import { tempRoot } from './fakes.js';
+import { ReportRendererHtml } from '../src/report/index.js';
+import { browserWith, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
 
@@ -412,5 +414,53 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect(yield* Deferred.await(done)).toBe('cancelled');
       expect(saves).toEqual([]);
     }),
+  );
+});
+
+layer(NodeServices.layer)('runs with and without an account', (it) => {
+  it.effect('a job without an account starts signed out, even with accounts saved', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const log: Array<string> = [];
+      const session = JSON.stringify({ cookies: [], origins: [] });
+      yield* Effect.gen(function* () {
+        yield* (yield* AccountBook).save(
+          {
+            label: 'paid-user',
+            origin: 'https://a.dev',
+            savedAt: new Date().toISOString(),
+          },
+          session,
+        );
+        const engine = yield* Engine;
+        const signedOut = yield* engine.awaitRun(
+          yield* engine.startRun({ version: 1, url: 'https://a.dev/' }),
+        );
+        expect(signedOut.sessions?.[0]?.account).toBeUndefined();
+        expect(log.filter((line) => line.startsWith('session '))).toEqual([]);
+
+        const signedIn = yield* engine.awaitRun(
+          yield* engine.startRun({ version: 1, url: 'https://a.dev/', account: 'paid-user' }),
+        );
+        expect(signedIn.sessions?.[0]?.account).toBe('paid-user');
+        const started = log.filter((line) => line.startsWith('session '));
+        expect(started).toHaveLength(1);
+        expect(JSON.parse(started[0]!.slice('session '.length)).account.label).toBe('paid-user');
+      }).pipe(
+        Effect.provide(
+          Engine.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                browserWith({}, log),
+                storageAt(root),
+                AccountBookLocal(root),
+                NotifierSilent,
+                ReportRendererHtml,
+              ),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
   );
 });

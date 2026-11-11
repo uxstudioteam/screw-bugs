@@ -122,6 +122,9 @@ All code must:
 
 ## Test accounts
 
+- A job without `account` runs signed out: a fresh context with no cookies or storage, whatever
+  accounts are saved; the agent chooses that for public pages and sign-in flows. Both `account`
+  descriptions (the job's and `start_run`'s) say so.
 - A job's `account` (a label, or `{label, about?, renew?}`) makes its session start from a session
   a person saved: Playwright's storage state at `.screw-bugs/accounts/<label>.json` (mode 0600, in
   a 0700 folder), listed without secrets in `.screw-bugs/accounts.json` (label, about, origin,

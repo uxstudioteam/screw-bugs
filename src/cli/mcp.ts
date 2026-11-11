@@ -329,7 +329,10 @@ const StartRunInput = Schema.Struct({
   account: Schema.optionalKey(
     JobAccount.annotate({
       description:
-        'Run signed in as a test account: the label of one in .screw-bugs/accounts.json (in the ' +
+        'Leave it out to run signed out: a fresh browser with no cookies or storage, even when ' +
+        'accounts are saved (for public pages, the sign-up or sign-in flow itself, or what a ' +
+        'visitor sees). Give it to run signed in as a test account: ' +
+        'the label of one in .screw-bugs/accounts.json (in the ' +
         'project; read it to pick the one whose about fits, such as a user on a trial or a paying ' +
         'one), or {"label":"paid-user","about":"Pro plan, paying monthly"} for one the user signs ' +
         "in to first. Every case starts signed in. When it has no saved session for this URL's " +

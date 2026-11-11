@@ -373,7 +373,10 @@ export const browserWith = (
     open: () =>
       Effect.succeed({
         info: chrome,
-        newSession: () => fakeSession(fakePage(site, log), log),
+        newSession: (options) => {
+          if (options.session !== undefined) log.push(`session ${options.session}`);
+          return fakeSession(fakePage(site, log), log);
+        },
       }),
     deviceLabel: fakeDeviceLabel,
     annotate: options.annotate ?? fakeAnnotate(log),
