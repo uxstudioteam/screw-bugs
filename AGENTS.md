@@ -135,8 +135,9 @@ All code must:
   needs, never signs in by itself and never stores a password. Only a person saves a session,
   by pressing Save in the live view.
 - The live view opens on an explainer (what the agent asked for, the three steps, what is kept
-  and where, that passkeys do not work), with Start and Not now; the browser and its frames start
-  only after Start.
+  and where, that passkeys do not work), with Start and Not now. The browser is already open at the
+  app when the link is given; the live view and its frame polling start only after Start, which
+  first checks `/status`.
 - The live view (`renderSignInPage`) drives a headless browser of its own (`Browser.signIn`): its
   active tab (popups followed) streamed as JPEG frames through CDP's screencast, the person's
   pointer, wheel, keys, text and back/reload played in with Playwright's mouse and keyboard, its
