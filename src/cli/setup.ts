@@ -1,4 +1,4 @@
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Schema } from 'effect';
+import { Config, Context, Effect, FileSystem, Layer, Option, Path, Random, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { playwrightCli } from '../browser-playwright/index.js';
 import type { DoctorReport } from '../schema/index.js';
@@ -165,7 +165,28 @@ const tomlLines = (launch: Launch) => [
   `args = [${launch.args.map(tomlString).join(', ')}]`,
 ];
 
-const withoutSpaces = (line: string) => line.replace(/\s+/g, '');
+/**
+ * A one-line `key = value` without the whitespace and comment outside its strings, so two
+ * spellings of the same value compare equal and different strings never do.
+ */
+export const withoutSpaces = (line: string): string => {
+  let out = '';
+  let quote: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i] ?? '';
+    if (quote === undefined) {
+      if (c === '#') break;
+      if (/\s/.test(c)) continue;
+      if (c === '"' || c === "'") quote = c;
+    } else if (quote === '"' && c === '\\') {
+      out += c + (line[i + 1] ?? '');
+      i++;
+      continue;
+    } else if (c === quote) quote = undefined;
+    out += c;
+  }
+  return out;
+};
 
 /**
  * For each line, whether it starts outside any string and any array or inline table: only such
@@ -247,6 +268,15 @@ export const mergeCodexConfig = (text: string | undefined, name: string, launch:
         );
   const stop = end < 0 ? lines.length : end;
   const inTable = (i: number) => start !== undefined && i > start && i < stop && structural[i];
+  // A key or header with an escape (`"screw\u002dbugs"`) may name the same table in a spelling
+  // the patterns miss: such files are left alone.
+  const escapedKey = lines.some((line, i) => {
+    if (!structural[i]) return false;
+    const trimmed = line.trimStart();
+    const keyText = trimmed.startsWith('[') ? trimmed : (trimmed.split('=')[0] ?? '');
+    return keyText.includes('\\');
+  });
+  if (escapedKey) return UNREADABLE;
   const clash = lines.some(
     (line, i) => structural[i] && !inTable(i) && clashes.some((pattern) => pattern.test(line)),
   );
@@ -264,8 +294,12 @@ export const mergeCodexConfig = (text: string | undefined, name: string, launch:
     ];
     return { change: 'added', text: added.join(newline) };
   }
-  const commandAt = lines.findIndex((line, i) => inTable(i) && /^\s*command\s*=/.test(line));
-  const argsAt = lines.findIndex((line, i) => inTable(i) && /^\s*args\s*=/.test(line));
+  const keyAt = (key: string) => {
+    const pattern = new RegExp(`^\\s*${keyPart(key)}\\s*=`);
+    return lines.findIndex((line, i) => inTable(i) && pattern.test(line));
+  };
+  const commandAt = keyAt('command');
+  const argsAt = keyAt('args');
   // A value that goes on past its line: its rest would be left behind.
   const continues = (i: number) => i >= 0 && i + 1 < lines.length && !structural[i + 1];
   if (continues(commandAt) || continues(argsAt)) return UNREADABLE;
@@ -417,6 +451,29 @@ export const detectAgents = (projectRoot: string) =>
     return found.length > 0 ? found : (['claude'] as const);
   });
 
+/**
+ * Writes `text` to `file` through a temporary file beside it and a rename, so a write cut short
+ * (a full disk, Ctrl+C) never leaves the user's config empty or half written. An existing file's
+ * permissions are kept.
+ */
+const writeWhole = (file: string, text: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const mode = yield* fs.stat(file).pipe(
+      Effect.map((info) => info.mode & 0o7777),
+      Effect.option,
+    );
+    const suffix = (yield* Random.nextIntBetween(0, 2 ** 32 - 1)).toString(16);
+    const temporary = `${file}.${suffix}.tmp`;
+    yield* Effect.gen(function* () {
+      yield* fs.writeFileString(temporary, text);
+      if (Option.isSome(mode)) yield* fs.chmod(temporary, mode.value);
+      yield* fs.rename(temporary, file);
+    }).pipe(Effect.tapError(() => fs.remove(temporary).pipe(Effect.ignore)));
+  });
+
 /** Registers the server in one agent's project config. */
 const setUpAgent = (projectRoot: string, agent: Agent, launch: Launch) =>
   Effect.gen(function* () {
@@ -440,8 +497,7 @@ const setUpAgent = (projectRoot: string, agent: Agent, launch: Launch) =>
         : mergeJsonConfig(text.value, agent.format, SERVER_NAME, launch);
     if (merge.change === 'unreadable') return leftAlone('unreadable');
     if (merge.change !== 'unchanged') {
-      const written = yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
-        Effect.andThen(fs.writeFileString(file, merge.text)),
+      const written = yield* writeWhole(file, merge.text).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );

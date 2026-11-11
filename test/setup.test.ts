@@ -198,6 +198,34 @@ describe('mergeCodexConfig', () => {
     }
   });
 
+  it('updates quoted command and args keys in place, never adding a second one', () => {
+    const merged = mergeCodexConfig(
+      '[mcp_servers.screw-bugs]\n"command" = "old"\n\'args\' = ["old"]\n',
+      'screw-bugs',
+      launch,
+    );
+    expect(merged.change !== 'unreadable' && merged.text).toBe(
+      '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@next", "mcp"]\n',
+    );
+  });
+
+  it('leaves alone a file with an escape in a key', () => {
+    const text = '["mcp_servers"."screw\\u002dbugs"]\ncommand = "npx"\n';
+    expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('unreadable');
+  });
+
+  it('compares values without ignoring the spaces inside their strings', () => {
+    const args = 'args = ["-y", "screw-bugs@next", "mcp"]';
+    const same = `[mcp_servers.screw-bugs]\ncommand="npx"  # mine\nargs = [ "-y","screw-bugs@next" , "mcp" ]\n`;
+    expect(mergeCodexConfig(same, 'screw-bugs', launch).change).toBe('unchanged');
+    for (const text of [
+      `[mcp_servers.screw-bugs]\ncommand = "n p x"\n${args}\n`,
+      '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@next", "m c p"]\n',
+    ]) {
+      expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('updated');
+    }
+  });
+
   it('ignores other servers that mention screw-bugs in their values', () => {
     const text = '[mcp_servers.other]\nargs = ["screw-bugs"]\n';
     expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('added');
