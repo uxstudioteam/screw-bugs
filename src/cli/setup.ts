@@ -208,8 +208,13 @@ export const mergeOpencodeConfig = (
   const config = parsed.value;
   const mcp = config['mcp'] ?? {};
   if (!isJsonObject(mcp)) return UNREADABLE;
-  const nested = mcp['servers'];
-  if (nested !== undefined && !isJsonObject(nested)) return UNREADABLE;
+  // `mcp.servers` is OpenCode 2's map of servers, unless it is itself a server (flat layout, a
+  // server named `servers`), which its `type` tells, as OpenCode tells it.
+  const serversKey = mcp['servers'];
+  if (serversKey !== undefined && !isJsonObject(serversKey)) return UNREADABLE;
+  const isServer = (value: { readonly [key: string]: unknown }) =>
+    value['type'] === 'local' || value['type'] === 'remote';
+  const nested = serversKey !== undefined && !isServer(serversKey) ? serversKey : undefined;
   const servers = nested ?? mcp;
   const existing = servers[name];
   if (existing !== undefined && !isJsonObject(existing)) return UNREADABLE;
