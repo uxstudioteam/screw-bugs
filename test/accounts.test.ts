@@ -16,7 +16,7 @@ import {
 } from '../src/core/index.js';
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
-import { ReportRendererHtml } from '../src/report/index.js';
+import { renderSignInPage, ReportRendererHtml } from '../src/report/index.js';
 import { browserWith, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
@@ -255,6 +255,7 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       },
       done,
       lock: yield* Semaphore.make(1),
+      privateFile: true,
       seen: Effect.void,
       save: (session) => Effect.sync(() => void saves.push(session)),
     });
@@ -311,6 +312,17 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       );
       expect(page.text).toContain('.screw-bugs/accounts/trial-user.json');
       expect(page.text).toContain('id="start"');
+      expect(page.text).toContain('readable only by you');
+      expect(
+        renderSignInPage({
+          label: 'trial-user',
+          about: undefined,
+          origin: 'http://localhost:3000',
+          privateFile: false,
+        }),
+      ).toContain('on Windows, screw-bugs cannot make the file private to you');
+      // Start asks first whether the sign-in is still open.
+      expect((yield* call(`/${TOKEN}/status`)).status).toBe(204);
       expect((yield* call(`/${'b'.repeat(64)}/`)).status).toBe(404);
       expect((yield* call('/')).status).toBe(404);
       expect((yield* call(`/${TOKEN}/`, { headers: { host: 'evil.test:41500' } })).status).toBe(
@@ -378,6 +390,7 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect(saves).toEqual(['{"cookies":[],"origins":[{"origin":"http://localhost:3000"}]}']);
       expect(yield* Deferred.await(done)).toBe('saved');
       expect((yield* call(`/${TOKEN}/`)).status).toBe(410);
+      expect((yield* call(`/${TOKEN}/status`)).status).toBe(410);
       expect((yield* call(`/${TOKEN}/frame?after=0`)).status).toBe(410);
       expect((yield* call(`/${TOKEN}/save`, { method: 'POST', body: '{}' })).status).toBe(410);
       expect(saves).toHaveLength(1);

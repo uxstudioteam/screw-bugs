@@ -27,7 +27,9 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     over = true;
     document.body.classList.add('over');
     note.textContent = text;
+    $('intro').dataset.ended = text;
   };
+  const GONE = 'This sign-in has ended (it closes after 15 minutes without use), so nothing was saved. Ask your coding agent to start its job again for a new link.';
 
   const queue = [];
   // Inputs per request: under the server's limit (100, and 256 KB with text of up to 2000).
@@ -66,9 +68,11 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   };
 
   const frames = async () => {
+    let failures = 0;
     while (!over) {
       try {
         const r = await fetch(base + '/frame?after=' + seq, { cache: 'no-store' });
+        failures = 0;
         if (r.status === 410) return end('This sign-in has ended. You can close this tab.');
         if (r.status === 200) {
           const f = await r.json();
@@ -77,6 +81,8 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
           addr.textContent = f.url;
         } else if (r.status !== 204) await sleep(1000);
       } catch {
+        // Its server is gone (it ended, or the agent's process stopped): say so rather than wait.
+        if (++failures >= 3) return end(GONE);
         await sleep(1000);
       }
     }
@@ -220,7 +226,14 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   });
 
   // The explainer comes first; the browser shows (and its frames start) once the person starts.
-  $('start').addEventListener('click', () => {
+  $('start').addEventListener('click', async () => {
+    // Reading this takes no requests, so the sign-in may have ended meanwhile.
+    try {
+      const r = await fetch(base + '/status', { cache: 'no-store' });
+      if (!r.ok) return end(GONE);
+    } catch {
+      return end(GONE);
+    }
     document.body.classList.remove('intro');
     resize();
     frames();
@@ -285,6 +298,8 @@ export const renderSignInPage = (account: {
   readonly label: string;
   readonly about: string | undefined;
   readonly origin: string;
+  /** Whether the session file is private to the user (not on Windows, where modes do not apply). */
+  readonly privateFile: boolean;
 }): string =>
   `<!doctype html>\n${html`<html lang="en">
     <head>
@@ -333,8 +348,13 @@ export const renderSignInPage = (account: {
             </p>
             <p>
               They stay on that computer, in
-              <code>${`.screw-bugs/accounts/${account.label}.json`}</code> in the project, readable
-              only by you. Remove them any time with
+              <code>${`.screw-bugs/accounts/${account.label}.json`}</code> in the project,
+              ${
+                account.privateFile
+                  ? 'readable only by you.'
+                  : 'with the access settings of that folder (on Windows, screw-bugs cannot make the file private to you).'
+              }
+              Remove them any time with
               <code>${`npx screw-bugs accounts remove ${account.label}`}</code>.
             </p>
             <p>Passkeys and security keys don't work here; sign in with a password and a code.</p>
