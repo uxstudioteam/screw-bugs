@@ -682,7 +682,7 @@ export class Engine extends Context.Service<
         });
 
       /**
-       * The session file a job's run starts from: none without an account, else its saved
+       * The session (storage state as JSON text) a job's run starts from: none without an account, else its saved
        * session, if that may still work (see `needsSignIn`).
        */
       const sessionFor = (spec: JobSpec) =>
@@ -691,7 +691,8 @@ export class Engine extends Context.Service<
           const label = accountLabel(spec.account);
           const saved = yield* accounts.find(label);
           const why = needsSignIn(spec.account, spec.url, saved, yield* Clock.currentTimeMillis);
-          if (why === undefined && saved !== undefined) return saved.sessionPath;
+          // The text as it was checked: the file may be replaced or removed before the run opens it.
+          if (why === undefined && saved?.sessionText !== undefined) return saved.sessionText;
           return yield* new SignInNeeded({
             label,
             about: aboutOf(spec.account, saved),

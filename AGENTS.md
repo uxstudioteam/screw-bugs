@@ -125,7 +125,8 @@ All code must:
 - A job's `account` (a label, or `{label, about?, renew?}`) makes its session start from a session
   a person saved: Playwright's storage state at `.screw-bugs/accounts/<label>.json` (mode 0600, in
   a 0700 folder), listed without secrets in `.screw-bugs/accounts.json` (label, about, origin,
-  savedAt) for agents to pick from. The agent picks; screw-bugs never decides which user a test
+  savedAt) for agents to pick from. A run reads the session once, when it checks it
+  (`needsSignIn`), and starts from that text, never from the file again. The agent picks; screw-bugs never decides which user a test
   needs, never signs in by itself and never stores a password. Only a person saves a session,
   by pressing Save in the live view.
 - The live view (`renderSignInPage`) drives a headless browser of its own (`Browser.signIn`): its

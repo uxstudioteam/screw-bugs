@@ -1,6 +1,7 @@
 import { Clock, Effect, Option, Schema, type Scope } from 'effect';
 import {
   type BrowserContext,
+  type BrowserContextOptions,
   devices,
   errors,
   type CDPSession,
@@ -2929,19 +2930,37 @@ export const firstFrameAt = (page: Page) =>
  * videos of tabs the cases opened are deleted. Recording needs Playwright's ffmpeg: a session
  * with `video` that cannot be recorded fails rather than run without one.
  */
+/** A saved storage state as Playwright takes it; its cookies and origins are Playwright's own. */
+const StorageStateShape = Schema.Struct({
+  cookies: Schema.Array(Schema.Unknown),
+  origins: Schema.Array(Schema.Unknown),
+});
+
 export const newSession = (
   browser: PlaywrightBrowser,
   device: Device,
   video: { readonly dir: string; readonly path: string } | undefined,
   /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
   observed = true,
-  /** A saved session (an account's storage state file) the context starts from. */
+  /** A saved session (an account's storage state, as JSON text) the context starts from. */
   savedSession?: string,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
     const options = contextOptions(device);
     const failed = (error: unknown) => `Could not open a new browser tab: ${firstLine(error)}`;
+    // Read by the caller and checked there; Playwright takes it as an object.
+    const storageState =
+      savedSession === undefined
+        ? undefined
+        : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(StorageStateShape))(
+            savedSession,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new PageActionFailed({ message: 'The saved session is not valid.', cause }),
+            ),
+          );
     /** A context with its tab; with `record`, both are recorded. Boundary: Playwright promises. */
     const open = (record: boolean) =>
       Effect.acquireRelease(
@@ -2949,7 +2968,14 @@ export const newSession = (
           () =>
             browser.newContext({
               ...options,
-              ...(savedSession !== undefined ? { storageState: savedSession } : {}),
+              ...(storageState !== undefined
+                ? {
+                    storageState: storageState as Exclude<
+                      BrowserContextOptions['storageState'],
+                      undefined
+                    >,
+                  }
+                : {}),
               ...(record && video !== undefined
                 ? { recordVideo: { dir: video.dir, size: videoSize(options.viewport) } }
                 : {}),
