@@ -39,7 +39,7 @@ export const originOf = (url: string): string | undefined => {
  * start with none of them, and the session cannot work. A session with no cookies at all may
  * live in storage, so it counts as working.
  */
-export const sessionExpired = (session: SavedSession, nowMs: number): boolean =>
+export const sessionExpired = (session: Pick<SavedSession, 'cookies'>, nowMs: number): boolean =>
   session.cookies.length > 0 &&
   session.cookies.every((c) => c.expires > 0 && c.expires * 1000 <= nowMs);
 

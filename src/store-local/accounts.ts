@@ -12,6 +12,9 @@ const randomHex = Random.nextIntBetween(0, 2 ** 32 - 1).pipe(
 
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(AccountsFile));
 const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SavedSession));
+const decodeObject = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 /**
  * The account book on disk: `.screw-bugs/accounts.json` lists the accounts (no secrets), and
@@ -68,19 +71,29 @@ export const AccountBookLocal = (projectRoot: string) =>
 
         find: (label) =>
           Effect.gen(function* () {
-            const entry = (yield* read).accounts.find((a) => a.label === label);
-            if (entry === undefined) return undefined;
+            const listed = (yield* read).accounts.find((a) => a.label === label);
+            if (listed === undefined) return undefined;
             const file = yield* fs.readFileString(sessionPath(label)).pipe(
               Effect.flatMap((text) =>
                 decodeSession(text).pipe(Effect.map((session) => ({ text, session }))),
               ),
               Effect.orElseSucceed(() => undefined),
             );
+            // Where and when come from the session file itself, written with it in one rename:
+            // the list may be behind (a save in progress, or one whose list write failed).
+            const own = file?.session.account.label === label ? file : undefined;
             return {
-              entry,
+              entry:
+                own === undefined
+                  ? listed
+                  : {
+                      ...listed,
+                      origin: own.session.account.origin,
+                      savedAt: own.session.account.savedAt,
+                    },
               sessionPath: sessionPath(label),
-              session: file?.session,
-              sessionText: file?.text,
+              session: own?.session,
+              sessionText: own?.text,
             };
           }),
 
@@ -91,7 +104,15 @@ export const AccountBookLocal = (projectRoot: string) =>
               .pipe(Effect.mapError(failed(`Could not create ${dir}.`)));
             // A folder made by an older copy, or by hand, is made private too.
             yield* fs.chmod(dir, 0o700).pipe(Effect.ignore);
-            yield* writeAtomic(sessionPath(entry.label), session, 0o600);
+            const state = yield* decodeObject(session).pipe(
+              Effect.mapError(failed('The session to save is not a JSON object.')),
+            );
+            const account = { label: entry.label, origin: entry.origin, savedAt: entry.savedAt };
+            yield* writeAtomic(
+              sessionPath(entry.label),
+              `${JSON.stringify({ ...state, account }, null, 2)}\n`,
+              0o600,
+            );
             const others = (yield* read).accounts.filter((a) => a.label !== entry.label);
             yield* write([...others, entry]);
           }).pipe(Semaphore.withPermit(lock)),

@@ -80,6 +80,11 @@ export type AccountsFile = typeof AccountsFile.Type;
  * work. Everything else in the file is only for the browser.
  */
 export const SavedSession = Schema.Struct({
+  /**
+   * Where and when this session was signed in, written in the same file (one atomic rename) so a
+   * run never pairs a session with another one's origin; `accounts.json` only lists it.
+   */
+  account: Schema.Struct({ label: Schema.String, origin: Schema.String, savedAt: Schema.String }),
   cookies: Schema.Array(
     Schema.Struct({
       name: Schema.String,
