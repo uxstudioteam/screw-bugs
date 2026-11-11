@@ -227,7 +227,8 @@ export const share = (ms: number, of: number | undefined) =>
 
 /**
  * The script both pages start with: the theme (set before anything is painted, kept where the
- * browser allows), where the sticky top bar ends (`topEdge`), when the run started in the reader's
+ * browser allows), the Share button (shown only on a page the local report server served: `http:`
+ * on 127.0.0.1 or localhost), where the sticky top bar ends (`topEdge`), when the run started in the reader's
  * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
  * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
  * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
@@ -253,6 +254,7 @@ let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.
 const chrome=()=>{
   setTheme(r.dataset.theme);
   d.querySelectorAll('.theme').forEach(t=>{t.hidden=false});
+  if(location.protocol==='http:'&&(location.hostname==='127.0.0.1'||location.hostname==='localhost'))d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});

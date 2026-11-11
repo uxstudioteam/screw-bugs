@@ -173,11 +173,31 @@ const bugMark = (gif: string, color: string, theme: string) =>
 const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
 
 /**
+ * Where a page's Share button starts sharing its run on screw-bugs Cloud: a route of the local
+ * report server (`src/cli/share.ts`), by absolute path, so it is the server the page came from.
+ */
+export const SHARE_START_PATH = '/.screw-bugs/share/start';
+
+/**
+ * The Share button: a link to the report server's start of a share. Hidden until the page's script
+ * finds it was served by the local report server (`http:` on 127.0.0.1 or localhost): opened from
+ * disk or on a host such as screw-bugs Cloud, there is no server to share it.
+ */
+const shareButton = (jobId: string) =>
+  html`<a
+    class="share-btn"
+    href="${`${SHARE_START_PATH}?run=${encodeURIComponent(jobId)}`}"
+    title="Share this report on screw-bugs Cloud: a link anyone can open for 7 days"
+    hidden
+    >${icon('share', { size: 14, strokeWidth: 2.25 })}<span>Share</span></a
+  >`;
+
+/**
  * The top row of both pages: the brand (a link to the website), when the run started, and links (the other page, the
- * project's GitHub) with the theme switch. When the run started is in UTC, saying so, until the
+ * project's GitHub) with the Share button (see `shareButton`) and the theme switch. When the run started is in UTC, saying so, until the
  * page's script puts it in the reader's own time (see `PLAYER_JS`).
  */
-export const topBar = (startedAt: string, links: ReadonlyArray<Markup>) =>
+export const topBar = (startedAt: string, jobId: string, links: ReadonlyArray<Markup>) =>
   html`<header class="top">
     <a class="brand" href="${SITE_URL}" rel="noopener noreferrer"
       >${brandMark}<span class="brand-name">screwbugs.dev</span></a
@@ -191,7 +211,7 @@ export const topBar = (startedAt: string, links: ReadonlyArray<Markup>) =>
       <a class="gh" href="${REPO_URL}" rel="noopener noreferrer"
         >${new Markup(GITHUB_MARK)}GitHub</a
       >
-      ${themeSwitch}
+      ${shareButton(jobId)} ${themeSwitch}
     </nav>
   </header>`;
 

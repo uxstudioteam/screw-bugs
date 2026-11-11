@@ -276,8 +276,9 @@ describe('HTML report', () => {
     expect(page).toMatch(/role-actual[^]*?evidence\/02\/01-step3-failed\.png/);
     // Captioned with the name the job gave it, not the file name.
     expect(page).toMatch(/<span class="cap">\s*<span>Dashboard<\/span>/);
+    // Only the Share button links by absolute path: to the report server that served the page.
     expect(withoutGoogleFontsLinks(page)).not.toMatch(
-      /(src|href)="(\/|[a-z]+:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/))/,
+      /(src|href)="(\/(?!\.screw-bugs\/share\/start\?)|[a-z]+:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/))/,
     );
   });
 

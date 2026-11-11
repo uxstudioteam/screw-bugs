@@ -158,7 +158,9 @@ const notAFile = (link: string) =>
   link.startsWith('data:') ||
   /^https:\/\/(fonts\.(googleapis|gstatic)\.com|screwbugs\.dev|github\.com|a\.dev)\b/.test(link) ||
   link === 'walkthrough.html' ||
-  link === 'report.html';
+  link === 'report.html' ||
+  // The Share button: a route of the report server that served the page, never a file.
+  link.startsWith('/.screw-bugs/share/start?');
 
 const pages = (options?: Parameters<typeof renderHtmlReport>[1]) => ({
   report: renderHtmlReport(bundle, options),
