@@ -44,11 +44,14 @@ describe('account rules', () => {
     expect(sentTo('https://app.acme.dev', 'app.acme.dev')).toBe(true);
     expect(sentTo('https://app.acme.dev', '.acme.dev')).toBe(true);
     expect(sentTo('https://app.acme.dev', 'api.acme.dev')).toBe(false);
+    // The parent's host-only cookie goes to the parent alone.
+    expect(sentTo('https://app.acme.dev', 'acme.dev')).toBe(false);
+    expect(sentTo('https://acme.dev', 'acme.dev')).toBe(true);
     expect(sentTo('https://app.acme.dev', '.github.com')).toBe(false);
     // Hosts that only share a public suffix are other sites.
     expect(sentTo('https://shop.co.uk', 'login.co.uk')).toBe(false);
     expect(sentTo('https://me.github.io', 'other.github.io')).toBe(false);
-    expect(sentTo('https://evilacme.dev', 'acme.dev')).toBe(false);
+    expect(sentTo('https://evilacme.dev', '.acme.dev')).toBe(false);
     expect(sentTo('http://localhost:3000', 'localhost')).toBe(true);
     expect(sentTo('http://127.0.0.1:3000', 'localhost')).toBe(false);
   });
@@ -70,6 +73,7 @@ describe('account rules', () => {
           cookie('sid', 'app.acme.dev'),
           cookie('pref', '.acme.dev'),
           cookie('other', 'api.acme.dev'),
+          cookie('parent', 'acme.dev'),
           cookie('user_session', 'github.com'),
         ],
         origins: [

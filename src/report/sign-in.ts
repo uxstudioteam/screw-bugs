@@ -30,11 +30,15 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   };
 
   const queue = [];
+  // Inputs per request: under the server's limit (100, and 256 KB with text of up to 2000).
+  const BATCH = 50;
   let sending = false;
+  // Whether an input may not have reached the browser: Save then asks to check the page first.
+  let lost = false;
   const flush = async () => {
     if (sending || over || queue.length === 0) return;
     sending = true;
-    const batch = queue.splice(0, queue.length);
+    const batch = queue.splice(0, BATCH);
     try {
       const r = await fetch(base + '/input', {
         method: 'POST',
@@ -42,9 +46,13 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
         body: JSON.stringify(batch),
       });
       if (r.status === 410) end('This sign-in has ended. You can close this tab.');
+      else if (!r.ok) lost = true;
     } catch {
+      // It may or may not have been played; sending it again could type twice.
+      lost = true;
       await sleep(500);
     }
+    if (lost && !over) note.textContent = 'Some input may not have reached the browser; check the page shows what you expect.';
     sending = false;
     flush();
   };
@@ -167,6 +175,13 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     try {
       await drained();
       if (over) return;
+      if (lost) {
+        lost = false;
+        saving = false;
+        document.body.classList.remove('saving');
+        note.textContent = 'Some input did not reach the browser, so nothing was saved yet. Check the page shows you signed in, then press Save sign-in again.';
+        return;
+      }
       const r = await post('save');
       if (r.ok) return end('Saved. You can close this tab; your coding agent can start the run again.');
       if (r.status === 410) return end('This sign-in has ended. You can close this tab.');
