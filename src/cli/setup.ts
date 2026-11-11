@@ -144,7 +144,17 @@ export const mergeJsonConfig = (
   if (!isJsonObject(servers)) return UNREADABLE;
   const existing = servers[name];
   if (existing !== undefined && !isJsonObject(existing)) return UNREADABLE;
-  const entry = { ...existing, ...jsonEntry(format, launch) };
+  // A remote server's fields would keep the agent on HTTP: the entry becomes a local (stdio) one.
+  const local = Object.fromEntries(
+    Object.entries(existing ?? {}).filter(
+      ([key, value]) => !REMOTE_KEYS.has(key) || (key === 'type' && value === 'stdio'),
+    ),
+  );
+  const entry = {
+    ...local,
+    ...(existing && 'type' in existing && !('type' in local) ? { type: 'stdio' } : {}),
+    ...jsonEntry(format, launch),
+  };
   const change =
     existing === undefined
       ? 'added'
@@ -154,6 +164,9 @@ export const mergeJsonConfig = (
   const next = { ...config, [format]: { ...servers, [name]: entry } };
   return { change, text: `${JSON.stringify(next, null, 2)}\n` };
 };
+
+/** The keys of a remote (HTTP or SSE) server entry, which a local one must not keep. */
+const REMOTE_KEYS: ReadonlySet<string> = new Set(['type', 'url', 'serverUrl', 'headers']);
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -303,6 +316,8 @@ export const mergeCodexConfig = (text: string | undefined, name: string, launch:
   // A value that goes on past its line: its rest would be left behind.
   const continues = (i: number) => i >= 0 && i + 1 < lines.length && !structural[i + 1];
   if (continues(commandAt) || continues(argsAt)) return UNREADABLE;
+  // A remote server (`url = …`): Codex would keep using it, whatever command is added.
+  if (keyAt('url') >= 0) return UNREADABLE;
   const same =
     commandAt >= 0 &&
     argsAt >= 0 &&
