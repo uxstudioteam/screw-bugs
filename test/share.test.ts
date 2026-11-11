@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { ConfigProvider, Effect, FileSystem, Layer, Path } from 'effect';
+import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Path } from 'effect';
 import {
   HttpClient,
   HttpClientRequest,
@@ -20,7 +20,7 @@ import {
   typesSecret,
 } from '../src/core/index.js';
 import { listen } from '../src/cli/report-server.js';
-import { originOf, SHARE_PATHS, ShareSource } from '../src/cli/share.js';
+import { CLOUD_ANSWER_TIMEOUT, originOf, SHARE_PATHS, ShareSource } from '../src/cli/share.js';
 import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
 import {
   type CaseLedger,
@@ -174,13 +174,15 @@ interface Received {
 
 /**
  * A fake screw-bugs Cloud on a free port, speaking the upload protocol; `mode` makes it refuse the
- * share or ask for files somewhere else. Everything it got, in order.
+ * share, ask for files somewhere else or not answer its start until `release`. Everything it got,
+ * in order.
  */
-const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' = 'ok') =>
+const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' = 'ok') =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
     const origin = `http://127.0.0.1:${'port' in server.address ? server.address.port : 0}`;
     const received: Array<Received> = [];
+    const stalled = yield* Deferred.make<void>();
     yield* server.serve(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
@@ -194,6 +196,10 @@ const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' = 'ok') =>
         if (path === '/api/shares') {
           const body = (yield* request.json) as { files: Array<{ path: string }> };
           received.push({ method: 'POST', path, auth, body, size: 0 });
+          if (mode === 'stall') {
+            yield* Deferred.await(stalled);
+            return HttpServerResponse.text('Stopped', { status: 503 });
+          }
           if (mode === 'refuse')
             return HttpServerResponse.jsonUnsafe(
               { error: 'daily_limit', message: 'You can share 10 reports a day.' },
@@ -222,11 +228,23 @@ const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' = 'ok') =>
         });
       }).pipe(Effect.orDie),
     );
-    return { origin, received };
+    return { origin, received, release: Deferred.succeed(stalled, undefined) };
   });
 
-/** A runs folder with the run's files, served with sharing on, to the Cloud at `cloud`. */
-const sharing = (cloud: string, run: ReportBundle = bundle) =>
+/**
+ * A runs folder with the run's files, served with sharing on, to the Cloud at `cloud`. `video`
+ * makes the run's video something other than a plain file (by default, a file).
+ */
+const sharing = (
+  cloud: string,
+  run: ReportBundle = bundle,
+  video: (place: {
+    readonly file: string;
+    readonly runs: string;
+    readonly dir: string;
+  }) => Effect.Effect<void, unknown, FileSystem.FileSystem> = ({ file }) =>
+    FileSystem.FileSystem.use((fs) => fs.writeFile(file, VIDEO)),
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -235,7 +253,7 @@ const sharing = (cloud: string, run: ReportBundle = bundle) =>
     yield* fs.makeDirectory(path.join(dir, 'evidence', '01'), { recursive: true });
     yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
     yield* fs.writeFile(path.join(dir, 'evidence', '01', '01-step4-failed.png'), PNG);
-    yield* fs.writeFile(path.join(dir, 'video', 'session-1.webm'), VIDEO);
+    yield* video({ file: path.join(dir, 'video', 'session-1.webm'), runs, dir });
     const base = yield* listen(runs, 0).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -404,6 +422,78 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       expect(page.status).toBe(502);
       expect(text).toContain('asked for an upload somewhere else');
       expect(cloud.received.map((r) => r.method)).toEqual(['POST']);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    'never uploads a file a symlink brings in from outside the run, or that Cloud would not take',
+    () =>
+      Effect.gen(function* () {
+        const cases = [
+          // A file of the user's, outside the runs folder.
+          ({ file, runs }: { file: string; runs: string; dir: string }) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const secret = `${runs}-private.webm`;
+              yield* fs.writeFileString(secret, 'private');
+              yield* fs.symlink(secret, file);
+            }),
+          // A file inside the run that Cloud does not take (JSON), under a name it does.
+          ({ file, dir }: { file: string; runs: string; dir: string }) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              yield* fs.writeFileString(`${dir}/ledger.json`, '{"private":true}');
+              yield* fs.symlink(`${dir}/ledger.json`, file);
+            }),
+          // The video's folder, a link to a folder outside the run.
+          ({ runs, dir }: { file: string; runs: string; dir: string }) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const elsewhere = `${runs}-elsewhere`;
+              yield* fs.makeDirectory(elsewhere);
+              yield* fs.writeFileString(`${elsewhere}/session-1.webm`, 'private');
+              yield* fs.remove(`${dir}/video`, { recursive: true });
+              yield* fs.symlink(elsewhere, `${dir}/video`);
+            }),
+        ];
+        for (const plant of cases) {
+          const cloud = yield* fakeCloud();
+          const { base, get } = yield* sharing(cloud.origin, bundle, plant);
+          const { back } = yield* confirm(get, base, cloud.origin);
+          expect(location((yield* settle(get, location(back))).page)).toBe(
+            `${cloud.origin}/shares/abc`,
+          );
+          expect((cloud.received[0]!.body as { files: unknown }).files).toEqual([
+            { path: 'evidence/01/01-step4-failed.png', size: 8 },
+          ]);
+          expect(cloud.received.filter((r) => r.method === 'PUT').map((r) => r.path)).toEqual([
+            '/api/shares/abc/files/evidence/01/01-step4-failed.png',
+          ]);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect('gives up on a Cloud that stops answering, and uploads one share at a time', () =>
+    Effect.gen(function* () {
+      const cloud = yield* fakeCloud('stall');
+      const { base, get } = yield* sharing(cloud.origin);
+      const { back } = yield* confirm(get, base, cloud.origin);
+      const progress = location(back);
+      // Wait until the upload has asked Cloud to start.
+      while (cloud.received.length === 0) yield* TestClock.withLive(Effect.sleep('10 millis'));
+      // A second share waits for the first; its ticket stays good until then.
+      const second = yield* confirm(get, base, cloud.origin);
+      expect(second.back.status).toBe(409);
+      expect(yield* (yield* get(progress)).text).toContain('http-equiv="refresh"');
+      yield* TestClock.adjust(CLOUD_ANSWER_TIMEOUT);
+      const { page, text } = yield* settle(get, progress);
+      expect(page.status).toBe(502);
+      expect(text).toContain('stopped answering');
+      // Now the second one can go ahead.
+      const again = new URLSearchParams({ state: second.state, ticket: TICKET, api: cloud.origin });
+      expect((yield* get(`${SHARE_PATHS.callback}?${again}`)).status).toBe(303);
+      // Let the fake Cloud's held requests end, so its server can close.
+      yield* cloud.release;
     }).pipe(Effect.scoped),
   );
 
