@@ -103,14 +103,28 @@ describe('what a share holds', () => {
       `https://example.test/?token=${HIDDEN}`,
     );
     expect(scrubText('See https://example.test/?token=abc)def]ghi" now.')).toBe(
-      `See https://example.test/?token=${HIDDEN}" now.`,
+      `See https://example.test/?token=${HIDDEN} now.`,
     );
     expect(scrubText('https://us)er:p]w@a.dev/x')).toBe('https://a.dev/x');
-    expect(scrubText('Open <https://a.dev/?key=k1>, "https://a.dev/?key=k2".')).toBe(
-      `Open <https://a.dev/?key=${HIDDEN}>, "https://a.dev/?key=${HIDDEN}".`,
+    // Ending in such characters, or made of them: hidden whole, with the punctuation after it.
+    expect(scrubText('See https://example.test/?token=abc)]}! now')).toBe(
+      `See https://example.test/?token=${HIDDEN} now`,
     );
+    expect(scrubText('See https://example.test/?token=)]}. now')).toBe(
+      `See https://example.test/?token=${HIDDEN} now`,
+    );
+    // With nothing to hide, the sentence keeps its punctuation.
+    expect(scrubText('See (https://a.dev/x?lang=en).')).toBe('See (https://a.dev/x?lang=en).');
+    expect(scrubText('Open <https://a.dev/?key=k1>, "https://a.dev/?key=k2".')).toBe(
+      `Open <https://a.dev/?key=${HIDDEN} "https://a.dev/?key=${HIDDEN}`,
+    );
+    // Punctuation after a URL that ends with a secret may be the secret's: it goes with it.
     expect(scrubText('Failed at https://a.dev/?sig=abc, then (https://b.dev/?code=1).')).toBe(
-      `Failed at https://a.dev/?sig=${HIDDEN}, then (https://b.dev/?code=${HIDDEN}).`,
+      `Failed at https://a.dev/?sig=${HIDDEN} then (https://b.dev/?code=${HIDDEN}`,
+    );
+    // After one that ends otherwise, it stays.
+    expect(scrubText('HTTP 500 at https://a.dev/?session=s1&x=1. Then https://u:p@a.dev/.')).toBe(
+      `HTTP 500 at https://a.dev/?session=${HIDDEN}&x=1. Then https://a.dev/.`,
     );
   });
 
