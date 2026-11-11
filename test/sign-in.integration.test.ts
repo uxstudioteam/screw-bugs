@@ -20,7 +20,7 @@ const BrowserState = Schema.Struct({
 });
 import { AccountBookLocal } from '../src/store-local/index.js';
 import { NotifierSilent, storageAt, tempRoot } from './fakes.js';
-import { found, fixtureUrl, useFixtureSite } from './browser-fixture.js';
+import { found, fixtureUrl, heldClosed, useFixtureSite } from './browser-fixture.js';
 
 /** Frames until one fits `wanted`; fails after `tries` waits. */
 const frameWhere = (live: SignInBrowser, wanted: (frame: SignInFrame) => boolean, tries = 20) =>
@@ -139,6 +139,13 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
         expect(yield* icon([`${origin}/moved`])).toBeUndefined();
         expect(yield* icon([`${origin}/sign-in`])).toBeUndefined();
         expect(yield* icon([`${origin}/big.png`])).toBeUndefined();
+        // A response refused on its headers is closed, even with its body still coming.
+        const closed = heldClosed.count;
+        expect(yield* icon([`${origin}/held`])).toBeUndefined();
+        yield* Effect.sleep('50 millis').pipe(
+          Effect.repeat({ until: () => heldClosed.count > closed, times: 40 }),
+        );
+        expect(heldClosed.count).toBe(closed + 1);
         // The first that works, after those that do not.
         expect(yield* icon([`${origin}/big.png`, `${origin}/pic.png`])).toMatch(/^data:image\/png/);
       }).pipe(Effect.provide(NodeHttpClient.layerNodeHttp)),
