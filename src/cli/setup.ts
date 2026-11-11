@@ -8,7 +8,7 @@ import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 
 /** The coding agents `setup` registers the MCP server with, each in the project's own config. */
-export type AgentId = 'claude' | 'codex' | 'cursor' | 'vscode';
+export type AgentId = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode';
 
 /** How an agent's project config holds MCP servers. */
 type ConfigFormat =
@@ -17,13 +17,17 @@ type ConfigFormat =
   /** JSON with the servers under `servers`, each with a `type` (VS Code). */
   | 'servers'
   /** TOML with a `[mcp_servers.<name>]` table per server (Codex). */
-  | 'toml';
+  | 'toml'
+  /** OpenCode's JSON: the servers under `mcp` (or `mcp.servers`), each with a command array. */
+  | 'opencode';
 
 export interface Agent {
   readonly id: AgentId;
   readonly name: string;
   /** The project config's path, relative to the project, as parts. */
   readonly file: ReadonlyArray<string>;
+  /** Another name for the same config, used instead when only it is there (`opencode.jsonc`). */
+  readonly alternate?: ReadonlyArray<string>;
   /** The agent's command; on the PATH, it counts as installed. */
   readonly binary: string;
   /** Files or folders in a project that show the agent is used there. */
@@ -63,6 +67,15 @@ export const AGENTS: ReadonlyArray<Agent> = [
     binary: 'code',
     markers: ['.vscode'],
     format: 'servers',
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    file: ['opencode.json'],
+    alternate: ['opencode.jsonc'],
+    binary: 'opencode',
+    markers: ['.opencode', 'opencode.json', 'opencode.jsonc'],
+    format: 'opencode',
   },
 ];
 
@@ -167,6 +180,55 @@ export const mergeJsonConfig = (
 
 /** The keys of a remote (HTTP or SSE) server entry, which a local one must not keep. */
 const REMOTE_KEYS: ReadonlySet<string> = new Set(['type', 'url', 'serverUrl', 'headers']);
+
+/** OpenCode's entry for a local server: one command array. */
+const opencodeEntry = (launch: Launch) => ({
+  type: 'local',
+  command: [launch.command, ...launch.args],
+});
+
+/** The keys of an OpenCode remote server entry. */
+const OPENCODE_REMOTE_KEYS: ReadonlySet<string> = new Set(['type', 'url', 'headers', 'oauth']);
+
+/**
+ * `text` (OpenCode's `opencode.json`, or none) with the server's entry set. OpenCode 2 keeps
+ * servers under `mcp.servers` and still reads the older `mcp.<name>`: the file's own layout is
+ * kept, and a new file gets the older one, which every version reads. Every other key is kept, and
+ * a remote entry becomes a local one. Not plain JSON (`opencode.jsonc` allows comments), or a
+ * shape it does not expect: `unreadable`.
+ */
+export const mergeOpencodeConfig = (
+  text: string | undefined,
+  name: string,
+  launch: Launch,
+): Merge => {
+  const parsed: Option.Option<{ readonly [key: string]: unknown }> =
+    text === undefined || text.trim() === '' ? Option.some({}) : decodeJsonObject(text);
+  if (Option.isNone(parsed)) return UNREADABLE;
+  const config = parsed.value;
+  const mcp = config['mcp'] ?? {};
+  if (!isJsonObject(mcp)) return UNREADABLE;
+  const nested = mcp['servers'];
+  if (nested !== undefined && !isJsonObject(nested)) return UNREADABLE;
+  const servers = nested ?? mcp;
+  const existing = servers[name];
+  if (existing !== undefined && !isJsonObject(existing)) return UNREADABLE;
+  const local = Object.fromEntries(
+    Object.entries(existing ?? {}).filter(
+      ([key, value]) => !OPENCODE_REMOTE_KEYS.has(key) || (key === 'type' && value === 'local'),
+    ),
+  );
+  const entry = { ...local, ...opencodeEntry(launch) };
+  const change =
+    existing === undefined
+      ? 'added'
+      : JSON.stringify(entry) === JSON.stringify(existing)
+        ? 'unchanged'
+        : 'updated';
+  const nextServers = { ...servers, [name]: entry };
+  const next = { ...config, mcp: nested ? { ...mcp, servers: nextServers } : nextServers };
+  return { change, text: `${JSON.stringify(next, null, 2)}\n` };
+};
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -336,10 +398,16 @@ export const mergeCodexConfig = (text: string | undefined, name: string, launch:
 };
 
 /** The entry to add by hand, for a config `setup` left alone. */
-export const entryToAdd = (agent: Agent, launch: Launch): string =>
-  agent.format === 'toml'
-    ? [`[mcp_servers.${SERVER_NAME}]`, ...tomlLines(launch)].join('\n')
-    : `"${SERVER_NAME}": ${JSON.stringify(jsonEntry(agent.format, launch))}`;
+export const entryToAdd = (agent: Agent, launch: Launch): string => {
+  switch (agent.format) {
+    case 'toml':
+      return [`[mcp_servers.${SERVER_NAME}]`, ...tomlLines(launch)].join('\n');
+    case 'opencode':
+      return `"${SERVER_NAME}": ${JSON.stringify(opencodeEntry(launch))}`;
+    default:
+      return `"${SERVER_NAME}": ${JSON.stringify(jsonEntry(agent.format, launch))}`;
+  }
+};
 
 /** What Playwright downloads: its ffmpeg (for video), or its Chromium (when no browser is found). */
 export type Download = 'ffmpeg' | 'chromium';
@@ -494,9 +562,18 @@ const setUpAgent = (projectRoot: string, agent: Agent, launch: Launch) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const file = path.join(projectRoot, ...agent.file);
-    const relative = path.join(...agent.file);
-    const exists = yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+    const there = (parts: ReadonlyArray<string>) =>
+      fs.exists(path.join(projectRoot, ...parts)).pipe(Effect.orElseSucceed(() => false));
+    // The usual file, unless only its alternate is there.
+    const parts =
+      agent.alternate !== undefined &&
+      !(yield* there(agent.file)) &&
+      (yield* there(agent.alternate))
+        ? agent.alternate
+        : agent.file;
+    const file = path.join(projectRoot, ...parts);
+    const relative = path.join(...parts);
+    const exists = yield* there(parts);
     const text = exists ? yield* fs.readFileString(file).pipe(Effect.option) : Option.some('');
     const leftAlone = (change: 'unreadable' | 'failed'): AgentSetup => ({
       id: agent.id,
@@ -509,7 +586,9 @@ const setUpAgent = (projectRoot: string, agent: Agent, launch: Launch) =>
     const merge =
       agent.format === 'toml'
         ? mergeCodexConfig(text.value, SERVER_NAME, launch)
-        : mergeJsonConfig(text.value, agent.format, SERVER_NAME, launch);
+        : agent.format === 'opencode'
+          ? mergeOpencodeConfig(text.value, SERVER_NAME, launch)
+          : mergeJsonConfig(text.value, agent.format, SERVER_NAME, launch);
     if (merge.change === 'unreadable') return leftAlone('unreadable');
     if (merge.change !== 'unchanged') {
       const written = yield* writeWhole(file, merge.text).pipe(

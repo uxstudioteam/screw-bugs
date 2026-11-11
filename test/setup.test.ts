@@ -12,6 +12,7 @@ import {
   launchFor,
   mergeCodexConfig,
   mergeJsonConfig,
+  mergeOpencodeConfig,
   PlaywrightDownloads,
   Setup,
 } from '../src/cli/setup.js';
@@ -258,6 +259,65 @@ describe('mergeCodexConfig', () => {
   it('ignores other servers that mention screw-bugs in their values', () => {
     const text = '[mcp_servers.other]\nargs = ["screw-bugs"]\n';
     expect(mergeCodexConfig(text, 'screw-bugs', launch).change).toBe('added');
+  });
+});
+
+describe('mergeOpencodeConfig', () => {
+  const command = ['npx', '-y', 'screw-bugs@next', 'mcp'];
+
+  it('gives a new file the layout every OpenCode reads', () => {
+    const merged = mergeOpencodeConfig(undefined, 'screw-bugs', launch);
+    expect(merged.change).toBe('added');
+    expect(merged.change !== 'unreadable' && JSON.parse(merged.text)).toEqual({
+      mcp: { 'screw-bugs': { type: 'local', command } },
+    });
+  });
+
+  it("keeps the file's layout, its other keys and the entry's own", () => {
+    const text = JSON.stringify({
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {
+        servers: {
+          other: { type: 'local', command: ['x'] },
+          'screw-bugs': {
+            type: 'remote',
+            url: 'https://example.com/mcp',
+            oauth: {},
+            enabled: true,
+          },
+        },
+      },
+    });
+    const merged = mergeOpencodeConfig(text, 'screw-bugs', launch);
+    expect(merged.change).toBe('updated');
+    expect(merged.change !== 'unreadable' && JSON.parse(merged.text)).toEqual({
+      $schema: 'https://opencode.ai/config.json',
+      mcp: {
+        servers: {
+          other: { type: 'local', command: ['x'] },
+          'screw-bugs': { enabled: true, type: 'local', command },
+        },
+      },
+    });
+    const again = merged.change !== 'unreadable' ? merged.text : '';
+    expect(mergeOpencodeConfig(again, 'screw-bugs', launch)).toEqual({
+      change: 'unchanged',
+      text: again,
+    });
+    const flat = JSON.stringify({ mcp: { other: { type: 'local', command: ['x'] } } });
+    const added = mergeOpencodeConfig(flat, 'screw-bugs', launch);
+    expect(added.change !== 'unreadable' && JSON.parse(added.text)).toEqual({
+      mcp: {
+        other: { type: 'local', command: ['x'] },
+        'screw-bugs': { type: 'local', command },
+      },
+    });
+  });
+
+  it('leaves alone what is not plain JSON of the expected shape', () => {
+    for (const text of ['// mine\n{}', '{"mcp": []}', '{"mcp": {"servers": 1}}']) {
+      expect(mergeOpencodeConfig(text, 'screw-bugs', launch).change).toBe('unreadable');
+    }
   });
 });
 
