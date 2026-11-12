@@ -43,8 +43,9 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - Clicking the video in the report or the walkthrough plays or pauses it, as the play button does.
 
-- The walkthrough's script lists what the run did and leaves out the checks that held (`Expect …`
-  steps); a check that decided its case still shows. The note under the page is gone.
+- The walkthrough's script lists what the run did and leaves out the checks (`Expect …` steps),
+  also one that decided its case: that case says why under its title, and in "Did not pass". The
+  note under the page is gone.
 
 - Doctor's passing `update` check no longer repeats the version (the `version` check has it); it
   says `Up to date`, `No newer version known` or `Update check off`.

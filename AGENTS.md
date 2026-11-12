@@ -117,8 +117,8 @@ All code must:
   the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
-- `walkthrough.html` (the video with its steps as a clickable script; checks that held are left out, a check that
-  decided its case stays) is written with
+- `walkthrough.html` (the video with its steps as a clickable script; checks are left out, and a case a check
+  decided says why under its title) is written with
   `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just
   before it; the report links it only when it was written. `screw-bugs walkthrough` writes only
   the walkthrough, never the report, and only for a run that may have its own `report.html`. Never

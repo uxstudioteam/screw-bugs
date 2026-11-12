@@ -217,7 +217,7 @@ describe('walkthrough', () => {
     expect(row(page, 'note-1')).not.toContain('data-box');
   });
 
-  it('leaves out checks that held, but keeps the one that decided a case', () => {
+  it('leaves out checks, also one that decided its case, which says why under its title', () => {
     const [note, saved] = ledger.cases;
     const [noteCase, savedCase] = job.spec.cases ?? [];
     const checked = renderWalkthrough(
@@ -248,8 +248,9 @@ describe('walkthrough', () => {
       ),
     );
     expect(checked).not.toContain('id="wt-note-4"');
-    expect(checked).toContain('Script · 5 actions');
-    expect(row(checked, 'saved-2')).toContain('Expect the text');
+    expect(checked).toContain('Script · 4 actions');
+    expect(checked).not.toContain('id="wt-saved-2"');
+    expect(checked).not.toContain('Expect the text');
     expect(checked).not.toContain('Statuses decided by code');
   });
 
@@ -418,7 +419,7 @@ describe('walkthrough', () => {
     });
   });
 
-  it('lists the cases that did not pass, and says why at the step that decided it', () => {
+  it('lists the cases that did not pass, and says why under the case a check decided', () => {
     const from = page.indexOf('class="wt-problems"');
     const top = page.slice(from, page.indexOf('</section>', from));
     expect(top).toContain('The note shows in the list');
@@ -426,10 +427,10 @@ describe('walkthrough', () => {
     expect(top).toContain('data-s="2"');
     expect(top).toContain('data-t="0.9"');
     expect(top).toContain(ledger.cases[1]!.reason!.replaceAll('"', '&quot;'));
-    const decided = row(page, 'saved-2');
-    expect(decided).toContain('st-decided');
-    expect(decided).toContain('class="wt-why s-failed"');
-    expect(decided).toContain('The text did not appear within 5 s.');
+    const from2 = page.indexOf('id="wt-saved"');
+    const block = page.slice(from2, page.indexOf('</ol>', from2));
+    expect(block).toContain('class="wt-why s-failed wt-case-why"');
+    expect(block).toContain('The text did not appear within 5 s.');
   });
 
   it('links back to the report', () => {

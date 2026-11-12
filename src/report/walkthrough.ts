@@ -565,7 +565,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   </li>`;
 };
 
-/** Steps that only check the page, left out of the walkthrough's script unless one decided the case. */
+/** Steps that only check the page, left out of the walkthrough's script, even one that decided its case. */
 const checks: ReadonlySet<Step['action']> = new Set([
   'expectText',
   'expectNoText',
@@ -573,9 +573,12 @@ const checks: ReadonlySet<Step['action']> = new Set([
   'expectLink',
 ]);
 
-/** The steps the walkthrough lists: what the run did, plus a check only where it decided the case. */
+/**
+ * The steps the walkthrough lists: what the run did. A case a check decided says why under its
+ * title instead, and in the cases that did not pass.
+ */
 const scriptSteps = (view: CaseView): ReadonlyArray<StepView> =>
-  view.steps.filter((s) => s.state === 'decided' || !checks.has(s.step.action));
+  view.steps.filter((s) => !checks.has(s.step.action));
 
 const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
