@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-12
+
 ### Added
 
 - `screw-bugs setup`: one command (`npx -y screw-bugs@latest setup`) sets a project up. It adds the
@@ -88,4 +90,6 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/commits/main
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/uxstudioteam/screw-bugs/releases/tag/v0.1.0
