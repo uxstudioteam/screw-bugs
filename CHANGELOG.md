@@ -6,6 +6,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Node.js 22.19 or newer is now required (was 22.13), as screw-bugs' own HTTP library needs. On
+  older Node, the report server crashed on the first page it served (`ERR_HTTP_CONTENT_LENGTH_MISMATCH`),
+  so report and walkthrough links went dead and commands gave file paths. The launcher and `doctor`
+  now say to update Node instead.
+
 ## [0.1.2] - 2026-11-13
 
 ### Added
