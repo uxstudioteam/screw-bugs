@@ -452,13 +452,13 @@ body:not(.intro) .intro-only { display: none; }
    Opacity and transform only, from the styles' resting state (so without animations the card is
    simply there); a CSS animation, so it stays smooth while Rive's runtime loads. The reports'
    reduced-motion rule turns it off. */
-.card { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); animation: card-in 400ms var(--ease-out) both; }
-.card > * { animation: card-part-in 300ms var(--ease-out) both; }
-.card > :nth-child(1) { animation-delay: 100ms; }
-.card > :nth-child(2) { animation-delay: 150ms; }
-.card > :nth-child(3) { animation-delay: 200ms; }
-.card > :nth-child(4) { animation-delay: 250ms; }
-.card > :nth-child(5) { animation-delay: 300ms; }
+.card { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); animation: card-in 300ms var(--ease-out) both; }
+.card > * { animation: card-part-in 250ms var(--ease-out) both; }
+.card > :nth-child(1) { animation-delay: 80ms; }
+.card > :nth-child(2) { animation-delay: 120ms; }
+.card > :nth-child(3) { animation-delay: 160ms; }
+.card > :nth-child(4) { animation-delay: 200ms; }
+.card > :nth-child(5) { animation-delay: 240ms; }
 @keyframes card-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
 @keyframes card-part-in { from { opacity: 0; transform: translateY(8px); } }
 /* The bug kicks the lock in place of a still: where the person prefers less motion, none. */
