@@ -91,12 +91,12 @@ export const favicon = html`<link
 />`;
 
 /**
- * Geist and Geist Mono from Google Fonts, in exactly the weights the type scale uses (Geist 400,
- * 500 and 700; Geist Mono 400 and 500). Offline, or where Google cannot be reached, the pages use
+ * Geist and Geist Mono from Google Fonts, in exactly the weights the pages use (Geist 400,
+ * 500, 600 for the sign-in page's menu bar, and 700; Geist Mono 400 and 500). Offline, or where Google cannot be reached, the pages use
  * the system fonts after them in `--sans` and `--mono`. The CSPs allow these two hosts only.
  */
 const GOOGLE_FONTS_CSS =
-  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;500&display=swap';
+  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap';
 
 export const webFonts = html`<link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -170,12 +170,8 @@ const bugMark = (gif: string, color: string, theme: string) =>
     <img src="${gif}" alt=""
   /></picture>`;
 
-const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
-
-/** The brand: the bug and the website's name, a link to the website (the sign-in page's). */
-export const brandLink = html`<a class="brand" href="${SITE_URL}" rel="noopener noreferrer"
-  >${brandMark}<span class="brand-name">screwbugs.dev</span></a
->`;
+/** The bug of each theme (`bugMark`), for the top bars. */
+export const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
 
 /**
  * Where a page's Share button starts sharing its run on screw-bugs Cloud: a route of the local
