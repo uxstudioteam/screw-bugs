@@ -6,7 +6,7 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-11-12
+## [0.1.2] - 2026-11-13
 
 ### Added
 
@@ -18,6 +18,27 @@ All notable changes to screw-bugs are listed here. The format follows
   Set `SCREW_BUGS_SIGN_IN_HOST` (such as to a Tailscale IP) to sign in from another device. Only the
   app's own cookies and storage are kept, readable by the user alone; `renew` asks for a fresh
   sign-in, and `screw-bugs accounts` lists or removes accounts.
+
+### Changed
+
+- On a wide screen, the walkthrough's fullscreen button no longer takes the browser's whole
+  screen: it lays the page out as fullscreen did (the video as big as fits, the step playing as a
+  caption, the script hidden) inside the window, and the button or Escape brings the page back.
+  On a phone it is still real fullscreen.
+
+- Clicking the video in the report or the walkthrough plays or pauses it, as the play button does.
+
+- On a wide screen, clicking the walkthrough's video (or its big play button) opens it large in
+  the page, as the fullscreen button does, and plays it; once open, a click plays or pauses it.
+
+- The walkthrough's script lists what the run did and leaves out the checks (`Expect …` steps),
+  also one that decided its case: that case says why under its title, and in "Did not pass". The
+  note under the page is gone.
+
+## [0.1.1] - 2026-11-12
+
+### Added
+
 - `screw-bugs setup`: one command (`npx -y screw-bugs@latest setup`) sets a project up. It adds the
   MCP server to the project config of each coding agent it finds (Claude Code's `.mcp.json`,
   Codex's `.codex/config.toml`, Cursor's `.cursor/mcp.json`, VS Code's `.vscode/mcp.json`, OpenCode's `opencode.json`; or the
@@ -45,20 +66,6 @@ All notable changes to screw-bugs are listed here. The format follows
   `<meta name="generator">`, and the report's run details name it when it differs.
 
 ### Changed
-
-- On a wide screen, the walkthrough's fullscreen button no longer takes the browser's whole
-  screen: it lays the page out as fullscreen did (the video as big as fits, the step playing as a
-  caption, the script hidden) inside the window, and the button or Escape brings the page back.
-  On a phone it is still real fullscreen.
-
-- Clicking the video in the report or the walkthrough plays or pauses it, as the play button does.
-
-- On a wide screen, clicking the walkthrough's video (or its big play button) opens it large in
-  the page, as the fullscreen button does, and plays it; once open, a click plays or pauses it.
-
-- The walkthrough's script lists what the run did and leaves out the checks (`Expect …` steps),
-  also one that decided its case: that case says why under its title, and in "Did not pass". The
-  note under the page is gone.
 
 - Doctor's passing `update` check no longer repeats the version (the `version` check has it); it
   says `Up to date`, `No newer version known` or `Update check off`.
@@ -112,6 +119,7 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/uxstudioteam/screw-bugs/releases/tag/v0.1.0
