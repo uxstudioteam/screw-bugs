@@ -128,7 +128,7 @@ export class Engine extends Context.Service<
     readonly writeWalkthrough: (jobId: JobId) => Effect.Effect<string, RunNotFound | StorageFailed>;
     /**
      * The report bundle of a run as it is now, with the agent's write-up if it gave one, naming
-     * its `walkthrough.html` when the run folder has one.
+     * its `walkthrough.html` when the run folder has one beside its own `report.html`.
      */
     readonly bundle: (jobId: JobId) => Effect.Effect<ReportBundle, RunNotFound | StorageFailed>;
     /**
@@ -755,9 +755,11 @@ export class Engine extends Context.Service<
             const job = yield* storage.readJob(jobId);
             const { bundle } = yield* assemble(job, yield* status(jobId));
             // Names the walkthrough as the written report does, when the run has one: a share
-            // built from this bundle shows it only then.
+            // built from this bundle shows it only then. Only beside the run's own report: a
+            // walkthrough left by a run that died before writing it belongs to no report.
             const walkthrough = yield* storage.probe(jobId, runFiles.walkthrough, 0);
-            return walkthrough === undefined
+            const report = yield* storage.probe(jobId, runFiles.html, 0);
+            return walkthrough === undefined || report === undefined
               ? bundle
               : { ...bundle, files: { ...bundle.files, walkthrough: runFiles.walkthrough } };
           }),

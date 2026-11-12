@@ -1930,6 +1930,10 @@ layer(NodeServices.layer)('Engine', (it) => {
         yield* engine.awaitRun(jobId);
         expect((yield* engine.bundle(jobId)).files.walkthrough).toBe('walkthrough.html');
         const runDir = (yield* Storage).runDir(jobId);
+        // A walkthrough without the run's own report (the run died between the two) is left out.
+        yield* FileSystem.FileSystem.use((fs) => fs.rename(`${runDir}/report.html`, `${runDir}/r`));
+        expect((yield* engine.bundle(jobId)).files.walkthrough).toBeUndefined();
+        yield* FileSystem.FileSystem.use((fs) => fs.rename(`${runDir}/r`, `${runDir}/report.html`));
         yield* FileSystem.FileSystem.use((fs) => fs.remove(`${runDir}/walkthrough.html`));
         expect((yield* engine.bundle(jobId)).files.walkthrough).toBeUndefined();
       }).pipe(
