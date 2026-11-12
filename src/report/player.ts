@@ -237,8 +237,8 @@ export const share = (ms: number, of: number | undefined) =>
  * element gets the class `focus` instead, the page laying itself out as fullscreen would without
  * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
  * while it is), the space bar, a click on the video (plays or pauses it, as the play button does;
- * with `expand`, where `inPage()` holds, a click on the video or its big play button first lays it
- * out that way and plays),
+ * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
+ * video or its big play button first lays it out that way and plays),
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play). `none` stops the
@@ -331,7 +331,7 @@ const player=(p,o)=>{
   const api=!!(d.fullscreenEnabled&&screen.requestFullscreen),inPage=()=>!!o.inPage&&(o.inPage()||!api);
   const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()};
   let back=0;const focus=on=>{if(on)back=scrollY;screen.classList.toggle('focus',on);scrollTo({top:on?0:back,behavior:'auto'});mark()};
-  const grow=()=>{if(!o.expand||!inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
+  const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
   d.addEventListener('fullscreenchange',mark);
