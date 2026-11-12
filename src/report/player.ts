@@ -1,6 +1,7 @@
 import type { ReportBundle } from '../schema/index.js';
 import type { Assets } from './assets.js';
 import { html, icon, safeRelative, type Value } from './markup.js';
+import { THEME_BUTTON_JS } from './menu-bar.js';
 import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
 
 /*
@@ -227,8 +228,8 @@ export const share = (ms: number, of: number | undefined) =>
 
 /**
  * The script both pages start with: the theme (set before anything is painted, kept where the
- * browser allows), the Share button (shown only on a page the local report server served: `http:`
- * on 127.0.0.1 or localhost), where the sticky top bar ends (`topEdge`), when the run started in the reader's
+ * browser allows, and the menu bar's theme button, `THEME_BUTTON_JS`), the Share button (shown only on a page the local report server served: `http:`
+ * on 127.0.0.1 or localhost), where the sticky menu bar ends (`topEdge`), when the run started in the reader's
  * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
  * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
  * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
@@ -251,22 +252,21 @@ export const share = (ms: number, of: number | undefined) =>
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-const topEdge=()=>{const b=d.querySelector('.top');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
+const topEdge=()=>{const b=d.querySelector('.menubar');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
 const pad=n=>String(n).padStart(2,'0');
 const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
-const setTheme=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};
 let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.theme=theme;
+${THEME_BUTTON_JS}
 const chrome=()=>{
-  setTheme(r.dataset.theme);
-  d.querySelectorAll('.theme').forEach(t=>{t.hidden=false});
+  d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
   if(location.protocol==='http:'&&(location.hostname==='127.0.0.1'||location.hostname==='localhost'))d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});
-    e.textContent=p.month+' '+p.day+', '+p.year+' '+String.fromCharCode(183)+' '+p.hour+':'+p.minute;
+    const y=d.createElement('span');y.className='year';y.textContent=', '+p.year;
+    e.replaceChildren(p.month+' '+p.day,y,' '+String.fromCharCode(183)+' '+p.hour+':'+p.minute);
     e.title=new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'long'}).format(t)}catch(x){}
   });
-  d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;setTheme(b.dataset.themeSet);try{localStorage.setItem(K,b.dataset.themeSet)}catch(x){}});
   d.querySelectorAll('.prompt').forEach(p=>{
     const t=p.querySelector('.prompt-text'),b=p.querySelector('.prompt-more');if(!t||!b)return;
     const fits=()=>{if(!p.classList.contains('open'))b.hidden=t.scrollHeight<=t.clientHeight+1};

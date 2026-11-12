@@ -1,10 +1,11 @@
+import { menuBarStyles } from './menu-bar.js';
 import { CROP_WIDE } from './view.js';
 
 /*
  * The styles both pages share: the report and the walkthrough. Colors are tokens with a light and
  * a dark set (greys are Radix Olive, the accent is screw-bugs' lime), plus shadcn/ui's `--input`
  * (a switch's track when off) and `--ring` (the focus ring) mapped onto them: the system's choice by
- * default (`prefers-color-scheme`), or the reader's from the theme switch (`data-theme` on the
+ * default (`prefers-color-scheme`), or the reader's from the theme button (`data-theme` on the
  * root, set by the page's script). Lime is only ever a fill behind dark text. Recordings,
  * screenshots and the marks drawn over them keep their colors in both themes.
  *
@@ -92,37 +93,17 @@ q.value { quotes: "\\201C" "\\201D"; }
 .label { margin: 0 0 10px; font: var(--t-small-strong); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1, h2, h3, h4 { text-wrap: balance; }
 
-/* Header: brand, when, links; the theme switch. It stays on top while the page scrolls, \`--bar\`
-   high: whatever else sticks goes under it. */
-.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: var(--t-mono); color: var(--header); }
-.brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
-.brand:hover { color: var(--muted); }
-.brand:hover .brand-name { text-decoration: underline; }
-/* The bug, the one of the page's theme, at 1.5 px per cell of its 15-cell grid: 3 device pixels
-   per cell on a 2x screen, so it is exact there, and its cells stay hard-edged (pixelated) on any.
-   About the height of the wordmark's two lines of capitals. */
-.bug { display: block; flex: none; width: 22.5px; height: 22.5px; }
+/* The menu bar (\`menu-bar.ts\`). It stays on top while the page scrolls, \`--bar\` high (as it is):
+   whatever else sticks goes under it. */
+${menuBarStyles}
+/* The bug of the page's theme, and brand logos (logos.ts), in their own colors. */
+.bug { display: block; flex: none; width: 24px; height: 24px; }
 .bug img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-/* Brand logos (logos.ts): in their own colors, left of the words that name them. */
 .logo { display: block; flex: none; }
 .bug-dark, .gh-dark { display: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.bug-light, .gh-light) { display: none; } :root:not([data-theme="light"]) :is(.bug-dark, .gh-dark) { display: block; } }
 :root[data-theme="dark"] :is(.bug-light, .gh-light) { display: none; }
 :root[data-theme="dark"] :is(.bug-dark, .gh-dark) { display: block; }
-.links a.gh { display: inline-flex; align-items: center; gap: 6px; }
-.when { justify-self: center; white-space: nowrap; }
-.links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.links a { color: inherit; text-decoration: none; }
-.links a:hover { color: var(--muted); text-decoration: underline; }
-.links .sep { width: 1px; height: 12px; background: currentColor; opacity: .7; }
-/* A toggle group, like the player's speed buttons, smaller. */
-.share-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 4px; padding: 0 12px; border-radius: 999px; background: var(--accent); color: var(--on-accent) !important; font: var(--t-control); text-decoration: none !important; }
-.share-btn:hover { filter: brightness(.95); }
-.share-btn[hidden] { display: none; }
-.theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
-.theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
-.theme button:hover { color: var(--text); background: var(--subtle-hover); }
-.theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font: var(--t-prompt); color: var(--muted); }
@@ -273,13 +254,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 @container fig (width < ${CROP_WIDE.frame}px) { :is(.shot, .crop) .v-wide { display: none; } }
 @container fig (width >= ${CROP_WIDE.frame}px) { :is(.shot, .crop) .v-narrow { display: none; } }
 
+@media (min-width: 768px) { :root { --bar: 72px; } }
 @media (max-width: 680px) {
-  /* Two rows: the brand and when; the links and the theme switch. */
-  :root { --bar: 76px; }
-  .top { grid-template-columns: 1fr auto; gap: 2px 12px; align-content: center; padding: 0 16px; }
-  .when { justify-self: end; }
-  .links { grid-column: 1 / -1; justify-self: stretch; justify-content: flex-start; }
-  .links .theme { margin-left: auto; }
   .speed button { min-width: 36px; }
 }
 @media (max-width: 900px) {
@@ -288,7 +264,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 }
 @media print {
   html { background: #fff; }
-  .theme, .mk-switch, .controls { display: none; }
+  .mk-switch, .controls { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 `;

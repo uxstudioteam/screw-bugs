@@ -12,7 +12,6 @@ import {
   safeRelative,
   statusIcon,
   textParts,
-  topBar,
   type Value,
   webFonts,
 } from './markup.js';
@@ -27,6 +26,7 @@ import {
   toggleButton,
 } from './player.js';
 import { CHROME_LOGO } from './logos.js';
+import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, viewerShot } from './shots.js';
 import { styles } from './styles.js';
@@ -967,7 +967,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
       <body>
         ${scriptTag}
         <div class="${`rp device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? [html`<a href="${walkthrough}">Walkthrough</a>`] : [])}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined)}
           <header class="rp-head">
             <h1>${reportHeading(bundle)}</h1>
             <ul class="meta" aria-label="Run">

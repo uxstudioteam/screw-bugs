@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-XpBlbRe2NwenWQteQtHC/8uFtvWx2obkmid2y7u7Xms=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-+YetKjDiEWOecNNqjQk7iN2g8Gp8ZntZv2w3cXLx31M=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -104,37 +104,55 @@ q.value { quotes: "\201C" "\201D"; }
 .label { margin: 0 0 10px; font: var(--t-small-strong); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1, h2, h3, h4 { text-wrap: balance; }
 
-/* Header: brand, when, links; the theme switch. It stays on top while the page scrolls, `--bar`
-   high: whatever else sticks goes under it. */
-.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: var(--bar); padding: 0 32px; background: var(--bg); font: var(--t-mono); color: var(--header); }
-.brand { display: inline-flex; align-items: center; gap: 8px; justify-self: start; color: inherit; text-decoration: none; }
-.brand:hover { color: var(--muted); }
-.brand:hover .brand-name { text-decoration: underline; }
-/* The bug, the one of the page's theme, at 1.5 px per cell of its 15-cell grid: 3 device pixels
-   per cell on a 2x screen, so it is exact there, and its cells stay hard-edged (pixelated) on any.
-   About the height of the wordmark's two lines of capitals. */
-.bug { display: block; flex: none; width: 22.5px; height: 22.5px; }
+/* The menu bar (`menu-bar.ts`). It stays on top while the page scrolls, `--bar` high (as it is):
+   whatever else sticks goes under it. */
+
+.menubar { --l-text: #303030; --l-muted: #636363; --l-icon: #000000; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .menubar { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; } }
+:root[data-theme="dark"] .menubar { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; }
+.menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 13px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
+.capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.menubar .brand { grid-column: 1; justify-self: start; gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; color: inherit; text-decoration: none; }
+.menubar .mid { grid-column: 2; min-width: 0; padding: 0 16px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; white-space: nowrap; }
+.menubar .ends { grid-column: 3; justify-self: end; flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
+.menubar .ends a:not(.share-btn) { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.menubar .ends a:not(.share-btn):hover { color: var(--l-muted); }
+.menubar .ends .logo, .menubar .ends .icon { width: 16px; height: 16px; }
+.menubar .ends .page .icon { color: var(--l-icon); }
+.menubar .gh .logo path { fill: var(--l-icon); }
+.menubar .from-640, .menubar .from-1280 { display: none; }
+.menubar .theme { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--l-text); cursor: pointer; }
+.menubar .theme:hover { background: color-mix(in srgb, var(--l-text) 8%, transparent); }
+.menubar .theme .t-light, .menubar .theme .t-dark, :root[data-theme="light"] .menubar .theme .t-system, :root[data-theme="dark"] .menubar .theme .t-system { display: none; }
+:root[data-theme="light"] .menubar .theme .t-light, :root[data-theme="dark"] .menubar .theme .t-dark { display: block; }
+.menubar .share-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 32px; padding: 0 16px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 14px/20px var(--sans); letter-spacing: -0.02em; text-decoration: none; white-space: nowrap; }
+.menubar .share-btn:hover { filter: brightness(.95); }
+/* Three capsules on a phone: the brand by its bug alone, the date without its year, Share by its
+   icon (each still named for screen readers). */
+@media (max-width: 639px) {
+  .menubar.with-mid .brand { padding: 0 8px; }
+  .menubar.with-mid :is(.brand-name, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.with-mid .share-btn { width: 32px; padding: 0; }
+  .menubar .when .year { display: none; }
+}
+/* The reports' bar is sticky over a dense page: it keeps the page's background behind it, so no
+   text runs between the capsules (the sign-in page's, over a page that does not scroll under it,
+   stays see-through). */
+.menubar.solid { background: var(--bg); }
+@media (min-width: 400px) { .menubar .ends { gap: 8px; } }
+@media (min-width: 640px) { .menubar .from-640 { display: inline; } .menubar .share-btn { padding: 0 20px; } }
+@media (min-width: 768px) { .menubar { height: 72px; padding: 0 32px; } .menubar .ends { gap: 12px; } .menubar .share-btn { padding: 0 28px; } }
+@media (min-width: 1280px) { .menubar .from-1280 { display: inline; } }
+@media print { .menubar .theme, .menubar .share-btn { display: none; } }
+
+/* The bug of the page's theme, and brand logos (logos.ts), in their own colors. */
+.bug { display: block; flex: none; width: 24px; height: 24px; }
 .bug img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
-/* Brand logos (logos.ts): in their own colors, left of the words that name them. */
 .logo { display: block; flex: none; }
 .bug-dark, .gh-dark { display: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.bug-light, .gh-light) { display: none; } :root:not([data-theme="light"]) :is(.bug-dark, .gh-dark) { display: block; } }
 :root[data-theme="dark"] :is(.bug-light, .gh-light) { display: none; }
 :root[data-theme="dark"] :is(.bug-dark, .gh-dark) { display: block; }
-.links a.gh { display: inline-flex; align-items: center; gap: 6px; }
-.when { justify-self: center; white-space: nowrap; }
-.links { justify-self: end; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.links a { color: inherit; text-decoration: none; }
-.links a:hover { color: var(--muted); text-decoration: underline; }
-.links .sep { width: 1px; height: 12px; background: currentColor; opacity: .7; }
-/* A toggle group, like the player's speed buttons, smaller. */
-.share-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-left: 4px; padding: 0 12px; border-radius: 999px; background: var(--accent); color: var(--on-accent) !important; font: var(--t-control); text-decoration: none !important; }
-.share-btn:hover { filter: brightness(.95); }
-.share-btn[hidden] { display: none; }
-.theme { display: inline-flex; margin-left: 4px; padding: 2px; border-radius: 999px; background: var(--subtle); }
-.theme button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
-.theme button:hover { color: var(--text); background: var(--subtle-hover); }
-.theme button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
 /* What was asked, in quotes, clamped; "read full prompt" opens it in place. */
 .prompt { margin: 0 auto; max-width: 46em; text-align: center; font: var(--t-prompt); color: var(--muted); }
@@ -285,13 +303,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 @container fig (width < 560px) { :is(.shot, .crop) .v-wide { display: none; } }
 @container fig (width >= 560px) { :is(.shot, .crop) .v-narrow { display: none; } }
 
+@media (min-width: 768px) { :root { --bar: 72px; } }
 @media (max-width: 680px) {
-  /* Two rows: the brand and when; the links and the theme switch. */
-  :root { --bar: 76px; }
-  .top { grid-template-columns: 1fr auto; gap: 2px 12px; align-content: center; padding: 0 16px; }
-  .when { justify-self: end; }
-  .links { grid-column: 1 / -1; justify-self: stretch; justify-content: flex-start; }
-  .links .theme { margin-left: auto; }
   .speed button { min-width: 36px; }
 }
 @media (max-width: 900px) {
@@ -300,7 +313,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 }
 @media print {
   html { background: #fff; }
-  .theme, .mk-switch, .controls { display: none; }
+  .mk-switch, .controls { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 
@@ -510,22 +523,27 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
       <body>
         <script>(()=>{const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-const topEdge=()=>{const b=d.querySelector('.top');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
+const topEdge=()=>{const b=d.querySelector('.menubar');return b?Math.max(0,b.getBoundingClientRect().bottom):0};
 const pad=n=>String(n).padStart(2,'0');
 const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
-const setTheme=m=>{r.dataset.theme=m;d.querySelectorAll('[data-theme-set]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeSet===m)))};
 let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.theme=theme;
+const themeCycle=(b,key)=>{
+  const r=document.documentElement,T=['light','dark','system'],N={light:'Light theme',dark:'Dark theme',system:'Theme from system'};
+  const at=()=>{const i=T.indexOf(r.dataset.theme);return i<0?2:i};
+  const show=()=>{const i=at();b.setAttribute('aria-label',N[T[i]]+'. Switch to '+N[T[(i+1)%3]].toLowerCase());b.title=N[T[i]]};
+  show();
+  b.addEventListener('click',()=>{const m=T[(at()+1)%3];r.dataset.theme=m;if(key)try{localStorage.setItem(key,m)}catch(e){}show()});
+};
 const chrome=()=>{
-  setTheme(r.dataset.theme);
-  d.querySelectorAll('.theme').forEach(t=>{t.hidden=false});
+  d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
   if(location.protocol==='http:'&&(location.hostname==='127.0.0.1'||location.hostname==='localhost'))d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});
-    e.textContent=p.month+' '+p.day+', '+p.year+' '+String.fromCharCode(183)+' '+p.hour+':'+p.minute;
+    const y=d.createElement('span');y.className='year';y.textContent=', '+p.year;
+    e.replaceChildren(p.month+' '+p.day,y,' '+String.fromCharCode(183)+' '+p.hour+':'+p.minute);
     e.title=new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeStyle:'long'}).format(t)}catch(x){}
   });
-  d.addEventListener('click',e=>{const b=e.target.closest('[data-theme-set]');if(!b)return;setTheme(b.dataset.themeSet);try{localStorage.setItem(K,b.dataset.themeSet)}catch(x){}});
   d.querySelectorAll('.prompt').forEach(p=>{
     const t=p.querySelector('.prompt-text'),b=p.querySelector('.prompt-more');if(!t||!b)return;
     const fits=()=>{if(!p.classList.contains('open'))b.hidden=t.scrollHeight<=t.clientHeight+1};
@@ -702,62 +720,42 @@ d.addEventListener('DOMContentLoaded',()=>{
 });
 })();</script>
         <div class="rp device-desktop" style="--ar:1.6 / 1;--arw:1.6">
-          <header class="top">
-    <a class="brand" href="https://screwbugs.dev" rel="noopener noreferrer"
+          <header class="menubar with-mid solid">
+    <a class="brand capsule" href="https://screwbugs.dev" target="_blank" rel="noopener noreferrer"
       ><picture class="bug bug-light"
     ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%231D1D1D%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
     <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAB0dHQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJkAEAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAHR0dAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAB0dHQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt=""
   /></picture><picture class="bug bug-dark"
     ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%2396F011%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
     <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAJbwEQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJkAEAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAlvARAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt=""
-  /></picture><span class="brand-name">screwbugs.dev</span></a
+  /></picture><span class="brand-name">screw bugs</span></a
     >
-    <time class="when" datetime="2026-10-29T10:48:58.000Z">Oct 29, 2026 · 10:48 UTC</time>
-    <nav class="links" aria-label="Links">
-      
-      <a class="gh" href="https://github.com/uxstudioteam/screw-bugs" rel="noopener noreferrer"
-        ><svg class="logo gh-light" width="14" height="14" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="#1b1f23" fill-rule="evenodd" clip-rule="evenodd" d="M512 0C229.12 0 0 229.12 0 512c0 226.56 146.56 417.92 350.08 485.76 25.6 4.48 35.2-10.88 35.2-24.32 0-12.16-.64-52.48-.64-95.36-128.64 23.68-161.92-31.36-172.16-60.16-5.76-14.72-30.72-60.16-52.48-72.32-17.92-9.6-43.52-33.28-.64-33.92 40.32-.64 69.12 37.12 78.72 52.48 46.08 77.44 119.68 55.68 149.12 42.24 4.48-33.28 17.92-55.68 32.64-68.48-113.92-12.8-232.96-56.96-232.96-252.8 0-55.68 19.84-101.76 52.48-137.6-5.12-12.8-23.04-65.28 5.12-135.68 0 0 42.88-13.44 140.8 52.48 40.96-11.52 84.48-17.28 128-17.28s87.04 5.76 128 17.28c97.92-66.56 140.8-52.48 140.8-52.48 28.16 70.4 10.24 122.88 5.12 135.68 32.64 35.84 52.48 81.28 52.48 137.6 0 196.48-119.68 240-233.6 252.8 18.56 16 34.56 46.72 34.56 94.72 0 68.48-.64 123.52-.64 140.8 0 13.44 9.6 29.44 35.2 24.32C877.44 929.92 1024 737.92 1024 512 1024 229.12 794.88 0 512 0"/></svg><svg class="logo gh-dark" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg>GitHub</a
-      >
-      <a
+    <div class="mid capsule"><time class="when" datetime="2026-10-29T10:48:58.000Z"
+      >Oct 29<span class="year">, 2026</span> · 10:48 UTC</time
+    ></div>
+    <nav class="ends capsule" aria-label="Links"><a
+    class="gh"
+    href="https://github.com/uxstudioteam/screw-bugs"
+    target="_blank" rel="noopener noreferrer"
+    aria-label="uxstudioteam/screw-bugs on GitHub"
+    ><svg class="logo gh-light" width="14" height="14" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="#1b1f23" fill-rule="evenodd" clip-rule="evenodd" d="M512 0C229.12 0 0 229.12 0 512c0 226.56 146.56 417.92 350.08 485.76 25.6 4.48 35.2-10.88 35.2-24.32 0-12.16-.64-52.48-.64-95.36-128.64 23.68-161.92-31.36-172.16-60.16-5.76-14.72-30.72-60.16-52.48-72.32-17.92-9.6-43.52-33.28-.64-33.92 40.32-.64 69.12 37.12 78.72 52.48 46.08 77.44 119.68 55.68 149.12 42.24 4.48-33.28 17.92-55.68 32.64-68.48-113.92-12.8-232.96-56.96-232.96-252.8 0-55.68 19.84-101.76 52.48-137.6-5.12-12.8-23.04-65.28 5.12-135.68 0 0 42.88-13.44 140.8 52.48 40.96-11.52 84.48-17.28 128-17.28s87.04 5.76 128 17.28c97.92-66.56 140.8-52.48 140.8-52.48 28.16 70.4 10.24 122.88 5.12 135.68 32.64 35.84 52.48 81.28 52.48 137.6 0 196.48-119.68 240-233.6 252.8 18.56 16 34.56 46.72 34.56 94.72 0 68.48-.64 123.52-.64 140.8 0 13.44 9.6 29.44 35.2 24.32C877.44 929.92 1024 737.92 1024 512 1024 229.12 794.88 0 512 0"/></svg><svg class="logo gh-dark" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#fff" fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z"/></svg><span class="words from-1280">uxstudioteam/screw-bugs</span></a
+  ><button
+    class="theme"
+    type="button"
+    aria-label="Theme from system. Switch to light theme"
+    title="Theme from system"
+    hidden
+  >
+    <span class="t-system"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></span
+    ><span class="t-light"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span
+    ><span class="t-dark"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></span>
+  </button><a
     class="share-btn"
     href="/.screw-bugs/share/start?run=20261029-104857-3f9a"
     title="Share this report on screw-bugs Cloud: a link anyone can open for 7 days"
     hidden
-    ><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg><span>Share</span></a
-  > <div
-  class="theme"
-  id="theme"
-  role="group"
-  aria-label="Color theme"
-  hidden
->
-  <button
-    type="button"
-    data-theme-set="light"
-    aria-pressed="false"
-    aria-label="Light theme"
-    title="Light theme"
-  >
-    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-  </button><button
-    type="button"
-    data-theme-set="dark"
-    aria-pressed="false"
-    aria-label="Dark theme"
-    title="Dark theme"
-  >
-    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
-  </button><button
-    type="button"
-    data-theme-set="system"
-    aria-pressed="true"
-    aria-label="Theme from system"
-    title="Theme from system"
-  >
-    <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-  </button>
-</div>
-    </nav>
+    ><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg><span class="share-word">Share</span></a
+  ></nav>
   </header>
           <header class="rp-head">
             <h1>a.dev</h1>

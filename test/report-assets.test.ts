@@ -211,8 +211,9 @@ describe('asset base URL', () => {
     for (const file of [runFiles.ledger, runFiles.job, runFiles.evidence, runFiles.findings])
       expect(report).toContain(`href="${BASE}${file}">${file}</a>`);
     // The pages link each other relatively: the host serves them side by side.
-    expect(report).toContain('<a href="walkthrough.html">Walkthrough</a>');
-    expect(walkthrough).toContain('<a class="wt-report" href="report.html">Full report</a>');
+    expect(report).toMatch(/<a\s+class="page"\s+href="walkthrough.html"/);
+    expect(walkthrough).toMatch(/<a\s+class="page"\s+href="report.html"/);
+    expect(walkthrough).toContain('<span class="words from-640">Full report</span>');
   });
 
   it('lets images and media, and nothing else, load from its origin', () => {

@@ -27,6 +27,7 @@ import {
   formatTimecode,
   fragmentSeconds,
 } from '../src/report/view.js';
+import { menuBarStyles } from '../src/report/menu-bar.js';
 import { styles } from '../src/report/styles.js';
 import {
   type Box,
@@ -351,11 +352,12 @@ describe('HTML report', () => {
     expect(page).toContain('@media (prefers-color-scheme: dark) { :root:not([data-theme="light"])');
     // With script: the switch, hidden until the script shows it, sets data-theme.
     expect(page).toContain(':root[data-theme="dark"]');
-    expect(page).toMatch(/<div\s+class="theme"\s+id="theme"[^>]*hidden\s*>/);
-    for (const theme of ['light', 'dark', 'system'])
-      expect(page).toContain(`data-theme-set="${theme}"`);
+    expect(page).toMatch(/<button\s+class="theme"\s+type="button"[^>]*hidden\s*>/);
+    // It cycles light, dark and the system's, as the sign-in page's does.
+    expect(REPORT_SCRIPT).toContain("T=['light','dark','system']");
+    expect(REPORT_SCRIPT).toContain('themeCycle(b,K)');
     // The choice is kept where the browser allows, and a page from disk that forbids it still works.
-    expect(REPORT_SCRIPT).toContain('try{localStorage.setItem');
+    expect(REPORT_SCRIPT).toContain('if(key)try{localStorage.setItem(key,m)}catch(e){}');
     expect(REPORT_SCRIPT).toContain('try{theme=localStorage.getItem');
     // Both themes define every color the statuses, the accent and the text use.
     const [light, dark] = [
@@ -378,22 +380,25 @@ describe('HTML report', () => {
       for (const theme of [light, dark]) expect(theme).toContain(token);
   });
 
-  it('names the theme buttons, which are icons', () => {
-    for (const [theme, name] of [
-      ['light', 'Light theme'],
-      ['dark', 'Dark theme'],
-      ['system', 'Theme from system'],
+  it('names the theme button, which shows an icon per theme, and what it switches to', () => {
+    expect(page).toMatch(
+      /class="theme"\s+type="button"\s+aria-label="Theme from system\. Switch to light theme"\s+title="Theme from system"/,
+    );
+    for (const theme of ['system', 'light', 'dark'])
+      expect(page).toMatch(new RegExp(`<span class="t-${theme}"><svg class="icon"`));
+    for (const name of [
+      "N={light:'Light theme',dark:'Dark theme',system:'Theme from system'}",
+      "'. Switch to '",
     ])
-      expect(page).toMatch(
-        new RegExp(
-          `data-theme-set="${theme}"\\s+aria-pressed="(true|false)"\\s+aria-label="${name}"\\s+title="${name}"\\s*>\\s*<svg class="icon"`,
-        ),
-      );
+      expect(REPORT_SCRIPT).toContain(name);
     expect(page).not.toMatch(/>(Light|Dark|Auto)<\/button/);
   });
 
   it('shows the animated bug of the page theme in the top bar, still where motion is reduced', () => {
-    const brand = page.slice(page.indexOf('<a class="brand"'), page.indexOf('class="when"'));
+    const brand = page.slice(
+      page.indexOf('<a class="brand capsule"'),
+      page.indexOf('class="when"'),
+    );
     // One inline GIF per theme, decorative, at 3 device pixels per cell of its 15-cell grid on a 2x
     // screen, hard-edged on any.
     expect(brand).toContain(`src="${BUG_GIF_ON_LIGHT}"`);
@@ -403,12 +408,12 @@ describe('HTML report', () => {
     expect(brand.match(/<img\s+src="data:image\/gif;base64,[^"]+"\s+alt=""\s*\/>/g)).toHaveLength(
       2,
     );
-    expect(page).toContain('.bug { display: block; flex: none; width: 22.5px; height: 22.5px; }');
-    // The bug and the wordmark link to the website.
+    expect(page).toContain('.bug { display: block; flex: none; width: 24px; height: 24px; }');
+    // The bug and the wordmark link to the website, in a new tab, as on the sign-in page.
     expect(brand).toMatch(
-      /^<a class="brand" href="https:\/\/screwbugs\.dev" rel="noopener noreferrer"/,
+      /^<a class="brand capsule" href="https:\/\/screwbugs\.dev" target="_blank" rel="noopener noreferrer"/,
     );
-    expect(brand).toContain('<span class="brand-name">screwbugs.dev</span></a');
+    expect(brand).toContain('<span class="brand-name">screw bugs</span></a');
     // With less motion, the first frame as an SVG in the GIF's color.
     for (const color of [BUG_DARK, BUG_LIME])
       expect(brand).toContain(
@@ -444,9 +449,13 @@ describe('HTML report', () => {
   });
 
   it('keeps the top bar on top and fades the cases where they go under it or out of view', () => {
-    expect(page).toMatch(
-      /\.top \{ position: sticky; top: 0; z-index: 10;[^}]*background: var\(--bg\)/,
-    );
+    expect(page).toMatch(/\.menubar \{ position: sticky; top: 0; z-index: 10;/);
+    expect(page).toContain('.menubar.solid { background: var(--bg); }');
+    expect(page).toMatch(/<header class="menubar with-mid solid">/);
+    // --bar is the bar's own height: 56 px, 72 px from 768 px wide.
+    expect(page).toContain('--bar: 56px;');
+    expect(page).toContain('@media (min-width: 768px) { :root { --bar: 72px; } }');
+    expect(page).toContain('.menubar { height: 72px; padding: 0 32px; }');
     expect(page).toMatch(
       /\.rp-sticky \{ --stuck: calc\(var\(--bar\) \+ 20px\);[^}]*position: sticky; top: var\(--stuck\);/,
     );
@@ -1619,7 +1628,12 @@ describe('report typography', () => {
 
   it('sets type from the scale: medium is 500, never 600; 700 and letter-spacing only where due', () => {
     const page = renderHtmlReport(bundle);
-    const all = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    // The menu bar takes its type from screw-bugs Cloud's landing page (600 and tight tracking);
+    // the rest of the page from the scale.
+    const all = page
+      .slice(page.indexOf('<style>'), page.indexOf('</style>'))
+      .replace(menuBarStyles, '');
+    expect(page).toContain(menuBarStyles);
     expect(all).not.toMatch(/font-weight: 600|font: 600/);
     expect(all).toContain('--t-title: 700 28px/36px var(--sans); --ls-title: -0.9px;');
     expect(all).toContain('--t-lead: 700 20px/26px var(--sans); --ls-lead: -0.5px;');

@@ -1,14 +1,5 @@
-import {
-  brandMark,
-  favicon,
-  html,
-  icon as icon_,
-  Markup,
-  REPO_URL,
-  SITE_URL,
-  webFonts,
-} from './markup.js';
-import { GITHUB_MARK } from './logos.js';
+import { favicon, html, icon as icon_, Markup, webFonts } from './markup.js';
+import { githubLink, menuBar, THEME_BUTTON_JS, themeButton } from './menu-bar.js';
 import { styles } from './styles.js';
 import { cspHash } from './sha256.js';
 
@@ -258,17 +249,10 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     end('Cancelled. Nothing was saved. You can close this tab.');
   });
 
-  // The theme: light, dark or the system's, in turn, as on screw-bugs Cloud's menu bar; the button
-  // shows the current one (the reports' tokens follow \`data-theme\`).
-  const root = document.documentElement, themes = ['light', 'dark', 'system'];
-  const names = { light: 'Light theme', dark: 'Dark theme', system: 'Theme from system' };
-  $('theme').addEventListener('click', (e) => {
-    const now = themes.indexOf(root.dataset.theme || 'system');
-    const theme = themes[(now + 1) % themes.length], after = themes[(now + 2) % themes.length];
-    root.dataset.theme = theme;
-    e.currentTarget.setAttribute('aria-label', names[theme] + '. Switch to ' + names[after].toLowerCase());
-    e.currentTarget.title = names[theme];
-  });
+  // The theme: light, dark or the system's, in turn, as on screw-bugs Cloud's menu bar (the
+  // reports' tokens follow \`data-theme\`). Not kept: each sign-in is a new origin.
+  ${THEME_BUTTON_JS}
+  themeCycle(document.querySelector('.menubar .theme'));
 
   // The animation: the bug waits by a lock, and kicks it open when the person starts. It plays
   // with Rive's runtime from its CDN (taken only with the hash it was published with) and the file
@@ -394,7 +378,7 @@ export const SIGN_IN_CSP =
 const signInStyles = /* css */ `
 html, body { height: 100%; }
 body { display: flex; flex-direction: column; background: var(--bg); }
-.top { grid-template-columns: 1fr auto 1fr; padding: 0 24px; }
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; height: 56px; padding: 0 24px; background: var(--bg); font: var(--t-mono); color: var(--header); }
 .top .what { justify-self: center; white-space: nowrap; }
 .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; font: var(--t-control); cursor: pointer; }
 .pill.primary { background: var(--accent); color: var(--on-accent); font-weight: 500; }
@@ -404,30 +388,8 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 .app-icon { display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 6px; background: var(--subtle); color: var(--muted); font: var(--t-small-strong); text-transform: uppercase; }
 .app-icon img { width: 100%; height: 100%; object-fit: contain; }
 
-/* The explainer: the animation beside a card that says what is about to happen. */
-/* The menu bar of screw-bugs Cloud's landing page, without Sign in: see-through, its two ends in
-   frosted capsules, in the landing's own colors (\`--l-*\`, which differ a little from the reports'). */
-.intro-only.top { --l-text: #303030; --l-muted: #636363; --l-icon: #000000; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .intro-only.top { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; } }
-:root[data-theme="dark"] .intro-only.top { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; }
-.intro-only.top { display: flex; justify-content: space-between; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 13px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
-.capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-.intro-only .brand { gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; }
-.intro-only .brand:hover { color: inherit; }
-.intro-only .bug { width: 24px; height: 24px; }
-.intro-only .ends { flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
-.intro-only .gh { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.intro-only .gh:hover { color: var(--l-muted); }
-.intro-only .gh .logo { width: 16px; height: 16px; }
-.intro-only .gh .logo path { fill: var(--l-icon); }
-.intro-only .gh .repo { display: none; }
-@media (min-width: 400px) { .intro-only .ends { gap: 8px; } }
-@media (min-width: 640px) { .intro-only .gh .repo { display: inline; } }
-@media (min-width: 768px) { .intro-only.top { height: 72px; padding: 0 32px; } .intro-only .ends { gap: 12px; } }
-#theme { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--l-text); cursor: pointer; }
-#theme:hover { background: color-mix(in srgb, var(--l-text) 8%, transparent); }
-#theme .t-light, #theme .t-dark, :root[data-theme="light"] #theme .t-system, :root[data-theme="dark"] #theme .t-system { display: none; }
-:root[data-theme="light"] #theme .t-light, :root[data-theme="dark"] #theme .t-dark { display: block; }
+/* The explainer: the menu bar (\`menu-bar.ts\`), and the animation beside a card that says what is
+   about to happen. */
 #intro { display: none; }
 .intro #intro { display: flex; flex: 1; align-items: center; justify-content: center; gap: 40px; padding: 24px 24px 88px; overflow: auto; }
 .intro .live { display: none !important; }
@@ -494,9 +456,6 @@ body:not(.intro) .intro-only { display: none; }
 }
 `;
 
-/** The project on GitHub, as the menu bar names it: `owner/name`. */
-const REPO = REPO_URL.replace('https://github.com/', '');
-
 /** Exactly the script its hash allows: no whitespace around it. */
 const scriptTag = new Markup(`<script>${SIGN_IN_SCRIPT}</script>`);
 
@@ -537,31 +496,10 @@ export const renderSignInPage = (account: {
       </style>
     </head>
     <body class="intro">
-      <header class="top intro-only">
-        <a class="brand capsule" href="${SITE_URL}" target="_blank" rel="noopener noreferrer"
-          >${brandMark}screw bugs</a
-        >
-        <nav class="ends capsule" aria-label="Links">
-          <a
-            class="gh"
-            href="${REPO_URL}"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="${`${REPO} on GitHub`}"
-            >${new Markup(GITHUB_MARK)}<span class="repo">${REPO}</span></a
-          >
-          <button
-            id="theme"
-            type="button"
-            aria-label="Theme from system. Switch to light theme"
-            title="Theme from system"
-          >
-            <span class="t-system">${icon_('monitor', { size: 16 })}</span
-            ><span class="t-light">${icon_('sun', { size: 16 })}</span
-            ><span class="t-dark">${icon_('moon', { size: 16 })}</span>
-          </button>
-        </nav>
-      </header>
+      ${menuBar({
+        className: 'intro-only',
+        ends: html`${githubLink(640)}${themeButton(false)}`,
+      })}
       <main id="intro">
         <div id="art" class="art" aria-hidden="true"><canvas></canvas></div>
         <section class="card" aria-labelledby="intro-title">
