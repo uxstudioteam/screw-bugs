@@ -150,13 +150,20 @@ describe('the player clock and the meta row', () => {
   it('says when the run started in the reader’s own time, and in UTC without script', () => {
     for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
       const iso = bundle.startedAt;
-      expect(page).toContain(`<time class="when" datetime="${iso}">${formatDate(iso)}</time>`);
+      // Its year apart, which a phone leaves out.
+      const [, day, year, rest] = /^(.+?)(, \d{4})( .*)$/.exec(formatDate(iso))!;
+      const time = page.slice(page.indexOf('<time class="when"'), page.indexOf('</time'));
+      expect(time.replace(/\s+>/g, '>').replace(/>\n\s*/g, '>')).toBe(
+        `<time class="when" datetime="${iso}">${day}<span class="year">${year}</span>${rest}`,
+      );
       expect(formatDate(iso)).toMatch(/ UTC$/);
     }
     // The shared script: the same form in the browser's zone, the full date and zone as its title.
     expect(PLAYER_JS).toContain("d.querySelectorAll('time.when[datetime]')");
     expect(PLAYER_JS).toContain("hourCycle:'h23'");
     expect(PLAYER_JS).toContain('String.fromCharCode(183)');
+    expect(PLAYER_JS).toContain("y.className='year'");
+    expect(renderHtmlReport(bundle)).toContain('.menubar .when .year { display: none; }');
     expect(PLAYER_JS).toContain("timeStyle:'long'");
   });
 
@@ -308,19 +315,22 @@ describe('the heading', () => {
 });
 
 describe('icons', () => {
-  it('puts GitHub’s mark, one per theme, left of the GitHub link’s word on both pages', () => {
+  it('puts GitHub’s mark, one per theme, left of the repository’s name on both pages', () => {
     for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
-      const link = page.slice(
-        page.indexOf('<a class="gh"'),
-        page.indexOf('</a', page.indexOf('<a class="gh"')),
+      const start = page.lastIndexOf('<a', page.indexOf('class="gh"'));
+      const link = page.slice(start, page.indexOf('</a', start));
+      expect(link).toMatch(
+        /^<a\s+class="gh"\s+href="https:\/\/github\.com\/uxstudioteam\/screw-bugs"\s+target="_blank"\s+rel="noopener noreferrer"\s+aria-label="uxstudioteam\/screw-bugs on GitHub"/,
       );
-      expect(link).toMatch(/^<a class="gh" href="https:\/\/github\.com\/uxstudioteam\/screw-bugs"/);
       // Dark ink for the light theme, white for the dark one; decorative, then the word.
       expect(link).toMatch(
         /<svg class="logo gh-light"[^>]*aria-hidden="true"><path fill="#1b1f23"/,
       );
       expect(link).toMatch(/<svg class="logo gh-dark"[^>]*aria-hidden="true"><path fill="#fff"/);
-      expect(link).toMatch(/<\/svg>GitHub$/);
+      // The name only on a wide screen; below, the mark alone, named by its label.
+      expect(link).toMatch(
+        /<\/svg><span class="words from-1280">uxstudioteam\/screw-bugs<\/span>$/,
+      );
       // Shown by the page's theme, the reader's choice included, as the brand bug is.
       expect(page).toContain(
         ':root[data-theme="dark"] :is(.bug-light, .gh-light) { display: none; }',

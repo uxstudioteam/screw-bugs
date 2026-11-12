@@ -18,7 +18,6 @@ import {
   statusIcon,
   statusTag,
   textParts,
-  topBar,
   webFonts,
 } from './markup.js';
 import {
@@ -32,6 +31,7 @@ import {
 } from './player.js';
 import type { IconName } from './icons.js';
 import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
+import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { styles } from './styles.js';
 import {
@@ -756,7 +756,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
       <body>
         ${scriptTag}
         <div class="${`wt device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, [html`<a class="wt-report" href="${report}">Full report</a>`])}
+          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Full report', icon: 'file-text' })}
           ${promptBlock(spec.instructions)}
           ${
             ledger.error

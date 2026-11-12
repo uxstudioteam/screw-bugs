@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
 import { actionLabel, stepAction, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
+import { menuBarStyles } from '../src/report/menu-bar.js';
 import { sha256, base64 } from '../src/report/sha256.js';
 import { TARGET_UNPLACED } from '../src/core/index.js';
 import {
@@ -168,7 +169,10 @@ describe('walkthrough', () => {
   });
 
   it('sets type from the same scale as the report, in Geist with system fallbacks, never 600', () => {
-    const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    // Outside the menu bar, whose type is screw-bugs Cloud's landing page's.
+    const css = page
+      .slice(page.indexOf('<style>'), page.indexOf('</style>'))
+      .replace(menuBarStyles, '');
     expect(css).toContain('--sans: "Geist", ui-sans-serif, system-ui, sans-serif;');
     expect(css).toContain('--mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;');
     expect(css).not.toMatch(/@font-face/);
@@ -437,12 +441,14 @@ describe('walkthrough', () => {
     expect(page).toContain(`href="${runFiles.html}"`);
   });
 
-  it('has the report’s top bar: sticky, with the animated bug and the named theme icons', () => {
-    expect(page).toMatch(/\.top \{ position: sticky; top: 0;/);
+  it('has the report’s top bar: sticky, with the animated bug, the date and the theme button', () => {
+    expect(page).toMatch(/<header class="menubar with-mid solid">/);
+    expect(page).toMatch(/\.menubar \{ position: sticky; top: 0;/);
     expect(page.match(/<img\s+src="data:image\/gif;base64,/g)).toHaveLength(2);
     expect(page.match(/<source media="\(prefers-reduced-motion: reduce\)"/g)).toHaveLength(2);
-    expect(page).toContain('aria-label="Theme from system"');
-    expect(page).toMatch(/<div\s+class="theme"\s+id="theme"[^>]*hidden\s*>/);
+    expect(page).toMatch(/<div class="mid capsule"><time class="when"/);
+    expect(page).toContain('aria-label="Theme from system. Switch to light theme"');
+    expect(page).toMatch(/<button\s+class="theme"\s+type="button"[^>]*hidden\s*>/);
   });
 
   it('pins the player under the top bar on a phone, and fades the script where rows scrolled away', () => {
@@ -643,6 +649,8 @@ describe('report link to the walkthrough', () => {
       ...bundle,
       files: { ...bundle.files, walkthrough: runFiles.walkthrough },
     });
-    expect(linked).toMatch(/<a href="walkthrough.html">Walkthrough<\/a>/);
+    expect(linked).toMatch(
+      /<a\s+class="page"\s+href="walkthrough.html"\s+aria-label="Walkthrough"\s*><svg class="icon"[^]*?<\/svg><span class="words from-640">Walkthrough<\/span><\/a/,
+    );
   });
 });

@@ -1,12 +1,11 @@
 import type { CaseStatus, ReportBundle } from '../schema/index.js';
 import { BUG_DARK, BUG_GIF_ON_DARK, BUG_GIF_ON_LIGHT, BUG_LIME, bugStill } from './bug.js';
 import { iconSvg, type IconName, type IconOptions } from './icons.js';
-import { GITHUB_MARK } from './logos.js';
-import { formatDate, statusLabel, type TextPart } from './view.js';
+import { statusLabel, type TextPart } from './view.js';
 
 /*
  * The pieces both HTML pages (the report and the walkthrough) are built from: escaped templates,
- * safe relative links, status icons, the top bar with the theme switch, and the prompt.
+ * safe relative links, status icons, the brand's bug, and the prompt (the top bar: `menu-bar.ts`).
  */
 
 /** Markup that is already safe. Everything else that goes into the page is escaped. */
@@ -62,7 +61,7 @@ export const textParts = (parts: ReadonlyArray<TextPart>) =>
 /**
  * The screw-bugs bug on its 15 × 15 pixel grid, as the design's light and dark favicons draw it:
  * a dark bug on lime, or lime on dark where the browser is in dark mode (an SVG favicon follows
- * `prefers-color-scheme`, which is the tab strip's, not the page's theme switch). Inline, so the
+ * `prefers-color-scheme`, which is the tab strip's, not the page's theme button). Inline, so the
  * page stays one file; the CSP allows `data:` images.
  */
 const FAVICON_SVG =
@@ -92,7 +91,7 @@ export const favicon = html`<link
 
 /**
  * Geist and Geist Mono from Google Fonts, in exactly the weights the pages use (Geist 400,
- * 500, 600 for the sign-in page's menu bar, and 700; Geist Mono 400 and 500). Offline, or where Google cannot be reached, the pages use
+ * 500, 600 for the menu bar (`menu-bar.ts`), and 700; Geist Mono 400 and 500). Offline, or where Google cannot be reached, the pages use
  * the system fonts after them in `--sans` and `--mono`. The CSPs allow these two hosts only.
  */
 const GOOGLE_FONTS_CSS =
@@ -104,28 +103,6 @@ export const webFonts = html`<link rel="preconnect" href="https://fonts.googleap
 
 /** A Lucide icon (see `icons.ts`) as markup for the page templates. */
 export const icon = (name: IconName, options?: IconOptions) => new Markup(iconSvg(name, options));
-
-const themeButton = (theme: string, name: string, icon: Markup, pressed: boolean) =>
-  html`<button
-    type="button"
-    data-theme-set="${theme}"
-    aria-pressed="${String(pressed)}"
-    aria-label="${name}"
-    title="${name}"
-  >
-    ${icon}
-  </button>`;
-
-/** Light, dark, or the system's: icons with their names; hidden until the page's script runs. */
-export const themeSwitch = html`<div
-  class="theme"
-  id="theme"
-  role="group"
-  aria-label="Color theme"
-  hidden
->
-  ${themeButton('light', 'Light theme', icon('sun', { size: 14 }), false)}${themeButton('dark', 'Dark theme', icon('moon', { size: 14 }), false)}${themeButton('system', 'Theme from system', icon('monitor', { size: 14 }), true)}
-</div>`;
 
 /** screw-bugs' website, which the brand links to. */
 export const SITE_URL = 'https://screwbugs.dev';
@@ -170,51 +147,8 @@ const bugMark = (gif: string, color: string, theme: string) =>
     <img src="${gif}" alt=""
   /></picture>`;
 
-/** The bug of each theme (`bugMark`), for the top bars. */
+/** The bug of each theme (`bugMark`), for the menu bar (`menu-bar.ts`). */
 export const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
-
-/**
- * Where a page's Share button starts sharing its run on screw-bugs Cloud: a route of the local
- * report server (`src/cli/share.ts`), by absolute path, so it is the server the page came from.
- */
-export const SHARE_START_PATH = '/.screw-bugs/share/start';
-
-/**
- * The Share button: a link to the report server's start of a share. Hidden until the page's script
- * finds it was served by the local report server (`http:` on 127.0.0.1 or localhost): opened from
- * disk or on a host such as screw-bugs Cloud, there is no server to share it.
- */
-const shareButton = (jobId: string) =>
-  html`<a
-    class="share-btn"
-    href="${`${SHARE_START_PATH}?run=${encodeURIComponent(jobId)}`}"
-    title="Share this report on screw-bugs Cloud: a link anyone can open for 7 days"
-    hidden
-    >${icon('share', { size: 14, strokeWidth: 2.25 })}<span>Share</span></a
-  >`;
-
-/**
- * The top row of both pages: the brand (a link to the website), when the run started, and links (the other page, the
- * project's GitHub) with the Share button (see `shareButton`) and the theme switch. When the run started is in UTC, saying so, until the
- * page's script puts it in the reader's own time (see `PLAYER_JS`).
- */
-export const topBar = (startedAt: string, jobId: string, links: ReadonlyArray<Markup>) =>
-  html`<header class="top">
-    <a class="brand" href="${SITE_URL}" rel="noopener noreferrer"
-      >${brandMark}<span class="brand-name">screwbugs.dev</span></a
-    >
-    <time class="when" datetime="${startedAt}">${formatDate(startedAt)}</time>
-    <nav class="links" aria-label="Links">
-      ${links.map(
-        (link) =>
-          html`${link}<span class="sep" data-orientation="vertical" aria-hidden="true"></span>`,
-      )}
-      <a class="gh" href="${REPO_URL}" rel="noopener noreferrer"
-        >${new Markup(GITHUB_MARK)}GitHub</a
-      >
-      ${shareButton(jobId)} ${themeSwitch}
-    </nav>
-  </header>`;
 
 /**
  * What the user asked, in quotes, clamped to two lines; the page's script offers the rest in place
