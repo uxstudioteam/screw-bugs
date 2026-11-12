@@ -74,9 +74,40 @@ export const stateOfSite = (
   ),
 });
 
+/** An icon a page declares: its `<link>`'s attributes. */
+export interface IconLink {
+  readonly rel: string;
+  readonly href: string;
+  readonly type: string;
+  readonly sizes: string;
+}
+
+/**
+ * Icons best first, for the sharpest one to show: an SVG (it scales), then the largest declared
+ * size (`any` counting as large), then `apple-touch-icon` ones (large, but often padded); the
+ * page's own order among equals.
+ */
+export const bestIconsFirst = (links: ReadonlyArray<IconLink>): ReadonlyArray<IconLink> => {
+  const rank = (link: IconLink) => {
+    const svg = link.type.toLowerCase() === 'image/svg+xml' || /\.svg(?:[?#]|$)/i.test(link.href);
+    const sizes = link.sizes.toLowerCase().split(/\s+/);
+    const size = Math.max(
+      0,
+      ...sizes.map((each) => (each === 'any' ? 512 : Number.parseInt(each, 10) || 0)),
+    );
+    const touch = !/(^|\s)icon(\s|$)/i.test(link.rel);
+    return (touch ? 0 : 100_000) + (svg ? 10_000 : 0) + Math.min(size, 1024);
+  };
+  return links
+    .map((link, index) => ({ link, index, rank: rank(link) }))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index)
+    .map(({ link }) => link);
+};
+
 /**
  * How the app at `origin` names itself (see `SignInSite`), from `page` once loaded: its title, and
- * the addresses of its icons (its `<link rel="icon">` tags, then `/favicon.ico`) on `origin` only.
+ * the addresses of its icons (its `<link rel="icon">` tags, best first by `bestIconsFirst`, then
+ * `/favicon.ico`) on `origin` only.
  * A page that went on to another site (such as GitHub's sign-in) gives no title and only the
  * app's `/favicon.ico`. Nothing is fetched here: the live view's server fetches the icon itself,
  * without this browser's cookies.
@@ -89,14 +120,22 @@ const readSite = (page: Page, origin: string) =>
       : undefined;
     const links = onSite
       ? yield* attempt(async () => {
-          const hrefs: Array<string> = [];
-          for (const link of await page.locator('link[rel~="icon" i][href]').all())
-            hrefs.push((await link.getAttribute('href')) ?? '');
-          return hrefs;
-        }).pipe(Effect.orElseSucceed((): Array<string> => []))
+          const found: Array<IconLink> = [];
+          const tags = page.locator(
+            'link[rel~="icon" i][href], link[rel~="apple-touch-icon" i][href]',
+          );
+          for (const link of (await tags.all()).slice(0, 20))
+            found.push({
+              rel: (await link.getAttribute('rel')) ?? '',
+              href: (await link.getAttribute('href')) ?? '',
+              type: (await link.getAttribute('type')) ?? '',
+              sizes: (await link.getAttribute('sizes')) ?? '',
+            });
+          return found;
+        }).pipe(Effect.orElseSucceed((): Array<IconLink> => []))
       : [];
     const icons = [
-      ...links.map((href) => URL.parse(href, page.url())?.href),
+      ...bestIconsFirst(links).map((link) => URL.parse(link.href, page.url())?.href),
       URL.parse('/favicon.ico', origin)?.href,
     ].filter((href): href is string => href !== undefined && URL.parse(href)?.origin === origin);
     return { title, icons: [...new Set(icons)].slice(0, SITE_ICONS_MAX) } satisfies SignInSite;

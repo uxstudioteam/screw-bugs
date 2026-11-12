@@ -172,6 +172,11 @@ const bugMark = (gif: string, color: string, theme: string) =>
 
 const brandMark = html`${bugMark(BUG_GIF_ON_LIGHT, BUG_DARK, 'light')}${bugMark(BUG_GIF_ON_DARK, BUG_LIME, 'dark')}`;
 
+/** The brand: the bug and the website's name, a link to the website (the sign-in page's). */
+export const brandLink = html`<a class="brand" href="${SITE_URL}" rel="noopener noreferrer"
+  >${brandMark}<span class="brand-name">screwbugs.dev</span></a
+>`;
+
 /**
  * Where a page's Share button starts sharing its run on screw-bugs Cloud: a route of the local
  * report server (`src/cli/share.ts`), by absolute path, so it is the server the page came from.

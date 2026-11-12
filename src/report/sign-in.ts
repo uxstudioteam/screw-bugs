@@ -1,4 +1,5 @@
-import { html, Markup } from './markup.js';
+import { brandLink, favicon, html, icon as icon_, Markup, webFonts } from './markup.js';
+import { styles } from './styles.js';
 import { cspHash } from './sha256.js';
 
 /*
@@ -241,68 +242,97 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   $('decline').addEventListener('click', () => $('cancel').click());
 })();`;
 
-/** The live view's Content-Security-Policy: its own script, frames as data URLs, its own routes. */
+/**
+ * The live view's Content-Security-Policy: its own script, frames and icons as data URLs, its own
+ * routes, and Google Fonts as the reports load them (`webFonts`).
+ */
 export const SIGN_IN_CSP =
-  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
+  "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; " +
+  "style-src 'unsafe-inline' https://fonts.googleapis.com; " +
   `script-src ${cspHash(SIGN_IN_SCRIPT)}; connect-src 'self'; base-uri 'none'; ` +
   // Framing it is refused by the server's `X-Frame-Options`; a meta policy cannot say that.
   "form-action 'none'";
 
+/** The sign-in page's own styles, on the reports' tokens and type scale (`styles`). */
 const signInStyles = /* css */ `
-:root { --bg: #fafaf9; --fg: #1c1917; --muted: #57534e; --line: #d6d3d1; --accent: #1d4ed8; --accent-fg: #fff; --stage: #e7e5e4; color-scheme: light dark; }
-@media (prefers-color-scheme: dark) { :root { --bg: #1c1917; --fg: #f5f5f4; --muted: #a8a29e; --line: #44403c; --accent: #60a5fa; --accent-fg: #0c0a09; --stage: #0c0a09; } }
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
-header h1 { margin: 0; font-size: 15px; font-weight: 600; }
-header .about { color: var(--muted); }
-header .spacer { flex: 1; }
-button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
-.bar { display: flex; gap: 8px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--line); min-width: 0; }
-#addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
-#note { padding: 6px 16px; color: var(--muted); }
-#stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; background: var(--stage); overflow: hidden; }
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; background: var(--bg); }
+.top { grid-template-columns: 1fr auto 1fr; padding: 0 24px; }
+.top .what { justify-self: center; white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; font: var(--t-control); cursor: pointer; }
+.pill.primary { background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.pill.primary:hover { filter: brightness(.95); }
+.pill.quiet { background: var(--subtle); color: var(--text); }
+.pill.quiet:hover { background: var(--subtle-hover); }
+.app-icon { display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 14px; background: var(--subtle); color: var(--muted); font: var(--t-lead); text-transform: uppercase; }
+.app-icon img { width: 100%; height: 100%; object-fit: contain; }
+
+/* The explainer: what is about to happen, before any browser shows. */
+#intro { display: none; }
+.intro #intro { display: flex; flex: 1; flex-direction: column; align-items: center; overflow: auto; padding: 56px 16px 48px; text-align: center; }
+.intro .live { display: none !important; }
+#intro .app-icon { width: 64px; height: 64px; margin-bottom: 20px; box-shadow: inset 0 0 0 1px var(--border); }
+#intro .app-icon img { padding: 10px; }
+#intro h1 { margin: 0; max-width: 520px; font: var(--t-title); letter-spacing: var(--ls-title); overflow-wrap: anywhere; }
+#intro .origin { margin: 8px 0 0; font: var(--t-mono); color: var(--muted); overflow-wrap: anywhere; }
+#intro .ask { margin: 24px 0 0; max-width: 440px; font: var(--t-body-lg); color: var(--muted); }
+#intro .ask strong { color: var(--text); white-space: nowrap; }
+#intro .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
+#intro .actions .pill { height: 40px; padding: 0 20px; font: var(--t-body); font-weight: 500; }
+#intro .fine { margin: 32px 0 0; max-width: 440px; font: var(--t-small); color: var(--muted); }
+#intro .fine code { font: var(--t-mono); overflow-wrap: anywhere; }
+.intro.over #intro .actions { display: none; }
+.intro.over #intro::after { content: attr(data-ended); order: 1; max-width: 440px; margin-top: 24px; font: var(--t-body); color: var(--text); }
+#intro .fine { order: 2; }
+body:not(.intro) .intro-only { display: none; }
+
+/* The live view: the browser, its controls and Save. */
+.live.top .who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; justify-self: start; font: var(--t-body); color: var(--text); }
+.live.top .who .app-icon { width: 24px; height: 24px; border-radius: 6px; font: var(--t-small-strong); }
+.live.top .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live.top .who .about { color: var(--muted); }
+.live.top .acts { justify-self: end; display: inline-flex; gap: 8px; }
+#note { padding: 0 24px 10px; font: var(--t-small); color: var(--muted); text-align: center; }
+.bar { display: flex; gap: 6px; align-items: center; margin: 0 24px 12px; padding: 4px; border-radius: 999px; background: var(--subtle); min-width: 0; }
+.bar button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.bar button:hover { color: var(--text); background: var(--subtle-hover); }
+#addr { flex: 1; min-width: 0; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-mono); color: var(--muted); }
+#stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; background: var(--bg-2); border-top: 1px solid var(--border); overflow: hidden; }
 #screen { max-width: 100%; max-height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
 #keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
-.over #stage, .over .bar, .over #save, .over #cancel { opacity: 0.4; pointer-events: none; }
-.saving #stage, .saving .bar, .saving #save { opacity: 0.6; pointer-events: none; }
-#intro { display: none; }
-.intro #intro { display: block; flex: 1; overflow: auto; padding: 32px 16px 48px; }
-.intro header, .intro #note, .intro .bar, .intro #stage { display: none; }
-.intro.over #intro .actions { display: none; }
-.intro.over #intro::after { content: attr(data-ended); display: block; max-width: 620px; margin: 16px auto 0; color: var(--muted); }
-#intro .card { max-width: 620px; margin: 0 auto; }
-#intro .site { display: flex; align-items: center; gap: 12px; margin: 0 0 20px; min-width: 0; }
-#intro .site img, #intro .site .mark { flex: none; width: 40px; height: 40px; border-radius: 10px; object-fit: contain; }
-#intro .site .mark { display: grid; place-items: center; background: var(--stage); font-size: 18px; font-weight: 650; text-transform: uppercase; }
-#intro .site div { display: flex; flex-direction: column; min-width: 0; }
-#intro .site strong { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#intro .site span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-header .favicon { width: 18px; height: 18px; object-fit: contain; }
-#intro .eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 13px; letter-spacing: 0.02em; }
-#intro h1 { margin: 0 0 12px; font-size: 24px; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
-#intro .ask { margin: 0 0 24px; font-size: 16px; }
-#intro .ask .about { color: var(--muted); }
-#intro ol { margin: 0 0 24px; padding: 0; list-style: none; counter-reset: step; }
-#intro li { counter-increment: step; position: relative; padding: 0 0 16px 40px; font-size: 15px; line-height: 1.5; }
-#intro li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--stage); font-size: 13px; font-weight: 650; }
-#intro .kept { margin: 0 0 24px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; line-height: 1.5; }
-#intro .kept h2 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
-#intro .kept p { margin: 0 0 8px; color: var(--muted); }
-#intro .kept p:last-child { margin: 0; }
-#intro code { font-family: ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
-#intro .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-#intro .actions button { padding: 10px 18px; font-size: 15px; }
+.over #stage, .over .bar, .over #save, .over #cancel { opacity: .4; pointer-events: none; }
+.saving #stage, .saving .bar, .saving #save { opacity: .6; pointer-events: none; }
+@media (max-width: 640px) {
+  .top { padding: 0 16px; }
+  .top .what, .live.top .who .about { display: none; }
+  .live.top { grid-template-columns: 1fr auto; }
+  .bar { margin: 0 16px 10px; }
+  #note { padding: 0 16px 8px; }
+}
 `;
 
 /** Exactly the script its hash allows: no whitespace around it. */
 const scriptTag = new Markup(`<script>${SIGN_IN_SCRIPT}</script>`);
 
 /**
+ * The app's name from its page title: the part before a separator such as `:`, `|`, `·` or ` - `
+ * (titles often go on to say what the page is), or the whole title when that part is too short.
+ */
+export const appName = (title: string): string => {
+  const first = title.split(/:\s|\s[|·•–—-]\s/)[0]?.trim() ?? '';
+  return first.length >= 3 ? first : title;
+};
+
+/** The app's icon, or the first letter of its host where it has none. */
+const appIcon = (icon: string | undefined, host: string) =>
+  icon
+    ? html`<span class="app-icon"><img src="${icon}" alt="" /></span>`
+    : html`<span class="app-icon" aria-hidden="true">${host.charAt(0)}</span>`;
+
+/**
  * The live view for signing in to the account `label`, which `about` describes, at the app that
- * `site` names (its title and icon as the sign-in browser read them; the origin alone without).
+ * `site` names (its title and icon as the sign-in browser read them; its host alone without).
+ * First a short explainer (what happens and what is kept), then the browser.
  */
 export const renderSignInPage = (account: {
   readonly label: string;
@@ -318,102 +348,71 @@ export const renderSignInPage = (account: {
     ? account.site?.icon
     : undefined;
   const host = URL.parse(account.origin)?.host ?? account.origin;
+  const name = title === undefined ? host : appName(title);
+  const file = `.screw-bugs/accounts/${account.label}.json`;
   return `<!doctype html>\n${html`<html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="referrer" content="no-referrer" />
       <meta http-equiv="Content-Security-Policy" content="${SIGN_IN_CSP}" />
-      <title>${`Sign in to ${title ?? host} as ${account.label} · screw-bugs`}</title>
-      ${icon ? html`<link rel="icon" href="${icon}" />` : ''}
+      <title>${`Sign in to ${name} as ${account.label} · screw-bugs`}</title>
+      ${icon ? html`<link rel="icon" href="${icon}" />` : favicon} ${webFonts}
       <style>
-        ${new Markup(signInStyles)}
+        ${new Markup(styles + signInStyles)}
       </style>
     </head>
     <body class="intro">
-      <main id="intro" data-ended="Nothing was saved. You can close this tab.">
-        <div class="card">
-          <p class="eyebrow">screw-bugs · test account sign-in</p>
-          <div class="site">
-            ${
-              icon
-                ? html`<img src="${icon}" alt="" width="40" height="40" />`
-                : html`<span class="mark" aria-hidden="true">${host.charAt(0)}</span>`
-            }
-            <div>
-              <strong>${title ?? host}</strong>
-              <span>${account.origin}</span>
-            </div>
-          </div>
-          <h1>${`Your coding agent wants to test ${account.origin} signed in`}</h1>
-          <p class="ask">
-            It asked for the test account <strong>${account.label}</strong>${
-              account.about ? html`<span class="about"> (${account.about})</span>` : ''
-            }.
-            Sign in to it once here, and its tests run signed in from then on.
-          </p>
-          <ol>
-            <li>
-              Press <strong>Start</strong>. You'll see ${account.origin} in a browser that
-              screw-bugs runs on the computer your agent works on, shown here live. Click, scroll
-              and type in it as usual.
-            </li>
-            <li>
-              Sign in as that kind of user. Use a test account rather than your own, if you have
-              one.
-            </li>
-            <li>
-              Once you're signed in, press <strong>Save sign-in</strong> at the top. Then tell your
-              agent to start its tests again.
-            </li>
-          </ol>
-          <section class="kept">
-            <h2>What is kept</h2>
-            <p>
-              ${
-                `Only the cookies and storage ${account.origin} itself gets: not your password, ` +
-                'nothing you type, and not the sign-in pages of other sites (such as GitHub).'
-              }
-            </p>
-            <p>
-              They stay on that computer, in
-              <code>${`.screw-bugs/accounts/${account.label}.json`}</code> in the project,
-              ${
-                account.privateFile
-                  ? 'readable only by you.'
-                  : 'with the access settings of that folder (on Windows, screw-bugs cannot make the file private to you).'
-              }
-              Remove them any time with
-              <code>${`npx screw-bugs accounts remove ${account.label}`}</code>.
-            </p>
-            <p>Passkeys and security keys don't work here; sign in with a password and a code.</p>
-          </section>
-          <div class="actions">
-            <button id="start" type="button" class="primary">Start</button>
-            <button id="decline" type="button">Not now</button>
-          </div>
-        </div>
-      </main>
-      <header>
-        ${icon ? html`<img class="favicon" src="${icon}" alt="" width="18" height="18" />` : ''}
-        <h1>${`Sign in as ${account.label}`}</h1>
-        ${account.about ? html`<span class="about">${account.about}</span>` : ''}
-        <span class="spacer"></span>
-        <button id="cancel" type="button">Cancel</button>
-        <button id="save" type="button" class="primary">Save sign-in</button>
+      <header class="top intro-only">
+        ${brandLink}
+        <span class="what">test account sign-in</span>
+        <span></span>
       </header>
-      <div id="note">
-        ${
-          `Sign in to ${account.origin} below as this test user, then press Save sign-in. ` +
-          'Only what this site gets (its cookies and storage) is kept; nothing you type is recorded.'
-        }
-      </div>
-      <div class="bar">
-        <button id="back" type="button" aria-label="Back">←</button>
-        <button id="reload" type="button" aria-label="Reload">↻</button>
+      <main id="intro" data-ended="Nothing was saved. You can close this tab.">
+        ${appIcon(icon, host)}
+        <h1 title="${title ?? host}">${name}</h1>
+        <p class="origin">${account.origin}</p>
+        <p class="ask">
+          Your coding agent wants to test this app signed in as
+          <strong>${account.label}</strong>${account.about ? ` (${account.about})` : ''}. Sign in
+          once on the next screen and save it; its tests run signed in after that.
+        </p>
+        <div class="actions">
+          <button id="start" type="button" class="pill primary">Start sign-in</button>
+          <button id="decline" type="button" class="pill quiet">Not now</button>
+        </div>
+        <p class="fine">
+          Only this app's cookies and storage are kept, in <code>${file}</code>${
+            account.privateFile
+              ? ', readable only by you'
+              : ' (on Windows, screw-bugs cannot make the file private to you)'
+          }.
+          Nothing you type is recorded. Passkeys don't work here.
+        </p>
+      </main>
+      <header class="top live">
+        <span class="who"
+          >${appIcon(icon, host)}<span>${`Sign in as ${account.label}`}</span>${
+            account.about ? html`<span class="about">${account.about}</span>` : ''
+          }</span
+        >
+        <span class="what">${host}</span>
+        <span class="acts">
+          <button id="cancel" type="button" class="pill quiet">Cancel</button>
+          <button id="save" type="button" class="pill primary">Save sign-in</button>
+        </span>
+      </header>
+      <div id="note" class="live">Sign in below, then press Save sign-in.</div>
+      <div class="bar live">
+        <button id="back" type="button" aria-label="Back">
+          ${icon_('chevron-left', { size: 16 })}
+        </button>
+        <button id="reload" type="button" aria-label="Reload">
+          ${icon_('refresh-cw', { size: 14 })}
+        </button>
         <span id="addr"></span>
       </div>
-      <div id="stage">
+      <div id="stage" class="live">
         <img id="screen" alt="The browser screw-bugs signs in with" draggable="false" />
         <textarea
           id="keys"
