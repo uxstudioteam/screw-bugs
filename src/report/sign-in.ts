@@ -1,4 +1,5 @@
-import { brandLink, favicon, html, icon as icon_, Markup, webFonts } from './markup.js';
+import { brandLink, favicon, html, icon as icon_, Markup, REPO_URL, webFonts } from './markup.js';
+import { GITHUB_MARK } from './logos.js';
 import { styles } from './styles.js';
 import { cspHash } from './sha256.js';
 
@@ -12,12 +13,34 @@ import { cspHash } from './sha256.js';
  */
 
 /**
+ * Rive's web runtime (its canvas renderer without text and audio, which the animation does not
+ * use), on jsDelivr at an exact version: the script, taken only with `RIVE_JS_SRI`, and its
+ * WebAssembly, which the script fetches.
+ */
+export const RIVE_RUNTIME = 'https://cdn.jsdelivr.net/npm/@rive-app/canvas-lite@2.48.0/';
+
+/** The runtime script's Subresource Integrity hash: any other script at that URL is refused. */
+export const RIVE_JS_SRI =
+  'sha384-KKLeoe6TCJ0x8AYfmSeeOfpT6u1rpxnG6clu8dKuLNqMImJV40kWrCVhTU7lmcNg';
+
+/**
+ * The animation the page plays (the bug kicks a lock open when the person starts), on screw-bugs'
+ * CDN, which allows any page to fetch it. The page is the same without it when it cannot load.
+ */
+export const SIGN_IN_ANIMATION = 'https://static.screwbugs.dev/animations/auth-required.riv';
+
+/**
  * The script of the live view, with no values of its own (they are data attributes), so its
  * hash is fixed. Frames come by long polling `frame?after=<seq>`; inputs go out in order, one
  * request at a time, mouse moves merged. `410` from any route means the sign-in ended.
  */
 export const SIGN_IN_SCRIPT = /* js */ `(() => {
   'use strict';
+  const RIVE = '${RIVE_RUNTIME}', RIVE_JS_SRI = '${RIVE_JS_SRI}', ANIMATION = '${SIGN_IN_ANIMATION}';
+  // The animation's state while the bug waits by the lock (its \`kick\` trigger works only then),
+  // and how long after the kick the bug has run off, when the browser shows (at most
+  // \`KICK_WAIT_MAX\` after the person started, however long the bug took to reach the lock).
+  const WAITING = 'Wait (idle)', KICK_MS = 2300, KICK_WAIT_MAX = 6000;
   const base = location.pathname.replace(/\\/+$/, '');
   const $ = (id) => document.getElementById(id);
   const img = $('screen'), stage = $('stage'), kb = $('keys'), addr = $('addr'), note = $('note');
@@ -28,7 +51,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     over = true;
     document.body.classList.add('over');
     note.textContent = text;
-    $('intro').dataset.ended = text;
+    $('ended').textContent = text;
   };
   const GONE = 'This sign-in has ended (it closes after 15 minutes without use), so nothing was saved. Ask your coding agent to start its job again for a new link.';
 
@@ -226,8 +249,95 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     end('Cancelled. Nothing was saved. You can close this tab.');
   });
 
+  // The theme: the system's, light or dark, in turn (the reports' tokens follow \`data-theme\`).
+  const root = document.documentElement, themes = ['system', 'light', 'dark'];
+  const names = { system: 'Theme: from the system', light: 'Theme: light', dark: 'Theme: dark' };
+  $('theme').addEventListener('click', (e) => {
+    const next = themes[(themes.indexOf(root.dataset.theme || 'system') + 1) % themes.length];
+    root.dataset.theme = next;
+    e.currentTarget.setAttribute('aria-label', names[next]);
+    e.currentTarget.title = names[next];
+  });
+
+  // The animation: the bug waits by a lock, and kicks it open when the person starts. It plays
+  // with Rive's runtime from its CDN (taken only with the hash it was published with) and the file
+  // from screw-bugs' CDN. Without either, or where the person prefers less motion, the page is the
+  // same without it.
+  const art = $('art');
+  let rive, waiting = false, onWaiting;
+  const noArt = () => {
+    if (art) art.hidden = true;
+    rive = undefined;
+  };
+  if (art && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const runtime = document.createElement('script');
+    runtime.src = RIVE + 'rive.js';
+    runtime.integrity = RIVE_JS_SRI;
+    runtime.crossOrigin = 'anonymous';
+    runtime.onerror = noArt;
+    runtime.onload = () => {
+      try {
+        const R = window.rive;
+        // The runtime is pinned, so the state changes it still gives are what this relies on.
+        R.Rive.suppressDeprecationWarnings = ['state-change-events'];
+        R.RuntimeLoader.setWasmUrl(RIVE + 'rive.wasm');
+        R.RuntimeLoader.setWasmFallbackUrl(RIVE + 'rive_fallback.wasm');
+        const canvas = art.querySelector('canvas');
+        const r = new R.Rive({
+          src: ANIMATION,
+          canvas,
+          autoplay: true,
+          stateMachine: 'Main',
+          // Binds the file's view model, whose \`kick\` trigger starts the kick.
+          autoBind: true,
+          layout: new R.Layout({ fit: R.Fit.Contain, alignment: R.Alignment.Center }),
+          onLoad: () => {
+            r.resizeDrawingSurfaceToCanvas();
+            rive = r;
+          },
+          onLoadError: noArt,
+          onStateChange: (e) => {
+            for (const name of [].concat(e.data || [])) {
+              if (name === WAITING) waiting = true;
+              else if (name === 'Arrive' || name === 'Kick') waiting = false;
+            }
+            if (waiting && onWaiting) onWaiting();
+          },
+        });
+        new ResizeObserver(() => rive && rive.resizeDrawingSurfaceToCanvas()).observe(canvas);
+      } catch {
+        noArt();
+      }
+    };
+    document.head.appendChild(runtime);
+  } else noArt();
+  /** Plays the kick (once the bug waits by the lock), resolving when the bug has run off. */
+  const kick = () =>
+    new Promise((done) => {
+      if (!rive) return done();
+      const cap = setTimeout(done, KICK_WAIT_MAX);
+      onWaiting = () => {
+        onWaiting = undefined;
+        try {
+          rive.viewModelInstance.trigger('kick').trigger();
+        } catch {
+          clearTimeout(cap);
+          return done();
+        }
+        setTimeout(() => {
+          clearTimeout(cap);
+          done();
+        }, KICK_MS);
+      };
+      if (waiting) onWaiting();
+    });
+
   // The explainer comes first; the browser shows (and its frames start) once the person starts.
+  let starting = false;
   $('start').addEventListener('click', async () => {
+    if (starting || over) return;
+    starting = true;
+    $('start').setAttribute('aria-disabled', 'true');
     // Reading this takes no requests, so the sign-in may have ended meanwhile.
     try {
       const r = await fetch(base + '/status', { cache: 'no-store' });
@@ -235,21 +345,29 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     } catch {
       return end(GONE);
     }
+    await kick();
+    try {
+      if (rive) rive.cleanup();
+    } catch {}
+    noArt();
+    if (over) return;
     document.body.classList.remove('intro');
     resize();
     frames();
   });
-  $('decline').addEventListener('click', () => $('cancel').click());
 })();`;
 
 /**
  * The live view's Content-Security-Policy: its own script, frames and icons as data URLs, its own
- * routes, and Google Fonts as the reports load them (`webFonts`).
+ * routes, Google Fonts as the reports load them (`webFonts`), Rive's runtime from its exact folder
+ * on jsDelivr (its script and WebAssembly, which needs `wasm-unsafe-eval` to run) and the
+ * animation it plays (`SIGN_IN_ANIMATION`).
  */
 export const SIGN_IN_CSP =
   "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; " +
   "style-src 'unsafe-inline' https://fonts.googleapis.com; " +
-  `script-src ${cspHash(SIGN_IN_SCRIPT)}; connect-src 'self'; base-uri 'none'; ` +
+  `script-src ${cspHash(SIGN_IN_SCRIPT)} ${RIVE_RUNTIME}rive.js 'wasm-unsafe-eval'; ` +
+  `connect-src 'self' ${RIVE_RUNTIME} ${SIGN_IN_ANIMATION}; base-uri 'none'; ` +
   // Framing it is refused by the server's `X-Frame-Options`; a meta policy cannot say that.
   "form-action 'none'";
 
@@ -264,33 +382,44 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 .pill.primary:hover { filter: brightness(.95); }
 .pill.quiet { background: var(--subtle); color: var(--text); }
 .pill.quiet:hover { background: var(--subtle-hover); }
-.app-icon { display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 14px; background: var(--subtle); color: var(--muted); font: var(--t-lead); text-transform: uppercase; }
+.app-icon { display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 6px; background: var(--subtle); color: var(--muted); font: var(--t-small-strong); text-transform: uppercase; }
 .app-icon img { width: 100%; height: 100%; object-fit: contain; }
 
-/* The explainer: what is about to happen, before any browser shows. */
+/* The explainer: the animation beside a card that says what is about to happen. */
+.intro-only.top { grid-template-columns: 1fr auto; padding: 0 64px; height: 88px; font: var(--t-small-strong); color: var(--text); }
+.intro-only .links { gap: 14px; }
+.intro-only .links a.gh { text-decoration: underline; text-underline-offset: 2px; }
+.intro-only .links a.gh:hover { color: var(--muted); }
+#theme { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 999px; background: var(--text); color: var(--bg); cursor: pointer; }
+#theme:hover { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
+#theme .t-light, #theme .t-dark, :root[data-theme="light"] #theme .t-system, :root[data-theme="dark"] #theme .t-system { display: none; }
+:root[data-theme="light"] #theme .t-light, :root[data-theme="dark"] #theme .t-dark { display: block; }
 #intro { display: none; }
-.intro #intro { display: flex; flex: 1; flex-direction: column; align-items: center; overflow: auto; padding: 56px 16px 48px; text-align: center; }
+.intro #intro { display: flex; flex: 1; align-items: center; justify-content: center; gap: 40px; padding: 24px 24px 88px; overflow: auto; }
 .intro .live { display: none !important; }
-#intro .app { display: flex; align-items: center; gap: 14px; max-width: 100%; text-align: left; }
-#intro .app-icon { width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border); }
-#intro .app-icon img { padding: 8px; }
-#intro .app-name { min-width: 0; }
-#intro h1 { margin: 0; font: var(--t-title); letter-spacing: var(--ls-title); overflow-wrap: anywhere; }
-#intro .origin { margin: 2px 0 0; font: var(--t-mono); color: var(--muted); overflow-wrap: anywhere; }
-#intro .ask { margin: 24px 0 0; max-width: 440px; font: var(--t-body-lg); color: var(--muted); }
-#intro .ask strong { display: inline-block; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
-#intro .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
-#intro .actions .pill { height: 40px; padding: 0 20px; font: var(--t-body); font-weight: 500; }
-#intro .fine { margin: 32px 0 0; max-width: 440px; font: var(--t-small); color: var(--muted); }
-#intro .fine code { font: var(--t-mono); overflow-wrap: anywhere; }
-.intro.over #intro .actions { display: none; }
-.intro.over #intro::after { content: attr(data-ended); order: 1; max-width: 440px; margin-top: 24px; font: var(--t-body); color: var(--text); }
-#intro .fine { order: 2; }
+.art { flex: none; width: 400px; aspect-ratio: 600 / 386; }
+.art canvas { display: block; width: 100%; height: 100%; }
+.card { flex: none; box-sizing: border-box; width: 378px; max-width: 100%; padding: 44px 64px 40px; border: 1px solid var(--border); border-radius: 28px; background: var(--panel); }
+.card h1 { margin: 0 0 28px; font: 700 24px/30px var(--sans); letter-spacing: -0.7px; text-align: center; }
+.card p { margin: 0 0 21px; font: var(--t-body-lg); color: var(--muted); }
+.card .app { margin: 52px 0 0; text-align: center; }
+.card .app-line { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.card .app-icon { width: 22px; height: 22px; }
+.card .app-line strong { min-width: 0; font: var(--t-heading-sm); color: var(--text); overflow-wrap: anywhere; }
+.card .app-title { margin: 6px 0 0; font: var(--t-small); color: var(--muted); overflow-wrap: anywhere; }
+.card .go { display: flex; justify-content: center; margin-top: 36px; }
+#start { height: 40px; padding: 0 20px 0 24px; gap: 10px; font: var(--t-body-lg); font-weight: 500; }
+#start[aria-disabled="true"] { cursor: default; filter: none; }
+#ended { display: none; margin: 36px 0 0; font: var(--t-body); color: var(--text); text-align: center; }
+.intro.over .card .go { display: none; }
+.intro.over #ended { display: block; }
 body:not(.intro) .intro-only { display: none; }
+/* The bug kicks the lock in place of a still: where the person prefers less motion, none. */
+@media (prefers-reduced-motion: reduce) { .art { display: none; } }
 
 /* The live view: the browser, its controls and Save. */
 .live.top .who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; justify-self: start; font: var(--t-body); color: var(--text); }
-.live.top .who .app-icon { width: 24px; height: 24px; border-radius: 6px; font: var(--t-small-strong); }
+.live.top .who .app-icon { width: 24px; height: 24px; }
 .live.top .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live.top .who .about { color: var(--muted); }
 .live.top .acts { justify-self: end; display: inline-flex; gap: 8px; }
@@ -304,10 +433,17 @@ body:not(.intro) .intro-only { display: none; }
 #keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
 .over #stage, .over .bar, .over #save, .over #cancel { opacity: .4; pointer-events: none; }
 .saving #stage, .saving .bar, .saving #save { opacity: .6; pointer-events: none; }
+@media (max-width: 860px) {
+  .intro #intro { flex-direction: column; justify-content: flex-start; gap: 24px; padding: 8px 24px 40px; }
+  .art { width: min(240px, 100%); }
+}
 @media (max-width: 640px) {
-  .top { padding: 0 16px; }
+  .top, .intro-only.top { padding: 0 24px; }
+  /* One row here, unlike the reports' two: the brand, then GitHub and the theme. */
+  .intro-only .links { grid-column: auto; justify-self: end; }
   .top .what, .live.top .who .about { display: none; }
   .live.top { grid-template-columns: 1fr auto; }
+  .card { width: 100%; padding: 44px 46px 40px; }
   .bar { margin: 0 16px 10px; }
   #note { padding: 0 16px 8px; }
 }
@@ -315,15 +451,6 @@ body:not(.intro) .intro-only { display: none; }
 
 /** Exactly the script its hash allows: no whitespace around it. */
 const scriptTag = new Markup(`<script>${SIGN_IN_SCRIPT}</script>`);
-
-/**
- * The app's name from its page title: the part before a separator such as `:`, `|`, `·` or ` - `
- * (titles often go on to say what the page is), or the whole title when that part is too short.
- */
-export const appName = (title: string): string => {
-  const first = title.split(/:\s|\s[|·•–—-]\s/)[0]?.trim() ?? '';
-  return first.length >= 3 ? first : title;
-};
 
 /** The app's icon, or the first letter of its host where it has none. */
 const appIcon = (icon: string | undefined, host: string) =>
@@ -334,14 +461,13 @@ const appIcon = (icon: string | undefined, host: string) =>
 /**
  * The live view for signing in to the account `label`, which `about` describes, at the app that
  * `site` names (its title and icon as the sign-in browser read them; its host alone without).
- * First a short explainer (what happens and what is kept), then the browser.
+ * First a card that says what happens, beside the animation (`SIGN_IN_ANIMATION`), then the
+ * browser.
  */
 export const renderSignInPage = (account: {
   readonly label: string;
   readonly about: string | undefined;
   readonly origin: string;
-  /** Whether the session file is private to the user (not on Windows, where modes do not apply). */
-  readonly privateFile: boolean;
   readonly site?: { readonly title: string | undefined; readonly icon: string | undefined };
 }): string => {
   const title = account.site?.title;
@@ -350,15 +476,13 @@ export const renderSignInPage = (account: {
     ? account.site?.icon
     : undefined;
   const host = URL.parse(account.origin)?.host ?? account.origin;
-  const name = title === undefined ? host : appName(title);
-  const file = `.screw-bugs/accounts/${account.label}.json`;
   return `<!doctype html>\n${html`<html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="referrer" content="no-referrer" />
       <meta http-equiv="Content-Security-Policy" content="${SIGN_IN_CSP}" />
-      <title>${`Sign in to ${name} as ${account.label} · screw-bugs`}</title>
+      <title>${`Sign in to ${host} as ${account.label} · screw-bugs`}</title>
       ${icon ? html`<link rel="icon" href="${icon}" />` : favicon} ${webFonts}
       <style>
         ${new Markup(styles + signInStyles)}
@@ -367,34 +491,42 @@ export const renderSignInPage = (account: {
     <body class="intro">
       <header class="top intro-only">
         ${brandLink}
-        <span class="what">test account sign-in</span>
-        <span></span>
+        <nav class="links" aria-label="Links">
+          <a class="gh" href="${REPO_URL}" rel="noopener noreferrer"
+            >${new Markup(GITHUB_MARK)}GitHub</a
+          >
+          <button
+            id="theme"
+            type="button"
+            aria-label="Theme: from the system"
+            title="Theme: from the system"
+          >
+            <span class="t-system">${icon_('monitor', { size: 16 })}</span
+            ><span class="t-light">${icon_('sun', { size: 16 })}</span
+            ><span class="t-dark">${icon_('moon', { size: 16 })}</span>
+          </button>
+        </nav>
       </header>
-      <main id="intro" data-ended="Nothing was saved. You can close this tab.">
-        <div class="app">
-          ${appIcon(icon, host)}
-          <div class="app-name">
-            <h1 title="${title ?? host}">${name}</h1>
-            <p class="origin">${account.origin}</p>
+      <main id="intro">
+        <div id="art" class="art" aria-hidden="true"><canvas></canvas></div>
+        <section class="card" aria-labelledby="intro-title">
+          <h1 id="intro-title">Sign-in required</h1>
+          <p>This website requires you to sign in with an existing user.</p>
+          <p>
+            Your session will be saved only to your machine, so next time you won't have to log in
+            (until the session expires).
+          </p>
+          <div class="app">
+            <span class="app-line">${appIcon(icon, host)}<strong>${host}</strong></span>
+            ${title === undefined ? '' : html`<p class="app-title">${title}</p>`}
           </div>
-        </div>
-        <p class="ask">
-          Your coding agent wants to test this app signed in as
-          <strong>${account.label}</strong>${account.about ? ` (${account.about})` : ''}. Sign in
-          once on the next screen and save it; its tests run signed in after that.
-        </p>
-        <div class="actions">
-          <button id="start" type="button" class="pill primary">Start sign-in</button>
-          <button id="decline" type="button" class="pill quiet">Not now</button>
-        </div>
-        <p class="fine">
-          Only this app's cookies and storage are kept, in <code>${file}</code>${
-            account.privateFile
-              ? ', readable only by you'
-              : ' (on Windows, screw-bugs cannot make the file private to you)'
-          }.
-          Nothing you type is recorded. Passkeys don't work here.
-        </p>
+          <div class="go">
+            <button id="start" type="button" class="pill primary">
+              Sign in with a test user ${icon_('arrow-right', { size: 18 })}
+            </button>
+          </div>
+          <p id="ended" role="status"></p>
+        </section>
       </main>
       <header class="top live">
         <span class="who"

@@ -20,7 +20,7 @@ import {
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import { ReportRendererHtml, renderSignInPage } from '../src/report/index.js';
-import { appName } from '../src/report/sign-in.js';
+import { RIVE_JS_SRI, RIVE_RUNTIME, SIGN_IN_ANIMATION } from '../src/report/sign-in.js';
 import { browserWith, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
@@ -297,7 +297,6 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       site: { title: 'Acme <Dashboard>', icon: 'data:image/png;base64,iVBORw0KGgo=' },
       done,
       lock: yield* Semaphore.make(1),
-      privateFile: true,
       seen: Effect.void,
       save: (session) => Effect.sync(() => void saves.push(session)),
     });
@@ -349,41 +348,38 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect(page.text).toContain('On a trial');
       // It opens on what is going to happen, before any browser shows.
       expect(page.text).toContain('<body class="intro">');
-      // It names the app as the sign-in browser read it: its title (escaped) and icon.
-      expect(page.text).toContain('>Acme &lt;Dashboard&gt;</h1>');
-      expect(appName('screw-bugs Cloud: share reports with a link')).toBe('screw-bugs Cloud');
-      expect(appName('Sign in to GitHub · GitHub')).toBe('Sign in to GitHub');
-      expect(appName('Acme | Dashboard')).toBe('Acme');
-      expect(appName('X - Dashboard')).toBe('X - Dashboard');
-      expect(appName('Plain')).toBe('Plain');
-      expect(page.text).toContain('<p class="origin">http://localhost:3000</p>');
-      expect(page.text).toContain('Your coding agent wants to test this app signed in as');
-      expect(page.text).toContain('<title>Sign in to Acme &lt;Dashboard&gt; as trial-user');
+      // It names the app as the sign-in browser read it: its host, title (escaped) and icon.
+      expect(page.text).toContain('Sign-in required');
+      expect(page.text).toContain('<strong>localhost:3000</strong>');
+      expect(page.text).toContain('<p class="app-title">Acme &lt;Dashboard&gt;</p>');
+      expect(page.text).toContain('<title>Sign in to localhost:3000 as trial-user');
       expect(page.text).toContain('<link rel="icon" href="data:image/png;base64,iVBORw0KGgo=" />');
+      expect(page.text).toContain('id="start"');
+      // The animation from screw-bugs' CDN, played by Rive's runtime from its exact version on
+      // jsDelivr, taken only with its hash.
+      expect(page.text).toContain(
+        '<div id="art" class="art" aria-hidden="true"><canvas></canvas></div>',
+      );
+      expect(page.text).toContain(RIVE_JS_SRI);
+      const csp = page.headers.get('content-security-policy') ?? '';
+      expect(RIVE_RUNTIME).toMatch(
+        /^https:\/\/cdn\.jsdelivr\.net\/npm\/@rive-app\/canvas-lite@\d+\.\d+\.\d+\/$/,
+      );
+      expect(csp).toContain(`${RIVE_RUNTIME}rive.js 'wasm-unsafe-eval'`);
+      expect(csp).toContain(`connect-src 'self' ${RIVE_RUNTIME} ${SIGN_IN_ANIMATION};`);
+      expect(page.text).toContain(SIGN_IN_ANIMATION);
       // Without them, the origin; and an icon that is not an image data URL is never put in.
       const plain = renderSignInPage({
         label: 'trial-user',
         about: undefined,
         origin: 'http://localhost:3000',
-        privateFile: true,
         site: { title: undefined, icon: 'javascript:alert(1)' },
       });
-      expect(plain).toContain('>localhost:3000</h1>');
+      expect(plain).toContain('<strong>localhost:3000</strong>');
+      expect(plain).not.toContain('class="app-title"');
       // Its own icon in the tab then: screw-bugs'.
       expect(plain).toMatch(/<link\s+rel="icon"\s+type="image\/svg\+xml"/);
-      expect(plain).toContain('<title>Sign in to localhost:3000 as trial-user');
       expect(plain).not.toContain('javascript:');
-      expect(page.text).toContain('.screw-bugs/accounts/trial-user.json');
-      expect(page.text).toContain('id="start"');
-      expect(page.text).toContain('readable only by you');
-      expect(
-        renderSignInPage({
-          label: 'trial-user',
-          about: undefined,
-          origin: 'http://localhost:3000',
-          privateFile: false,
-        }),
-      ).toContain('on Windows, screw-bugs cannot make the file private to you');
       // Start asks first whether the sign-in is still open.
       expect((yield* call(`/${TOKEN}/status`)).status).toBe(204);
       expect((yield* call(`/${'b'.repeat(64)}/`)).status).toBe(404);

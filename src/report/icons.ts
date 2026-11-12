@@ -51,6 +51,7 @@ export const LUCIDE_SOURCE = 'lucide-static@1.70.0';
 
 /** Each icon's inner elements, on Lucide's 24 × 24 grid, exactly as Lucide ships them. */
 export const ICONS = {
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   'chevron-left': '<path d="m15 18-6-6 6-6"/>',
   'chevron-right': '<path d="m9 18 6-6-6-6"/>',
