@@ -264,10 +264,17 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   // from screw-bugs' CDN. Without either, or where the person prefers less motion, the page is the
   // same without it.
   const art = $('art');
-  let rive, waiting = false, onWaiting;
+  // \`instance\` from when it is made, \`rive\` once its file loaded; \`stopped\` once the art is gone
+  // for good (it failed, or the person started), so nothing that loads later plays.
+  let instance, rive, observer, stopped = false, waiting = false, onWaiting;
   const noArt = () => {
+    stopped = true;
     if (art) art.hidden = true;
-    rive = undefined;
+    if (observer) observer.disconnect();
+    try {
+      if (instance) instance.cleanup();
+    } catch {}
+    instance = rive = observer = undefined;
   };
   if (art && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const runtime = document.createElement('script');
@@ -276,6 +283,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     runtime.crossOrigin = 'anonymous';
     runtime.onerror = noArt;
     runtime.onload = () => {
+      if (stopped) return;
       try {
         const R = window.rive;
         // The runtime is pinned, so the state changes it still gives are what this relies on.
@@ -292,6 +300,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
           autoBind: true,
           layout: new R.Layout({ fit: R.Fit.Contain, alignment: R.Alignment.Center }),
           onLoad: () => {
+            if (stopped) return;
             r.resizeDrawingSurfaceToCanvas();
             rive = r;
           },
@@ -304,7 +313,9 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
             if (waiting && onWaiting) onWaiting();
           },
         });
-        new ResizeObserver(() => rive && rive.resizeDrawingSurfaceToCanvas()).observe(canvas);
+        instance = r;
+        observer = new ResizeObserver(() => rive && rive.resizeDrawingSurfaceToCanvas());
+        observer.observe(canvas);
       } catch {
         noArt();
       }
@@ -346,9 +357,6 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
       return end(GONE);
     }
     await kick();
-    try {
-      if (rive) rive.cleanup();
-    } catch {}
     noArt();
     if (over) return;
     document.body.classList.remove('intro');
@@ -387,7 +395,7 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 
 /* The explainer: the animation beside a card that says what is about to happen. */
 .intro-only.top { grid-template-columns: 1fr auto; padding: 0 64px; height: 88px; font: var(--t-small-strong); color: var(--text); }
-.intro-only .links { gap: 14px; }
+.intro-only .links { grid-column: auto; justify-self: end; justify-content: flex-end; gap: 14px; }
 .intro-only .links a.gh { text-decoration: underline; text-underline-offset: 2px; }
 .intro-only .links a.gh:hover { color: var(--muted); }
 #theme { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 999px; background: var(--text); color: var(--bg); cursor: pointer; }
@@ -439,8 +447,6 @@ body:not(.intro) .intro-only { display: none; }
 }
 @media (max-width: 640px) {
   .top, .intro-only.top { padding: 0 24px; }
-  /* One row here, unlike the reports' two: the brand, then GitHub and the theme. */
-  .intro-only .links { grid-column: auto; justify-self: end; }
   .top .what, .live.top .who .about { display: none; }
   .live.top { grid-template-columns: 1fr auto; }
   .card { width: 100%; padding: 44px 46px 40px; }
