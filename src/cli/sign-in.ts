@@ -12,7 +12,6 @@ import {
   Exit,
   Layer,
   Option,
-  Path,
   Schema,
   Scope,
   Semaphore,
@@ -193,8 +192,6 @@ export const makeSignInApp = (options: {
   readonly site: SignInSiteView;
   readonly done: Deferred.Deferred<SignInOutcome>;
   readonly lock: Semaphore.Semaphore;
-  /** Whether saved sessions are private to the user (see `AccountBookLocal`; not on Windows). */
-  readonly privateFile: boolean;
   /** Called on every request with the token, for the idle timer. */
   readonly seen: Effect.Effect<void>;
   readonly save: (session: string) => Effect.Effect<void, Failure>;
@@ -217,7 +214,6 @@ export const makeSignInApp = (options: {
         return HttpServerResponse.text(
           renderSignInPage({
             ...options.request,
-            privateFile: options.privateFile,
             site: options.site,
           }),
           {
@@ -307,8 +303,6 @@ export class SignIns extends Context.Service<
       const accounts = yield* AccountBook;
       const http = yield* HttpClient.HttpClient;
       const scope = yield* Scope.Scope;
-      // Modes make the session file private everywhere but Windows (see `AccountBookLocal`).
-      const privateFile = yield* Path.Path.useSync((path) => path.sep !== '\\');
       const lock = yield* Semaphore.make(1);
       const pending = new Map<string, Pending>();
 
@@ -385,7 +379,6 @@ export class SignIns extends Context.Service<
               site: { title: live.site.title, icon },
               done,
               lock: steps,
-              privateFile,
               seen,
               save,
             });
