@@ -501,10 +501,12 @@ describe('walkthrough', () => {
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");
   });
 
-  it('plays and pauses when the video is clicked, as the play button does', () => {
+  it('lays the video out large when it is clicked on a wide screen, then plays and pauses it', () => {
+    expect(WALKTHROUGH_SCRIPT).toContain('expand:true,');
     expect(WALKTHROUGH_SCRIPT).toContain(
-      "v.addEventListener('click',()=>{if(down===null)play.click()});",
+      "v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});",
     );
+    expect(WALKTHROUGH_SCRIPT).toContain("big.addEventListener('click',()=>{grow();v.play()");
     expect(page).toMatch(/\.screen video \{[^}]*cursor: pointer;/);
   });
 

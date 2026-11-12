@@ -43,6 +43,9 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - Clicking the video in the report or the walkthrough plays or pauses it, as the play button does.
 
+- On a wide screen, clicking the walkthrough's video (or its big play button) opens it large in
+  the page, as the fullscreen button does, and plays it; once open, a click plays or pauses it.
+
 - The walkthrough's script lists what the run did and leaves out the checks (`Expect …` steps),
   also one that decided its case: that case says why under its title, and in "Did not pass". The
   note under the page is gone.

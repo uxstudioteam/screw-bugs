@@ -236,7 +236,9 @@ export const share = (ms: number, of: number | undefined) =>
  * of the element `full` names; where `inPage()` says so, or the browser has no fullscreen, that
  * element gets the class `focus` instead, the page laying itself out as fullscreen would without
  * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
- * while it is), the space bar, a click on the video (plays or pauses it, as the play button does),
+ * while it is), the space bar, a click on the video (plays or pauses it, as the play button does;
+ * with `expand`, where `inPage()` holds, a click on the video or its big play button first lays it
+ * out that way and plays),
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play). `none` stops the
@@ -282,7 +284,7 @@ const player=(p,o)=>{
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const big=d.getElementById(p+'-start');
-  if(big){big.hidden=false;big.addEventListener('click',()=>v.play().catch(()=>{}));v.addEventListener('play',()=>big.remove(),{once:true})}
+  if(big){big.hidden=false;big.addEventListener('click',()=>{grow();v.play().catch(()=>{})});v.addEventListener('play',()=>big.remove(),{once:true})}
   const track=()=>tracks.find(t=>t.dataset.s===cur);
   const len=()=>{const t=track(),n=t?Number(t.dataset.total):0;return n>0?n:(isFinite(v.duration)?v.duration:0)};
   const paint=()=>{
@@ -314,7 +316,7 @@ const player=(p,o)=>{
   v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
-  v.addEventListener('click',()=>{if(down===null)play.click()});
+  v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
   const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);v.currentTime=t;if(o.seek)o.seek(t);update()};
   const at=e=>{const b=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*len()};
@@ -329,6 +331,7 @@ const player=(p,o)=>{
   const api=!!(d.fullscreenEnabled&&screen.requestFullscreen),inPage=()=>!!o.inPage&&(o.inPage()||!api);
   const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()};
   let back=0;const focus=on=>{if(on)back=scrollY;screen.classList.toggle('focus',on);scrollTo({top:on?0:back,behavior:'auto'});mark()};
+  const grow=()=>{if(!o.expand||!inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
   d.addEventListener('fullscreenchange',mark);
