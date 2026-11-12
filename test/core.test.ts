@@ -1921,6 +1921,23 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('names the walkthrough in the bundle a share is made from once the run has one', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* engine.awaitRun(jobId);
+        expect((yield* engine.bundle(jobId)).files.walkthrough).toBe('walkthrough.html');
+        const runDir = (yield* Storage).runDir(jobId);
+        yield* FileSystem.FileSystem.use((fs) => fs.remove(`${runDir}/walkthrough.html`));
+        expect((yield* engine.bundle(jobId)).files.walkthrough).toBeUndefined();
+      }).pipe(
+        Effect.provide(Layer.merge(engineWith(root, browserWith(site, [])), storageAt(root))),
+      );
+    }),
+  );
+
   it.effect('records the version that built each report bundle, apart from the one that ran', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

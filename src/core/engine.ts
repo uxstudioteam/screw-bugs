@@ -126,7 +126,10 @@ export class Engine extends Context.Service<
      * whether the run may get one (never an interrupted run).
      */
     readonly writeWalkthrough: (jobId: JobId) => Effect.Effect<string, RunNotFound | StorageFailed>;
-    /** The report bundle of a run as it is now, with the agent's write-up if it gave one. */
+    /**
+     * The report bundle of a run as it is now, with the agent's write-up if it gave one, naming
+     * its `walkthrough.html` when the run folder has one.
+     */
     readonly bundle: (jobId: JobId) => Effect.Effect<ReportBundle, RunNotFound | StorageFailed>;
     /**
      * Checks an agent's findings against an ended run (`checkFindings`), saves them as
@@ -750,7 +753,13 @@ export class Engine extends Context.Service<
         bundle: (jobId) =>
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
-            return (yield* assemble(job, yield* status(jobId))).bundle;
+            const { bundle } = yield* assemble(job, yield* status(jobId));
+            // Names the walkthrough as the written report does, when the run has one: a share
+            // built from this bundle shows it only then.
+            const walkthrough = yield* storage.probe(jobId, runFiles.walkthrough, 0);
+            return walkthrough === undefined
+              ? bundle
+              : { ...bundle, files: { ...bundle.files, walkthrough: runFiles.walkthrough } };
           }),
 
         submitFindings: (jobId, findings) =>
