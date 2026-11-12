@@ -271,10 +271,12 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 #intro { display: none; }
 .intro #intro { display: flex; flex: 1; flex-direction: column; align-items: center; overflow: auto; padding: 56px 16px 48px; text-align: center; }
 .intro .live { display: none !important; }
-#intro .app-icon { width: 64px; height: 64px; margin-bottom: 20px; box-shadow: inset 0 0 0 1px var(--border); }
-#intro .app-icon img { padding: 10px; }
-#intro h1 { margin: 0; max-width: 520px; font: var(--t-title); letter-spacing: var(--ls-title); overflow-wrap: anywhere; }
-#intro .origin { margin: 8px 0 0; font: var(--t-mono); color: var(--muted); overflow-wrap: anywhere; }
+#intro .app { display: flex; align-items: center; gap: 14px; max-width: 100%; text-align: left; }
+#intro .app-icon { width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border); }
+#intro .app-icon img { padding: 8px; }
+#intro .app-name { min-width: 0; }
+#intro h1 { margin: 0; font: var(--t-title); letter-spacing: var(--ls-title); overflow-wrap: anywhere; }
+#intro .origin { margin: 2px 0 0; font: var(--t-mono); color: var(--muted); overflow-wrap: anywhere; }
 #intro .ask { margin: 24px 0 0; max-width: 440px; font: var(--t-body-lg); color: var(--muted); }
 #intro .ask strong { display: inline-block; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
 #intro .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
@@ -369,9 +371,13 @@ export const renderSignInPage = (account: {
         <span></span>
       </header>
       <main id="intro" data-ended="Nothing was saved. You can close this tab.">
-        ${appIcon(icon, host)}
-        <h1 title="${title ?? host}">${name}</h1>
-        <p class="origin">${account.origin}</p>
+        <div class="app">
+          ${appIcon(icon, host)}
+          <div class="app-name">
+            <h1 title="${title ?? host}">${name}</h1>
+            <p class="origin">${account.origin}</p>
+          </div>
+        </div>
         <p class="ask">
           Your coding agent wants to test this app signed in as
           <strong>${account.label}</strong>${account.about ? ` (${account.about})` : ''}. Sign in
