@@ -83,7 +83,7 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
 
 ## Requirements
 
-Node.js 22.13 or newer, and Google Chrome or Microsoft Edge (or Playwright's Chromium). Check with:
+Node.js 22.19 or newer, and Google Chrome or Microsoft Edge (or Playwright's Chromium). Check with:
 
 ```sh
 npx screw-bugs@latest doctor
