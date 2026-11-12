@@ -2,7 +2,7 @@ import { NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
 import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema, Semaphore } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { stateOfSite } from '../src/browser-playwright/sign-in.js';
+import { bestIconsFirst, type IconLink, stateOfSite } from '../src/browser-playwright/sign-in.js';
 import { makeSignInApp, type SignInOutcome } from '../src/cli/sign-in.js';
 import {
   AccountBook,
@@ -19,7 +19,8 @@ import {
 } from '../src/core/index.js';
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
-import { renderSignInPage, ReportRendererHtml } from '../src/report/index.js';
+import { ReportRendererHtml, renderSignInPage } from '../src/report/index.js';
+import { appName } from '../src/report/sign-in.js';
 import { browserWith, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');
@@ -132,6 +133,32 @@ describe('account rules', () => {
     expect(siteIconType('image/svg+xml')).toBe('image/svg+xml');
     expect(siteIconType('text/html')).toBeUndefined();
     expect(siteIconType(undefined)).toBeUndefined();
+  });
+
+  it('tries the sharpest icon first: SVG, then the largest, then touch icons', () => {
+    const link = (href: string, extra: Partial<IconLink> = {}): IconLink => ({
+      rel: 'icon',
+      href,
+      type: '',
+      sizes: '',
+      ...extra,
+    });
+    const order = bestIconsFirst([
+      link('/apple.png', { rel: 'apple-touch-icon', sizes: '180x180' }),
+      link('/favicon.ico', { sizes: '32x32' }),
+      link('/favicon-16.png', { sizes: '16x16' }),
+      link('/big.png', { sizes: '192x192' }),
+      link('/favicon.svg', { type: 'image/svg+xml' }),
+      link('/other.png'),
+    ]).map((each) => each.href);
+    expect(order).toEqual([
+      '/favicon.svg',
+      '/big.png',
+      '/favicon.ico',
+      '/favicon-16.png',
+      '/other.png',
+      '/apple.png',
+    ]);
   });
 
   it('a session with no cookies has not expired', () => {
@@ -323,10 +350,14 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       // It opens on what is going to happen, before any browser shows.
       expect(page.text).toContain('<body class="intro">');
       // It names the app as the sign-in browser read it: its title (escaped) and icon.
-      expect(page.text).toContain('<strong>Acme &lt;Dashboard&gt;</strong>');
-      expect(page.text).toContain(
-        'Your coding agent wants to test http://localhost:3000 signed in',
-      );
+      expect(page.text).toContain('>Acme &lt;Dashboard&gt;</h1>');
+      expect(appName('screw-bugs Cloud: share reports with a link')).toBe('screw-bugs Cloud');
+      expect(appName('Sign in to GitHub · GitHub')).toBe('Sign in to GitHub');
+      expect(appName('Acme | Dashboard')).toBe('Acme');
+      expect(appName('X - Dashboard')).toBe('X - Dashboard');
+      expect(appName('Plain')).toBe('Plain');
+      expect(page.text).toContain('<p class="origin">http://localhost:3000</p>');
+      expect(page.text).toContain('Your coding agent wants to test this app signed in as');
       expect(page.text).toContain('<title>Sign in to Acme &lt;Dashboard&gt; as trial-user');
       expect(page.text).toContain('<link rel="icon" href="data:image/png;base64,iVBORw0KGgo=" />');
       // Without them, the origin; and an icon that is not an image data URL is never put in.
@@ -337,7 +368,9 @@ layer(NodeServices.layer)('sign-in server', (it) => {
         privateFile: true,
         site: { title: undefined, icon: 'javascript:alert(1)' },
       });
-      expect(plain).toContain('<strong>localhost:3000</strong>');
+      expect(plain).toContain('>localhost:3000</h1>');
+      // Its own icon in the tab then: screw-bugs'.
+      expect(plain).toMatch(/<link\s+rel="icon"\s+type="image\/svg\+xml"/);
       expect(plain).toContain('<title>Sign in to localhost:3000 as trial-user');
       expect(plain).not.toContain('javascript:');
       expect(page.text).toContain('.screw-bugs/accounts/trial-user.json');
