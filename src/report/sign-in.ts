@@ -276,7 +276,7 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 #intro h1 { margin: 0; max-width: 520px; font: var(--t-title); letter-spacing: var(--ls-title); overflow-wrap: anywhere; }
 #intro .origin { margin: 8px 0 0; font: var(--t-mono); color: var(--muted); overflow-wrap: anywhere; }
 #intro .ask { margin: 24px 0 0; max-width: 440px; font: var(--t-body-lg); color: var(--muted); }
-#intro .ask strong { color: var(--text); white-space: nowrap; }
+#intro .ask strong { display: inline-block; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
 #intro .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
 #intro .actions .pill { height: 40px; padding: 0 20px; font: var(--t-body); font-weight: 500; }
 #intro .fine { margin: 32px 0 0; max-width: 440px; font: var(--t-small); color: var(--muted); }
