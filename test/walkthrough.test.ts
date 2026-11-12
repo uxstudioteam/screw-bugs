@@ -507,6 +507,8 @@ describe('walkthrough', () => {
       "v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});",
     );
     expect(WALKTHROUGH_SCRIPT).toContain("big.addEventListener('click',()=>{grow();v.play()");
+    // Only by the screen's width: a phone without fullscreen keeps its script on a click.
+    expect(WALKTHROUGH_SCRIPT).toContain('const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||');
     expect(page).toMatch(/\.screen video \{[^}]*cursor: pointer;/);
   });
 
