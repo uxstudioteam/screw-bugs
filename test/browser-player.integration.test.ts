@@ -90,6 +90,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           readonly paused: boolean;
           readonly time: number;
           readonly start: boolean;
+          readonly expanded: boolean;
         }
         const state = `(() => {
           const v = document.getElementById('wt-video'), b = document.getElementById('wt-start');
@@ -99,6 +100,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             paused: v.paused,
             time: v.currentTime,
             start: !!b && !b.hidden && b.isConnected,
+            expanded: document.querySelector('.wt').classList.contains('focus'),
           };
         })()`;
         const result = yield* Effect.tryPromise(async () => {
@@ -135,15 +137,36 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           );
           await page.waitForTimeout(300);
           const still = await page.evaluate<State>(state);
-          // The big play button plays it and is gone for good.
+          // On a wide screen the big play button lays the video out large in the page, plays it
+          // and is gone for good; Escape brings the page back, still playing.
+          await page.setViewportSize({ width: 1280, height: 800 });
           await page.locator('#wt-start').click();
           const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.55);
+          await page.keyboard.press('Escape');
+          const back = await until<State>(page, state, (s) => !s.expanded);
           // While it plays, a pill seeks there and it plays on.
           await page.locator('a.wt-pill[data-s="2"][data-t="0.1"]').click();
           const sought = await until<State>(page, state, (s) => s.time < 0.5);
           await page.locator('#wt-controls .play').click();
           const paused = await until<State>(page, state, (s) => s.paused);
-          return { errors, failedFirst, first, second, still, playing, sought, paused };
+          // A click on the video lays it out large again and plays; once large, a click pauses it.
+          await page.locator('#wt-video').click();
+          const grown = await until<State>(page, state, (s) => s.expanded && !s.paused);
+          await page.locator('#wt-video').click();
+          const held = await until<State>(page, state, (s) => s.paused);
+          return {
+            errors,
+            failedFirst,
+            first,
+            second,
+            still,
+            playing,
+            back,
+            sought,
+            paused,
+            grown,
+            held,
+          };
         });
         expect(result.failedFirst).toBe(true);
         expect(result.errors).toEqual([]);
@@ -156,9 +179,12 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         });
         expect(result.still).toMatchObject({ paused: true, start: true });
         expect(result.still.time).toBeCloseTo(0.5, 2);
-        expect(result.playing).toMatchObject({ session: '2', start: false });
+        expect(result.playing).toMatchObject({ session: '2', start: false, expanded: true });
+        expect(result.back).toMatchObject({ paused: false, expanded: false });
         expect(result.sought).toMatchObject({ session: '2', paused: false, start: false });
-        expect(result.paused).toMatchObject({ paused: true, start: false });
+        expect(result.paused).toMatchObject({ paused: true, start: false, expanded: false });
+        expect(result.grown).toMatchObject({ paused: false, expanded: true });
+        expect(result.held).toMatchObject({ paused: true, expanded: true });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
