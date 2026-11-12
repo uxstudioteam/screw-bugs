@@ -4,11 +4,11 @@ import type { Page } from 'playwright-core';
 // tests see it: the exact links the pages' heads carry, and a way to keep a real browser off
 // those hosts so no test depends on the network.
 
-/** Google Fonts' links in a page's head: Geist 400, 500 and 700, and Geist Mono 400 and 500. */
+/** Google Fonts' links in a page's head: Geist 400, 500, 600 and 700, and Geist Mono 400 and 500. */
 export const GOOGLE_FONTS_LINKS = [
   '<link rel="preconnect" href="https://fonts.googleapis.com" />',
   '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
-  '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" />',
+  '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" />',
 ] as const;
 
 /** `page` without Google Fonts' links, to check that it loads nothing else from outside. */
