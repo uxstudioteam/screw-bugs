@@ -406,22 +406,26 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 
 /* The explainer: the animation beside a card that says what is about to happen. */
 /* The menu bar of screw-bugs Cloud's landing page, without Sign in: see-through, its two ends in
-   frosted capsules. */
-.intro-only.top { display: flex; justify-content: space-between; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 13px/16px var(--sans); letter-spacing: -0.03em; color: var(--text); }
+   frosted capsules, in the landing's own colors (\`--l-*\`, which differ a little from the reports'). */
+.intro-only.top { --l-text: #303030; --l-muted: #636363; --l-icon: #000000; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .intro-only.top { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; } }
+:root[data-theme="dark"] .intro-only.top { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; }
+.intro-only.top { display: flex; justify-content: space-between; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 13px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
 .capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .intro-only .brand { gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; }
 .intro-only .brand:hover { color: inherit; }
 .intro-only .bug { width: 24px; height: 24px; }
 .intro-only .ends { flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
 .intro-only .gh { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.intro-only .gh:hover { color: var(--muted); }
+.intro-only .gh:hover { color: var(--l-muted); }
 .intro-only .gh .logo { width: 16px; height: 16px; }
+.intro-only .gh .logo path { fill: var(--l-icon); }
 .intro-only .gh .repo { display: none; }
 @media (min-width: 400px) { .intro-only .ends { gap: 8px; } }
 @media (min-width: 640px) { .intro-only .gh .repo { display: inline; } }
 @media (min-width: 768px) { .intro-only.top { height: 72px; padding: 0 32px; } .intro-only .ends { gap: 12px; } }
-#theme { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--text); cursor: pointer; }
-#theme:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+#theme { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--l-text); cursor: pointer; }
+#theme:hover { background: color-mix(in srgb, var(--l-text) 8%, transparent); }
 #theme .t-light, #theme .t-dark, :root[data-theme="light"] #theme .t-system, :root[data-theme="dark"] #theme .t-system { display: none; }
 :root[data-theme="light"] #theme .t-light, :root[data-theme="dark"] #theme .t-dark { display: block; }
 #intro { display: none; }
