@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-13
+
 ### Changed
 
 - The favicon is redrawn: a pixel page with a folded corner, outlined in dark, or in lime in dark
@@ -159,7 +161,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.1...v0.1.2
