@@ -5,14 +5,23 @@ a section in `CHANGELOG.md`. Run each command from the repository root on an up-
 
 ## Versions and the report bundle
 
-screw-bugs Cloud renders shared reports with the renderer of the version line that built them, so
-the version number tells it whether it can read a bundle (`ReportBundle` in
-`src/schema/ledger.ts`; every bundle records the version that built it in `generator`):
+Every bundle records the screw-bugs version that built it in `generator` (`ReportBundle` in
+`src/schema/ledger.ts`). screw-bugs Cloud keeps a renderer for each release and shows a shared
+report in two ways:
+
+- `https://reports.screwbugs.dev/<slug>/report` (and `/latest/<slug>/report`): with the newest
+  renderer of the report's line, so a 0.1.2 report shows with 0.1.3 once Cloud has 0.1.3.
+- `https://reports.screwbugs.dev/v0-1-2/<slug>/report`: with the renderer of the release that
+  built it, for good.
+
+So a renderer must read every bundle of its line, including ones older releases built:
 
 - A patch release (`0.1.x`) may change how the report looks, but never the bundle's data: fields
-  may only be added, as optional ones, and `formatVersion` stays the same.
+  may only be added, as optional ones, and `formatVersion` stays the same. The newest 0.1.x
+  renders every 0.1.x bundle, and an older bundle simply lacks the newer fields.
 - Any breaking change to `ReportBundle` (a field removed, renamed, made required or given another
-  meaning) bumps the minor version (the major one from 1.0 on) and `formatVersion`.
+  meaning) bumps the minor version (the major one from 1.0 on) and `formatVersion`. That starts a
+  new line, which Cloud renders apart from the old one.
 
 ## First release (once, from your machine)
 
@@ -107,6 +116,14 @@ with the values above, and release within 2 days.
    gh run view <run-id> -R uxstudioteam/screw-bugs --web
    ```
 
+6. Add the release to screw-bugs Cloud (`uxstudioteam/screw-bugs-cloud`; its `docs/deploy.md`,
+   "Adding a renderer", has the details): a PR that adds the alias
+   `"report-<x>-<y>-<z>": "npm:screw-bugs@<x.y.z>"` to `apps/web/package.json` and the
+   `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. A release under a day old also goes in
+   its `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`. Until that PR is deployed, Cloud
+   still takes the release's shares, but shows them with the line's newest renderer it has, and
+   their `/v<x>-<y>-<z>/` links show the not-found page.
+
 If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached
 npm can never be published again; release the next patch version instead.
@@ -159,6 +176,9 @@ gh run rerun <run-id> -R uxstudioteam/screw-bugs
 A re-run keeps its run number, and so its version, so it only works when that run did not publish
 already: a version that reached npm can never be published again. To publish the same commit
 again, start the workflow by hand on `main` (when `main`'s head is that commit).
+
+screw-bugs Cloud has no renderers for `next` builds. Their shares show with the newest renderer of
+their line, and have no `/v…/` link.
 
 `package.json`'s version must be a plain `x.y.z` (the last stable release); the workflow fails on
 a prerelease version. After a stable release, `next` builds count from the new version.
