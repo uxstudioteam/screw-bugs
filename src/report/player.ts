@@ -290,7 +290,8 @@ export const share = (ms: number, of: number | undefined) =>
  * takes the player's place, naming the file, while other sessions still play; its button copies
  * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
  * through the Clipboard API where the page is a secure context, else by selecting it in a text box
- * it shows, which also stays for the reader to copy by hand when the browser would not). `none` stops the
+ * it shows, which also stays for the reader to copy by hand when the browser would not, until the note shows
+ * for another file). `none` stops the
  * player for something chosen that has no video: the video pauses and the `-none` note takes its
  * place until the next `load`. While either note shows, `playing` says whether the video was
  * playing before, so what is chosen next plays on. A video that failed before the script ran is
@@ -346,7 +347,7 @@ const player=(p,o)=>{
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
-  const show=s=>{if(down===null)held=!v.paused;down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(empty)empty.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}}if(o.broken)o.broken()};
+  const show=s=>{if(down===null)held=!v.paused;down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(empty)empty.hidden=true;if(note){note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}const ft=note.querySelector('.fix-text'),fd=note.querySelector('.fix-done');if(ft){ft.hidden=true;ft.value=''}if(fd)fd.textContent=''}if(o.broken)o.broken()};
   const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(empty)empty.hidden=true;if(o.fine)o.fine()};
   const none=()=>{if(down===null)held=!v.paused;++ask;auto=false;down='';v.pause();fig.classList.add('broken');c.hidden=true;if(note)note.hidden=true;if(empty)empty.hidden=false;paint();if(o.broken)o.broken()};
   const playing=()=>down===null?!v.paused:held;
