@@ -339,7 +339,13 @@ const portFlag = Flag.Int('port').pipe(
  * the URL of `path`, a page in a run folder; runs until Ctrl+C, unless another screw-bugs process
  * already serves them. `report --serve` and `walkthrough --serve` share it.
  */
-const serve = (path: string, portOption: Option.Option<number>, asJson: boolean) =>
+const serve = (
+  path: string,
+  portOption: Option.Option<number>,
+  asJson: boolean,
+  /** More `--json` fields, such as `report`'s `cases`. */
+  extra: Record<string, unknown> = {},
+) =>
   Effect.gen(function* () {
     const port = Option.getOrUndefined(portOption);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
@@ -355,7 +361,7 @@ const serve = (path: string, portOption: Option.Option<number>, asJson: boolean)
         const reused = served.on === 'reused';
         const url = fileUrl(paths, base, root, path) ?? base;
         yield* asJson
-          ? printJson({ url, ok: true, path, reused })
+          ? printJson({ url, ok: true, path, reused, ...extra })
           : Console.log(
               reused
                 ? `${url}\nAnother screw-bugs process already serves ${root} on ${base}; ` +
@@ -396,16 +402,17 @@ const report = Command.make(
     handle(flags.json)(
       Effect.gen(function* () {
         const { path, bundle, walkthroughPath } = yield* (yield* Operations).report(flags.jobId);
+        const cases = caseResults(judgedLedger(bundle.ledger, bundle.findings));
         if (flags.serve) {
           if (flags.format === 'markdown') {
             return yield* usage('--serve serves the html report; leave out --format markdown.');
           }
-          return yield* serve(path, flags.port, flags.json);
+          return yield* serve(path, flags.port, flags.json, { cases });
         }
         if (flags.format === 'markdown') {
           const markdown = renderPrSummary(bundle);
           return yield* flags.json
-            ? printJson({ ok: true, path, markdown })
+            ? printJson({ ok: true, path, markdown, cases })
             : Console.log(markdown.trimEnd());
         }
         const links = yield* pageLinks({ reportPath: path, walkthroughPath });
@@ -415,7 +422,7 @@ const report = Command.make(
               path,
               walkthroughPath,
               ...urlFields(links),
-              cases: caseResults(judgedLedger(bundle.ledger, bundle.findings)),
+              cases,
             })
           : Console.log(links.report?.link ?? path);
       }),
