@@ -660,6 +660,10 @@ layer(NodeServices.layer)('cli', (it) => {
       );
       expect(page).toContain('The home page says hello.');
       expect(served.reused).toBe(false);
+      expect(served.cases).toEqual([
+        { id: 'loads', status: 'passed', checkStatus: 'passed' },
+        { id: 'hello', status: 'failed', checkStatus: 'failed' },
+      ]);
       // A second --serve for the project finds the first on the project's port, gives its URL and
       // ends, holding nothing. Only when the first got that port: something else on this machine
       // may hold it, and then each serves on a free port of its own (tested in report-server).
@@ -911,6 +915,10 @@ layer(NodeServices.layer)('cli', (it) => {
 
         const report = JSON.parse((yield* printedBy(['report', jobId, '--json'])).out);
         expect(report.cases).toEqual([{ id: 'hello', ...result }]);
+        const markdown = JSON.parse(
+          (yield* printedBy(['report', jobId, '--format', 'markdown', '--json'])).out,
+        );
+        expect(markdown.cases).toEqual([{ id: 'hello', ...result }]);
         const html = yield* readText(path.join(dir, 'report.html'));
         expect(html).toContain("Agent's verdict");
         const runs = JSON.parse((yield* printedBy(['runs', '--json'])).out);
