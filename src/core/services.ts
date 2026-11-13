@@ -18,6 +18,7 @@ import type {
   SavedSession,
   ShotFrame,
   SignInInput,
+  StillStretch,
   Target,
   Truncated,
   VisualViewport,
@@ -411,6 +412,11 @@ export class Browser extends Context.Service<
     readonly detect: Effect.Effect<BrowserInfo, BrowserNotFound>;
     /** Whether sessions can be recorded; looked up without downloading or launching anything. */
     readonly videoSupport: Effect.Effect<VideoSupport>;
+    /**
+     * Where the saved video at `file` (an absolute path) stands still (see `stillStretches`);
+     * undefined when that could not be measured. Reads the video only.
+     */
+    readonly stillVideo: (file: string) => Effect.Effect<ReadonlyArray<StillStretch> | undefined>;
     readonly open: (options: {
       readonly headed: boolean;
     }) => Effect.Effect<BrowserSession, BrowserNotFound, Scope.Scope>;

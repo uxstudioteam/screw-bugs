@@ -3,7 +3,7 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { devices } from 'playwright-core';
 import { BrowserPlaywright, MOBILE_DEVICE } from '../src/browser-playwright/index.js';
-import { Engine, webmDurationMs } from '../src/core/index.js';
+import { Engine, STILL_MIN_MS, webmDurationMs } from '../src/core/index.js';
 import { annotatedFile, findingsRevision, ShotPage } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookEmpty, NotifierSilent, storageAt, tempRoot } from './fakes.js';
@@ -548,6 +548,14 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           const length = webmDurationMs(video)!;
           expect(length).toBe(session?.videoDurationMs);
           expect(length).toBeGreaterThan(session!.durationMs! - 2000);
+          // Where the video stood still was measured, in time order and within the video.
+          const still = session?.still ?? [];
+          expect(session?.still).toBeDefined();
+          for (const [i, s] of still.entries()) {
+            expect(s.toMs - s.fromMs).toBeGreaterThanOrEqual(STILL_MIN_MS);
+            expect(s.fromMs).toBeGreaterThanOrEqual(i === 0 ? 0 : still[i - 1]!.toMs);
+            expect(s.toMs).toBeLessThanOrEqual(length + 1000);
+          }
           // Only the session's own video: none of other tabs or raw recorder files.
           expect(yield* fs.readDirectory(path.join(dir, 'video'))).toEqual(['session-1.webm']);
 

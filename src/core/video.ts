@@ -1,3 +1,5 @@
+import type { StillStretch } from '../schema/index.js';
+
 /*
  * Checking a session's video without a video library: the WebM file says how long it is in its
  * header (Segment > Info > Duration), which is read here in pure code and compared with how long
@@ -95,4 +97,140 @@ export const videoProblemOf = (
   return file.durationMs < sessionMs - slack
     ? `The video is ${seconds(file.durationMs)} long, but the session ran for ${seconds(sessionMs)}.`
     : undefined;
+};
+
+/*
+ * Where a session's video stands still, for the walkthrough's "Skip inactive". After a session,
+ * Playwright's ffmpeg writes the video as small grey PNG frames (`STILL_FPS` a second,
+ * `STILL_WIDTH` pixels wide); here, in pure code, they are decoded and compared one after
+ * another. Measuring never changes the video, a status or anything a run did.
+ */
+
+/** Frames a second the video is sampled at to find where it stands still. */
+export const STILL_FPS = 4;
+/** How wide, in pixels, each sampled frame is (its height keeps the video's shape). */
+export const STILL_WIDTH = 64;
+/** A pixel changed when its grey level moved by more than this (the video's own noise stays under it). */
+export const STILL_LEVEL = 8;
+/** A frame changed when at least this many of its pixels did. */
+export const STILL_PIXELS = 3;
+/** Still stretches shorter than this are not recorded. */
+export const STILL_MIN_MS = 1000;
+
+/** A grey image: one byte a pixel, row by row. */
+export interface GrayImage {
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint8Array;
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+const paeth = (a: number, b: number, c: number) => {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+
+/**
+ * The pixels of an 8-bit greyscale, non-interlaced PNG (what ffmpeg writes with `-pix_fmt gray`),
+ * with `inflate` to undo its zlib compression; undefined for any other PNG or a broken one.
+ */
+export const grayPng = (
+  bytes: Uint8Array,
+  inflate: (data: Uint8Array) => Uint8Array,
+): GrayImage | undefined => {
+  if (bytes.length < 8 || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  let width = 0;
+  let height = 0;
+  const data: Array<Uint8Array> = [];
+  let at = 8;
+  while (at + 12 <= bytes.length) {
+    const length = view.getUint32(at);
+    const type = tag(at + 4);
+    const body = at + 8;
+    if (body + length > bytes.length) return undefined;
+    if (type === 'IHDR') {
+      if (length < 13) return undefined;
+      width = view.getUint32(body);
+      height = view.getUint32(body + 4);
+      const [depth, color, , , interlace] = bytes.subarray(body + 8, body + 13);
+      if (depth !== 8 || color !== 0 || interlace !== 0) return undefined;
+    } else if (type === 'IDAT') data.push(bytes.subarray(body, body + length));
+    else if (type === 'IEND') break;
+    at = body + length + 4;
+  }
+  if (width === 0 || height === 0 || data.length === 0) return undefined;
+  const joined = new Uint8Array(data.reduce((n, d) => n + d.length, 0));
+  data.reduce((offset, d) => (joined.set(d, offset), offset + d.length), 0);
+  let raw: Uint8Array;
+  try {
+    raw = inflate(joined);
+  } catch {
+    return undefined;
+  }
+  if (raw.length < height * (width + 1)) return undefined;
+  const pixels = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (width + 1)];
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const value = raw[y * (width + 1) + 1 + x]!;
+      const left = x > 0 ? pixels[row + x - 1]! : 0;
+      const up = y > 0 ? pixels[row - width + x]! : 0;
+      const corner = x > 0 && y > 0 ? pixels[row - width + x - 1]! : 0;
+      const predicted =
+        filter === 0
+          ? 0
+          : filter === 1
+            ? left
+            : filter === 2
+              ? up
+              : filter === 3
+                ? (left + up) >> 1
+                : filter === 4
+                  ? paeth(left, up, corner)
+                  : undefined;
+      if (predicted === undefined) return undefined;
+      pixels[row + x] = (value + predicted) & 0xff;
+    }
+  }
+  return { width, height, pixels };
+};
+
+/** Whether `next` shows something other than `previous`: `STILL_PIXELS` or more moved past `STILL_LEVEL`. */
+export const frameChanged = (previous: GrayImage, next: GrayImage): boolean => {
+  if (previous.width !== next.width || previous.height !== next.height) return true;
+  let changed = 0;
+  for (let i = 0; i < next.pixels.length; i++)
+    if (Math.abs(next.pixels[i]! - previous.pixels[i]!) > STILL_LEVEL && ++changed >= STILL_PIXELS)
+      return true;
+  return false;
+};
+
+/**
+ * The stretches in which frames sampled every `frameMs` (the first at 0) did not change, at least
+ * `STILL_MIN_MS` long: from the first frame of each still run to its last, and to the end of the
+ * last frame for a run that lasts to the end. In time order.
+ */
+export const stillStretches = (
+  frames: ReadonlyArray<GrayImage>,
+  frameMs: number,
+): ReadonlyArray<StillStretch> => {
+  const stretches: Array<StillStretch> = [];
+  const add = (from: number, to: number) => {
+    if (to - from >= STILL_MIN_MS) stretches.push({ fromMs: from, toMs: to });
+  };
+  let start = 0;
+  for (let i = 1; i < frames.length; i++)
+    if (frameChanged(frames[i - 1]!, frames[i]!)) {
+      add(start * frameMs, (i - 1) * frameMs);
+      start = i;
+    }
+  if (frames.length > 0) add(start * frameMs, frames.length * frameMs);
+  return stretches;
 };

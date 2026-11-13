@@ -724,7 +724,7 @@ export const urlAt = (
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
 
-/** A stretch of a session's video in which no step ran: what "Skip inactive" jumps over. */
+/** A stretch of a session's video in which nothing happened: what "Skip inactive" jumps over. */
 export interface IdleStretch {
   readonly session: number;
   readonly fromMs: number;
@@ -735,38 +735,86 @@ export interface IdleStretch {
 export const IDLE_MIN_MS = 1500;
 /** How much of an idle stretch is still played at either end, so a step's result can be seen. */
 export const IDLE_MARGIN_MS = 300;
+/**
+ * Around a recorded action (a press of the mouse or a key) the video is never idle, even where
+ * it stands still: the walkthrough's cursor glides to it before (`GLIDE_S`) and its ripple and
+ * label show after.
+ */
+export const ACTION_BEFORE_MS = 600;
+export const ACTION_AFTER_MS = 1500;
+
+type Span = readonly [number, number];
+
+/** `spans` with every part `busy` covers taken out; both in time order or not. */
+const without = (spans: ReadonlyArray<Span>, busy: ReadonlyArray<Span>): ReadonlyArray<Span> =>
+  busy.reduce<ReadonlyArray<Span>>(
+    (left, [b0, b1]) =>
+      left.flatMap(([a0, a1]): ReadonlyArray<Span> =>
+        b1 <= a0 || b0 >= a1
+          ? [[a0, a1]]
+          : [...(b0 > a0 ? [[a0, b0] as const] : []), ...(b1 < a1 ? [[b1, a1] as const] : [])],
+      ),
+    spans,
+  );
 
 /**
- * The stretches of each session's video where no step was running, at least `IDLE_MIN_MS` long
- * once `IDLE_MARGIN_MS` is kept at either end: before the first step, between steps and after
- * the last one (to the end of the video, when its length is known). Steps that waited are not
- * idle: what they waited for may show at any moment.
+ * The stretches of each session's video where nothing happened, at least `IDLE_MIN_MS` long once
+ * `IDLE_MARGIN_MS` is kept at either end (none at the very start of the video). Where the run
+ * measured its video (`Session.still`), they are where its picture stood still, even while a step
+ * waited, except around each recorded action (`ACTION_BEFORE_MS`, `ACTION_AFTER_MS`). For an
+ * older run they are where no step ran: before the first step, between steps and after the last
+ * one (to the end of the video, when its length is known); there a step that waited is not idle,
+ * since what it waited for may show at any moment.
  */
 export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> => {
-  const bySession = new Map<number, Array<readonly [number, number]>>();
-  for (const entry of bundle.ledger.cases)
+  const steps = new Map<number, Array<Span>>();
+  const actions = new Map<number, Array<Span>>();
+  for (const entry of bundle.ledger.cases) {
+    const session = sessionNumber(entry);
     for (const s of entry.steps ?? []) {
-      const list = bySession.get(sessionNumber(entry)) ?? [];
-      list.push([s.startMs, Math.max(s.startMs, s.endMs)]);
-      bySession.set(sessionNumber(entry), list);
+      steps.set(session, [
+        ...(steps.get(session) ?? []),
+        [s.startMs, Math.max(s.startMs, s.endMs)],
+      ]);
+      const at = s.action?.atMs;
+      if (at !== undefined)
+        actions.set(session, [
+          ...(actions.get(session) ?? []),
+          [at - ACTION_BEFORE_MS, at + ACTION_AFTER_MS],
+        ]);
     }
-  return [...bySession.entries()]
-    .toSorted(([a], [b]) => a - b)
-    .flatMap(([session, busy]) => {
-      const sorted = busy.toSorted((a, b) => a[0] - b[0]);
-      const gaps: Array<readonly [number, number]> = [];
-      let at = 0;
-      for (const [start, end] of sorted) {
-        if (start > at) gaps.push([at, start]);
-        at = Math.max(at, end);
-      }
-      const length = sessionLength(bundle, session);
-      if (length !== undefined && length > at) gaps.push([at, length]);
-      return gaps.flatMap(([from, to]) => {
-        const [a, b] = [from === 0 ? 0 : from + IDLE_MARGIN_MS, to - IDLE_MARGIN_MS];
-        return b - a >= IDLE_MIN_MS ? [{ session, fromMs: a, toMs: b }] : [];
-      });
+  }
+  const measured = new Map(
+    (bundle.ledger.sessions ?? []).flatMap((s) =>
+      s.still !== undefined ? [[s.number, s.still] as const] : [],
+    ),
+  );
+  const sessions = [...new Set([...steps.keys(), ...measured.keys()])].toSorted((a, b) => a - b);
+  return sessions.flatMap((session) => {
+    const still = measured.get(session);
+    const gaps: ReadonlyArray<Span> =
+      still !== undefined
+        ? without(
+            still.map((s): Span => [s.fromMs, s.toMs]),
+            actions.get(session) ?? [],
+          )
+        : (() => {
+            const sorted = (steps.get(session) ?? []).toSorted((a, b) => a[0] - b[0]);
+            const found: Array<Span> = [];
+            let at = 0;
+            for (const [start, end] of sorted) {
+              if (start > at) found.push([at, start]);
+              at = Math.max(at, end);
+            }
+            const length = sessionLength(bundle, session);
+            if (length !== undefined && length > at) found.push([at, length]);
+            return found;
+          })();
+    return gaps.flatMap(([from, to]) => {
+      const [a, b] = [from <= 0 ? 0 : from + IDLE_MARGIN_MS, to - IDLE_MARGIN_MS];
+      return b - a >= IDLE_MIN_MS ? [{ session, fromMs: a, toMs: b }] : [];
     });
+  });
 };
 
 /**
