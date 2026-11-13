@@ -473,6 +473,25 @@ describe('cases on the video', () => {
     expect(idleStretches(reportBundleOf(job, measured))).toEqual([
       { session: 1, fromMs: 6_000 + IDLE_MARGIN_MS, toMs: 10_000 - IDLE_MARGIN_MS },
     ]);
+
+    // A fill records no time: its whole step (5 s to 5.6 s, inside a still stretch here) plays.
+    const filled: CaseLedger = {
+      ...measured,
+      sessions: [{ ...measured.sessions![0]!, still: [{ fromMs: 3_000, toMs: 8_000 }] }],
+      cases: measured.cases.map((c) =>
+        c.id === 'rename'
+          ? {
+              ...c,
+              steps: c.steps!.map((s) =>
+                s.index === 1 ? { ...s, action: { kind: 'fill' as const } } : s,
+              ),
+            }
+          : c,
+      ),
+    };
+    expect(idleStretches(reportBundleOf(job, filled))).toEqual([
+      { session: 1, fromMs: 5_600 + IDLE_MARGIN_MS, toMs: 8_000 - IDLE_MARGIN_MS },
+    ]);
   });
 });
 
