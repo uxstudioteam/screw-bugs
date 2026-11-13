@@ -59,22 +59,24 @@ export const textParts = (parts: ReadonlyArray<TextPart>) =>
   );
 
 /**
- * The report icon on its 15 × 15 pixel grid, as the design's light and dark favicons draw it: a
- * dark page on a lime rounded square, or lime on dark. `faviconSvg(style)` colors it: `light`, `dark`,
- * or `system`, which follows `prefers-color-scheme` (the browser's, not the page's theme button).
- * Inline, so the page stays one file; the CSP allows `data:` images. `assets/icon.svg` is the same
- * drawing in its light colors, as a file for tools that look for a project icon (T3 Code).
+ * The report icon, as the design's light and dark favicons draw it: a pixel page with a folded
+ * corner, its outline dark, or lime on dark, on nothing. `faviconSvg(style)` colors it: `light`,
+ * `dark`, or `system`, which follows `prefers-color-scheme` (the browser's, not the page's theme
+ * button). Inline, so the page stays one file; the CSP allows `data:` images. `assets/icon.svg` is
+ * the same drawing, as a file for tools that look for a project icon (T3 Code).
  */
 const LIME = '#96F011';
 const INK = '#1D1D1D';
+const ICON_PATH =
+  'M94 2H464V57H94zM409 2H464V464H409zM48 48H103V464H48zM103 57H149V103H103zM103 409H149V455H103z' +
+  'M363 409H409V455H363zM94 455H418V510H94zM279 57H334V187H279zM279 132H409V187H279z';
 const faviconSvg = (style: string) =>
-  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'>" +
+  "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'>" +
   `<style>${style}</style>` +
-  "<rect width='15' height='15' rx='2'/>" +
-  "<path d='M4 2h7v1H4zM4 12h7v1H4zM3 3h1v9H3zM11 3h1v9h-1zM5 5h5v1H5zM5 7h5v1H5zM5 9h3.2v1H5z'/>" +
+  `<path d='${ICON_PATH}'/>` +
   '</svg>';
-const LIGHT_STYLE = `rect{fill:${LIME}}path{fill:${INK}}`;
-const DARK_STYLE = `rect{fill:${INK}}path{fill:${LIME}}`;
+const LIGHT_STYLE = `path{fill:${INK}}`;
+const DARK_STYLE = `path{fill:${LIME}}`;
 const iconUrl = (style: string) => `data:image/svg+xml,${faviconSvg(style).replaceAll('#', '%23')}`;
 const FAVICON = {
   light: iconUrl(LIGHT_STYLE),
