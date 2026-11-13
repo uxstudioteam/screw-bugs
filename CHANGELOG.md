@@ -6,7 +6,18 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-13
+
+### Changed
+
+- The report and the walkthrough have screw-bugs Cloud's menu bar, as the sign-in page does: the
+  brand, when the run started, and the other page, GitHub, Share and the theme button (now light,
+  dark, then system). On a phone it stays one row.
+
 ### Fixed
+
+- A run shared on screw-bugs Cloud now includes its walkthrough. Before, the shared report had no
+  Walkthrough link and the walkthrough was not there; share the run again to add it.
 
 - Node.js 22.19 or newer is now required (was 22.13), as screw-bugs' own HTTP library needs. On
   older Node, serving a report file crashed the report server (`ERR_HTTP_CONTENT_LENGTH_MISMATCH`),
@@ -126,7 +137,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/uxstudioteam/screw-bugs/releases/tag/v0.1.0
