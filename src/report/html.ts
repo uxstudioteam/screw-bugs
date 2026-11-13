@@ -1,6 +1,12 @@
 import { Layer } from 'effect';
 import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
-import { type CaseStatus, isWebUrl, type ReportBundle, runFiles } from '../schema/index.js';
+import {
+  type CaseStatus,
+  isWebUrl,
+  judgedLedger,
+  type ReportBundle,
+  runFiles,
+} from '../schema/index.js';
 import { type Assets, assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import {
   favicon,
@@ -37,6 +43,7 @@ import {
   caseSpans,
   type CaseView,
   caseViews,
+  checksNote,
   countsOf,
   countWords,
   browserWords,
@@ -67,8 +74,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * The report: one page, one player. At the top, the run in a line and what was asked; then the
  * player on one side and, on the other, the evaluation and one card per case. Scrolling the cases
  * drives the player: the case at the reading line is the current one, and the player plays it (in
- * a loop, unless the reader turns that off). Statuses come only from the ledger; the agent's
- * write-up fills its own slots and is labelled as its own.
+ * a loop, unless the reader turns that off). Statuses come from the ledger, except that the agent's
+ * write-up may mark a case failed (`judgedCase`), which the card labels as the agent's verdict
+ * beside the code's result; the write-up fills its own slots and is labelled as its own.
  */
 
 /**
@@ -297,6 +305,9 @@ const reportStyles = /* css */ `
 .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
 @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
 .eq i { transform-origin: bottom; }
+.agent-verdict { margin: 8px 0 0 34px; color: var(--st); font: var(--t-control); overflow-wrap: anywhere; }
+.agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
+.agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 34px; color: var(--st); font: var(--t-control); white-space: pre-wrap; overflow-wrap: anywhere; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 34px; }
 .thumb { margin: 0; width: 92px; }
@@ -405,7 +416,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .nowplaying .np-chip { display: none; }
   .video-notes { display: none; }
   .rp-right { padding: 0 16px; }
-  .reason, .thumbs, .case-more { margin-left: 0; }
+  .reason, .agent-verdict, .thumbs, .case-more { margin-left: 0; }
   .play, .full { width: 44px; height: 44px; }
   .speed button { height: 38px; }
 }
@@ -471,7 +482,7 @@ const stepRow = (
   const wait = waitNote(step.step, step.state === 'done' || step.state === 'decided');
   const decided = step.state === 'decided';
   return html`<li
-    class="step st-${step.state}${decided ? ` s-${view.entry.status}` : ''}"
+    class="step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     ${decided ? html` aria-current="step"` : ''}
   >
     <span class="step-n">${step.index}</span>
@@ -621,6 +632,14 @@ const caseCard = (
       </h3>
       ${timeChip(span)}
     </div>
+    ${
+      view.agentFailed !== undefined
+        ? html`<p class="agent-verdict">
+            <span class="k">Agent's verdict</span>${view.agentFailed}
+            <span class="checked">${checksNote(view.checkStatus)}</span>
+          </p>`
+        : ''
+    }
     ${entry.reason ? html`<p class="reason">${entry.reason}</p>` : ''}
     ${
       shown.length > 0
@@ -684,7 +703,7 @@ const evaluationBlock = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) =
     </p>
     <p class="by">
       ${evaluation.byAgent ? "Verdict and issues: the agent's write-up. " : ''}Statuses: decided by
-      code in a real browser.
+      code in a real browser${agentFailedNote(views)}.
     </p>
     ${
       evaluation.issues.length > 0
@@ -733,8 +752,14 @@ const evaluationBlock = (bundle: ReportBundle, views: ReadonlyArray<CaseView>) =
   </section>`;
 };
 
+/** `; 2 marked failed by the agent's review`, when its findings mark any case failed. */
+const agentFailedNote = (views: ReadonlyArray<CaseView>): string => {
+  const n = views.filter((v) => v.agentFailed !== undefined).length;
+  return n === 0 ? '' : `; ${n} marked failed by the agent's review`;
+};
+
 const filterBlock = (bundle: ReportBundle) => {
-  const counts = countsOf(bundle.ledger.cases);
+  const counts = countsOf(judgedLedger(bundle.ledger, bundle.findings).cases);
   const order: ReadonlyArray<CaseStatus> = [...statuses.filter((s) => s !== 'passed'), 'passed'];
   return html`<div class="filters" role="group" aria-label="Show cases">
     <button type="button" class="all" data-filter="all" aria-pressed="true">

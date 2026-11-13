@@ -1,6 +1,7 @@
 import { clampBox } from '../core/index.js';
 import {
   type CaseEntry,
+  type CaseStatus,
   type ReportBundle,
   runFiles,
   type Shot,
@@ -37,6 +38,7 @@ import { styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
+  checksNote,
   formatTimecode,
   fragmentSeconds,
   idleStretches,
@@ -502,9 +504,19 @@ const stepLabel = (step: StepView) => (step.index === 0 ? 'Opening page' : `Step
 
 const notRun = { 'not-run': 'not run', unknown: '', done: '', decided: '' } as const;
 
-const why = (entry: CaseEntry, extraClass = '') =>
-  html`<p class="${`wt-why s-${entry.status}${extraClass}`}">
-    ${statusTag(entry.status)}<span>${entry.reason}</span>
+/** Why the code gave a case its status (`status`: the code's, not one the agent gave). */
+const why = (entry: CaseEntry, status: CaseStatus, extraClass = '') =>
+  html`<p class="${`wt-why s-${status}${extraClass}`}">
+    ${statusTag(status)}<span>${entry.reason}</span>
+  </p>`;
+
+/** The agent's verdict on a case its findings mark failed, beside the code's result. */
+const agentWhy = (view: CaseView) =>
+  html`<p class="wt-why s-failed wt-case-why">
+    ${statusTag('failed')}<span
+      >Agent's verdict: ${view.agentFailed ?? ''}
+      <span class="wt-checked">(${checksNote(view.checkStatus)})</span></span
+    >
   </p>`;
 
 /**
@@ -536,7 +548,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   const decided = step.state === 'decided';
   const kind = stepIcon[step.step.action];
   return html`<li
-    class="wt-step st-${step.state}${decided ? ` s-${entry.status}` : ''}"
+    class="wt-step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
     ${timed ? html` data-s="${String(session)}" data-t="${fragmentSeconds(ms)}"` : ''}
     ${
@@ -561,7 +573,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
           : ''
       }${notRun[step.state] ? html` <span class="wt-state">(${notRun[step.state]})</span>` : ''}</span
     >
-    ${decided && entry.reason ? why(entry) : ''}
+    ${decided && entry.reason ? why(entry, view.checkStatus) : ''}
   </li>`;
 };
 
@@ -600,7 +612,9 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
         >${statusLabel[entry.status]}</span
       >
     </div>
-    ${timedButNoVideo}${entry.reason && !decidedShown ? why(entry, ' wt-case-why') : ''}
+    ${timedButNoVideo}${view.agentFailed !== undefined ? agentWhy(view) : ''}${
+      entry.reason && !decidedShown ? why(entry, view.checkStatus, ' wt-case-why') : ''
+    }
     ${
       steps.length > 0
         ? html`<ol class="wt-steps">
@@ -631,7 +645,11 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
         return html`<li class="s-${entry.status}">
           ${at}${statusTag(entry.status)}<span class="why"
             ><a href="${`#wt-${entry.id}`}">${entry.title}</a>${
-              entry.reason ? html`: ${entry.reason}` : ''
+              view.agentFailed !== undefined
+                ? html`: agent's verdict: ${view.agentFailed} (${checksNote(view.checkStatus)})`
+                : entry.reason
+                  ? html`: ${entry.reason}`
+                  : ''
             }</span
           >
         </li>`;
@@ -651,7 +669,8 @@ const expandIcon = html`${icon('chevrons-up-down', { size: 13, className: 'i-exp
  * one inline script, and from the network only Geist and Geist Mono from Google Fonts (system
  * fonts offline). The video loads by relative path, or under `options.assetBaseUrl` (see
  * `RenderOptions`); with no options the page is exactly the local one. Code decides everything
- * on it; nothing from the agent's write-up is shown. Every piece of text from the job or the page is escaped.
+ * on it, except that a case the agent's findings mark failed shows as failed, with the agent's
+ * verdict labelled as its own; nothing else from the write-up is shown. Every piece of text from the job or the page is escaped.
  */
 export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions): string => {
   const { spec, ledger } = bundle;

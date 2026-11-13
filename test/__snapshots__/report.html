@@ -413,6 +413,9 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
 @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
 .eq i { transform-origin: bottom; }
+.agent-verdict { margin: 8px 0 0 34px; color: var(--st); font: var(--t-control); overflow-wrap: anywhere; }
+.agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
+.agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 34px; color: var(--st); font: var(--t-control); white-space: pre-wrap; overflow-wrap: anywhere; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 34px; }
 .thumb { margin: 0; width: 92px; }
@@ -521,7 +524,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .nowplaying .np-chip { display: none; }
   .video-notes { display: none; }
   .rp-right { padding: 0 16px; }
-  .reason, .thumbs, .case-more { margin-left: 0; }
+  .reason, .agent-verdict, .thumbs, .case-more { margin-left: 0; }
   .play, .full { width: 44px; height: 44px; }
   .speed button { height: 38px; }
 }
@@ -835,6 +838,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       
     </div>
     
+    
     <div
             class="thumbs"
           >
@@ -965,6 +969,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       </h3>
       
     </div>
+    
     <p class="reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
     <div
             class="thumbs large one"
@@ -1096,6 +1101,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       </h3>
       
     </div>
+    
     
     
     <details class="case-more">

@@ -6,6 +6,18 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Findings can mark a case failed: a case's `failed` (one line, at most 160 characters) says what
+  is wrong when the agent's own evidence (the app's database, logs, the screenshots) shows the
+  case did not do what its `success` says, even though its checks passed. The case then shows as
+  failed everywhere results are shown: the report (labelled as the agent's verdict, with the
+  code's result, such as "Checks passed", beside it) and its counts, the walkthrough, the PR
+  summary, the `submit_findings` reply, `run_status` (its counts and case order) and the CLI's
+  `status`, `findings`, `report` and `runs` (`--json` adds `cases` with each case's status as
+  shown, the code's `checkStatus` and `agentFailed`). Findings can never make a case pass, and
+  `ledger.json` and `evidence.json` keep the code's statuses.
+
 ## [0.1.5] - 2026-11-13
 
 ### Changed

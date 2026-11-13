@@ -18,7 +18,13 @@ import {
   PROCESS_GONE,
   Storage,
 } from '../src/core/index.js';
-import { type CaseLedger, type EvidencePack, type JobId, REASON_MAX } from '../src/schema/index.js';
+import {
+  type CaseLedger,
+  type EvidencePack,
+  type JobId,
+  judgedLedger,
+  REASON_MAX,
+} from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {
@@ -32,6 +38,21 @@ import {
 } from './fakes.js';
 
 const started: Array<unknown> = [];
+
+const statusLedger: CaseLedger = {
+  jobId: 'job-1' as never,
+  state: 'finished',
+  cases: [
+    { id: 'home', title: 'Home', status: 'passed', evidence: [] },
+    {
+      id: 'login',
+      title: 'Login',
+      status: 'failed',
+      reason: 'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
+      evidence: [],
+    },
+  ],
+};
 
 const ops: Operations['Service'] = {
   doctor: Effect.succeed({
@@ -51,20 +72,8 @@ const ops: Operations['Service'] = {
   runStatus: (jobId) =>
     jobId === 'job-1'
       ? Effect.succeed({
-          ledger: {
-            jobId: 'job-1' as never,
-            state: 'finished',
-            cases: [
-              { id: 'home', title: 'Home', status: 'passed', evidence: [] },
-              {
-                id: 'login',
-                title: 'Login',
-                status: 'failed',
-                reason: 'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
-                evidence: [],
-              },
-            ],
-          },
+          ledger: statusLedger,
+          judged: judgedLedger(statusLedger, undefined),
           job: {
             jobId: 'job-1' as never,
             spec: {
@@ -142,6 +151,7 @@ const ops: Operations['Service'] = {
         ],
       },
       annotated: [`/p/.screw-bugs/runs/${jobId}/annotated/01-01.png`],
+      judged: judgedLedger(statusLedger, undefined),
     }),
   listRuns: () => Effect.succeed([]),
   answer: () => Effect.void,
@@ -534,6 +544,88 @@ layer(platform)('MCP server', (it) => {
         '- plain (passed)',
     );
   });
+
+  it("counts and sorts a case the agent's findings mark failed as failed, with its verdict", () => {
+    const ledger: CaseLedger = {
+      jobId: 'job-1' as never,
+      state: 'finished',
+      cases: [
+        { id: 'plain', title: 'plain', status: 'passed', evidence: [] },
+        { id: 'reply-maya', title: 'Maya replies', status: 'passed', evidence: [] },
+      ],
+    };
+    const pack: EvidencePack = {
+      version: 1,
+      jobId: 'job-1',
+      state: 'finished',
+      sessionNote: '',
+      videos: [],
+      cases: ledger.cases.map((c) => ({
+        id: c.id,
+        title: c.title,
+        status: c.status,
+        steps: [],
+        timecodes: [],
+        shots: [],
+        facts: { url: 'https://a.dev/chat', text: 'My name is Maya', httpErrors: [] },
+      })),
+    };
+    const judged = judgedLedger(ledger, {
+      headline: 'The wrong persona answers.',
+      fixes: [],
+      cases: [{ id: 'reply-maya', failed: 'Arlo answered, claiming to be Maya (messages table).' }],
+    });
+    expect(formatStatus(judged, pack)).toBe(
+      "Job job-1 is finished: 1 passed, 1 failed (1 by the agent's review), 0 blocked, 0 not verified.\n" +
+        "- reply-maya (failed): agent's review: Arlo answered, claiming to be Maya (messages table). (checks passed)\n" +
+        '  url https://a.dev/chat; text "My name is Maya"\n' +
+        '- plain (passed)\n' +
+        '  url https://a.dev/chat',
+    );
+    // The code's own ledger reads as before.
+    expect(formatStatus(ledger, pack).split('\n')[0]).toBe(
+      'Job job-1 is finished: 2 passed, 0 failed, 0 blocked, 0 not verified.',
+    );
+  });
+
+  it.effect('submit_findings gives the counts its findings make when they mark cases failed', () =>
+    Effect.gen(function* () {
+      const request = yield* connect({
+        ...ops,
+        submitFindings: (jobId) =>
+          Effect.succeed({
+            jobId: jobId as never,
+            path: `/p/.screw-bugs/runs/${jobId}/findings.json`,
+            reportPath: `/p/.screw-bugs/runs/${jobId}/report.html`,
+            walkthroughPath: undefined,
+            marks: {},
+            annotated: [],
+            judged: judgedLedger(statusLedger, {
+              headline: 'Home is wrong.',
+              fixes: [],
+              cases: [{ id: 'home', failed: 'Shows another user.' }],
+            }),
+          }),
+      });
+      const response = yield* request('tools/call', {
+        name: 'submit_findings',
+        arguments: {
+          jobId: 'job-1',
+          findings: { headline: 'Home is wrong.', fixes: [], cases: [] },
+        },
+      });
+      expect(text(response).split('\n')[0]).toBe(
+        "Findings saved for job job-1; with them it is 0 passed, 2 failed (1 by the agent's " +
+          'review), 0 blocked, 0 not verified; the report now shows them.',
+      );
+      const { result } = yield* request('tools/list');
+      const schema = JSON.stringify(
+        result.tools.find((t: any) => t.name === 'submit_findings').inputSchema,
+      );
+      expect(schema).toContain('you can only mark a case failed');
+      expect(schema).toContain('It can never make a case pass.');
+    }),
+  );
 
   it.effect('submit_findings saves findings and says which highlights were not drawn', () =>
     Effect.gen(function* () {

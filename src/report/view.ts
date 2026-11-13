@@ -26,7 +26,10 @@ import {
   type StepTiming,
   type Target,
   type WaitState,
+  agentFailures,
   baseName,
+  judgedCase,
+  judgedLedger,
   customTimeoutOf,
   uploadFileOf,
 } from '../schema/index.js';
@@ -41,6 +44,13 @@ export const statusLabel: Record<CaseStatus, string> = {
   blocked: 'Blocked',
   not_verified: 'Not verified',
 };
+
+/**
+ * The code's result, shown under the agent's verdict on a case its findings mark failed:
+ * `Checks passed`, `Checks: blocked`.
+ */
+export const checksNote = (status: CaseStatus): string =>
+  status === 'passed' ? 'Checks passed' : `Checks: ${statusLabel[status].toLowerCase()}`;
 
 export const countsOf = (cases: ReadonlyArray<CaseEntry>): Record<CaseStatus, number> => {
   const counts = { passed: 0, failed: 0, blocked: 0, not_verified: 0 };
@@ -249,6 +259,10 @@ export interface CaseView {
   readonly otherShots: ReadonlyArray<ShotView>;
   /** The agent's write-up of this case, if it gave one. */
   readonly findings: CaseFindings | undefined;
+  /** The status the run's code gave the case; `entry.status` is the one results show. */
+  readonly checkStatus: CaseStatus;
+  /** What is wrong, when the agent's findings mark the case failed (see `judgedCase`). */
+  readonly agentFailed: string | undefined;
   readonly video: VideoView | undefined;
 }
 
@@ -315,8 +329,11 @@ const drawableEntry = (entry: CaseEntry, device: Device): CaseEntry => ({
 export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const specs = new Map(casesOf(bundle.spec).map((spec) => [spec.id, spec]));
   const written = new Map((bundle.findings?.cases ?? []).map((c) => [c.id, c]));
+  const failures = agentFailures(bundle.findings);
   return bundle.ledger.cases.map((recorded) => {
-    const entry = drawableEntry(recorded, bundle.device.kind);
+    // Steps and screenshots are as the code ran them; the status is the one results show.
+    const checked = drawableEntry(recorded, bundle.device.kind);
+    const { checkStatus, agentFailed, ...entry } = judgedCase(checked, failures);
     const spec = specs.get(entry.id);
     const steps = spec ? withStartPage(spec, bundle.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
@@ -332,7 +349,7 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
       };
     });
     const failurePath = entry.evidence.findLast(
-      (path) => records.get(path)?.kind === 'failure' || isFailureShot(entry, path),
+      (path) => records.get(path)?.kind === 'failure' || isFailureShot(checked, path),
     );
     return {
       entry,
@@ -341,12 +358,14 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
         index: i + 1 - offset,
         step,
         implicit: i < offset,
-        state: stateOf(entry, i + 1 - offset),
+        state: stateOf(checked, i + 1 - offset),
         timing: timings.get(i + 1 - offset),
       })),
       failureShot: shots.find((s) => s.path === failurePath),
       otherShots: shots.filter((s) => s.path !== failurePath),
       findings: written.get(entry.id),
+      checkStatus,
+      agentFailed,
       video: videoOf(bundle, entry),
     };
   });
@@ -853,7 +872,7 @@ export const reportHeading = (bundle: ReportBundle): string => {
  * `7 of 7 cases passed · 3 areas not tested`, never that all passed.
  */
 export const verdictOf = (bundle: ReportBundle): string => {
-  const { cases, state } = bundle.ledger;
+  const { cases, state } = judgedLedger(bundle.ledger, bundle.findings);
   const passed = cases.filter((c) => c.status === 'passed').length;
   if (state !== 'finished' && state !== 'errored')
     return `In progress: ${passed} of ${cases.length} passed so far`;
@@ -888,7 +907,7 @@ export interface Evaluation {
 }
 
 export const evaluationOf = (bundle: ReportBundle): Evaluation => {
-  const counts = countsOf(bundle.ledger.cases);
+  const counts = countsOf(judgedLedger(bundle.ledger, bundle.findings).cases);
   const line = statuses
     .filter((s) => s !== 'passed' && counts[s] > 0)
     .map((s) => countWords(s, counts[s]))

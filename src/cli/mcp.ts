@@ -6,13 +6,17 @@ import { LEDGER_FILE } from '../store-local/index.js';
 import {
   CaseSpec,
   Device,
+  type CaseEntry,
   type CaseLedger,
+  type CaseStatus,
   type DoctorCheck,
   type DoctorReport,
   type EvidenceCase,
   type EvidencePack,
   Findings,
   JobAccount,
+  type JudgedCase,
+  type JudgedLedger,
   type PlacedMark,
   REASON_MAX,
 } from '../schema/index.js';
@@ -77,16 +81,33 @@ export const formatDoctor = (report: DoctorReport): string => {
     : `${ready} Warning: ${problemsOf(failing)}; to fix, ${fixesOf(failing)}.`;
 };
 
-export const formatLedger = (ledger: CaseLedger): string => {
+/** A ledger as a reply reads it: the code's, or with the agent's findings (`judgedLedger`). */
+export type ShownLedger = CaseLedger | JudgedLedger;
+
+/** What is wrong with a case its agent's findings mark failed; undefined for any other. */
+const failedByAgent = (c: CaseEntry | JudgedCase): string | undefined =>
+  'agentFailed' in c ? c.agentFailed : undefined;
+
+/**
+ * `Job … is finished: 3 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not verified.`
+ * The counts are the statuses results show: a case the agent's findings mark failed is failed.
+ */
+export const formatLedger = (ledger: ShownLedger): string =>
+  `Job ${ledger.jobId} is ${ledger.state.replaceAll('_', ' ')}: ${countsText(ledger)}.`;
+
+/** `3 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not verified`. */
+const countsText = (ledger: ShownLedger): string => {
   const count = (status: string) => ledger.cases.filter((c) => c.status === status).length;
+  const byAgent = ledger.cases.filter((c) => failedByAgent(c) !== undefined).length;
   return (
-    `Job ${ledger.jobId} is ${ledger.state.replaceAll('_', ' ')}: ${count('passed')} passed, ` +
-    `${count('failed')} failed, ${count('blocked')} blocked, ${count('not_verified')} not verified.`
+    `${count('passed')} passed, ` +
+    `${count('failed')} failed${byAgent > 0 ? ` (${byAgent} by the agent's review)` : ''}, ` +
+    `${count('blocked')} blocked, ${count('not_verified')} not verified`
   );
 };
 
 /** A run counts as passed only when it finished and every case passed. */
-export const allPassed = (ledger: CaseLedger): boolean =>
+export const allPassed = (ledger: ShownLedger): boolean =>
   ledger.state === 'finished' && ledger.cases.every((c) => c.status === 'passed');
 
 /** Screenshot IDs and timecodes listed per case; evidence.json has them all. */
@@ -104,12 +125,33 @@ const capped = (values: ReadonlyArray<string | number>, max: number) =>
     ? `${values.slice(0, max).join(' ')} +${values.length - max}`
     : values.join(' ');
 
-const isOver = (ledger: CaseLedger) => ledger.state === 'finished' || ledger.state === 'errored';
+const isOver = (ledger: ShownLedger) => ledger.state === 'finished' || ledger.state === 'errored';
 
-/** The first line of a listed case: `- <id> (<status>): <reason>`. */
-const caseLine = (c: { readonly id: string; readonly status: string; readonly reason?: string }) =>
-  `- ${c.id} (${c.status.replace('_', ' ')})` +
-  (c.status !== 'passed' && c.reason?.trim() ? `: ${oneLine(c.reason, REASON_MAX)}` : '');
+/**
+ * The first line of a listed case: `- <id> (<status>): <reason>`. A case the agent's findings
+ * mark failed gives the agent's verdict and the code's result as its reason, then the code's own.
+ */
+const caseLine = (c: {
+  readonly id: string;
+  readonly status: string;
+  readonly reason?: string;
+  readonly agentFailed?: string;
+  readonly checkStatus?: CaseStatus;
+}) => {
+  const reason =
+    c.agentFailed !== undefined
+      ? `agent's review: ${c.agentFailed} (${checksNote(c.checkStatus ?? 'passed')})` +
+        (c.reason?.trim() ? `; ${c.reason}` : '')
+      : c.reason;
+  return (
+    `- ${c.id} (${c.status.replace('_', ' ')})` +
+    (c.status !== 'passed' && reason?.trim() ? `: ${oneLine(reason, REASON_MAX)}` : '')
+  );
+};
+
+/** The checks' result beside the agent's verdict: `checks passed`, `checks: blocked`. */
+const checksNote = (status: CaseStatus) =>
+  status === 'passed' ? 'checks passed' : `checks: ${status.replace('_', ' ')}`;
 
 /**
  * The second line of a listed case: what an agent needs to write it up and the IDs its findings
@@ -168,13 +210,26 @@ const flagLines = (c: EvidenceCase): ReadonlyArray<string> =>
  * line per flagged step (see `flagLines`), cases that did not pass first, then passed ones with
  * flags, then the rest; and a line for a video that is missing or incomplete.
  */
-export const formatEvidence = (ledger: CaseLedger, pack: EvidencePack): ReadonlyArray<string> => {
+export const formatEvidence = (ledger: ShownLedger, pack: EvidencePack): ReadonlyArray<string> => {
   if (!isOver(ledger)) return [];
   const flagged = (c: EvidenceCase) => flagLines(c).length > 0;
+  // Statuses as results show them: a case the agent's findings mark failed sorts with failures.
+  const verdicts = new Map(
+    ledger.cases.flatMap((c) => {
+      const failed = failedByAgent(c);
+      return failed === undefined ? [] : [[c.id, failed] as const];
+    }),
+  );
+  const cases = pack.cases.map((c) => {
+    const agentFailed = verdicts.get(c.id);
+    return agentFailed === undefined
+      ? c
+      : { ...c, status: 'failed' as const, checkStatus: c.status, agentFailed };
+  });
   const ordered = [
-    ...pack.cases.filter((c) => c.status !== 'passed'),
-    ...pack.cases.filter((c) => c.status === 'passed' && flagged(c)),
-    ...pack.cases.filter((c) => c.status === 'passed' && !flagged(c)),
+    ...cases.filter((c) => c.status !== 'passed'),
+    ...cases.filter((c) => c.status === 'passed' && flagged(c)),
+    ...cases.filter((c) => c.status === 'passed' && !flagged(c)),
   ];
   const lines = ordered
     .flatMap((c) => [caseLine(c), detailLine(c), ...flagLines(c)])
@@ -186,7 +241,7 @@ export const formatEvidence = (ledger: CaseLedger, pack: EvidencePack): Readonly
 };
 
 /** One line per case that did not pass, for a run without an evidence pack. */
-export const formatNotPassing = (ledger: CaseLedger): ReadonlyArray<string> =>
+export const formatNotPassing = (ledger: ShownLedger): ReadonlyArray<string> =>
   isOver(ledger) ? ledger.cases.filter((c) => c.status !== 'passed').map(caseLine) : [];
 
 /** How a reply gives the walkthrough: its URL, or its path when there is no URL. */
@@ -194,7 +249,7 @@ export type WalkthroughLink = 'url' | 'path';
 
 /** The counts sentence, saying where to watch the run when it has a walkthrough. */
 export const countsSentence = (
-  ledger: CaseLedger,
+  ledger: ShownLedger,
   walkthrough: WalkthroughLink | undefined,
 ): string => {
   const counts = formatLedger(ledger);
@@ -210,7 +265,7 @@ export const countsSentence = (
  * evidence pack (see `formatEvidence`).
  */
 export const formatStatus = (
-  ledger: CaseLedger,
+  ledger: ShownLedger,
   pack?: EvidencePack,
   walkthrough?: WalkthroughLink,
 ): string =>
@@ -237,12 +292,21 @@ const unplacedLine = (marks: FindingsResult['marks']): string | undefined => {
 };
 
 /**
+ * When the findings mark cases failed, the counts they make: `with them it is 3 passed, 2 failed
+ * (1 by the agent's review), 0 blocked, 0 not verified; `. Empty otherwise.
+ */
+const agentCounts = (judged: JudgedLedger): string => {
+  if (!judged.cases.some((c) => c.agentFailed !== undefined)) return '';
+  return `with them it is ${countsText(judged)}; `;
+};
+
+/**
  * The reply to saved findings: one sentence (naming the walkthrough as the place to watch the run,
  * when the reply gives it), maybe one about highlights, then the paths.
  */
 export const formatFindings = (result: FindingsResult, walkthrough?: WalkthroughLink): string =>
   [
-    `Findings saved for job ${result.jobId}; ${
+    `Findings saved for job ${result.jobId}; ${agentCounts(result.judged)}${
       !result.reportPath
         ? 'the report shows them once it is written.'
         : walkthrough === undefined
@@ -364,7 +428,9 @@ const SubmitFindingsInput = Schema.Struct({
       'expected) and key moments (its timecodes), what you did not test and why (notTested: ' +
       'what and why; a passing run covers only what its cases did), and next tests. Short ' +
       'texts and capped lists; see the field limits. Use only IDs and timecodes ' +
-      'from run_status. Statuses are decided by the run; you cannot change them.',
+      "from run_status. The run's checks decide statuses; you can only mark a case failed (its " +
+      'failed: what is wrong), whenever your own evidence (a database, logs, the screenshots) ' +
+      'shows it did not do what its success says, even if its checks passed. Never a pass.',
   }),
 });
 
@@ -461,8 +527,8 @@ export const makeMcpServer = Effect.gen(function* () {
               reportLinks(status).pipe(Effect.map((report) => ({ ...status, report }))),
             ),
           ),
-        ({ ledger, runDir, report, evidence, evidencePath }) =>
-          reply(formatStatus(ledger, evidence, report.walkthrough), [
+        ({ ledger, judged, runDir, report, evidence, evidencePath }) =>
+          reply(formatStatus(judged, evidence, report.walkthrough), [
             runDir,
             path.join(runDir, LEDGER_FILE),
             ...(evidencePath ? [evidencePath] : []),

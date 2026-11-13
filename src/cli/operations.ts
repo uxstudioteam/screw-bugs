@@ -38,6 +38,8 @@ import {
   Findings,
   JobId,
   type JobRecord,
+  type JudgedLedger,
+  judgedLedger,
   NewJobSpec,
   ProjectConfig,
   type PlacedMark,
@@ -110,6 +112,8 @@ export interface FindingsResult {
   readonly marks: Readonly<Record<string, ReadonlyArray<PlacedMark>>>;
   /** Absolute paths of the screenshots with the highlights drawn in. */
   readonly annotated: ReadonlyArray<string>;
+  /** The run's ledger as results now show it, after these findings (see `judgedLedger`). */
+  readonly judged: JudgedLedger;
 }
 
 export interface RunResult {
@@ -125,6 +129,11 @@ export interface RunResult {
    * (never for an interrupted run's report).
    */
   readonly walkthroughPath: string | undefined;
+  /**
+   * The ledger as results show it: each case's status after the agent's saved findings, if any
+   * (see `judgedLedger`). `ledger` keeps the code's statuses.
+   */
+  readonly judged: JudgedLedger;
 }
 
 /**
@@ -206,7 +215,13 @@ export class Operations extends Context.Service<
     readonly walkthrough: (
       jobId: string,
     ) => Effect.Effect<{ readonly path: string; readonly reportPath: string | undefined }, Failure>;
-    readonly listRuns: (limit: number) => Effect.Effect<ReadonlyArray<RunSummary>, Failure>;
+    /** Recent runs, each ledger also as results show it (`judged`, see `judgedLedger`). */
+    readonly listRuns: (
+      limit: number,
+    ) => Effect.Effect<
+      ReadonlyArray<RunSummary & { readonly judged: JudgedLedger | undefined }>,
+      Failure
+    >;
     /**
      * Checks an agent's findings (parsed JSON) against an ended run and saves them, draws their
      * highlights onto copies of the screenshots, then rewrites the run's report as `report` does,
@@ -362,12 +377,25 @@ export class Operations extends Context.Service<
           });
 
         /**
+         * The run's saved findings (`findings.json`); none when there are none, or the file
+         * cannot be read or does not decode, as the report treats it.
+         */
+        const savedFindings = (jobId: JobId) =>
+          storage.readFile(jobId, runFiles.findings).pipe(
+            Effect.flatMap((text) =>
+              text === undefined ? Effect.succeed(undefined) : decodeFindingsText(text),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+
+        /**
          * The ledger read by `read`, and the report path of an ended run. Unless `writeReport` is
          * false, an interrupted run's report may be written now (see `reportOf`).
          */
         const ledgerOf = (jobId: JobId, read: typeof engine.status, writeReport = true) =>
           Effect.gen(function* () {
             const ledger = yield* read(jobId).pipe(orRunNotFound(jobId));
+            const findings = isOver(ledger) ? yield* savedFindings(jobId) : undefined;
             const reportPath = isOver(ledger)
               ? yield* reportOf(jobId, ledger, writeReport)
               : undefined;
@@ -377,6 +405,7 @@ export class Operations extends Context.Service<
               runDir: storage.runDir(jobId),
               reportPath,
               walkthroughPath,
+              judged: judgedLedger(ledger, findings),
             } satisfies RunResult;
           });
 
@@ -648,9 +677,11 @@ export class Operations extends Context.Service<
                 Effect.map((written) => written.path),
                 Effect.catchTag('Failure', () => Effect.succeed(undefined)),
               );
+              const ledger = yield* engine.status(jobId).pipe(orRunNotFound(jobId));
               return {
                 jobId,
                 ...saved,
+                judged: judgedLedger(ledger, findings),
                 reportPath: report,
                 walkthroughPath: yield* walkthroughOf(jobId, report),
               };
@@ -751,7 +782,25 @@ export class Operations extends Context.Service<
               ),
             ),
 
-          listRuns: (limit) => storage.listRuns(limit).pipe(Effect.mapError(storageFailure)),
+          listRuns: (limit) =>
+            storage.listRuns(limit).pipe(
+              Effect.mapError(storageFailure),
+              Effect.flatMap((runs) =>
+                Effect.forEach(runs, (run) =>
+                  run.ledger === undefined || !isOver(run.ledger)
+                    ? Effect.succeed({
+                        ...run,
+                        judged: run.ledger && judgedLedger(run.ledger, undefined),
+                      })
+                    : savedFindings(run.job.jobId).pipe(
+                        Effect.map((findings) => ({
+                          ...run,
+                          judged: judgedLedger(run.ledger!, findings),
+                        })),
+                      ),
+                ),
+              ),
+            ),
 
           answer: (input) =>
             Effect.gen(function* () {
@@ -788,6 +837,8 @@ export const schemaProblems = (message: string): ReadonlyArray<string> => {
   if (pending.length > 0) problems.push(pending.join(' '));
   return problems;
 };
+
+const decodeFindingsText = Schema.decodeUnknownEffect(Schema.fromJsonString(Findings));
 
 const invalidInput = (error: { readonly message: string }) =>
   new Failure({ code: ExitCode.Usage, reason: 'invalid_job', message: error.message });

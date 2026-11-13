@@ -16,7 +16,7 @@ import {
   bugStill,
 } from '../src/report/bug.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
-import { renderHtmlReport, renderPrSummary } from '../src/report/index.js';
+import { renderHtmlReport, renderPrSummary, renderWalkthrough } from '../src/report/index.js';
 import { base64, sha256 } from '../src/report/sha256.js';
 import {
   CROP_NARROW,
@@ -1648,5 +1648,75 @@ describe('report typography', () => {
   it('uses the lime accent only as a fill, behind dark text', () => {
     expect(styles).not.toMatch(/[^-]color: var\(--accent\)/);
     expect(styles).toMatch(/--on-accent: #1d211c/);
+  });
+});
+
+describe("a case the agent's findings mark failed", () => {
+  const verdict = 'Arlo answered, claiming "My name is Maya" (messages table).';
+  const judged = reportBundleOf(job, ledger, {
+    findings: {
+      headline: 'Signup passes its checks, but the dashboard greets the wrong user.',
+      fixes: [],
+      cases: [{ id: 'signup', failed: verdict, didnt: ['The greeting names another user.'] }],
+    },
+  });
+  const page = renderHtmlReport(judged);
+  const card = page.slice(page.indexOf('id="case-signup"'), page.indexOf('id="case-taken"'));
+
+  it("shows it failed, labelled as the agent's verdict, with the checks' result beside it", () => {
+    const head = card.slice(0, card.indexOf('</h3>'));
+    expect(head).toContain('class="st s-failed"');
+    expect(head).toContain('Failed');
+    expect(head).not.toContain('s-passed');
+    expect(card).toContain('data-status="failed"');
+    expect(card).toMatch(
+      /Agent's verdict<\/span>\s*Arlo answered, claiming &quot;My name is Maya&quot;/,
+    );
+    expect(card).toContain('Checks passed');
+  });
+
+  it('counts it as failed at the top and in the filters, and says the agent decided it', () => {
+    expect(page).toContain('0 of 3 cases passed');
+    expect(page).toMatch(/1 marked failed by the agent(&#39;|&#x27;|')s review/);
+    expect(page).toMatch(/data-filter="failed"[^]*?2 failed/);
+    expect(page).not.toContain('data-filter="passed"');
+  });
+
+  it('leaves a case without it as the code decided, also when it lists what did not work', () => {
+    const listed = renderHtmlReport(
+      reportBundleOf(job, ledger, {
+        findings: {
+          headline: 'Fine.',
+          fixes: [],
+          cases: [{ id: 'signup', didnt: ['The button is small.'] }],
+        },
+      }),
+    );
+    expect(listed).toContain('1 of 3 cases passed');
+    expect(listed).not.toContain("Agent's verdict");
+  });
+
+  it('shows it failed in the walkthrough and the PR summary, with the verdict', () => {
+    const walkthrough = renderWalkthrough(judged);
+    const block = walkthrough.slice(walkthrough.indexOf('id="wt-signup"'));
+    expect(block.slice(0, block.indexOf('</h3>') + 200)).toContain('s-failed');
+    expect(walkthrough).toContain("Agent's verdict: Arlo answered");
+    expect(walkthrough).toContain('(Checks passed)');
+    expect(walkthrough.slice(walkthrough.indexOf('Did not pass'))).toContain(
+      'Signing up reaches the dashboard',
+    );
+    const summary = renderPrSummary(judged);
+    expect(summary).toContain('### ❌ screw-bugs:');
+    expect(summary).toContain(
+      "**Code and agent decided:** 0 of 3 cases passed (1 marked failed by the agent's review).",
+    );
+    expect(summary).toContain('✅ 0 passed · ❌ 2 failed');
+    expect(summary).toContain(
+      '| Signing up reaches the dashboard | ❌ Failed | Agent\'s verdict: Arlo answered, claiming "My name is Maya" (messages table). (Checks passed) | — |',
+    );
+  });
+
+  it('keeps the code status in the bundle itself', () => {
+    expect(judged.ledger.cases[0]!.status).toBe('passed');
   });
 });

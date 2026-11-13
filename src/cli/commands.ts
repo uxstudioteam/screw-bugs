@@ -1,6 +1,12 @@
 import { Console, Data, Duration, Effect, Option, Path } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
-import { type CaseLedger, type CaseStatus, type DoctorReport, summaryOf } from '../schema/index.js';
+import {
+  type CaseStatus,
+  type DoctorReport,
+  type JudgedLedger,
+  judgedLedger,
+  summaryOf,
+} from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
 import { readFindingsFile, readSpecFile } from './config.js';
 import { analyticsEnabled, isCi, isNonInteractive } from './environment.js';
@@ -138,16 +144,34 @@ const urlFields = (links: {
  * The counts line (naming the walkthrough as where to watch the run, when there is one), then one
  * line per case; reasons only for cases that did not pass.
  */
-const formatLedgerHuman = (ledger: CaseLedger, walkthrough: WalkthroughLink | undefined): string =>
+const formatLedgerHuman = (
+  ledger: JudgedLedger,
+  walkthrough: WalkthroughLink | undefined,
+): string =>
   [
     countsSentence(ledger, walkthrough),
     ...(ledger.error ? [ledger.error] : []),
     ...ledger.cases.map(
       (c) =>
         `${statusMark[c.status]} ${c.id} ${c.status.replace('_', ' ')}` +
+        (c.agentFailed !== undefined
+          ? ` by the agent's review: ${c.agentFailed} (checks ${c.checkStatus.replace('_', ' ')})`
+          : '') +
         (c.status !== 'passed' && c.reason ? `: ${c.reason}` : ''),
     ),
   ].join('\n');
+
+/**
+ * The `--json` field `cases`: each case's status as results show it (after the agent's findings,
+ * see `judgedLedger`), beside the code's (`checkStatus`, as `ledger` keeps it).
+ */
+const caseResults = (ledger: JudgedLedger) =>
+  ledger.cases.map((c) => ({
+    id: c.id,
+    status: c.status,
+    checkStatus: c.checkStatus,
+    ...(c.agentFailed !== undefined ? { agentFailed: c.agentFailed } : {}),
+  }));
 
 const run = Command.make(
   'run',
@@ -201,7 +225,7 @@ const run = Command.make(
           { requireConfig: yield* isNonInteractive },
         );
         if (!flags.json) yield* Console.log(`Running job ${jobId}...`);
-        const { ledger, reportPath, walkthroughPath } = yield* ops.awaitRun(jobId).pipe(
+        const { ledger, judged, reportPath, walkthroughPath } = yield* ops.awaitRun(jobId).pipe(
           // Stops the run here rather than when the engine shuts down, so the message can give
           // the report path once the final report is written.
           Effect.onInterrupt(() =>
@@ -225,7 +249,7 @@ const run = Command.make(
             }),
           ),
         );
-        const passed = allPassed(ledger);
+        const passed = allPassed(judged);
         const links = yield* pageLinks({ reportPath, walkthroughPath });
         yield* flags.json
           ? printJson({
@@ -235,11 +259,12 @@ const run = Command.make(
               reportPath,
               walkthroughPath,
               ...urlFields(links),
+              cases: caseResults(judged),
               ledger,
             })
           : Console.log(
               [
-                formatLedgerHuman(ledger, links.walkthrough?.kind),
+                formatLedgerHuman(judged, links.walkthrough?.kind),
                 runDir,
                 links.report?.link ??
                   `report.html could not be written; try \`screw-bugs report ${jobId}\`.`,
@@ -264,7 +289,7 @@ const oneLine = (text: string, max = 100): string => {
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, job, runDir, reportPath, walkthroughPath, evidence, evidencePath } =
+      const { ledger, judged, job, runDir, reportPath, walkthroughPath, evidence, evidencePath } =
         yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions, title } = job.spec;
       const summary = summaryOf(job.spec);
@@ -275,6 +300,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             title,
             summary,
             instructions,
+            cases: caseResults(judged),
             ledger,
             evidence,
             runDir,
@@ -288,9 +314,9 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
               ...(title?.trim() ? [`Title: ${oneLine(title)}`] : []),
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
-              countsSentence(ledger, links.walkthrough?.kind),
+              countsSentence(judged, links.walkthrough?.kind),
               ...(ledger.error ? [ledger.error] : []),
-              ...formatEvidence(ledger, evidence),
+              ...formatEvidence(judged, evidence),
               runDir,
               ...(evidencePath ? [evidencePath] : []),
               ...(links.report ? [links.report.link] : []),
@@ -384,7 +410,13 @@ const report = Command.make(
         }
         const links = yield* pageLinks({ reportPath: path, walkthroughPath });
         yield* flags.json
-          ? printJson({ ok: true, path, walkthroughPath, ...urlFields(links) })
+          ? printJson({
+              ok: true,
+              path,
+              walkthroughPath,
+              ...urlFields(links),
+              cases: caseResults(judgedLedger(bundle.ledger, bundle.findings)),
+            })
           : Console.log(links.report?.link ?? path);
       }),
     ),
@@ -441,6 +473,7 @@ const findings = Command.make(
               reportPath: result.reportPath,
               walkthroughPath: result.walkthroughPath,
               ...urlFields(links),
+              cases: caseResults(result.judged),
               annotated: result.annotated,
               marks: result.marks,
             })
@@ -606,22 +639,22 @@ const runs = Command.make(
         if (flags.json) {
           return yield* printJson({
             ok: true,
-            runs: list.map(({ job, ledger }) => ({
+            runs: list.map(({ job, judged }) => ({
               jobId: job.jobId,
               url: job.spec.url,
               createdAt: job.createdAt,
-              state: ledger?.state,
-              cases: ledger?.cases.map((c) => ({ id: c.id, status: c.status })),
+              state: judged?.state,
+              cases: judged && caseResults(judged),
             })),
           });
         }
         if (list.length === 0) return yield* Console.log('No runs yet in this project.');
         yield* Console.log(
           list
-            .map(({ job, ledger }) => {
-              const passed = ledger?.cases.filter((c) => c.status === 'passed').length ?? 0;
-              const total = ledger?.cases.length ?? 0;
-              const state = (ledger?.state ?? 'unknown').replaceAll('_', ' ');
+            .map(({ job, judged }) => {
+              const passed = judged?.cases.filter((c) => c.status === 'passed').length ?? 0;
+              const total = judged?.cases.length ?? 0;
+              const state = (judged?.state ?? 'unknown').replaceAll('_', ' ');
               return `${job.jobId}  ${state.padEnd(10)} ${passed}/${total} passed  ${job.spec.url}`;
             })
             .join('\n'),

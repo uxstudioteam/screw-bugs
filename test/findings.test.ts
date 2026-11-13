@@ -14,12 +14,14 @@ import {
 } from '../src/core/index.js';
 import { schemaProblems } from '../src/cli/operations.js';
 import {
+  agentFailures,
   type Candidate,
   candidateKey,
   CaseLedger,
   Findings,
   type JobRecord,
   JobSpec,
+  judgedLedger,
   ShotPage,
 } from '../src/schema/index.js';
 
@@ -168,6 +170,57 @@ describe('findings', () => {
     // Unknown keys are dropped, never read: the decoded findings carry no status.
     expect(Exit.isSuccess(exit) && JSON.stringify(exit.value)).not.toContain('status');
     expect(Object.keys(Findings.fields)).not.toContain('status');
+  });
+
+  it("takes a case's failed verdict: one short line, for a case of the run", () => {
+    const failed = findings({
+      fixes: [],
+      cases: [{ id: 'home', failed: 'The home page shows another user’s name.' }],
+    });
+    expect(Exit.isSuccess(decode(failed))).toBe(true);
+    expect(checkFindings(failed, pack)).toEqual([]);
+    const error = Effect.runSync(
+      Effect.flip(
+        Schema.decodeUnknownEffect(Findings)(
+          {
+            ...failed,
+            cases: [
+              { id: 'home', failed: 'x'.repeat(161) },
+              { id: 'login', failed: ' ' },
+            ],
+          },
+          { errors: 'all' },
+        ),
+      ),
+    );
+    expect(schemaProblems(error.message)).toEqual([
+      'cases[0].failed: Use at most 160 characters',
+      'cases[1].failed: Must not be blank',
+    ]);
+    expect(
+      checkFindings(findings({ fixes: [], cases: [{ id: 'nope', failed: 'Wrong' }] }), pack),
+    ).toEqual(['cases[0].id: "nope" is not a case of this run; use one of: login, home.']);
+  });
+
+  it("only turns cases into failures: the agent's verdict wins, the code's status stays beside it", () => {
+    const judged = judgedLedger(
+      ledger,
+      findings({
+        cases: [
+          { id: 'home', failed: 'Shows another user.', didnt: ['Slow'] },
+          { id: 'login', failed: 'Never signs in.' },
+        ],
+      }),
+    );
+    expect(judged.cases.map((c) => [c.id, c.status, c.checkStatus, c.agentFailed])).toEqual([
+      ['login', 'failed', 'failed', 'Never signs in.'],
+      ['home', 'failed', 'passed', 'Shows another user.'],
+    ]);
+    // didnt alone never fails a case, and the ledger itself is left as the code wrote it.
+    const listed = judgedLedger(ledger, findings({ cases: [{ id: 'home', didnt: ['Slow'] }] }));
+    expect(listed.cases.map((c) => c.status)).toEqual(['failed', 'passed']);
+    expect(ledger.cases.map((c) => c.status)).toEqual(['failed', 'passed']);
+    expect(agentFailures(undefined).size).toBe(0);
   });
 
   it('rejects text that is too long or blank, and too many items, one line per problem', () => {
