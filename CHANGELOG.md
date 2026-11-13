@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-11-13
+
 ### Changed
 
 - The Share page, its messages, the Share button's tooltip and the `share` command call the
@@ -17,6 +19,9 @@ All notable changes to screw-bugs are listed here. The format follows
   wait on a frozen page (a `waitFor` that timed out after two minutes) played in full and the
   switch often did not show at all. Runs recorded before keep the old behaviour. The switch is now
   remembered in the browser, like Cursor.
+- In a window 641–900 px wide, the report's single column is at most 440 px wide and centred, so
+  the pinned player no longer grows tall and leaves little room for the cases. In a narrower
+  window the cases take its whole width, and the player stays at most phone-sized.
 
 ## [0.1.6] - 2026-11-13
 
@@ -197,7 +202,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.3...v0.1.4
