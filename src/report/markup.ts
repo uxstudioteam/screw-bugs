@@ -59,18 +59,27 @@ export const textParts = (parts: ReadonlyArray<TextPart>) =>
   );
 
 /**
- * The screw-bugs bug on its 15 × 15 pixel grid, as the design's light and dark favicons draw it:
- * a dark bug on lime, or lime on dark where the browser is in dark mode (an SVG favicon follows
- * `prefers-color-scheme`, which is the tab strip's, not the page's theme button). Inline, so the
- * page stays one file; the CSP allows `data:` images.
+ * The report icon on its 15 × 15 pixel grid, as the design's light and dark favicons draw it: a
+ * dark page on a lime rounded square, or lime on dark. `faviconSvg(style)` colors it: `light`, `dark`,
+ * or `system`, which follows `prefers-color-scheme` (the browser's, not the page's theme button).
+ * Inline, so the page stays one file; the CSP allows `data:` images.
  */
-const FAVICON_SVG =
+const LIME = '#96F011';
+const INK = '#1D1D1D';
+const faviconSvg = (style: string) =>
   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15'>" +
-  '<style>rect{fill:#96F011}path{fill:#1D1D1D}' +
-  '@media (prefers-color-scheme:dark){rect{fill:#1D1D1D}path{fill:#96F011}}</style>' +
-  "<rect width='15' height='15'/>" +
-  "<path d='M5 2h5v2H5zM4 4h7v1H4zM4 5h2v2H4zM1 6h2v2H1zM12 6h2v2h-2zM4 7h7v5H4zM2 8h11v1H2zM4 12h3v2H4zM9 12h2v2H9z'/>" +
+  `<style>${style}</style>` +
+  "<rect width='15' height='15' rx='2'/>" +
+  "<path d='M4 2h7v1H4zM4 12h7v1H4zM3 3h1v9H3zM11 3h1v9h-1zM5 5h5v1H5zM5 7h5v1H5zM5 9h3.2v1H5z'/>" +
   '</svg>';
+const LIGHT_STYLE = `rect{fill:${LIME}}path{fill:${INK}}`;
+const DARK_STYLE = `rect{fill:${INK}}path{fill:${LIME}}`;
+const iconUrl = (style: string) => `data:image/svg+xml,${faviconSvg(style).replaceAll('#', '%23')}`;
+const FAVICON = {
+  light: iconUrl(LIGHT_STYLE),
+  dark: iconUrl(DARK_STYLE),
+  system: iconUrl(`${LIGHT_STYLE}@media (prefers-color-scheme:dark){${DARK_STYLE}}`),
+};
 
 /**
  * `<meta name="generator">` with the screw-bugs version that built the page's bundle, so whoever
@@ -83,10 +92,18 @@ export const generatorMeta = ({ generator }: ReportBundle) => {
   return html`<meta name="generator" content="${content}" />`;
 };
 
+/**
+ * The pages' favicon: the system's colors at first, and each theme's in `data-*`, which the theme
+ * button's script (`THEME_BUTTON_JS`) puts in `href` as the reader switches.
+ */
 export const favicon = html`<link
   rel="icon"
   type="image/svg+xml"
-  href="${`data:image/svg+xml,${FAVICON_SVG.replaceAll('#', '%23')}`}"
+  href="${FAVICON.system}"
+  id="favicon"
+  data-light="${FAVICON.light}"
+  data-dark="${FAVICON.dark}"
+  data-system="${FAVICON.system}"
 />`;
 
 /**
