@@ -14,6 +14,13 @@ All notable changes to screw-bugs are listed here. The format follows
 - The report, the walkthrough and the sign-in page have a new favicon, a page in screw-bugs' lime
   and dark, and it follows the page's theme button: light, dark, or the browser's mode on system.
 
+### Fixed
+
+- A report rendered with an asset base URL (`renderHtmlReport(bundle, { assetBaseUrl })`, as
+  screw-bugs Cloud hosts shared reports) leaves out the "Raw data" row: the host stores only the
+  screenshots and videos, so its links to `ledger.json`, `job.json`, `evidence.json` and the
+  findings only gave a 404. The local report keeps the row.
+
 ## [0.1.3] - 2026-11-13
 
 ### Changed

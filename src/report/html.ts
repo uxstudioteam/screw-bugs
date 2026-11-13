@@ -869,11 +869,23 @@ const versionDetail = (bundle: ReportBundle) => {
     : html`${run} <span class="note">· report built with ${built}</span>`;
 };
 
-/** The run's details, all from the run: what it checks, where, when, and its raw files. */
-const runDetails = (bundle: ReportBundle, assets: Assets) => {
+/**
+ * The run's details, all from the run: what it checks, where, when, and its raw files. The raw
+ * files are left out when `hosted` (an asset base URL): a host stores the screenshots and videos,
+ * never the run's JSON files, so links to them would only fail.
+ */
+const runDetails = (bundle: ReportBundle, assets: Assets, hosted: boolean) => {
   const { spec, ledger, summary } = bundle;
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
   const findings = assets.url(runFiles.findings);
+  const rawData = detail(
+    'Raw data',
+    html`<a class="file" href="${assets.url(bundle.files.ledger)}">${bundle.files.ledger}</a> ·
+      <a class="file" href="${assets.url(runFiles.job)}">${runFiles.job}</a> ·
+      <a class="file" href="${assets.url(runFiles.evidence)}">${runFiles.evidence}</a>${
+        bundle.findings ? html` · <a class="file" href="${findings}">${runFiles.findings}</a>` : ''
+      }`,
+  );
   return html`<section class="details" aria-labelledby="details-title">
     <h2 id="details-title">Run details</h2>
     <dl>
@@ -894,17 +906,7 @@ const runDetails = (bundle: ReportBundle, assets: Assets) => {
       )}
       ${detail('Duration', duration ?? html`<span class="note">n/a</span>`)}
       ${detail('Video', videoSummary(bundle, assets))}
-      ${detail('screw-bugs', versionDetail(bundle))}
-      ${detail(
-        'Raw data',
-        html`<a class="file" href="${assets.url(bundle.files.ledger)}">${bundle.files.ledger}</a> ·
-          <a class="file" href="${assets.url(runFiles.job)}">${runFiles.job}</a> ·
-          <a class="file" href="${assets.url(runFiles.evidence)}">${runFiles.evidence}</a>${
-            bundle.findings
-              ? html` · <a class="file" href="${findings}">${runFiles.findings}</a>`
-              : ''
-          }`,
-      )}
+      ${detail('screw-bugs', versionDetail(bundle))} ${hosted ? '' : rawData}
     </dl>
     ${ledger.sessions && ledger.sessions.length > 0 ? html`<p>${SESSION_NOTE}</p>` : ''}
   </section>`;
@@ -931,8 +933,9 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
  * A self-contained HTML report: inline CSS, one inline script, and from the network only Geist
  * and Geist Mono from Google Fonts (system fonts offline). Screenshots and the video are linked by
  * paths relative to the run folder, so the page works from disk and after the folder is zipped or
- * moved; or, with `options.assetBaseUrl`, under that URL (see `RenderOptions`). With no options
- * the page is exactly the local one. Code lays out every part and decides every status; the
+ * moved; or, with `options.assetBaseUrl`, under that URL (see `RenderOptions`), and then without
+ * the details' raw data row (a host keeps no JSON files). With no options the page is exactly the
+ * local one. Code lays out every part and decides every status; the
  * agent's write-up, when it submitted one, fills fixed slots and is labelled as its own. Every
  * piece of text from the job, the page or the agent is escaped.
  */
@@ -1012,7 +1015,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                       </section>`
                     : ''
                 }
-                ${runDetails(bundle, assets)}
+                ${runDetails(bundle, assets, options?.assetBaseUrl !== undefined)}
                 <footer class="foot">
                   <p>
                     Statuses decided by code in a real browser; write-up by the agent.
