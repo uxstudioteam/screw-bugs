@@ -207,13 +207,24 @@ describe('asset base URL', () => {
     expect(report).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
     expect(walkthrough).toContain(`src="${BASE}video/session-1.webm#t=0"`);
     expect(walkthrough).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
-    // The raw files, named by their paths.
-    for (const file of [runFiles.ledger, runFiles.job, runFiles.evidence, runFiles.findings])
-      expect(report).toContain(`href="${BASE}${file}">${file}</a>`);
     // The pages link each other relatively: the host serves them side by side.
     expect(report).toMatch(/<a\s+class="page"\s+href="walkthrough.html"/);
     expect(walkthrough).toMatch(/<a\s+class="page"\s+href="report.html"/);
     expect(walkthrough).toContain('<span class="words from-640">Report</span>');
+  });
+
+  it('leaves the raw data out: a host stores only screenshots and videos', () => {
+    const rawFiles = [runFiles.ledger, runFiles.job, runFiles.evidence, runFiles.findings];
+    const { report, walkthrough } = pages({ assetBaseUrl });
+    for (const page of [report, walkthrough]) {
+      expect(page).not.toContain('Raw data');
+      for (const link of links(page))
+        for (const file of rawFiles) expect(link.endsWith(file), link).toBe(false);
+    }
+    // Without it, the row and every raw file are still there, by relative path.
+    const plain = renderHtmlReport(bundle);
+    expect(plain).toContain('Raw data');
+    for (const file of rawFiles) expect(links(plain)).toContain(file);
   });
 
   it('lets images and media, and nothing else, load from its origin', () => {
