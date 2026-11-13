@@ -339,17 +339,33 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     });
 
   // The explainer comes first; the browser shows (and its frames start) once the person starts.
+  // Start shows a spinner and takes no more clicks from the click until the browser shows; a
+  // failed check gives it back.
+  const start = $('start'), startError = $('start-error');
   let starting = false;
-  $('start').addEventListener('click', async () => {
+  const busy = (on) => {
+    starting = on;
+    start.disabled = on;
+    start.classList.toggle('loading', on);
+    if (on) start.setAttribute('aria-busy', 'true');
+    else start.removeAttribute('aria-busy');
+  };
+  start.addEventListener('click', async () => {
     if (starting || over) return;
-    starting = true;
-    $('start').setAttribute('aria-disabled', 'true');
+    busy(true);
+    startError.textContent = '';
     // Reading this takes no requests, so the sign-in may have ended meanwhile.
     try {
       const r = await fetch(base + '/status', { cache: 'no-store' });
-      if (!r.ok) return end(GONE);
+      if (!r.ok) {
+        busy(false);
+        return end(GONE);
+      }
     } catch {
-      return end(GONE);
+      // Not reached at all: screw-bugs may have stopped, or the network dropped for a moment.
+      busy(false);
+      startError.textContent = 'Could not reach screw-bugs. Check that your coding agent is still running, then try again.';
+      return;
     }
     await kick();
     noArt();
@@ -405,9 +421,18 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 .card .app-title { margin: 6px 0 0; font: var(--t-small); color: var(--muted); overflow-wrap: anywhere; }
 .card .go { display: flex; justify-content: center; margin-top: 36px; }
 #start { height: 40px; padding: 0 20px 0 24px; gap: 10px; font: var(--t-body-lg); font-weight: 500; }
-#start[aria-disabled="true"] { cursor: default; filter: none; }
+#start:disabled { cursor: default; filter: none; }
+/* While it starts, a spinner in place of the arrow. It keeps turning (slower) where the person
+   prefers less motion: it says something is happening, which a still ring does not. */
+#start .spin { display: none; box-sizing: border-box; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: start-spin 700ms linear infinite; }
+#start.loading .spin { display: block; }
+#start.loading svg { display: none; }
+@keyframes start-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #start .spin { animation: start-spin 1400ms linear infinite !important; } }
+#start-error { margin: 16px 0 0; font: var(--t-small); color: var(--muted); text-align: center; }
+#start-error:empty { display: none; }
 #ended { display: none; margin: 36px 0 0; font: var(--t-body); color: var(--text); text-align: center; }
-.intro.over .card .go { display: none; }
+.intro.over .card .go, .intro.over #start-error { display: none; }
 .intro.over #ended { display: block; }
 body:not(.intro) .intro-only { display: none; }
 /* The card's entrance, once per page: it rises in, then what it says follows in reading order.
@@ -515,9 +540,13 @@ export const renderSignInPage = (account: {
           </div>
           <div class="go">
             <button id="start" type="button" class="pill primary">
-              Sign in with a test user ${icon_('arrow-right', { size: 18 })}
+              Sign in with a test user ${icon_('arrow-right', { size: 18 })}<span
+                class="spin"
+                aria-hidden="true"
+              ></span>
             </button>
           </div>
+          <p id="start-error" role="alert"></p>
           <p id="ended" role="status"></p>
         </section>
       </main>
