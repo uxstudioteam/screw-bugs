@@ -28,6 +28,7 @@ import {
   shapeStyle,
   share,
   toggleButton,
+  videoFixPrompt,
 } from './player.js';
 import type { IconName } from './icons.js';
 import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
@@ -713,6 +714,9 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
           overlay,
           below: caption,
           extraClass: 'wt-player',
+          ...(options?.assetBaseUrl === undefined
+            ? { fixPrompt: videoFixPrompt(bundle.jobId) }
+            : {}),
         })}
         ${controlsBlock({
           prefix: 'wt',

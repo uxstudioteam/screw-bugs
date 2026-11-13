@@ -535,8 +535,37 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
                 .trim(),
               time: await page.evaluate<number>(`document.querySelector('video').currentTime`),
             };
+            // Its button copies a prompt for the reader's coding agent: through the Clipboard API
+            // when there is one, else by showing it selected in a box.
+            const fixButton = page.locator('#rp-fix');
+            const fix = (await fixButton.isVisible())
+              ? await (async () => {
+                  await page.evaluate(
+                    `Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.copied = t; return Promise.resolve(); } } })`,
+                  );
+                  await fixButton.click();
+                  const copied = await page.evaluate<string>('window.copied');
+                  const said = await page.locator('#rp-unloaded .fix-done').textContent();
+                  const boxBefore = await page.locator('#rp-unloaded .fix-text').isVisible();
+                  await page.evaluate(
+                    `Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })`,
+                  );
+                  await fixButton.click();
+                  const box = page.locator('#rp-unloaded .fix-text');
+                  return {
+                    copied,
+                    said,
+                    boxBefore,
+                    box: await box.isVisible(),
+                    boxText: await box.inputValue(),
+                    selected: await page.evaluate<number>(
+                      `(() => { const t = document.querySelector('#rp-unloaded .fix-text'); return document.activeElement === t ? t.selectionEnd - t.selectionStart : -1; })()`,
+                    ),
+                  };
+                })()
+              : undefined;
             await page.close();
-            return { ...result, viewer, played };
+            return { ...result, viewer, played, fix };
           });
 
         const whole = yield* look(path.join(dir, 'report.html'));
@@ -568,8 +597,22 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
         expect(alone.played.playerBroken).toBe(1);
         expect(alone.played.videoMessage).toBe(true);
         expect(alone.played.videoText).toBe(
-          "Video didn't load: video/session-1.webm. Open this page from its run folder in a browser, or open the file directly.",
+          "Video didn't load: video/session-1.webm. Open this page from its run folder in a browser, or open the file directly. Copy a prompt for your coding agent",
         );
+        expect(whole.fix).toBeUndefined();
+        const fix = alone.fix!;
+        expect(fix.said).toBe('Copied. Paste it into your coding agent.');
+        expect(fix.boxBefore).toBe(false);
+        expect(fix.copied).toContain('- Video: .screw-bugs/runs/');
+        expect(fix.copied).toContain('/video/session-1.webm\n');
+        expect(fix.copied).toMatch(/- Page I opened: file:\/\/.*\/report\.html\n/);
+        expect(fix.copied).toMatch(/- Browser: Mozilla\/5\.0 .*\n/);
+        expect(fix.copied).toMatch(/- What the browser said: error code \d/);
+        expect(fix.copied).not.toMatch(/\{(video|page|browser|error)\}/);
+        // Without the Clipboard API the same prompt shows in a box, selected for copying.
+        expect(fix.box).toBe(true);
+        expect(fix.boxText).toBe(fix.copied);
+        expect(fix.selected).toBe(fix.copied.length);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

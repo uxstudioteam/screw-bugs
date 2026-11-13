@@ -24,6 +24,7 @@ import {
   shapeStyle,
   share,
   toggleButton,
+  videoFixPrompt,
 } from './player.js';
 import { CHROME_LOGO } from './logos.js';
 import { topBar } from './menu-bar.js';
@@ -757,6 +758,7 @@ const playerBlock = (
   views: ReadonlyArray<CaseView>,
   spans: ReadonlyMap<string, CaseSpan>,
   playable: ReadonlyArray<Playable>,
+  hosted: boolean,
 ) => {
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
   const firstCase = views.find((v) => {
@@ -796,6 +798,7 @@ const playerBlock = (
       initialUrl: urlAt(urls, first.number, startMs),
       none: html`<strong>This case has no video</strong>, so it cannot be played. Its result and
         screenshots are in its card.`,
+      ...(hosted ? {} : { fixPrompt: videoFixPrompt(bundle.jobId) }),
     })}
     ${controlsBlock({
       prefix: 'rp',
@@ -996,7 +999,9 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           }
           <main class="rp-main">
             <div class="rp-left">
-              <div class="rp-sticky">${playerBlock(bundle, views, spans, playable)}</div>
+              <div class="rp-sticky">
+                ${playerBlock(bundle, views, spans, playable, options?.assetBaseUrl !== undefined)}
+              </div>
             </div>
             <div class="rp-right">
               ${evaluationBlock(bundle, views)}

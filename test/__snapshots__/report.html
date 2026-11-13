@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-XfJK7r/19b8X6tB0AJgYUsXiHDDsD47AXum0SRhRako=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-KE/MxzDvzulKXcqJjeuIMbnM0B+rnOku+qJI9FtUQ0Q=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -206,6 +206,14 @@ figure { margin: 0; }
 .screen:fullscreen { aspect-ratio: auto; border-radius: 0; }
 .unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font: var(--t-body); }
 .player.broken .screen { display: none; }
+/* Under the note for a video that does not load: a button that copies a prompt for the reader's
+   coding agent, what it did, and the prompt in a box when the browser would not copy it. */
+.fix-video { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 16px; }
+.fix-copy { padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-2); cursor: pointer; }
+.fix-copy:hover { background: var(--panel); }
+.fix-done:empty { display: none; }
+.fix-done { color: var(--muted); }
+.fix-text:not([hidden]) { display: block; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-2); color: inherit; font: 400 12px/18px var(--mono); text-align: left; resize: vertical; }
 /* The big play button over a video that has not played yet: the whole screen is its target, the
    circle in the middle shows it. It is over the video, so its colors are the same in both themes. */
 .big-play { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: rgba(0, 0, 0, .18); color: #fff; cursor: pointer; }
@@ -599,6 +607,15 @@ const player=(p,o)=>{
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
   v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
+  const fix=d.getElementById(p+'-fix');
+  if(fix){const box=fix.parentElement,ta=box.querySelector('.fix-text'),said=box.querySelector('.fix-done');
+    fix.addEventListener('click',()=>{
+      const e=v.error;let t=ta.dataset.template||'';
+      [['video',down?srcs.get(down)||'':''],['page',location.href],['browser',navigator.userAgent],['error',e?'error code '+e.code+(e.message?': '+e.message:''):'nothing']].forEach(([k,x])=>{t=t.split('{'+k+'}').join(x)});
+      ta.value=t;const ok=()=>{said.textContent='Copied. Paste it into your coding agent.'};
+      const by=()=>{ta.hidden=false;ta.focus();ta.setSelectionRange(0,t.length);ta.scrollTop=0;let c=false;try{c=d.execCommand('copy')}catch(x){}if(c)ok();else said.textContent='Copy the prompt below.'};
+      if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(t).then(ok,by);else by();
+    })}
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
   v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});
@@ -794,11 +811,13 @@ d.addEventListener('DOMContentLoaded',()=>{
           
           <main class="rp-main">
             <div class="rp-left">
-              <div class="rp-sticky"><p class="novideo" role="note">
+              <div class="rp-sticky">
+                <p class="novideo" role="note">
         <strong>This run has no video</strong>, so its cases cannot be played. Their results and
         screenshots are all here.
       </p>
-      </div>
+      
+              </div>
             </div>
             <div class="rp-right">
               <section class="eval" aria-labelledby="eval-title">
