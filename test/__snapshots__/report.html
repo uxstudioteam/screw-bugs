@@ -517,7 +517,10 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp-head { padding: 20px 16px 0; }
   .rp-head h1 { font-size: 24px; line-height: 30px; }
   .filters button { height: 44px; }
-  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 18px 0 0; }
+  /* One column no wider than a phone's, centered: in a window between a phone's width and this
+     breakpoint, a full-width player would be pinned so tall that little room is left to read the
+     cases under it, and their lines would run too long. */
+  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 440px; margin: 0 auto; padding: 18px 0 0; }
   /* The player is pinned under the top bar; the cases fade out under it instead. */
   .rp-left { position: sticky; top: var(--bar); z-index: 2; background: var(--bg); padding: 8px 12px 10px; }
   .rp-left::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: var(--fade); background: linear-gradient(var(--bg), transparent); pointer-events: none; }
