@@ -466,6 +466,17 @@ export class Engine extends Context.Service<
             | { readonly number: number; readonly video: string; startedAt: number }
             | undefined;
 
+          /** A session that ended, with what was found about its video. */
+          type Ended = {
+            readonly number: number;
+            readonly fields: Partial<Session>;
+          };
+          /**
+           * The session that ended while its video is being measured, so a run interrupted then
+           * still records it (without `still`).
+           */
+          let measuring: Ended | undefined;
+
           /**
            * Checks the video of the open session once its browser is closed: it exists, is not
            * empty, and is about as long as the session ran (`videoProblemOf`); with `measure`, also
@@ -473,7 +484,7 @@ export class Engine extends Context.Service<
            */
           const sessionEnd = (measure: boolean) =>
             Effect.gen(function* () {
-              if (open === undefined) return undefined;
+              if (open === undefined) return measuring;
               const { number, video, startedAt } = open;
               open = undefined;
               const durationMs = Math.round((yield* Clock.currentTimeMillis) - startedAt);
@@ -483,29 +494,29 @@ export class Engine extends Context.Service<
                 file === undefined ? undefined : { size: file.size, durationMs: videoDurationMs },
                 durationMs,
               );
-              const endedAt = yield* now;
-              // Where the video stands still, for the walkthrough's "Skip inactive".
-              const still =
-                measure && file !== undefined && file.size > 0
-                  ? yield* browser.stillVideo(storage.filePath(jobId, video))
-                  : undefined;
-              return {
+              const saved = file !== undefined && file.size > 0;
+              const ended: Ended = {
                 number,
                 fields: {
-                  endedAt,
+                  endedAt: yield* now,
                   durationMs,
-                  ...(file !== undefined && file.size > 0 ? { video } : {}),
+                  ...(saved ? { video } : {}),
                   ...(videoDurationMs !== undefined ? { videoDurationMs } : {}),
                   ...(problem !== undefined ? { videoProblem: problem } : {}),
-                  ...(still !== undefined ? { still } : {}),
                 } satisfies Partial<Session>,
               };
+              if (!measure || !saved) return ended;
+              // Where the video stands still, for the walkthrough's "Skip inactive".
+              measuring = ended;
+              const still = yield* browser.stillVideo(storage.filePath(jobId, video));
+              measuring = undefined;
+              return still === undefined ? ended : { number, fields: { ...ended.fields, still } };
             });
 
           /** The sessions of `current` with the one that just ended filled in. */
           const withSession = (
             current: CaseLedger,
-            ended: Effect.Success<ReturnType<typeof sessionEnd>>,
+            ended: Ended | undefined,
             videoProblem?: string,
           ): Pick<CaseLedger, 'sessions'> =>
             current.sessions === undefined

@@ -213,7 +213,8 @@ export const frameChanged = (previous: GrayImage, next: GrayImage): boolean => {
 };
 
 /**
- * The stretches in which frames sampled every `frameMs` (the first at 0) did not change, at least
+ * The stretches in which frames sampled every `frameMs` (the first at 0) did not change (from one
+ * to the next, nor from the first of the stretch), at least
  * `STILL_MIN_MS` long: from the first frame of each still run to its last, and to the end of the
  * last frame for a run that lasts to the end. In time order.
  */
@@ -226,8 +227,10 @@ export const stillStretches = (
     if (to - from >= STILL_MIN_MS) stretches.push({ fromMs: from, toMs: to });
   };
   let start = 0;
+  // Each frame is compared with the one before and with the first of its still run, so a change
+  // too slow to show between two frames (a fade) still ends the run.
   for (let i = 1; i < frames.length; i++)
-    if (frameChanged(frames[i - 1]!, frames[i]!)) {
+    if (frameChanged(frames[i - 1]!, frames[i]!) || frameChanged(frames[start]!, frames[i]!)) {
       add(start * frameMs, (i - 1) * frameMs);
       start = i;
     }

@@ -326,7 +326,11 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
 export const fakeSession = (
   page: FakePage,
   log: Array<string> = [],
-  options: { readonly hangs?: () => boolean } = {},
+  options: {
+    readonly hangs?: () => boolean;
+    /** Bytes the session saves as its video at this path when it closes. */
+    readonly video?: { readonly dir: string; readonly path: string; readonly bytes: Uint8Array };
+  } = {},
 ): Effect.Effect<BrowserSessionPage> =>
   Effect.gen(function* () {
     const videoStartedAt = yield* Clock.currentTimeMillis;
@@ -341,10 +345,15 @@ export const fakeSession = (
         }),
       crashed: Effect.sync(() => page.crashed()),
       videoStartedAt,
-      close: Effect.sync(() => {
+      close: Effect.gen(function* () {
         log.push('close session');
-        return { videoProblem: 'Fake browsers record no video.' };
-      }),
+        const video = options.video;
+        if (video === undefined) return { videoProblem: 'Fake browsers record no video.' };
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.makeDirectory(video.dir, { recursive: true });
+        yield* fs.writeFile(video.path, video.bytes);
+        return { videoProblem: undefined };
+      }).pipe(Effect.provide(NodeServices.layer), Effect.orDie),
     };
   });
 
@@ -366,6 +375,8 @@ export const browserWith = (
     readonly videoSupport?: Browser['Service']['videoSupport'];
     readonly signIn?: Browser['Service']['signIn'];
     readonly stillVideo?: Browser['Service']['stillVideo'];
+    /** Bytes each session saves as its video (none by default). */
+    readonly video?: Uint8Array;
   } = {},
 ) =>
   Layer.succeed(Browser, {
@@ -375,9 +386,16 @@ export const browserWith = (
     open: () =>
       Effect.succeed({
         info: chrome,
-        newSession: (options) => {
-          if (options.session !== undefined) log.push(`session ${options.session}`);
-          return fakeSession(fakePage(site, log), log);
+        newSession: (session) => {
+          if (session.session !== undefined) log.push(`session ${session.session}`);
+          const recorded = options.video;
+          return fakeSession(
+            fakePage(site, log),
+            log,
+            recorded !== undefined && session.video !== undefined
+              ? { video: { ...session.video, bytes: recorded } }
+              : {},
+          );
         },
       }),
     deviceLabel: fakeDeviceLabel,
