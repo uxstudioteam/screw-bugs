@@ -2300,6 +2300,15 @@ describe('expectText after an action', () => {
       expect(answered.status).toBe('passed');
       // Its screenshot is of the new copy, the second one.
       expect(log).toContain('screenshot /run/evidence/01/02-step3-expecttext.png (copy 1)');
+      // A new copy gone by then gets no box, rather than one around the old copy.
+      const gone = yield* run(ask, [], {
+        adds: { 'press Enter': ['My name is Markus'] },
+        fleeting: ['My name is Markus'],
+      });
+      expect(gone.status).toBe('passed');
+      const shot = gone.shots?.find((s) => s.name === 'step3-expectText');
+      expect(shot).toBeDefined();
+      expect(shot?.target).toBeUndefined();
       const fresh = yield* run([...ask.slice(0, 2), { action: 'expectText', text: 'Sent' }], [], {
         copies: { 'My name is Markus': 1, Sent: 0 },
         adds: { 'press Enter': ['Sent'] },

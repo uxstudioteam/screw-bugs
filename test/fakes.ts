@@ -96,6 +96,8 @@ export interface FakeSite {
   readonly copies?: Record<string, number>;
   /** Texts an action adds a copy of, by the action as the log prints it (`press Enter`). */
   readonly adds?: Record<string, ReadonlyArray<string>>;
+  /** Texts whose new copy goes away again right after the first look that sees it. */
+  readonly fleeting?: ReadonlyArray<string>;
 }
 
 /** Where a fake screenshot says a step's element is. */
@@ -260,15 +262,17 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         return {
           count,
           sameDocument: Effect.sync(() => documents === counted),
-          newCopy: Effect.sync(() =>
-            !shown
+          newCopy: Effect.sync(() => {
+            const copy = !shown
               ? undefined
               : documents !== counted
                 ? 0
                 : (copies.get(key) ?? 0) > count
                   ? count
-                  : undefined,
-          ),
+                  : undefined;
+            if (copy !== undefined && site.fleeting?.includes(key)) copies.set(key, count);
+            return copy;
+          }),
           release: Effect.sync(() => {
             log.push(`release ${key}`);
           }),

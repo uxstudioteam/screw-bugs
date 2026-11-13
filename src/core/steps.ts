@@ -538,8 +538,10 @@ const runStep = (
               text: step.text,
               ...(step.frame !== undefined ? { frame: step.frame } : {}),
             };
-            // The evidence shows the new copy the check held on, not one that was there before.
+            // The evidence shows the new copy the check held on, never one that was there before:
+            // a new copy gone already gets no measurement and no box.
             const copy = before === undefined ? undefined : yield* before.baseline.newCopy;
+            if (before !== undefined && copy === undefined) return yield* stepShot(undefined);
             yield* page.onScreen(target, 'check', { timeoutMs: step.timeoutMs }, copy);
             yield* stepShot(target, copy);
           }),

@@ -2059,7 +2059,12 @@ const pageOperations = (
       return Effect.gen(function* () {
         const deadline = (yield* Clock.currentTimeMillis) + timeout;
         while (true) {
-          if ((yield* after.newCopy) !== undefined) return true;
+          // A page busy in a script of its own holds a look up, so each fits in what is left.
+          const before = deadline - (yield* Clock.currentTimeMillis);
+          const found = yield* after.newCopy.pipe(
+            Effect.timeoutOption(Math.max(before, NEW_COPY_POLL_MS)),
+          );
+          if (found._tag === 'Some' && found.value !== undefined) return true;
           const left = deadline - (yield* Clock.currentTimeMillis);
           if (left <= 0) return false;
           yield* Effect.sleep(Math.min(left, NEW_COPY_POLL_MS));
@@ -2077,22 +2082,30 @@ const pageOperations = (
           () => scope.locator(':root').elementHandle({ timeout: COUNT_TEXT_TIMEOUT_MS }),
           firstLine,
         );
-        const old = yield* attempt(() => copies.elementHandles(), firstLine).pipe(
-          Effect.tapError(() => attempt(() => root.dispose(), firstLine).pipe(Effect.ignore)),
+        const old = yield* within(
+          COUNT_TEXT_TIMEOUT_MS,
+          attempt(() => copies.elementHandles(), firstLine),
         );
+        if (old === undefined) {
+          yield* attempt(() => root.dispose(), firstLine).pipe(Effect.ignore);
+          return undefined;
+        }
         return {
           count: old.length,
           // A root that is gone, or whose page or frame no longer answers, is another document.
-          sameDocument: attempt(() => root.evaluate((node) => node.isConnected), firstLine).pipe(
-            Effect.orElseSucceed(() => false),
-          ),
-          newCopy: attempt(() => copies.evaluateAll(firstUnseen, old), firstLine).pipe(
-            Effect.map((index) => (index < 0 ? undefined : index)),
-            // The old elements belong to a document no longer shown, so every copy is new.
-            Effect.catch(() =>
-              attempt(() => copies.count(), firstLine).pipe(
-                Effect.map((count) => (count > 0 ? 0 : undefined)),
-                Effect.orElseSucceed(() => undefined),
+          sameDocument: within(
+            MEASURE_TIMEOUT_MS,
+            attempt(() => root.evaluate((node) => node.isConnected), firstLine),
+          ).pipe(Effect.map((connected) => connected === true)),
+          newCopy: within(
+            MEASURE_TIMEOUT_MS,
+            attempt(() => copies.evaluateAll(firstUnseen, old), firstLine).pipe(
+              Effect.map((index) => (index < 0 ? undefined : index)),
+              // The old elements belong to a document no longer shown, so every copy is new.
+              Effect.catch(() =>
+                attempt(() => copies.count(), firstLine).pipe(
+                  Effect.map((count) => (count > 0 ? 0 : undefined)),
+                ),
               ),
             ),
           ),
