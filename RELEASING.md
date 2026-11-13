@@ -178,8 +178,9 @@ A re-run keeps its run number, and so its version, so it only works when that ru
 already: a version that reached npm can never be published again. To publish the same commit
 again, start the workflow by hand on `main` (when `main`'s head is that commit).
 
-screw-bugs Cloud has no renderers for `next` builds. Their shares show with the newest renderer of
-their line, and have no `/v…/` link.
+screw-bugs Cloud has no renderers for `next` builds, so their shares have no `/v…/` link. When
+Cloud has a renderer of their line, their shares show with its newest one; otherwise Cloud refuses
+them as an unsupported version.
 
 `package.json`'s version must be a plain `x.y.z` (the last stable release); the workflow fails on
 a prerelease version. After a stable release, `next` builds count from the new version.
