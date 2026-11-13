@@ -859,7 +859,7 @@ describe('investigation report', () => {
     );
     // The video's words are hidden until the script finds it cannot load; they keep its link.
     expect(page).toMatch(
-      /<p class="unloaded-video" id="rp-unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this page\s+from its run folder in a browser, or open the file directly\.\s*<\/p>/,
+      /<p class="unloaded-video" id="rp-unloaded" hidden>\s*<strong>Video didn't load:<\/strong> <a href="video\/session-1\.webm">video\/session-1\.webm<\/a>\. Open this page\s+from its run folder in a browser, or open the file\s+directly\.<span class="fix-video"\s*><button type="button" class="fix-copy" id="rp-fix">\s*Copy a prompt for your coding agent<\/button\s*><span class="fix-done" role="status"><\/span\s*><textarea[^>]*data-template="The screw-bugs video of run [^"]+"[^>]*hidden\s*><\/textarea>\s*<\/span>\s*<\/p>/,
     );
     expect(page).toMatch(/<a class="file" href="video\/session-1\.webm">/);
     // Distinct from a video the run itself found missing or incomplete.

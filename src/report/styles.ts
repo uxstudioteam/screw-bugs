@@ -149,6 +149,14 @@ figure { margin: 0; }
 .screen:fullscreen { aspect-ratio: auto; border-radius: 0; }
 .unloaded-video { margin: 0; padding: 28px 20px; background: var(--panel); text-align: center; overflow-wrap: anywhere; font: var(--t-body); }
 .player.broken .screen { display: none; }
+/* Under the note for a video that does not load: a button that copies a prompt for the reader's
+   coding agent, what it did, and the prompt in a box when the browser would not copy it. */
+.fix-video { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 16px; }
+.fix-copy { padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-2); cursor: pointer; }
+.fix-copy:hover { background: var(--panel); }
+.fix-done:empty { display: none; }
+.fix-done { color: var(--muted); }
+.fix-text:not([hidden]) { display: block; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-2); color: inherit; font: 400 12px/18px var(--mono); text-align: left; resize: vertical; }
 /* The big play button over a video that has not played yet: the whole screen is its target, the
    circle in the middle shows it. It is over the video, so its colors are the same in both themes. */
 .big-play { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; padding: 0; border: 0; border-radius: inherit; background: rgba(0, 0, 0, .18); color: #fff; cursor: pointer; }

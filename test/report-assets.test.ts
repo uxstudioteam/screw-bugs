@@ -9,6 +9,7 @@ import {
   WALKTHROUGH_CSP,
   walkthroughCsp,
 } from '../src/report/index.js';
+import { videoFixPrompt } from '../src/report/player.js';
 import {
   type CaseLedger,
   type JobRecord,
@@ -225,6 +226,28 @@ describe('asset base URL', () => {
     const plain = renderHtmlReport(bundle);
     expect(plain).toContain('Raw data');
     for (const file of rawFiles) expect(links(plain)).toContain(file);
+  });
+
+  it('offers the prompt to fix a video that does not load only on local pages', () => {
+    const local = pages();
+    const hosted = pages({ assetBaseUrl });
+    expect(local.report).toContain('id="rp-fix"');
+    expect(local.walkthrough).toContain('id="wt-fix"');
+    for (const page of [local.report, local.walkthrough])
+      expect(page).toContain(
+        'data-template="The screw-bugs video of run 20261103-101500-ab12 does not play in my browser.',
+      );
+    // A hosted page's reader has no run folder or agent to fix it with.
+    for (const page of [hosted.report, hosted.walkthrough]) {
+      expect(page).not.toContain('class="fix-copy"');
+      expect(page).not.toContain('data-template=');
+    }
+    const prompt = videoFixPrompt('20261103-101500-ab12');
+    expect(prompt).toContain('- Video: .screw-bugs/runs/20261103-101500-ab12/{video}\n');
+    for (const field of ['{page}', '{browser}', '{error}']) expect(prompt).toContain(field);
+    expect(prompt).toContain('`npx screw-bugs doctor`');
+    expect(prompt).toContain('`npx screw-bugs report 20261103-101500-ab12`');
+    expect(prompt).toContain('Do not change or delete anything in the run folder.');
   });
 
   it('lets images and media, and nothing else, load from its origin', () => {

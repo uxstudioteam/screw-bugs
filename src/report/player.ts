@@ -51,6 +51,29 @@ export const shapeOf = (bundle: ReportBundle): number =>
 export const shapeStyle = (bundle: ReportBundle) =>
   `--ar:${shapeOf(bundle)} / 1;--arw:${shapeOf(bundle)}`;
 
+/**
+ * The prompt the "Copy a prompt for your coding agent" button under a video that does not load
+ * copies, for the person to paste into their own coding agent. The page's script fills in what
+ * only the browser knows: `{video}` (the file that failed, relative to the run folder), `{page}`
+ * (the page's address), `{browser}` (its user agent) and `{error}` (what the video element said).
+ */
+export const videoFixPrompt = (jobId: string) =>
+  [
+    `The screw-bugs video of run ${jobId} does not play in my browser. Please find out why and help me watch it.`,
+    '',
+    `- Video: .screw-bugs/runs/${jobId}/{video}`,
+    '- Page I opened: {page}',
+    '- Browser: {browser}',
+    '- What the browser said: {error}',
+    '',
+    'Check, in this order:',
+    "1. Does the video file exist, and is it more than a few KB? If it is missing or empty, run `npx screw-bugs doctor`, fix what it reports (Playwright's ffmpeg records the video), then run the job again.",
+    '2. Can this browser play WebM (VP8)? Safari on iPhone and iPad often cannot. If so, tell me which browser to open it in.',
+    `3. Was the page opened as a file, or from a server that does not serve the video? Run \`npx screw-bugs report ${jobId}\` and give me the report URL it prints; that server serves the video. It listens on 127.0.0.1 only, so if I am on another device, tell me how to reach it.`,
+    '',
+    'Do not change or delete anything in the run folder.',
+  ].join('\n');
+
 /** What the URL field says at `ms`: the address without its scheme. */
 const urlText = (url: string | undefined) => (url === undefined ? '' : displayUrl(url, 120));
 
@@ -74,6 +97,11 @@ export const playerWindow = (options: {
   readonly below?: Value;
   /** What the player says in the video's place while what is chosen has no video (`none`). */
   readonly none?: Value;
+  /**
+   * The prompt (`videoFixPrompt`) the note for a video that does not load offers to copy; none on a
+   * page hosted elsewhere, whose reader has no run folder to fix.
+   */
+  readonly fixPrompt?: string;
   readonly extraClass?: string;
 }) => {
   const { prefix, sessions, first, startMs, urls, initialUrl, overlay } = options;
@@ -109,7 +137,24 @@ export const playerWindow = (options: {
       </div>
       <p class="unloaded-video" id="${`${prefix}-unloaded`}" hidden>
         <strong>Video didn't load:</strong> <a href="${first.src}">${first.src}</a>. Open this page
-        from its run folder in a browser, or open the file directly.
+        from its run folder in a browser, or open the file
+        directly.${
+          options.fixPrompt === undefined
+            ? ''
+            : html`<span class="fix-video"
+                ><button type="button" class="fix-copy" id="${`${prefix}-fix`}">
+                  Copy a prompt for your coding agent</button
+                ><span class="fix-done" role="status"></span
+                ><textarea
+                  class="fix-text"
+                  readonly
+                  rows="8"
+                  aria-label="Prompt for your coding agent"
+                  data-template="${options.fixPrompt}"
+                  hidden
+                ></textarea>
+              </span>`
+        }
       </p>
       ${
         options.none === undefined
@@ -242,7 +287,10 @@ export const share = (ms: number, of: number | undefined) =>
  * video or its big play button first lays it out that way and plays),
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
- * takes the player's place, naming the file, while other sessions still play). `none` stops the
+ * takes the player's place, naming the file, while other sessions still play; its button copies
+ * `videoFixPrompt` filled in with the file, the page's address, the browser and the video's error,
+ * through the Clipboard API where the page is a secure context, else by selecting it in a text box
+ * it shows, which also stays for the reader to copy by hand when the browser would not). `none` stops the
  * player for something chosen that has no video: the video pauses and the `-none` note takes its
  * place until the next `load`. While either note shows, `playing` says whether the video was
  * playing before, so what is chosen next plays on. A video that failed before the script ran is
@@ -314,6 +362,15 @@ const player=(p,o)=>{
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
   v.addEventListener('error',bad);if(v.error)queueMicrotask(bad);
+  const fix=d.getElementById(p+'-fix');
+  if(fix){const box=fix.parentElement,ta=box.querySelector('.fix-text'),said=box.querySelector('.fix-done');
+    fix.addEventListener('click',()=>{
+      const e=v.error;let t=ta.dataset.template||'';
+      [['video',down?srcs.get(down)||'':''],['page',location.href],['browser',navigator.userAgent],['error',e?'error code '+e.code+(e.message?': '+e.message:''):'nothing']].forEach(([k,x])=>{t=t.split('{'+k+'}').join(x)});
+      ta.value=t;const ok=()=>{said.textContent='Copied. Paste it into your coding agent.'};
+      const by=()=>{ta.hidden=false;ta.focus();ta.setSelectionRange(0,t.length);ta.scrollTop=0;let c=false;try{c=d.execCommand('copy')}catch(x){}if(c)ok();else said.textContent='Copy the prompt below.'};
+      if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(t).then(ok,by);else by();
+    })}
   v.addEventListener('ended',()=>{if(o.ended&&o.ended())return;const n=next(cur);if(n!==undefined)load(n,0,true,true)});
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
   v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});
