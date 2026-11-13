@@ -147,6 +147,16 @@ describe('stillStretches', () => {
     ]);
     expect(stillStretches([blank, changed, blank, changed], 250)).toEqual([]);
     expect(stillStretches([], 250)).toEqual([]);
+  });
+
+  it('ends a still stretch at a change too slow to show between two frames, such as a fade', () => {
+    // Every frame a little lighter than the one before (never past the noise between two), for
+    // 5 s: the picture changes, so no stretch covers the fade.
+    const fade = Array.from({ length: 20 }, (_, i) =>
+      image(Array.from({ length: 16 }, () => 40 + i * (STILL_LEVEL - 2))),
+    );
+    for (let i = 1; i < fade.length; i++) expect(frameChanged(fade[i - 1]!, fade[i]!)).toBe(false);
+    expect(stillStretches(fade, 250)).toEqual([]);
     expect(STILL_MIN_MS).toBe(1_000);
   });
 });

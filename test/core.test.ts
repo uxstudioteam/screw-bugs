@@ -1597,6 +1597,67 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect("records where a session's saved video stood still", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const measured: Array<string> = [];
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(measured).toEqual([`${root}/.screw-bugs/runs/${jobId}/video/session-1.webm`]);
+        expect(ledger.sessions?.[0]).toMatchObject({
+          video: 'video/session-1.webm',
+          still: [{ fromMs: 0, toMs: 1_500 }],
+        });
+      }).pipe(
+        Effect.provide(
+          engineWith(
+            root,
+            browserWith(site, [], {
+              video: Uint8Array.from([1, 2, 3]),
+              stillVideo: (file) =>
+                Effect.sync(() => {
+                  measured.push(file);
+                  return [{ fromMs: 0, toMs: 1_500 }];
+                }),
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect('a run stopped while its video is measured still records the saved video', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const started = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        yield* Deferred.await(started);
+        yield* engine.stopRun(jobId);
+        const ledger = yield* engine.status(jobId);
+        expect(ledger.state).toBe('errored');
+        const [session] = ledger.sessions ?? [];
+        expect(session).toMatchObject({ number: 1, video: 'video/session-1.webm' });
+        expect(session?.endedAt).toBeTypeOf('string');
+        expect(session?.still).toBeUndefined();
+      }).pipe(
+        Effect.provide(
+          engineWith(
+            root,
+            browserWith(site, [], {
+              video: Uint8Array.from([1, 2, 3]),
+              stillVideo: () =>
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect('stops the session when the browser crashes; later cases are not verified', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
