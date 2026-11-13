@@ -754,7 +754,7 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 | `report <job-id> --serve [--port N]`           | Serve the report at a `http://127.0.0.1` URL   |
 | `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough   |
 | `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run     |
-| `share <job-id>`                               | Share a report through screw-bugs Cloud        |
+| `share <job-id>`                               | Share a report through Screw Bugs Cloud        |
 | `runs`                                         | List recent runs                               |
 | `analytics`                                    | Show whether analytics are on (off by default) |
 
@@ -1000,7 +1000,7 @@ The one other thing they answer is the Share button's routes, under `/.screw-bug
 ### Sharing
 
 A report or walkthrough opened through the report server (its `http://127.0.0.1` URL) has a
-**Share** button that puts the run on screw-bugs Cloud: a link anyone can open for 7 days. Opened
+**Share** button that puts the run on Screw Bugs Cloud: a link anyone can open for 7 days. Opened
 from disk, or on Cloud itself, the page has no server to share it, so the button is not there.
 
 1. Share sends the browser to `screwbugs.dev`, which signs you in with GitHub and shows what will
