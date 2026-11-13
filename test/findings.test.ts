@@ -187,6 +187,7 @@ describe('findings', () => {
             cases: [
               { id: 'home', failed: 'x'.repeat(161) },
               { id: 'login', failed: ' ' },
+              { id: 'home', failed: 'Wrong user\nSecond line' },
             ],
           },
           { errors: 'all' },
@@ -196,6 +197,7 @@ describe('findings', () => {
     expect(schemaProblems(error.message)).toEqual([
       'cases[0].failed: Use at most 160 characters',
       'cases[1].failed: Must not be blank',
+      'cases[2].failed: Use one line, with no line breaks',
     ]);
     expect(
       checkFindings(findings({ fixes: [], cases: [{ id: 'nope', failed: 'Wrong' }] }), pack),
@@ -221,6 +223,20 @@ describe('findings', () => {
     expect(listed.cases.map((c) => c.status)).toEqual(['failed', 'passed']);
     expect(ledger.cases.map((c) => c.status)).toEqual(['failed', 'passed']);
     expect(agentFailures(undefined).size).toBe(0);
+    // A blocked case it marks failed shows failed, with the code's blocked beside it.
+    const blocked: CaseLedger = {
+      ...ledger,
+      cases: [{ ...ledger.cases[1]!, status: 'blocked', reason: 'No account.' }],
+    };
+    const [one] = judgedLedger(
+      blocked,
+      findings({ cases: [{ id: 'home', failed: 'Broken.' }] }),
+    ).cases;
+    expect([one!.status, one!.checkStatus, one!.reason]).toEqual([
+      'failed',
+      'blocked',
+      'No account.',
+    ]);
   });
 
   it('rejects text that is too long or blank, and too many items, one line per problem', () => {

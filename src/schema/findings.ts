@@ -69,6 +69,10 @@ export const CaseFindings = Schema.Struct({
         'one line. The case then counts as failed by your review everywhere results are shown. ' +
         'Leave it out when the case did what it should; minor issues go in didnt. It can never ' +
         'make a case pass.',
+    ).check(
+      Schema.makeFilter((text) =>
+        /[\r\n]/.test(text) ? 'Use one line, with no line breaks' : undefined,
+      ),
     ),
   ),
   highlights: Schema.optionalKey(
