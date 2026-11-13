@@ -1,5 +1,11 @@
-import type { CaseEntry, CaseStatus, ReportBundle } from '../schema/index.js';
 import {
+  type CaseStatus,
+  type JudgedCase,
+  judgedLedger,
+  type ReportBundle,
+} from '../schema/index.js';
+import {
+  checksNote,
   countsOf,
   fixesOf,
   formatTimecode,
@@ -42,7 +48,10 @@ export const renderPrSummary = (
   bundle: ReportBundle,
   options: { readonly reportPath?: string } = {},
 ): string => {
-  const { ledger, findings } = bundle;
+  const { findings } = bundle;
+  // Statuses as results show them: a case the agent's findings mark failed counts as failed.
+  const ledger = judgedLedger(bundle.ledger, findings);
+  const byAgent = ledger.cases.filter((c) => c.agentFailed !== undefined).length;
   const counts = countsOf(ledger.cases);
   const total = ledger.cases.length;
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
@@ -66,7 +75,7 @@ export const renderPrSummary = (
     ledger.cases.flatMap((c) => (c.shots ?? []).map((shot) => [shot.id, c.id])),
   );
   /** Where a case was decided in its session's video. */
-  const at = (c: CaseEntry) => {
+  const at = (c: JudgedCase) => {
     const video = videoOf(bundle, c);
     if (video?.path === undefined) return '—';
     const decided = c.steps?.find((s) => s.index === c.step)?.startMs ?? c.startMs;
@@ -78,7 +87,9 @@ export const renderPrSummary = (
     '',
     ...(findings
       ? [
-          `**Code decided:** ${verdict}. _The ${notTested.length > 0 ? 'headline, fixes and what was not tested' : 'headline and fixes'} are the agent's write-up._`,
+          `**${byAgent > 0 ? 'Code and agent decided' : 'Code decided'}:** ${verdict}${
+            byAgent > 0 ? ` (${byAgent} marked failed by the agent's review)` : ''
+          }. _The ${notTested.length > 0 ? 'headline, fixes and what was not tested' : 'headline and fixes'} are the agent's write-up._`,
           '',
         ]
       : []),
@@ -114,7 +125,12 @@ export const renderPrSummary = (
           ...notPassing.map(
             (c) =>
               `| ${inline(c.title)} | ${mark[c.status]} ${statusLabel[c.status]} | ${
-                c.reason ? inline(c.reason) : '—'
+                c.agentFailed !== undefined
+                  ? `Agent's verdict: ${inline(c.agentFailed)} (${checksNote(c.checkStatus)})` +
+                    (c.reason ? `; ${inline(c.reason)}` : '')
+                  : c.reason
+                    ? inline(c.reason)
+                    : '—'
               } | ${at(c)} |`,
           ),
         ]

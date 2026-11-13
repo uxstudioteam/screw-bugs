@@ -3,8 +3,9 @@ import { ShortLine as Line, Target } from './job.js';
 
 /*
  * The agent's write-up of an ended run: fixed, structured slots that the report lays out. Every
- * text is short and plain, and nothing here can set a status: statuses come only from the run.
- * IDs (cases, screenshots, timecodes) are checked against the run by `checkFindings` in core.
+ * text is short and plain. The run's code sets each case's status; the only status the write-up
+ * can give is `failed`, through a case's `failed` (see `judgedLedger`), never a pass. IDs (cases,
+ * screenshots, timecodes) are checked against the run by `checkFindings` in core.
  */
 
 /** A list of at most `max` short lines. */
@@ -60,6 +61,16 @@ export const CaseFindings = Schema.Struct({
   did: Schema.optionalKey(Lines(8, 160, 'What the case did, as a user would say it.')),
   worked: Schema.optionalKey(Lines(8, 160, 'What worked.')),
   didnt: Schema.optionalKey(Lines(8, 160, "What didn't work.")),
+  failed: Schema.optionalKey(
+    Line(
+      160,
+      'Set when your own evidence (the database, logs, the screenshots, the video) shows the ' +
+        'case did not do what its success says, even if every check passed: what is wrong, in ' +
+        'one line. The case then counts as failed by your review everywhere results are shown. ' +
+        'Leave it out when the case did what it should; minor issues go in didnt. It can never ' +
+        'make a case pass.',
+    ),
+  ),
   highlights: Schema.optionalKey(
     Schema.Array(Highlight)
       .check(Schema.isMaxLength(6, { message: 'Use at most 6 highlights per case' }))

@@ -184,6 +184,7 @@ fixed slots with short texts:
       "did": ["Signed in with a wrong password."],
       "worked": ["The form stayed filled in."],
       "didnt": ["No error message appeared."],
+      "failed": "A wrong password gets no error, so users cannot tell what happened.",
       "highlights": [
         {
           "shot": "02-02",
@@ -203,7 +204,21 @@ fixed slots with short texts:
 
 Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that case; findings that
 do not fit are rejected with one line per problem saying what to change (exit code 6), and nothing
-is saved. Findings cannot set a status. A highlight names an element like a step `target`; code
+is saved. A case named that does not exist is one of those problems.
+
+Code sets each case's status; findings can only mark a case failed, never make one pass. Give a
+case `failed` (one line saying what is wrong) whenever your own evidence (the app's database, its
+logs, the screenshots, the video) shows it did not do what its `success` says, even if every check
+passed, such as a chat reply that claims the right persona's name but comes from another one.
+Minor things that did not work go in `didnt`, which never fails a case. A case marked failed then
+counts as failed everywhere results are shown: the report's card (failed, labelled as the agent's
+verdict, with its reason and the code's result beside it, such as "Checks passed") and its counts,
+the walkthrough, the PR summary, the `submit_findings` reply, `run_status` (`2 failed (1 by the
+agent's review)`, with the case listed among the failures) and the CLI's `status`, `findings`,
+`report` and `runs` (`--json`: `cases`, each with its `status` as shown, the code's `checkStatus`
+and `agentFailed`). `ledger.json` and `evidence.json` keep the code's statuses.
+
+A highlight names an element like a step `target`; code
 finds it in the page state saved with that screenshot and draws the box: red for a problem, green
 for what is as expected. One it cannot place unambiguously is reported in words, never guessed;
 so is one on a page with more elements than were saved with the screenshot, unless none of those
@@ -252,6 +267,7 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 | `fixes`                             | at most 10; `title` 120 characters, `why` 240, `caseIds` 1 to 10 |
 | `cases`                             | at most 100                                                      |
 | `did`, `worked`, `didnt` (per case) | at most 8 lines each, 160 characters a line                      |
+| `failed` (per case)                 | 160 characters                                                   |
 | `highlights` (per case)             | at most 6; `note` 120 characters                                 |
 | `keyMoments` (per case)             | at most 8; `label` 80 characters                                 |
 | `observed` (per case)               | at most 5 lines, 200 characters a line                           |
@@ -796,8 +812,9 @@ arrow keys step through the case's screenshots. "Steps and details" opens the ca
 their timecodes and the agent's write-up of it. Then what to test next, and the run's details
 (what it checks, target, times, video, version, raw files). Scrolling the cases drives the player:
 the case at the reading line plays, in a loop unless "Loop case" is off, when the cases follow the
-video instead. Code lays out the page and decides every status; the agent's write-up fills fixed
-slots and is labelled as its own.
+video instead. Code lays out the page and decides every status, except that the agent's write-up
+may mark a case failed (its card then says so, as the agent's verdict, beside the code's result);
+the write-up fills fixed slots and is labelled as its own.
 
 It is one self-contained file: inline styles and one inline script allowed by its hash in the
 Content Security Policy. The only thing it loads from the network is Geist and Geist Mono from

@@ -248,3 +248,48 @@ export const reportBundleOf = (
   ...(ledger.browser !== undefined ? { browser: ledger.browser } : {}),
   files: { ledger: runFiles.ledger, html: runFiles.html, evidenceDir: runFiles.evidenceDir },
 });
+
+/**
+ * The cases the agent's findings mark failed (`CaseFindings.failed`), by case ID, with what is
+ * wrong. Empty without findings.
+ */
+export const agentFailures = (findings: Findings | undefined): ReadonlyMap<string, string> =>
+  new Map(
+    (findings?.cases ?? []).flatMap((c) =>
+      c.failed !== undefined && c.failed.trim() !== '' ? [[c.id, c.failed.trim()] as const] : [],
+    ),
+  );
+
+/** A case as results show it: its status there, and what the run's code decided. */
+export type JudgedCase = CaseEntry & {
+  /** The status the run's code gave it, as `ledger.json` keeps it. */
+  readonly checkStatus: CaseStatus;
+  /** What is wrong, when the agent's findings mark it failed (then `status` is `failed`). */
+  readonly agentFailed?: string;
+};
+
+/**
+ * A case's status as results show it: `failed` when the agent's findings mark it failed, else the
+ * code's. Findings can only turn a case into a failure, never make one pass.
+ */
+export const judgedCase = (entry: CaseEntry, failures: ReadonlyMap<string, string>): JudgedCase => {
+  const agentFailed = failures.get(entry.id);
+  return agentFailed === undefined
+    ? { ...entry, checkStatus: entry.status }
+    : { ...entry, status: 'failed', checkStatus: entry.status, agentFailed };
+};
+
+/** A ledger whose cases have their statuses as results show them (see `judgedLedger`). */
+export type JudgedLedger = Omit<CaseLedger, 'cases'> & {
+  readonly cases: ReadonlyArray<JudgedCase>;
+};
+
+/**
+ * The ledger as everything that shows results reads it (reports, replies, the CLI): each case's
+ * status after the agent's findings (`judgedCase`). `ledger.json` and `evidence.json` keep the
+ * code's statuses.
+ */
+export const judgedLedger = (ledger: CaseLedger, findings: Findings | undefined): JudgedLedger => {
+  const failures = agentFailures(findings);
+  return { ...ledger, cases: ledger.cases.map((entry) => judgedCase(entry, failures)) };
+};

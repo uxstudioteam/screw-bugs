@@ -623,6 +623,10 @@ layer(NodeServices.layer)('cli', (it) => {
         ok: true,
         path: expected,
         walkthroughPath: walkthroughFile,
+        cases: [
+          { id: 'loads', status: 'passed', checkStatus: 'passed' },
+          { id: 'hello', status: 'failed', checkStatus: 'failed' },
+        ],
       });
 
       const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
@@ -843,6 +847,78 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect(
+    'findings that mark a case failed make it failed in status, findings, report and runs',
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        yield* exitCodeIn(root, ['init', '--json']);
+        const spec = path.join(root, 'job.json');
+        yield* writeText(
+          spec,
+          JSON.stringify({
+            version: 1,
+            url: 'https://a.dev/',
+            cases: [{ id: 'hello', title: 'Says hello', steps: [{ action: 'goto', url: '/' }] }],
+          }),
+        );
+        const { printed, run } = capturing();
+        const printedBy = (args: ReadonlyArray<string>) =>
+          run(exitCodeIn(root, args, { env: { CI: 'true' } })).pipe(
+            Effect.map((code) => ({ code, out: printed.at(-1)! })),
+          );
+        const started = yield* printedBy(['run', '--spec', spec, '--json']);
+        expect(started.code).toBe(ExitCode.Ok);
+        const { jobId } = JSON.parse(started.out);
+        const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+        const ledgerBefore = yield* readText(path.join(dir, 'ledger.json'));
+        const evidenceBefore = yield* readText(path.join(dir, 'evidence.json'));
+        expect(JSON.parse(ledgerBefore).cases[0].status).toBe('passed');
+
+        const file = path.join(root, 'findings.json');
+        const verdict = 'Greets another user, as the users table shows.';
+        yield* writeText(
+          file,
+          JSON.stringify({
+            headline: 'The greeting names the wrong user.',
+            fixes: [],
+            cases: [{ id: 'hello', failed: verdict }],
+          }),
+        );
+        const saved = yield* printedBy(['findings', jobId, file, '--json']);
+        expect(saved.code).toBe(ExitCode.Ok);
+        const result = { status: 'failed', checkStatus: 'passed', agentFailed: verdict };
+        expect(JSON.parse(saved.out).cases).toEqual([{ id: 'hello', ...result }]);
+        const said = yield* printedBy(['findings', jobId, file]);
+        expect(said.out.split('\n')[0]).toContain(
+          "with them it is 0 passed, 1 failed (1 by the agent's review), 0 blocked, 0 not verified",
+        );
+
+        const status = yield* printedBy(['status', jobId, '--json']);
+        const parsed = JSON.parse(status.out);
+        expect(parsed.cases).toEqual([{ id: 'hello', ...result }]);
+        // The raw data keeps the code's status.
+        expect(parsed.ledger.cases[0].status).toBe('passed');
+        expect(parsed.evidence.cases[0].status).toBe('passed');
+        expect(yield* readText(path.join(dir, 'ledger.json'))).toBe(ledgerBefore);
+        expect(yield* readText(path.join(dir, 'evidence.json'))).toBe(evidenceBefore);
+        const lines = (yield* printedBy(['status', jobId])).out.split('\n');
+        expect(lines).toContain(`- hello (failed): agent's review: ${verdict} (checks passed)`);
+        expect(lines.find((l) => l.startsWith('Job '))).toContain(
+          "0 passed, 1 failed (1 by the agent's review)",
+        );
+
+        const report = JSON.parse((yield* printedBy(['report', jobId, '--json'])).out);
+        expect(report.cases).toEqual([{ id: 'hello', ...result }]);
+        const html = yield* readText(path.join(dir, 'report.html'));
+        expect(html).toContain("Agent's verdict");
+        const runs = JSON.parse((yield* printedBy(['runs', '--json'])).out);
+        expect(runs.runs[0].cases).toEqual([{ id: 'hello', ...result }]);
+        expect((yield* printedBy(['runs'])).out).toContain('0/1 passed');
+      }),
+  );
+
   it.effect('run, status, report, walkthrough and findings give URLs on the report server', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -896,6 +972,7 @@ layer(NodeServices.layer)('cli', (it) => {
         walkthroughPath: path.join(dir, 'walkthrough.html'),
         reportUrl,
         walkthroughUrl,
+        cases: [{ id: 'hello', status: 'failed', checkStatus: 'failed' }],
       });
       expect(yield* printedBy(['walkthrough', jobId])).toEqual({
         code: ExitCode.Ok,
