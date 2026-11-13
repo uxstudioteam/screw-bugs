@@ -761,7 +761,8 @@ const without = (spans: ReadonlyArray<Span>, busy: ReadonlyArray<Span>): Readonl
  * The stretches of each session's video where nothing happened, at least `IDLE_MIN_MS` long once
  * `IDLE_MARGIN_MS` is kept at either end (none at the very start of the video). Where the run
  * measured its video (`Session.still`), they are where its picture stood still, even while a step
- * waited, except around each recorded action (`ACTION_BEFORE_MS`, `ACTION_AFTER_MS`). For an
+ * waited, except around each recorded action (`ACTION_BEFORE_MS`, `ACTION_AFTER_MS`; the whole
+ * step for an action recorded without a time, whose label shows while its step plays). For an
  * older run they are where no step ran: before the first step, between steps and after the last
  * one (to the end of the video, when its length is known); there a step that waited is not idle,
  * since what it waited for may show at any moment.
@@ -776,12 +777,15 @@ export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> 
         ...(steps.get(session) ?? []),
         [s.startMs, Math.max(s.startMs, s.endMs)],
       ]);
-      const at = s.action?.atMs;
-      if (at !== undefined)
-        actions.set(session, [
-          ...(actions.get(session) ?? []),
-          [at - ACTION_BEFORE_MS, at + ACTION_AFTER_MS],
-        ]);
+      if (s.action === undefined) continue;
+      const at = s.action.atMs;
+      // An action whose input was not seen (a fill, a frame's click) is labelled while its step
+      // plays: all of that step is kept.
+      const busy: Span =
+        at !== undefined
+          ? [at - ACTION_BEFORE_MS, at + ACTION_AFTER_MS]
+          : [s.startMs, Math.max(s.startMs, s.endMs)];
+      actions.set(session, [...(actions.get(session) ?? []), busy]);
     }
   }
   const measured = new Map(
