@@ -756,7 +756,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
       <body>
         ${scriptTag}
         <div class="${`wt device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Full report', icon: 'file-text' })}
+          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' })}
           ${promptBlock(spec.instructions)}
           ${
             ledger.error

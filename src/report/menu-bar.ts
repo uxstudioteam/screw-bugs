@@ -174,6 +174,10 @@ export const menuBarStyles = /* css */ `
   .menubar.with-mid .brand { padding: 0 8px; }
   .menubar.with-mid :is(.brand-name, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.with-mid .share-btn { width: 32px; padding: 0; }
+  /* Icon-only links get the theme button's 32 px cell, a target a finger can hit, with the
+     capsule's padding and gaps taken in by as much, so it stays as wide. */
+  .menubar.with-mid .ends { gap: 0; padding-left: 4px; }
+  .menubar.with-mid .ends a:not(.share-btn) { justify-content: center; width: 32px; height: 32px; border-radius: 999px; }
   .menubar .when .year { display: none; }
 }
 /* The reports' bar is sticky over a dense page: it keeps the page's background behind it, so no

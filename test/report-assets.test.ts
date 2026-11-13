@@ -213,7 +213,7 @@ describe('asset base URL', () => {
     // The pages link each other relatively: the host serves them side by side.
     expect(report).toMatch(/<a\s+class="page"\s+href="walkthrough.html"/);
     expect(walkthrough).toMatch(/<a\s+class="page"\s+href="report.html"/);
-    expect(walkthrough).toContain('<span class="words from-640">Full report</span>');
+    expect(walkthrough).toContain('<span class="words from-640">Report</span>');
   });
 
   it('lets images and media, and nothing else, load from its origin', () => {
@@ -317,4 +317,45 @@ describe('asset base URL', () => {
     expect(() => renderHtmlReport(bundle, forged)).toThrow();
     expect(() => renderWalkthrough(bundle, forged)).toThrow();
   });
+});
+
+describe('links between the pages', () => {
+  /** The menu bar's links to another page of the run: `[href, name]` each. */
+  const pageLinks = (page: string) =>
+    [
+      ...page.matchAll(
+        /<a\s+class="page"\s+href="([^"]*)"\s+aria-label="([^"]*)"\s*>[^]*?<span class="words from-640">([^<]*)<\/span><\/a/g,
+      ),
+    ].map((m) => {
+      expect(m[3]).toBe(m[2]);
+      return [m[1], m[2]];
+    });
+  const withoutWalkthrough: ReportBundle = {
+    ...bundle,
+    files: { ledger: runFiles.ledger, html: runFiles.html, evidenceDir: runFiles.evidenceDir },
+  };
+
+  for (const [name, options] of [
+    ['on disk', undefined],
+    ['with an asset base URL', { assetBaseUrl }],
+  ] as const) {
+    describe(name, () => {
+      it('the report links to the walkthrough, relatively, only when the run has one', () => {
+        expect(pageLinks(renderHtmlReport(bundle, options))).toEqual([
+          ['walkthrough.html', 'Walkthrough'],
+        ]);
+        const alone = renderHtmlReport(withoutWalkthrough, options);
+        expect(pageLinks(alone)).toEqual([]);
+        expect(alone).not.toContain('walkthrough.html');
+      });
+
+      it('the walkthrough always links back to the report, relatively', () => {
+        for (const run of [bundle, withoutWalkthrough])
+          expect(pageLinks(renderWalkthrough(run, options))).toEqual([['report.html', 'Report']]);
+        // A report path that is not a plain relative one: the run's own report.html, never it.
+        const odd = { ...bundle, files: { ...bundle.files, html: '/elsewhere/../report.html' } };
+        expect(pageLinks(renderWalkthrough(odd, options))).toEqual([['report.html', 'Report']]);
+      });
+    });
+  }
 });

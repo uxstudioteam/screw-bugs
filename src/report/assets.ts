@@ -9,7 +9,7 @@ import { Schema } from 'effect';
  * plus the file's path, and the page's Content Security Policy lets images and media, and nothing
  * else, load from its origin.
  *
- * Links from one page to the other (the report's "Walkthrough", the walkthrough's "Full report")
+ * Links from one page to the other (the report's "Walkthrough", the walkthrough's "Report")
  * stay relative: they are pages, not files to load, and a host serves them side by side under its
  * own policy, never from the file origin, which should not serve HTML that runs as a page.
  */

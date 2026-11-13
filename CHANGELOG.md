@@ -6,6 +6,12 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The walkthrough's menu bar names its link back to the report Report (was Full report), as the
+  report names its link Walkthrough. On a phone, the menu bar's icon-only links (the other page,
+  GitHub) are 32 px targets, as the theme button is, instead of 16 px.
+
 ## [0.1.3] - 2026-11-13
 
 ### Changed
