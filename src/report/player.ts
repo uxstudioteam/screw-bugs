@@ -288,7 +288,7 @@ export const share = (ms: number, of: number | undefined) =>
  * the URL field (the last address recorded by the time shown), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play; its button copies
- * `videoFixPrompt` filled in with the file, the page's address, the browser and the video's error,
+ * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
  * through the Clipboard API where the page is a secure context, else by selecting it in a text box
  * it shows, which also stays for the reader to copy by hand when the browser would not). `none` stops the
  * player for something chosen that has no video: the video pauses and the `-none` note takes its
@@ -328,7 +328,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
-  const dead=new Set(),empty=d.getElementById(p+'-none');let cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
+  const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const big=d.getElementById(p+'-start');
@@ -357,7 +357,7 @@ const player=(p,o)=>{
     const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;v.currentTime=t;update();if(go)v.play().catch(()=>{})};
     if(v.readyState>0)done();else v.addEventListener('loadedmetadata',done,{once:true});
   };
-  const bad=()=>{if(!v.error)return;dead.add(cur);if(down==='')return;const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
+  const bad=()=>{const e=v.error;if(!e)return;dead.add(cur);errs.set(cur,'error code '+e.code+(e.message?': '+e.message:''));if(down==='')return;const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
@@ -365,8 +365,8 @@ const player=(p,o)=>{
   const fix=d.getElementById(p+'-fix');
   if(fix){const box=fix.parentElement,ta=box.querySelector('.fix-text'),said=box.querySelector('.fix-done');
     fix.addEventListener('click',()=>{
-      const e=v.error;let t=ta.dataset.template||'';
-      [['video',down?srcs.get(down)||'':''],['page',location.href],['browser',navigator.userAgent],['error',e?'error code '+e.code+(e.message?': '+e.message:''):'nothing']].forEach(([k,x])=>{t=t.split('{'+k+'}').join(x)});
+      let t=ta.dataset.template||'';
+      [['video',down?srcs.get(down)||'':''],['page',location.href],['browser',navigator.userAgent],['error',errs.get(down)||'nothing']].forEach(([k,x])=>{t=t.split('{'+k+'}').join(x)});
       ta.value=t;const ok=()=>{said.textContent='Copied. Paste it into your coding agent.'};
       const by=()=>{ta.hidden=false;ta.focus();ta.setSelectionRange(0,t.length);ta.scrollTop=0;let c=false;try{c=d.execCommand('copy')}catch(x){}if(c)ok();else said.textContent='Copy the prompt below.'};
       if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(t).then(ok,by);else by();
