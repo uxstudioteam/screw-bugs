@@ -56,12 +56,12 @@ export const themeButton = (hidden: boolean) =>
 /**
  * The script of the theme button (`themeButton`): `themeCycle(button, key)` names the theme it
  * shows and, on a click, moves to the next one, kept under `key` in `localStorage` where the browser
- * allows (none: not kept). Plain ES2020, without backslashes, for the pages' scripts to include.
+ * allows (none: not kept). The favicon (`#favicon`, where the page has its own) follows it. Plain ES2020, without backslashes, for the pages' scripts to include.
  */
 export const THEME_BUTTON_JS = `const themeCycle=(b,key)=>{
   const r=document.documentElement,T=['light','dark','system'],N={light:'Light theme',dark:'Dark theme',system:'Theme from system'};
   const at=()=>{const i=T.indexOf(r.dataset.theme);return i<0?2:i};
-  const show=()=>{const i=at();b.setAttribute('aria-label',N[T[i]]+'. Switch to '+N[T[(i+1)%3]].toLowerCase());b.title=N[T[i]]};
+  const show=()=>{const i=at(),f=document.getElementById('favicon'),h=f&&f.dataset[T[i]];if(h)f.href=h;b.setAttribute('aria-label',N[T[i]]+'. Switch to '+N[T[(i+1)%3]].toLowerCase());b.title=N[T[i]]};
   show();
   b.addEventListener('click',()=>{const m=T[(at()+1)%3];r.dataset.theme=m;if(key)try{localStorage.setItem(key,m)}catch(e){}show()});
 };`;

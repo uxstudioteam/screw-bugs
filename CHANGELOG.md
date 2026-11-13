@@ -11,6 +11,8 @@ All notable changes to screw-bugs are listed here. The format follows
 - The walkthrough's menu bar names its link back to the report Report (was Full report), as the
   report names its link Walkthrough. On a phone, the menu bar's icon-only links (the other page,
   GitHub) are 32 px targets, as the theme button is, instead of 16 px.
+- The report, the walkthrough and the sign-in page have a new favicon, a page in screw-bugs' lime
+  and dark, and it follows the page's theme button: light, dark, or the browser's mode on system.
 
 ## [0.1.3] - 2026-11-13
 
