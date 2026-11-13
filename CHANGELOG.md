@@ -6,6 +6,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The favicon is redrawn: a pixel page with a folded corner, outlined in dark, or in lime in dark
+  mode, with no square behind it.
+
 ## [0.1.4] - 2026-11-13
 
 ### Changed
