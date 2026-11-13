@@ -6,6 +6,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Share page, its messages, the Share button's tooltip and the `share` command call the
+  Cloud product by its name, Screw Bugs Cloud (was screw-bugs Cloud).
+
 ## [0.1.6] - 2026-11-13
 
 ### Added
