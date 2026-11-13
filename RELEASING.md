@@ -120,9 +120,10 @@ with the values above, and release within 2 days.
    "Adding a renderer", has the details): a PR that adds the alias
    `"report-<x>-<y>-<z>": "npm:screw-bugs@<x.y.z>"` to `apps/web/package.json` and the
    `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. A release under a day old also goes in
-   its `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`. Until that PR is deployed, Cloud
-   still takes the release's shares, but shows them with the line's newest renderer it has, and
-   their `/v<x>-<y>-<z>/` links show the not-found page.
+   its `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`. Until that PR is deployed, a
+   release of a line Cloud already has still shares, but its reports show with the line's newest
+   renderer Cloud has, and their `/v<x>-<y>-<z>/` links show the not-found page. The first release
+   of a new line (0.2.0) cannot share at all until then: Cloud refuses it as an unsupported version.
 
 If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached
