@@ -189,6 +189,18 @@ export interface ActionTrace {
 }
 
 /** How long an operation may wait; without one, the adapter's default for it. */
+/**
+ * How many visible copies of a text the page (or a frame) showed just before an action, so a
+ * check after it can tell a new copy from one that was already there.
+ */
+export interface TextBaseline {
+  readonly count: number;
+  /** True while the page or frame still shows the document the copies were counted in. */
+  readonly sameDocument: Effect.Effect<boolean>;
+  /** Lets go of what the baseline holds in the browser. */
+  readonly release: Effect.Effect<void>;
+}
+
 export interface Wait {
   readonly timeoutMs?: number | undefined;
 }
@@ -241,12 +253,22 @@ export interface BrowserPage {
     target: Target,
     wait?: Wait,
   ) => Effect.Effect<string | undefined, PageActionFailed>;
-  /** Waits for the text to be visible, in the page or in `frames`. False means it never was. */
+  /**
+   * Waits for the text to be visible, in the page or in `frames`. False means it never was. With
+   * `after`, only a copy beyond the ones it counted counts, unless the page or frame has shown
+   * another document since.
+   */
   readonly hasText: (
     text: string,
     wait?: Wait,
     frames?: Frames,
+    after?: TextBaseline,
   ) => Effect.Effect<boolean, PageActionFailed>;
+  /**
+   * Counts the visible copies of the text now, in the page or in `frames`, without waiting.
+   * Undefined when they could not be counted. Never fails.
+   */
+  readonly countText: (text: string, frames?: Frames) => Effect.Effect<TextBaseline | undefined>;
   /**
    * Waits until where `scope` says shows anything at all (any visible text or image, waiting for
    * `target` or the frame like `click` does), and every frame inside it does too, then watches it

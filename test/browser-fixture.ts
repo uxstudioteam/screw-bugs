@@ -18,6 +18,15 @@ export const pages: Record<string, string> = {
       <button type="submit">Sign in</button>
     </form>`,
   '/dashboard': `<!doctype html><title>Dashboard</title><p>Signed in</p>`,
+  // A chat whose earlier reply is still there; Enter posts what was typed a moment later.
+  '/chat': `<!doctype html><title>Chat</title>
+    <ul id="log"><li>My name is Markus</li></ul>
+    <form onsubmit="event.preventDefault(); const t = this.m.value; this.m.value = '';
+      setTimeout(() => { const li = document.createElement('li'); li.textContent = t;
+      document.getElementById('log').append(li); }, 300)">
+      <label for="m">Message</label><input id="m" name="m">
+    </form>
+    <a href="/chat">Start over</a>`,
   // Two frames a highlight's `iframe.f` matches, one of which says it is visible with a string,
   // so it cannot be described; and the same page with only one of them matching.
   '/frames-unread': `<!doctype html><title>Frames</title>

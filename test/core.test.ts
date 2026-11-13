@@ -2251,6 +2251,108 @@ describe('images and links', () => {
   );
 });
 
+describe('expectText after an action', () => {
+  const chat: FakeSite = {
+    elements: ['label "Message"', 'link "Home"', 'link "Top"'],
+    texts: ['My name is Markus', 'Sent', 'Hi in iframe css "iframe.chat"'],
+    // Markus's reply from an earlier case is still on the page.
+    copies: { 'My name is Markus': 1, 'Hi in iframe css "iframe.chat"': 1 },
+    links: { 'link "Home"': 'https://a.dev/home', 'link "Top"': 'https://a.dev/#top' },
+  };
+  const ask: ReadonlyArray<Step> = [
+    { action: 'fill', target: { label: 'Message' }, value: 'Markus, who are you?' },
+    { action: 'press', key: 'Enter' },
+    { action: 'expectText', text: 'My name is Markus', timeoutMs: 90_000 },
+  ];
+  const run = (steps: ReadonlyArray<Step>, log: Array<string> = [], more: FakeSite = {}) =>
+    runCase(fakePage({ ...chat, ...more }, log), { id: 'c', title: 'C', steps }, caseOptions());
+
+  it.effect('fails when the only copies of the text were there before the action', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* run(ask, log);
+      expect(entry.status).toBe('failed');
+      expect(entry.reason).toBe(
+        'Step 3 (expectText "My name is Markus"): The text "My name is Markus" already showed before step 2 (press Enter), and no new copy of it appeared within 90 s.',
+      );
+      // Counted right before the action the check follows, and let go of once the case ended.
+      expect(log.indexOf('countText My name is Markus')).toBeLessThan(log.indexOf('press Enter'));
+      expect(log.indexOf('countText My name is Markus')).toBeGreaterThan(
+        log.indexOf('fill label "Message"'),
+      );
+      expect(log.filter((line) => line === 'release My name is Markus')).toHaveLength(1);
+    }),
+  );
+
+  it.effect('says how many copies there were', () =>
+    Effect.gen(function* () {
+      const entry = yield* run(ask, [], { copies: { 'My name is Markus': 3 } });
+      expect(entry.reason).toContain('before step 2 (press Enter) (3 times), and no new copy');
+    }),
+  );
+
+  it.effect('passes on a new copy, and on the first copy of a text that was not there', () =>
+    Effect.gen(function* () {
+      const answered = yield* run(ask, [], {
+        adds: { 'press Enter': ['My name is Markus'] },
+      });
+      expect(answered.status).toBe('passed');
+      const fresh = yield* run([...ask.slice(0, 2), { action: 'expectText', text: 'Sent' }], [], {
+        copies: { 'My name is Markus': 1, Sent: 0 },
+        adds: { 'press Enter': ['Sent'] },
+      });
+      expect(fresh.status).toBe('passed');
+    }),
+  );
+
+  it.effect(
+    'passes when the action loaded another document, but not on a link within the page',
+    () =>
+      Effect.gen(function* () {
+        const home = yield* run([
+          { action: 'click', target: { role: 'link', name: 'Home' } },
+          { action: 'expectText', text: 'My name is Markus' },
+        ]);
+        expect(home.status).toBe('passed');
+        const top = yield* run([
+          { action: 'click', target: { role: 'link', name: 'Top' } },
+          { action: 'expectText', text: 'My name is Markus' },
+        ]);
+        expect(top.status).toBe('failed');
+        expect(top.reason).toContain('already showed before step 1 (click link "Top")');
+      }),
+  );
+
+  it.effect('counts in the frame the check looks in', () =>
+    Effect.gen(function* () {
+      const entry = yield* run([
+        { action: 'press', key: 'Enter' },
+        { action: 'expectText', text: 'Hi', frame: { css: 'iframe.chat' } },
+      ]);
+      expect(entry.reason).toContain(
+        'The text "Hi" already showed in iframe css "iframe.chat" before step 1 (press Enter)',
+      );
+    }),
+  );
+
+  it.effect(
+    'takes any copy when no action came before it in the case, or copies cannot be counted',
+    () =>
+      Effect.gen(function* () {
+        // The case's first step is the goto it starts with, which loads a new document.
+        const first = yield* run([{ action: 'expectText', text: 'My name is Markus' }]);
+        expect(first.status).toBe('passed');
+        const { copies: _, ...uncountable } = chat;
+        const uncounted = yield* runCase(
+          fakePage(uncountable, []),
+          { id: 'c', title: 'C', steps: ask },
+          caseOptions(),
+        );
+        expect(uncounted.status).toBe('passed');
+      }),
+  );
+});
+
 describe('expectNoText', () => {
   const absenceSite: FakeSite = {
     ...site,

@@ -89,6 +89,13 @@ export interface FakeSite {
   readonly blank?: boolean;
   /** Why not all of the page could be looked at, when it could not. */
   readonly unreadable?: string;
+  /**
+   * How many copies of each text in `texts` (keyed the same way) show at first. Without it, copies
+   * cannot be counted, so expectText takes any copy, as when counting fails.
+   */
+  readonly copies?: Record<string, number>;
+  /** Texts an action adds a copy of, by the action as the log prints it (`press Enter`). */
+  readonly adds?: Record<string, ReadonlyArray<string>>;
 }
 
 /** Where a fake screenshot says a step's element is. */
@@ -119,8 +126,16 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
   let loads: Array<LoadProblem> = [];
   let refused: Refusal | undefined;
   const statusOf = (to: string) => site.statuses?.[to] ?? 200;
+  /** How many copies of each text show now, and which document shows them. */
+  const copies = new Map(Object.entries(site.copies ?? {}));
+  let documents = 0;
+  /** Adds the copies `site.adds` says the action logged as `done` makes. */
+  const adds = (done: string) => {
+    for (const text of site.adds?.[done] ?? []) copies.set(text, (copies.get(text) ?? 0) + 1);
+  };
   /** Records a document load of `to`, as `settle` would judge it. */
   const load = (to: string, inNewTab: boolean, never = false) => {
+    if (!inNewTab) documents++;
     if (never) loads.push({ step, inNewTab, _tag: 'Unfinished', timeoutMs: 15_000 });
     else if (site.unreachable?.includes(to))
       loads.push({ step, inNewTab, _tag: 'LoadFailed', error: 'net::ERR_CONNECTION_REFUSED' });
@@ -161,6 +176,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
       find(target).pipe(
         Effect.map((name) => {
           log.push(`click ${name}${waited(wait)}`);
+          adds(`click ${name}`);
           if (site.crashes?.includes(name)) crashed = 'the page crashed.';
           const popup = site.popups?.[name];
           if (popup !== undefined) {
@@ -186,6 +202,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
       find(target).pipe(
         Effect.map((name) => {
           log.push(`fill ${name}${waited(wait)}`);
+          adds(`fill ${name}`);
           return fakeTrace(false);
         }),
       ),
@@ -212,6 +229,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
     press: (key) =>
       Effect.sync(() => {
         log.push(`press ${key}`);
+        adds(`press ${key}`);
         return { afterMs: 5 };
       }),
     linkUrl: (target) =>
@@ -221,14 +239,30 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
           return to === undefined || site.scripted?.includes(name) ? undefined : to;
         }),
       ),
-    hasText: (text, wait, frames = []) =>
-      Effect.sync(() => {
+    hasText: (text, wait, frames = [], after) =>
+      Effect.gen(function* () {
         const where = describeFrames(frames);
         if (wait?.timeoutMs !== undefined || where !== '')
           log.push(`hasText ${text}${where}${waited(wait)}`);
         const to = site.loadsWhileWaiting?.[text];
         if (to !== undefined) load(to, false);
-        return site.texts?.includes(`${text}${where}`) ?? false;
+        const shown = site.texts?.includes(`${text}${where}`) ?? false;
+        if (!shown || after === undefined || !(yield* after.sameDocument)) return shown;
+        return (copies.get(`${text}${where}`) ?? 0) > after.count;
+      }),
+    countText: (text, frames = []) =>
+      Effect.sync(() => {
+        if (site.copies === undefined) return undefined;
+        const key = `${text}${describeFrames(frames)}`;
+        log.push(`countText ${key}`);
+        const counted = documents;
+        return {
+          count: site.texts?.includes(key) ? (copies.get(key) ?? 1) : 0,
+          sameDocument: Effect.sync(() => documents === counted),
+          release: Effect.sync(() => {
+            log.push(`release ${key}`);
+          }),
+        };
       }),
     watchText: (text, scope, watchMs, wait) =>
       (scope.target === undefined ? Effect.succeed('') : find(scope.target)).pipe(

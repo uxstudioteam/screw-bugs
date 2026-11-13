@@ -56,7 +56,7 @@ describe.skipIf(!found)('page loads in a real browser', () => {
               // Later steps act on the case's own page, not the new tab.
               on('fine-tab', '/tabs', [
                 click('Dashboard tab'),
-                { action: 'expectText', text: 'The tabs page' },
+                // The page stays; its text was there before the click, so only its URL tells.
                 { action: 'expectUrl', includes: '/tabs' },
               ]),
               // javascript: runs as the page's own script: no navigation, nothing refused.
@@ -76,7 +76,7 @@ describe.skipIf(!found)('page loads in a real browser', () => {
               // Chromium refuses a file: frame in an http page; the frame stays empty.
               on('file-frame', '/frames', [
                 click('File frame', 'button'),
-                { action: 'expectText', text: 'The frames page' },
+                { action: 'expectUrl', includes: '/frames' },
               ]),
             ],
           });
@@ -209,7 +209,7 @@ describe.skipIf(!found)('page loads in a real browser', () => {
                 ]),
                 on('download', '/download', [
                   { action: 'click', target: { role: 'link', name: 'Get the file' } },
-                  { action: 'expectText', text: 'The downloads page' },
+                  { action: 'expectUrl', includes: '/download' },
                 ]),
               ],
             }),

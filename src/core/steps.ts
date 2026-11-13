@@ -35,6 +35,7 @@ import type {
   Refusal,
   ScrollTo,
   Sought,
+  TextBaseline,
   TextSeen,
   UploadSource,
 } from './services.js';
@@ -277,7 +278,10 @@ const lookedFor = (target: Target, short: string): Missing => ({
   short,
 });
 
-/** Steps that act on the page, so a page load during one is taken to be theirs. */
+/**
+ * Steps that act on the page, so a page load during one is taken to be theirs, and an expectText
+ * after one needs a copy of its text that was not there before it.
+ */
 const ACTIONS: ReadonlyArray<Step['action']> = [
   'goto',
   'reload',
@@ -392,6 +396,18 @@ const scrollOf = (step: Extract<Step, { readonly action: 'scroll' }>): ScrollTo 
       ? { _tag: 'end', to: step.to, frames: framesOf(step.frame) }
       : { _tag: 'by', by: step.by ?? 0, frames: framesOf(step.frame) };
 
+/** Where an expectText looks for its text, as a key for the copies counted before an action. */
+const textKey = (text: string, frames: Frames) => JSON.stringify([text, frames]);
+
+/**
+ * The copies of an expectText's text counted just before the case's last action: `step` names
+ * that action as the ledger numbers it, such as `step 3 (press Enter)`.
+ */
+interface Counted {
+  readonly baseline: TextBaseline;
+  readonly step: string;
+}
+
 const runStep = (
   page: BrowserPage,
   step: Step,
@@ -399,6 +415,7 @@ const runStep = (
   capture: (name: string) => Effect.Effect<void, PageActionFailed>,
   stepShot: StepShot,
   uploads: (path: string) => UploadSource | undefined,
+  counted: (text: string, frames: Frames) => Counted | undefined = () => undefined,
 ): Effect.Effect<StepOutcome> => {
   /**
    * An action is blocked when it cannot be performed; what it loads is judged later. `missing`
@@ -485,21 +502,33 @@ const runStep = (
       return action(page.press(step.key));
     case 'expectText': {
       const frames = framesOf(step.frame);
-      return page.hasText(step.text, { timeoutMs: step.timeoutMs }, frames).pipe(
-        Effect.map((found): StepOutcome =>
-          found
-            ? ok
-            : {
-                _tag: 'failed',
-                message: `The text "${step.text}" did not appear${describeFrames(frames)} within ${seconds(step.timeoutMs)}.`,
-                missing: {
-                  sought: { _tag: 'text', text: step.text },
-                  frames,
-                  inTarget: false,
-                  short: `Not found within ${seconds(step.timeoutMs)}`,
-                },
-              },
-        ),
+      const before = counted(step.text, frames);
+      return Effect.gen(function* () {
+        if (yield* page.hasText(step.text, { timeoutMs: step.timeoutMs }, frames, before?.baseline))
+          return ok;
+        // Copies that were there before the action, in the document still shown, prove nothing.
+        if (
+          before !== undefined &&
+          before.baseline.count > 0 &&
+          (yield* before.baseline.sameDocument)
+        ) {
+          const { count } = before.baseline;
+          return {
+            _tag: 'failed',
+            message: `The text "${step.text}" already showed${describeFrames(frames)} before ${before.step}${count > 1 ? ` (${count} times)` : ''}, and no new copy of it appeared within ${seconds(step.timeoutMs)}.`,
+          } satisfies StepOutcome;
+        }
+        return {
+          _tag: 'failed',
+          message: `The text "${step.text}" did not appear${describeFrames(frames)} within ${seconds(step.timeoutMs)}.`,
+          missing: {
+            sought: { _tag: 'text', text: step.text },
+            frames,
+            inTarget: false,
+            short: `Not found within ${seconds(step.timeoutMs)}`,
+          },
+        } satisfies StepOutcome;
+      }).pipe(
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
         Effect.tap((outcome) => {
           if (outcome._tag !== 'ok') return Effect.void;
@@ -949,6 +978,32 @@ export const runCase = (
         }),
       );
 
+    /** The copies of each text an expectText looks for, counted before the case's last action. */
+    let counts = new Map<string, Counted>();
+    const releaseCounts = Effect.suspend(() => {
+      const released = [...counts.values()];
+      counts = new Map();
+      return Effect.forEach(released, ({ baseline }) => baseline.release, { discard: true });
+    });
+    /**
+     * Before action `index`, counts the copies of the text of each expectText after it (up to the
+     * next action), so each holds only on a copy that came after it.
+     */
+    const countBefore = (index: number) =>
+      Effect.gen(function* () {
+        yield* releaseCounts;
+        const label = `step ${index + 1 - offset} (${describeStep(steps[index]!)})`;
+        for (const later of steps.slice(index + 1)) {
+          if (ACTIONS.includes(later.action)) break;
+          if (later.action !== 'expectText') continue;
+          const frames = framesOf(later.frame);
+          const key = textKey(later.text, frames);
+          if (counts.has(key)) continue;
+          const baseline = yield* page.countText(later.text, frames);
+          if (baseline !== undefined) counts.set(key, { baseline, step: label });
+        }
+      });
+
     const judged = yield* Effect.gen(function* () {
       for (const [index, step] of steps.entries()) {
         const settled = yield* settle(index);
@@ -956,6 +1011,7 @@ export const runCase = (
         current = index + 1 - offset;
         acted = undefined;
         measured = undefined;
+        if (ACTIONS.includes(step.action)) yield* countBefore(index);
         const from = Math.round(yield* options.now);
         // A page can also navigate on its own, later; so the check runs again right before a capture.
         if (step.action === 'screenshot') {
@@ -972,6 +1028,7 @@ export const runCase = (
           (name) => capture(name, 'named', { fullPage: true }),
           stepShot,
           uploads,
+          (text, frames) => counts.get(textKey(text, frames)),
         );
         yield* timed(index, from);
         if (outcome._tag === 'ok') {
@@ -998,7 +1055,7 @@ export const runCase = (
         return (yield* end(index, outcome, hints))!;
       }
       return (yield* settle(steps.length)) ?? done({ ...base, status: 'passed' });
-    });
+    }).pipe(Effect.ensuring(releaseCounts));
 
     // Facts come only from a page on the web, like screenshots.
     const decided = judged.step === undefined ? undefined : steps[judged.step - 1 + offset];

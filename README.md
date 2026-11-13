@@ -305,21 +305,21 @@ launches Chrome, Edge or Playwright's Chromium, never WebKit, so mobile pages ar
 Chromium: this catches responsive layout and touch problems, not Safari-only bugs. With `run`,
 `--device desktop|mobile` overrides the value in a `--spec` file.
 
-| Step           | Fields                                | What it does                                                    |
-| -------------- | ------------------------------------- | --------------------------------------------------------------- |
-| `goto`         | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
-| `reload`       |                                       | Reload the page; judged like `goto`                             |
-| `click`        | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
-| `fill`         | `target`, `value`                     | Replace the value of an input                                   |
-| `upload`       | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))         |
-| `press`        | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
-| `expectText`   | `text`, `frame`?                      | Expect the text to become visible (case-insensitive substring)  |
-| `expectNoText` | `text`, `frame`? or `target`?         | Expect the text not to show, as text, alt text or label         |
-| `expectUrl`    | `includes`                            | Expect the page URL to contain this                             |
-| `expectLink`   | `target`, `href`, `match`?            | Expect a link to go to an address, without following it         |
-| `waitFor`      | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
-| `scroll`       | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
-| `screenshot`   | `name`                                | Save a full-page screenshot as evidence                         |
+| Step           | Fields                                | What it does                                                       |
+| -------------- | ------------------------------------- | ------------------------------------------------------------------ |
+| `goto`         | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails.    |
+| `reload`       |                                       | Reload the page; judged like `goto`                                |
+| `click`        | `target`                              | Click an element; a page it opens with HTTP 400+ fails             |
+| `fill`         | `target`, `value`                     | Replace the value of an input                                      |
+| `upload`       | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))            |
+| `press`        | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails      |
+| `expectText`   | `text`, `frame`?                      | Expect a new copy of the text to show (case-insensitive substring) |
+| `expectNoText` | `text`, `frame`? or `target`?         | Expect the text not to show, as text, alt text or label            |
+| `expectUrl`    | `includes`                            | Expect the page URL to contain this                                |
+| `expectLink`   | `target`, `href`, `match`?            | Expect a link to go to an address, without following it            |
+| `waitFor`      | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached     |
+| `scroll`       | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                   |
+| `screenshot`   | `name`                                | Save a full-page screenshot as evidence                            |
 
 Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from 100 to 180000
 (three minutes): how long to wait for its element, text, URL, state or frame (default 5000), or
@@ -614,6 +614,15 @@ Expectations must prove the behavior: expect what only shows when it worked (or 
 the exact success or error message or a URL change. `{"action": "expectText", "text": "Welcome,
 Ada! Your account is ready."}` after signing up proves something; `{"action": "expectText",
 "text": "Email"}` does not, since a field label is on the page before and after.
+
+An `expectText` after an action in its case (`goto`, `reload`, `click`, `fill`, `upload` or
+`press`) holds only on a copy of its text that was not there just before that action: screw-bugs
+counts the visible copies then, and waits for one more. Once the page (or the frame) shows another
+document, any copy counts. So in a chat that still shows an earlier `My name is Markus`, sending a
+message and expecting `My name is Markus` fails when someone else answers: `The text "My name is
+Markus" already showed before step 2 (press Enter), and no new copy of it appeared within 90 s.`
+An `expectText` with no action before it in its case takes any copy, as do the checks of a page
+where the copies could not be counted.
 
 A `target` is exactly one of `{ "role": "button", "name": "Save" }` (`name` optional),
 `{ "text": "..." }`, `{ "label": "..." }`, `{ "alt": "..." }` (an image's alt text, see

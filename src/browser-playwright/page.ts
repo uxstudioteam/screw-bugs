@@ -29,6 +29,7 @@ import {
   type Refusal,
   refusedScheme,
   type ShotCapture,
+  type TextBaseline,
   type TextWatch,
 } from '../core/index.js';
 import {
@@ -98,6 +99,13 @@ export const SCREENSHOT_TIMEOUT_MS = 10_000;
  * starts while it is still the current step, such as a form that the Enter key submits.
  */
 export const NAVIGATION_START_MS = 250;
+/**
+ * How long expectText waits for a new copy of its text at a time, before it looks again whether
+ * the page still shows the document the old copies were counted in.
+ */
+export const NEW_COPY_LOOK_MS = 250;
+/** How long counting a text's copies before an action waits for the page or frame to be there. */
+export const COUNT_TEXT_TIMEOUT_MS = 200;
 
 const seconds = (ms: number) => `${ms / 1000} s`;
 
@@ -2029,16 +2037,50 @@ const pageOperations = (
       );
     },
 
-    hasText: (text, wait, frames = []) =>
-      attempt(
-        () =>
-          scopeOf(page, frames)
-            .getByText(text)
-            .visible()
-            .first()
-            .waitFor({ state: 'visible', timeout: wait?.timeoutMs ?? EXPECT_TIMEOUT_MS }),
-        firstLine,
-      ).pipe(untilTimeout),
+    hasText: (text, wait, frames = [], after) => {
+      const timeout = wait?.timeoutMs ?? EXPECT_TIMEOUT_MS;
+      const copies = scopeOf(page, frames).getByText(text).visible();
+      // Playwright reads a timeout of 0 as none at all.
+      const shows = (copy: number, ms: number) =>
+        attempt(
+          () => copies.nth(copy).waitFor({ state: 'visible', timeout: Math.max(1, ms) }),
+          firstLine,
+        ).pipe(untilTimeout);
+      if (after === undefined || after.count === 0) return shows(0, timeout);
+      // Copy number `after.count` (counting from 0) is the first new one, while the document the
+      // copies were counted in is still shown; once another is, any copy is new.
+      return Effect.gen(function* () {
+        const deadline = (yield* Clock.currentTimeMillis) + timeout;
+        while (true) {
+          const left = deadline - (yield* Clock.currentTimeMillis);
+          if (!(yield* after.sameDocument)) return yield* shows(0, left);
+          if (yield* shows(after.count, Math.min(left, NEW_COPY_LOOK_MS))) return true;
+          if (left <= NEW_COPY_LOOK_MS) return false;
+        }
+      });
+    },
+
+    countText: (text, frames = []) =>
+      Effect.gen(function* () {
+        const scope = scopeOf(page, frames);
+        // The document's root, held so a check can tell when another document replaced it.
+        const root = yield* attempt(
+          () => scope.locator(':root').elementHandle({ timeout: COUNT_TEXT_TIMEOUT_MS }),
+          firstLine,
+        );
+        const release = attempt(() => root.dispose(), firstLine).pipe(Effect.ignore);
+        const count = yield* attempt(() => scope.getByText(text).visible().count(), firstLine).pipe(
+          Effect.tapError(() => release),
+        );
+        return {
+          count,
+          // A root that is gone, or whose page or frame no longer answers, is another document.
+          sameDocument: attempt(() => root.evaluate((node) => node.isConnected), firstLine).pipe(
+            Effect.orElseSucceed(() => false),
+          ),
+          release,
+        } satisfies TextBaseline;
+      }).pipe(Effect.orElseSucceed(() => undefined)),
 
     watchText: (text, { frames, target }, watchMs, wait) => {
       // The CDP sessions of frames in processes of their own, made as needed, detached at the end.

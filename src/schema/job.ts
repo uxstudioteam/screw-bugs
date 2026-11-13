@@ -340,9 +340,11 @@ export const Step = Schema.Union([
     timeoutMs: timeoutMs('for the text (default 5000)'),
   }).annotate({
     description:
-      'Expect this text to become visible on the page, or with frame inside that <iframe>. Use ' +
-      'text that proves the behavior, such as the exact success or error message, not a label ' +
-      'that is always there.',
+      'Expect this text to become visible on the page, or with frame inside that <iframe>. After ' +
+      'an action in the case (goto, reload, click, fill, upload, press), only a copy that was not ' +
+      'there just before that action counts, unless another page loaded: copies already shown, ' +
+      'such as an earlier chat reply, fail the check. Use text that proves the behavior, such as ' +
+      'the exact success or error message, not a label that is always there.',
   }),
   Schema.Struct({
     action: Schema.Literal('expectNoText'),
