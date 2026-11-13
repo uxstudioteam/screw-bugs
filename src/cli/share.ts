@@ -198,7 +198,7 @@ const onOrigin = (url: string, origin: string): boolean => {
 const refusal = (response: HttpClientResponse.HttpClientResponse) =>
   HttpIncomingMessage.schemaBodyJson(ShareErrorReply)(response).pipe(
     Effect.map((reply) => reply.message),
-    Effect.orElseSucceed(() => `screw-bugs Cloud answered ${response.status}.`),
+    Effect.orElseSucceed(() => `Screw Bugs Cloud answered ${response.status}.`),
     Effect.flatMap((message) => Effect.fail(new ShareFailed({ message }))),
   );
 
@@ -212,7 +212,7 @@ const answer = <S extends Schema.Constraint & { readonly DecodingServices: never
         Effect.mapError(
           () =>
             new ShareFailed({
-              message: 'screw-bugs Cloud gave an answer this version cannot read.',
+              message: 'Screw Bugs Cloud gave an answer this version cannot read.',
             }),
         ),
       )
@@ -273,7 +273,7 @@ export const uploadShare = (input: {
     const source = yield* ShareSource;
     const unreachable = (error: unknown) =>
       new ShareFailed({
-        message: `Could not reach screw-bugs Cloud at ${input.cloud}: ${String(error)}.`,
+        message: `Could not reach Screw Bugs Cloud at ${input.cloud}: ${String(error)}.`,
       });
     /** `effect`, failing as Cloud not answering after `duration`. */
     const answeredWithin =
@@ -285,7 +285,7 @@ export const uploadShare = (input: {
             orElse: () =>
               Effect.fail(
                 new ShareFailed({
-                  message: `screw-bugs Cloud at ${input.cloud} stopped answering; the share was not made.`,
+                  message: `Screw Bugs Cloud at ${input.cloud} stopped answering; the share was not made.`,
                 }),
               ),
           }),
@@ -302,7 +302,7 @@ export const uploadShare = (input: {
     if (bundle.generator === undefined)
       return yield* new ShareFailed({
         message:
-          'This screw-bugs build does not know its version, which screw-bugs Cloud needs to show the report.',
+          'This screw-bugs build does not know its version, which Screw Bugs Cloud needs to show the report.',
       });
     const generator = bundle.generator;
     // Each file by its real path, and only one that really is a file Cloud takes inside the run
@@ -369,7 +369,7 @@ export const uploadShare = (input: {
         answeredWithin(CLOUD_ANSWER_TIMEOUT),
       );
     const wrongPlace = new ShareFailed({
-      message: 'screw-bugs Cloud asked for an upload somewhere else; nothing more was sent.',
+      message: 'Screw Bugs Cloud asked for an upload somewhere else; nothing more was sent.',
     });
     let done = 0;
     for (const upload of created.uploads) {
@@ -417,7 +417,7 @@ export const uploadShare = (input: {
       orElse: () =>
         Effect.fail(
           new ShareFailed({
-            message: 'The upload took longer than screw-bugs Cloud allows; the share was not made.',
+            message: 'The upload took longer than Screw Bugs Cloud allows; the share was not made.',
           }),
         ),
     }),
@@ -506,7 +506,7 @@ export const makeShareRoutes = (root: string) =>
       Effect.gen(function* () {
         const params = Schema.decodeUnknownOption(ShareCallback)(Object.fromEntries(query));
         if (Option.isNone(params))
-          return sharePage('Share not started', 'This link is not from screw-bugs Cloud.', {
+          return sharePage('Share not started', 'This link is not from Screw Bugs Cloud.', {
             status: 400,
           });
         const { state, ticket, api } = params.value;
@@ -525,7 +525,7 @@ export const makeShareRoutes = (root: string) =>
         if (originOf(api) !== cloud)
           return sharePage(
             'Share not started',
-            `The ticket is for another screw-bugs Cloud than ${cloud}; nothing was sent.`,
+            `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
             { status: 400, back: back(entry.jobId) },
           );
         const free = yield* Ref.modify(uploading, (busy) => [!busy, true] as const);
@@ -570,7 +570,7 @@ export const makeShareRoutes = (root: string) =>
         switch (phase._tag) {
           case 'uploading':
             return sharePage(
-              'Sharing on screw-bugs Cloud',
+              'Sharing on Screw Bugs Cloud',
               phase.total === 0
                 ? 'Uploading the report…'
                 : `Uploading screenshots and videos: ${phase.done} of ${phase.total}.`,

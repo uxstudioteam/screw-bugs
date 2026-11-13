@@ -829,7 +829,7 @@ export const root = Command.make('screw-bugs').pipe(
     report,
     walkthrough,
     findings,
-    stub('share', 'Share a report through screw-bugs Cloud'),
+    stub('share', 'Share a report through Screw Bugs Cloud'),
     runs,
     analytics,
   ]),

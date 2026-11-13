@@ -30,7 +30,7 @@ export const shareButton = (jobId: string) =>
   html`<a
     class="share-btn"
     href="${`${SHARE_START_PATH}?run=${encodeURIComponent(jobId)}`}"
-    title="Share this report on screw-bugs Cloud: a link anyone can open for 7 days"
+    title="Share this report on Screw Bugs Cloud: a link anyone can open for 7 days"
     hidden
     >${icon('share', { size: 16 })}<span class="share-word">Share</span></a
   >`;
