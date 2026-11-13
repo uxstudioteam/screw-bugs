@@ -2293,10 +2293,13 @@ describe('expectText after an action', () => {
 
   it.effect('passes on a new copy, and on the first copy of a text that was not there', () =>
     Effect.gen(function* () {
-      const answered = yield* run(ask, [], {
+      const log: Array<string> = [];
+      const answered = yield* run(ask, log, {
         adds: { 'press Enter': ['My name is Markus'] },
       });
       expect(answered.status).toBe('passed');
+      // Its screenshot is of the new copy, the second one.
+      expect(log).toContain('screenshot /run/evidence/01/02-step3-expecttext.png (copy 1)');
       const fresh = yield* run([...ask.slice(0, 2), { action: 'expectText', text: 'Sent' }], [], {
         copies: { 'My name is Markus': 1, Sent: 0 },
         adds: { 'press Enter': ['Sent'] },

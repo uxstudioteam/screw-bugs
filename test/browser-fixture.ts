@@ -27,6 +27,12 @@ export const pages: Record<string, string> = {
       <label for="m">Message</label><input id="m" name="m">
     </form>
     <a href="/chat">Start over</a>`,
+  // A status line that Save replaces with a new one, and Retry rewrites in place.
+  '/status': `<!doctype html><title>Status</title>
+    <div id="s"><p>Saved</p></div>
+    <button onclick="setTimeout(() => { const p = document.createElement('p'); p.textContent = 'Saved';
+      document.getElementById('s').replaceChildren(p); }, 300)">Save</button>
+    <button onclick="setTimeout(() => { document.querySelector('#s p').textContent = 'Saved'; }, 300)">Retry</button>`,
   // Two frames a highlight's `iframe.f` matches, one of which says it is visible with a string,
   // so it cannot be described; and the same page with only one of them matching.
   '/frames-unread': `<!doctype html><title>Frames</title>

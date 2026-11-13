@@ -616,9 +616,11 @@ Ada! Your account is ready."}` after signing up proves something; `{"action": "e
 "text": "Email"}` does not, since a field label is on the page before and after.
 
 An `expectText` after an action in its case (`goto`, `reload`, `click`, `fill`, `upload` or
-`press`) holds only on a copy of its text that was not there just before that action: screw-bugs
-counts the visible copies then, and waits for one more. Once the page (or the frame) shows another
-document, any copy counts. So in a chat that still shows an earlier `My name is Markus`, sending a
+`press`) holds only on a new copy of its text: screw-bugs notes the elements that show it just
+before that action, and waits for it to show in another element, such as a new chat message or a
+status line put in place of the old one. The same element rewritten with the same text is no new
+copy. Once the page (or the frame) shows another document, any copy counts, and the check's
+screenshot is of the copy it held on. So in a chat that still shows an earlier `My name is Markus`, sending a
 message and expecting `My name is Markus` fails when someone else answers: `The text "My name is
 Markus" already showed before step 2 (press Enter), and no new copy of it appeared within 90 s.`
 An `expectText` with no action before it in its case takes any copy, as do the checks of a page

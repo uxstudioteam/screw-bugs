@@ -320,8 +320,8 @@ const StartRunInput = Schema.Struct({
         'A case is failed when an expectation does not hold, blocked when a step cannot run. ' +
         'Expectations must prove the behavior: assert what only shows when it worked (or failed), ' +
         'such as the exact success or error message or a URL change, never text that is always ' +
-        'on the page. An expectText after an action needs a copy of its text that was not on ' +
-        'the page just before that action (or another page loaded); old copies, such as an ' +
+        'on the page. An expectText after an action needs a copy of its text in an element that ' +
+        'did not show it just before that action (or another page loaded); old copies, such as an ' +
         'earlier chat reply, fail it. Good, after clicking "Create account": ' +
         '{"action":"expectText","text":"Welcome, Ada! Your account is ready."}. ' +
         'Bad: {"action":"expectText","text":"Email"} (a field label, there before and after).',

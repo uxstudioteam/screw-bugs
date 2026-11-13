@@ -9,8 +9,9 @@ All notable changes to screw-bugs are listed here. The format follows
 ### Changed
 
 - An `expectText` after an action in its case (`goto`, `reload`, `click`, `fill`, `upload`,
-  `press`) holds only on a copy of its text that was not there just before that action, unless
-  the page or its frame showed another document since. A check whose only copies were already on
+  `press`) holds only on a copy of its text in an element that did not show it just before that
+  action, unless the page or its frame showed another document since; its screenshot is of that
+  copy. A check whose only copies were already on
   the page, such as an earlier reply in a chat, fails: `The text "My name is Markus" already
   showed before step 2 (press Enter), and no new copy of it appeared within 90 s.` It used to pass
   at once on the old copy.

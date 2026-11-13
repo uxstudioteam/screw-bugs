@@ -247,8 +247,7 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         const to = site.loadsWhileWaiting?.[text];
         if (to !== undefined) load(to, false);
         const shown = site.texts?.includes(`${text}${where}`) ?? false;
-        if (!shown || after === undefined || !(yield* after.sameDocument)) return shown;
-        return (copies.get(`${text}${where}`) ?? 0) > after.count;
+        return shown && (after === undefined || (yield* after.newCopy) !== undefined);
       }),
     countText: (text, frames = []) =>
       Effect.sync(() => {
@@ -256,9 +255,20 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         const key = `${text}${describeFrames(frames)}`;
         log.push(`countText ${key}`);
         const counted = documents;
+        const shown = site.texts?.includes(key) ?? false;
+        const count = shown ? (copies.get(key) ?? 1) : 0;
         return {
-          count: site.texts?.includes(key) ? (copies.get(key) ?? 1) : 0,
+          count,
           sameDocument: Effect.sync(() => documents === counted),
+          newCopy: Effect.sync(() =>
+            !shown
+              ? undefined
+              : documents !== counted
+                ? 0
+                : (copies.get(key) ?? 0) > count
+                  ? count
+                  : undefined,
+          ),
           release: Effect.sync(() => {
             log.push(`release ${key}`);
           }),
@@ -327,7 +337,9 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
       }),
     screenshot: (path, options) =>
       Effect.sync(() => {
-        log.push(`screenshot ${path}`);
+        log.push(
+          `screenshot ${path}${options.copy === undefined ? '' : ` (copy ${options.copy})`}`,
+        );
         return {
           width: 1280,
           height: options.fullPage ? 2000 : 800,

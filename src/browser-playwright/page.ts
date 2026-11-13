@@ -79,6 +79,7 @@ import {
   mediaFacts,
   nearText,
   revealPage,
+  firstUnseen,
 } from './capture.js';
 import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
 import { INPUT_BINDING, INPUT_EVENTS, INPUT_WORLD, inputObserverSource } from './input.js';
@@ -99,11 +100,8 @@ export const SCREENSHOT_TIMEOUT_MS = 10_000;
  * starts while it is still the current step, such as a form that the Enter key submits.
  */
 export const NAVIGATION_START_MS = 250;
-/**
- * How long expectText waits for a new copy of its text at a time, before it looks again whether
- * the page still shows the document the old copies were counted in.
- */
-export const NEW_COPY_LOOK_MS = 250;
+/** How often expectText looks for a new copy of its text, after an action in its case. */
+export const NEW_COPY_POLL_MS = 100;
 /** How long counting a text's copies before an action waits for the page or frame to be there. */
 export const COUNT_TEXT_TIMEOUT_MS = 200;
 
@@ -231,7 +229,8 @@ const scopeOf = (page: Page, frames: Frames): Scope =>
 const matches = (page: Page, target: Target) =>
   matchesIn(scopeOf(page, framesOf(target.frame)), elementOf(target));
 
-const locate = (page: Page, target: Target) => matches(page, target).visible().first();
+/** The target's first visible match, or visible match number `copy` (counting from 0). */
+const locate = (page: Page, target: Target, copy = 0) => matches(page, target).visible().nth(copy);
 
 /**
  * Playwright messages carry call logs over several lines; only the first line is kept so a
@@ -1459,6 +1458,7 @@ const pageOperations = (
     target: Target,
     use: 'check' | 'act',
     wait?: { readonly timeoutMs?: number | undefined },
+    copy?: number,
   ) =>
     Effect.gen(function* () {
       const deadline =
@@ -1482,9 +1482,15 @@ const pageOperations = (
             ms,
             attempt(() => visible.count(), firstLine),
           )) ?? 0;
-        // An action takes the first visible match; a check holds when any is visible.
-        const measured = Math.min(count, use === 'act' ? 1 : ON_SCREEN.matchesMax);
-        for (let i = 0; i < measured; i++) {
+        // An action takes the first visible match; a check holds when any is visible, or when
+        // the one it names is.
+        const named = use === 'check' ? copy : undefined;
+        const from = named ?? 0;
+        const measured = Math.min(
+          count,
+          use === 'act' ? 1 : named !== undefined ? named + 1 : ON_SCREEN.matchesMax,
+        );
+        for (let i = from; i < measured; i++) {
           const match = visible.nth(i);
           ms = yield* timeLeft;
           if (ms <= 0) return done();
@@ -2039,23 +2045,24 @@ const pageOperations = (
 
     hasText: (text, wait, frames = [], after) => {
       const timeout = wait?.timeoutMs ?? EXPECT_TIMEOUT_MS;
-      const copies = scopeOf(page, frames).getByText(text).visible();
-      // Playwright reads a timeout of 0 as none at all.
-      const shows = (copy: number, ms: number) =>
-        attempt(
-          () => copies.nth(copy).waitFor({ state: 'visible', timeout: Math.max(1, ms) }),
+      if (after === undefined || after.count === 0)
+        return attempt(
+          () =>
+            scopeOf(page, frames)
+              .getByText(text)
+              .visible()
+              .first()
+              .waitFor({ state: 'visible', timeout }),
           firstLine,
         ).pipe(untilTimeout);
-      if (after === undefined || after.count === 0) return shows(0, timeout);
-      // Copy number `after.count` (counting from 0) is the first new one, while the document the
-      // copies were counted in is still shown; once another is, any copy is new.
+      // Only a copy in an element that did not show the text before the action counts.
       return Effect.gen(function* () {
         const deadline = (yield* Clock.currentTimeMillis) + timeout;
         while (true) {
+          if ((yield* after.newCopy) !== undefined) return true;
           const left = deadline - (yield* Clock.currentTimeMillis);
-          if (!(yield* after.sameDocument)) return yield* shows(0, left);
-          if (yield* shows(after.count, Math.min(left, NEW_COPY_LOOK_MS))) return true;
-          if (left <= NEW_COPY_LOOK_MS) return false;
+          if (left <= 0) return false;
+          yield* Effect.sleep(Math.min(left, NEW_COPY_POLL_MS));
         }
       });
     },
@@ -2063,22 +2070,37 @@ const pageOperations = (
     countText: (text, frames = []) =>
       Effect.gen(function* () {
         const scope = scopeOf(page, frames);
-        // The document's root, held so a check can tell when another document replaced it.
+        const copies = scope.getByText(text).visible();
+        // The document's root, held so a check can tell when another document replaced it, and
+        // the elements that show the text now, so a check can tell a new copy from them.
         const root = yield* attempt(
           () => scope.locator(':root').elementHandle({ timeout: COUNT_TEXT_TIMEOUT_MS }),
           firstLine,
         );
-        const release = attempt(() => root.dispose(), firstLine).pipe(Effect.ignore);
-        const count = yield* attempt(() => scope.getByText(text).visible().count(), firstLine).pipe(
-          Effect.tapError(() => release),
+        const old = yield* attempt(() => copies.elementHandles(), firstLine).pipe(
+          Effect.tapError(() => attempt(() => root.dispose(), firstLine).pipe(Effect.ignore)),
         );
         return {
-          count,
+          count: old.length,
           // A root that is gone, or whose page or frame no longer answers, is another document.
           sameDocument: attempt(() => root.evaluate((node) => node.isConnected), firstLine).pipe(
             Effect.orElseSucceed(() => false),
           ),
-          release,
+          newCopy: attempt(() => copies.evaluateAll(firstUnseen, old), firstLine).pipe(
+            Effect.map((index) => (index < 0 ? undefined : index)),
+            // The old elements belong to a document no longer shown, so every copy is new.
+            Effect.catch(() =>
+              attempt(() => copies.count(), firstLine).pipe(
+                Effect.map((count) => (count > 0 ? 0 : undefined)),
+                Effect.orElseSucceed(() => undefined),
+              ),
+            ),
+          ),
+          release: Effect.forEach(
+            [root, ...old],
+            (handle) => attempt(() => handle.dispose(), firstLine).pipe(Effect.ignore),
+            { discard: true },
+          ),
         } satisfies TextBaseline;
       }).pipe(Effect.orElseSucceed(() => undefined)),
 
@@ -2499,7 +2521,7 @@ const pageOperations = (
 
     refused,
 
-    screenshot: (path, { fullPage, target: asked }) =>
+    screenshot: (path, { fullPage, target: asked, copy = 0 }) =>
       Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis;
         // Nothing is waited for: an element that is not visible now (gone, or a hidden file input
@@ -2509,7 +2531,7 @@ const pageOperations = (
             ? 0
             : ((yield* within(
                 MEASURE_TIMEOUT_MS,
-                attempt(() => locate(page, asked).count(), firstLine),
+                attempt(() => locate(page, asked, copy).count(), firstLine),
               )) ?? 0);
         const target = visible > 0 ? asked : undefined;
         // Playwright scrolls to an element only as it acts on it, after this screenshot; scroll
@@ -2518,7 +2540,8 @@ const pageOperations = (
           yield* within(
             MEASURE_TIMEOUT_MS + 250,
             attempt(
-              () => locate(page, target).scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
+              () =>
+                locate(page, target, copy).scrollIntoViewIfNeeded({ timeout: MEASURE_TIMEOUT_MS }),
               firstLine,
             ),
           );
@@ -2550,7 +2573,7 @@ const pageOperations = (
             : yield* within(
                 MEASURE_TIMEOUT_MS + 250,
                 attempt(
-                  () => locate(page, target).boundingBox({ timeout: MEASURE_TIMEOUT_MS }),
+                  () => locate(page, target, copy).boundingBox({ timeout: MEASURE_TIMEOUT_MS }),
                   firstLine,
                 ),
               );
@@ -2565,7 +2588,7 @@ const pageOperations = (
                 MEASURE_TIMEOUT_MS + 250,
                 attempt(
                   () =>
-                    locate(page, target).evaluate(contentOf, undefined, {
+                    locate(page, target, copy).evaluate(contentOf, undefined, {
                       timeout: MEASURE_TIMEOUT_MS,
                     }),
                   firstLine,
@@ -2761,7 +2784,7 @@ const pageOperations = (
         } satisfies ShotCapture;
       }),
 
-    onScreen: (target, use, wait) => onScreen(target, use, wait),
+    onScreen: (target, use, wait, copy) => onScreen(target, use, wait, copy),
 
     hiddenWhy,
 

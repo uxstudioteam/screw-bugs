@@ -325,7 +325,8 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
  * fill (with its value) or an upload (with the files chosen) and after expectText finds its text. Never fails: evidence never changes
  * a status.
  */
-type StepShot = (target: Target | undefined) => Effect.Effect<void>;
+/** Takes the step's screenshot of `target`: its first visible match, or match number `copy`. */
+type StepShot = (target: Target | undefined, copy?: number) => Effect.Effect<void>;
 
 const seconds = (ms: number | undefined) => `${(ms ?? DEFAULT_WAIT_MS) / 1000} s`;
 
@@ -530,16 +531,19 @@ const runStep = (
         } satisfies StepOutcome;
       }).pipe(
         Effect.catchTag('PageActionFailed', (e) => Effect.succeed(blocked(e))),
-        Effect.tap((outcome) => {
-          if (outcome._tag !== 'ok') return Effect.void;
-          const target = {
-            text: step.text,
-            ...(step.frame !== undefined ? { frame: step.frame } : {}),
-          };
-          return page
-            .onScreen(target, 'check', { timeoutMs: step.timeoutMs })
-            .pipe(Effect.andThen(stepShot(target)));
-        }),
+        Effect.tap((outcome) =>
+          Effect.gen(function* () {
+            if (outcome._tag !== 'ok') return;
+            const target = {
+              text: step.text,
+              ...(step.frame !== undefined ? { frame: step.frame } : {}),
+            };
+            // The evidence shows the new copy the check held on, not one that was there before.
+            const copy = before === undefined ? undefined : yield* before.baseline.newCopy;
+            yield* page.onScreen(target, 'check', { timeoutMs: step.timeoutMs }, copy);
+            yield* stepShot(target, copy);
+          }),
+        ),
       );
     }
     case 'expectNoText': {
@@ -764,7 +768,11 @@ export const runCase = (
     const capture = (
       name: string,
       kind: ShotKind,
-      shot: { readonly fullPage: boolean; readonly target?: Target | undefined },
+      shot: {
+        readonly fullPage: boolean;
+        readonly target?: Target | undefined;
+        readonly copy?: number | undefined;
+      },
     ) =>
       Effect.gen(function* () {
         const number = ++count;
@@ -846,7 +854,7 @@ export const runCase = (
       return scheme === undefined ? undefined : ({ scheme, where: 'page' } satisfies Refusal);
     });
 
-    const stepShot: StepShot = (target) =>
+    const stepShot: StepShot = (target, copy) =>
       Effect.gen(function* () {
         // Nothing is captured from a page off the web; the step's own check reports it.
         if ((yield* offWeb) !== undefined) return;
@@ -854,6 +862,7 @@ export const runCase = (
         yield* capture(`step${current}-${step?.action ?? 'step'}`, 'step', {
           fullPage: false,
           target,
+          ...(copy !== undefined ? { copy } : {}),
         });
       }).pipe(Effect.ignore);
 
@@ -935,8 +944,8 @@ export const runCase = (
     /** The page the steps act on, recording what each action did. */
     const acting: BrowserPage = {
       ...page,
-      onScreen: (target, use, wait) =>
-        page.onScreen(target, use, wait).pipe(
+      onScreen: (target, use, wait, copy) =>
+        page.onScreen(target, use, wait, copy).pipe(
           Effect.tap((seen) =>
             Effect.sync(() => {
               measured = seen;

@@ -197,6 +197,12 @@ export interface TextBaseline {
   readonly count: number;
   /** True while the page or frame still shows the document the copies were counted in. */
   readonly sameDocument: Effect.Effect<boolean>;
+  /**
+   * Which visible copy now (counting from 0) is the first in an element that did not show the
+   * text when counted; once another document shows, the first visible copy. Undefined when there
+   * is none. Never fails.
+   */
+  readonly newCopy: Effect.Effect<number | undefined>;
   /** Lets go of what the baseline holds in the browser. */
   readonly release: Effect.Effect<void>;
 }
@@ -255,8 +261,8 @@ export interface BrowserPage {
   ) => Effect.Effect<string | undefined, PageActionFailed>;
   /**
    * Waits for the text to be visible, in the page or in `frames`. False means it never was. With
-   * `after`, only a copy beyond the ones it counted counts, unless the page or frame has shown
-   * another document since.
+   * `after`, only a copy in an element that did not show it when counted counts (see
+   * `TextBaseline.newCopy`).
    */
   readonly hasText: (
     text: string,
@@ -304,6 +310,8 @@ export interface BrowserPage {
     target: Target,
     use: 'check' | 'act',
     wait?: Wait,
+    /** For a check, only this visible match (counting from 0), such as a text's new copy. */
+    copy?: number,
   ) => Effect.Effect<OnScreen | undefined>;
   /**
    * Why the elements `target` matches are in the page but none is visible, such as `display:
@@ -349,7 +357,12 @@ export interface BrowserPage {
    */
   readonly screenshot: (
     path: string,
-    options: { readonly fullPage: boolean; readonly target?: Target | undefined },
+    options: {
+      readonly fullPage: boolean;
+      readonly target?: Target | undefined;
+      /** Which of the target's visible matches (counting from 0) it is; the first by default. */
+      readonly copy?: number | undefined;
+    },
   ) => Effect.Effect<ShotCapture, PageActionFailed>;
   /**
    * Short facts about the page now (see `PageFacts`); with `text`, the visible text near

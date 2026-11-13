@@ -617,6 +617,19 @@ export const revealPage = async (options: {
 };
 
 /**
+ * Which of `elements` (counting from 0) is the first that is none of `seen`, or -1. Plain loops
+ * and `===` only, so nothing the page changed on its prototypes is called.
+ */
+export const firstUnseen = (elements: ReadonlyArray<unknown>, seen: ReadonlyArray<unknown>) => {
+  for (let i = 0; i < elements.length; i++) {
+    let old = false;
+    for (let j = 0; j < seen.length; j++) if (elements[i] === seen[j]) old = true;
+    if (!old) return i;
+  }
+  return -1;
+};
+
+/**
  * The visible text around an element: its own, or that of the nearest of its first few ancestors
  * with enough to read, on one line and cut to `max` characters. Text in separate boxes is kept
  * apart by a space, as in `captureState`. For the start of the page's text, pass `body`.
