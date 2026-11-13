@@ -62,7 +62,8 @@ export const textParts = (parts: ReadonlyArray<TextPart>) =>
  * The report icon on its 15 × 15 pixel grid, as the design's light and dark favicons draw it: a
  * dark page on a lime rounded square, or lime on dark. `faviconSvg(style)` colors it: `light`, `dark`,
  * or `system`, which follows `prefers-color-scheme` (the browser's, not the page's theme button).
- * Inline, so the page stays one file; the CSP allows `data:` images.
+ * Inline, so the page stays one file; the CSP allows `data:` images. `assets/icon.svg` is the same
+ * drawing in its light colors, as a file for tools that look for a project icon (T3 Code).
  */
 const LIME = '#96F011';
 const INK = '#1D1D1D';
