@@ -18,7 +18,8 @@ All code must:
 - Use plain Node only at unavoidable boundaries, marked with a short comment saying why: the bin
   launcher (`bin/screw-bugs.js`, which must parse on old Node), the MCP SDK's promise callbacks,
   Playwright's promise API (always through `Effect.tryPromise`), `statfs` for free disk space
-  (`FileSystem` has none), and the few process details `NodeRuntime.runMain` does not cover
+  (`FileSystem` has none), zlib's `inflateSync` for the PNG frames of `stillVideo`
+  (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
   and `process.execPath` for the CLI's detached report server in `src/cli/app.ts` and for
   Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
@@ -173,6 +174,13 @@ All code must:
   the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
+- When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
+  video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
+  still on the session (`Session.still`, `stillStretches`). The walkthrough's "Skip inactive"
+  (on by default, remembered in the browser) jumps over those stretches (`idleStretches`), except
+  around each recorded action, and for older runs without it over the stretches where no step ran.
+  Measuring never changes the video, a status or what the run did; when it fails there is no
+  `still`.
 - `walkthrough.html` (the video with its steps as a clickable script; checks are left out, and a case a check
   decided says why under its title) is written with
   `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just

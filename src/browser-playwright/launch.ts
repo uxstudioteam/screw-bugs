@@ -1,8 +1,10 @@
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
 import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
 import { Browser, BrowserNotFound, type BrowserKind, type VideoSupport } from '../core/index.js';
 import { annotateAll } from './annotate.js';
+import { stillVideo } from './still.js';
 import { signInBrowser } from './sign-in.js';
 import { deviceLabel, newSession } from './page.js';
 
@@ -76,13 +78,15 @@ const open = (options: { readonly headed: boolean }) =>
 
 /**
  * Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. Needs the
- * platform (`FileSystem`, `Path`) to find Playwright's ffmpeg.
+ * platform (`FileSystem`, `Path`) to find Playwright's ffmpeg, and `ChildProcessSpawner` to run it
+ * over saved videos (`stillVideo`).
  */
 export const BrowserPlaywright = Layer.effect(
   Browser,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const videoSupport: Effect.Effect<VideoSupport> = Effect.gen(function* () {
       const lookup = yield* findFfmpeg;
       if (lookup.found) return { ok: true } as const;
@@ -94,6 +98,17 @@ export const BrowserPlaywright = Layer.effect(
     return {
       detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
       videoSupport,
+      stillVideo: (file) =>
+        findFfmpeg.pipe(
+          Effect.flatMap((lookup) =>
+            lookup.found && lookup.path !== undefined
+              ? stillVideo(lookup.path, file)
+              : Effect.succeed(undefined),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
       open,
       deviceLabel,
       annotate: (jobs) =>

@@ -468,35 +468,44 @@ export class Engine extends Context.Service<
 
           /**
            * Checks the video of the open session once its browser is closed: it exists, is not
-           * empty, and is about as long as the session ran (`videoProblemOf`).
+           * empty, and is about as long as the session ran (`videoProblemOf`); with `measure`, also
+           * where it stands still (`Browser.stillVideo`).
            */
-          const sessionEnd = Effect.gen(function* () {
-            if (open === undefined) return undefined;
-            const { number, video, startedAt } = open;
-            open = undefined;
-            const durationMs = Math.round((yield* Clock.currentTimeMillis) - startedAt);
-            const file = yield* storage.probe(jobId, video, VIDEO_HEAD_BYTES);
-            const videoDurationMs = file === undefined ? undefined : webmDurationMs(file.head);
-            const problem = videoProblemOf(
-              file === undefined ? undefined : { size: file.size, durationMs: videoDurationMs },
-              durationMs,
-            );
-            return {
-              number,
-              fields: {
-                endedAt: yield* now,
+          const sessionEnd = (measure: boolean) =>
+            Effect.gen(function* () {
+              if (open === undefined) return undefined;
+              const { number, video, startedAt } = open;
+              open = undefined;
+              const durationMs = Math.round((yield* Clock.currentTimeMillis) - startedAt);
+              const file = yield* storage.probe(jobId, video, VIDEO_HEAD_BYTES);
+              const videoDurationMs = file === undefined ? undefined : webmDurationMs(file.head);
+              const problem = videoProblemOf(
+                file === undefined ? undefined : { size: file.size, durationMs: videoDurationMs },
                 durationMs,
-                ...(file !== undefined && file.size > 0 ? { video } : {}),
-                ...(videoDurationMs !== undefined ? { videoDurationMs } : {}),
-                ...(problem !== undefined ? { videoProblem: problem } : {}),
-              } satisfies Partial<Session>,
-            };
-          });
+              );
+              const endedAt = yield* now;
+              // Where the video stands still, for the walkthrough's "Skip inactive".
+              const still =
+                measure && file !== undefined && file.size > 0
+                  ? yield* browser.stillVideo(storage.filePath(jobId, video))
+                  : undefined;
+              return {
+                number,
+                fields: {
+                  endedAt,
+                  durationMs,
+                  ...(file !== undefined && file.size > 0 ? { video } : {}),
+                  ...(videoDurationMs !== undefined ? { videoDurationMs } : {}),
+                  ...(problem !== undefined ? { videoProblem: problem } : {}),
+                  ...(still !== undefined ? { still } : {}),
+                } satisfies Partial<Session>,
+              };
+            });
 
           /** The sessions of `current` with the one that just ended filled in. */
           const withSession = (
             current: CaseLedger,
-            ended: Effect.Success<typeof sessionEnd>,
+            ended: Effect.Success<ReturnType<typeof sessionEnd>>,
             videoProblem?: string,
           ): Pick<CaseLedger, 'sessions'> =>
             current.sessions === undefined
@@ -517,7 +526,8 @@ export class Engine extends Context.Service<
           /** Ends the job early: whatever has not run stays not verified, with `reason`. */
           const stop = (error: string, reason?: string) =>
             Effect.gen(function* () {
-              const ended = yield* sessionEnd;
+              // An interrupted run ends at once: its video is not measured.
+              const ended = yield* sessionEnd(error !== RUN_INTERRUPTED);
               yield* end({
                 ...ledger,
                 state: 'errored',
@@ -604,7 +614,7 @@ export class Engine extends Context.Service<
                 }
               }
               const { videoProblem } = yield* session.close;
-              const ended = yield* sessionEnd;
+              const ended = yield* sessionEnd(true);
               if (crash !== undefined) {
                 const error = `The browser stopped working during case "${crash.caseId}": ${crash.message}`;
                 yield* end({

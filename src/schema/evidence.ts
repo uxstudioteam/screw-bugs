@@ -249,6 +249,10 @@ export const FACT_LINKS_MAX = 12;
 /** Image sources and link addresses are cut to this many characters. */
 export const URL_MAX = 300;
 
+/** A stretch of a session's video, in ms on its clock. */
+export const StillStretch = Schema.Struct({ fromMs: Schema.Number, toMs: Schema.Number });
+export type StillStretch = typeof StillStretch.Type;
+
 /**
  * One test user in one browser, start to end, recorded as one continuous video. A run without a
  * login is one session; jobs have at most one account today, so a run has one session.
@@ -268,6 +272,12 @@ export const Session = Schema.Struct({
   videoDurationMs: Schema.optionalKey(Schema.Number),
   /** Why the video is missing or incomplete, in plain language. Never changes a status. */
   videoProblem: Schema.optionalKey(Schema.String),
+  /**
+   * The stretches of the video in which its picture did not change, in ms on its clock, measured
+   * from the saved video once the session ended. Missing when that could not be measured (older
+   * runs, no video); empty when nothing stood still.
+   */
+  still: Schema.optionalKey(Schema.Array(StillStretch)),
 });
 export type Session = typeof Session.Type;
 

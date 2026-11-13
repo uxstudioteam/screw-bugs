@@ -80,7 +80,8 @@ export const GLIDE_S = 0.6;
  * the reader prefers less; the top row that shows, below the top bar and, on a narrow screen, the
  * pinned player and its fade, when the page has scrolled the script under them), draws the box of the element it acted on over the video while that was
  * measured, makes timecodes and rows seek (and switch session videos) instead of opening the file,
- * and, with "Skip inactive" on, jumps over the stretches where no step ran while it plays.
+ * and, with "Skip inactive" on (remembered like the theme), jumps over the stretches where
+ * nothing happened (`idleStretches`) while it plays.
  * "Expand" shows the whole script and makes the video smaller. Fullscreen takes the whole page
  * (`.wt`), not only the video; on a wide screen (a desktop) it never takes the browser's screen,
  * only lays the page out again (`.focus`, see `PLAYER_JS`): the top bar, the video as big as fits with its address over it and
@@ -115,7 +116,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const steps=[...d.querySelectorAll('.wt-step[data-t]')];
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   const skipB=d.getElementById('wt-skip'),expB=d.getElementById('wt-expand');
-  let on=null,skip=!!skipB&&skipB.getAttribute('aria-pressed')==='true',P=null;
+  let on=null,skip=!!skipB,P=null;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   w.classList.add('live');
   const hide=()=>{box.hidden=true};
   const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};
@@ -153,7 +154,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   };
   P=player('wt',{tick,full:w,expand:true,inPage:()=>matchMedia('(min-width: 901px)').matches,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
   if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}P.update()})}
-  if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip))});
+  if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;

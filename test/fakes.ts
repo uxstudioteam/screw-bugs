@@ -365,11 +365,13 @@ export const browserWith = (
     readonly annotate?: Browser['Service']['annotate'];
     readonly videoSupport?: Browser['Service']['videoSupport'];
     readonly signIn?: Browser['Service']['signIn'];
+    readonly stillVideo?: Browser['Service']['stillVideo'];
   } = {},
 ) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     videoSupport: options.videoSupport ?? Effect.succeed({ ok: true } as const),
+    stillVideo: options.stillVideo ?? (() => Effect.succeed(undefined)),
     open: () =>
       Effect.succeed({
         info: chrome,
@@ -392,6 +394,7 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
   return Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     videoSupport: Effect.succeed({ ok: true } as const),
+    stillVideo: () => Effect.succeed(undefined),
     open: () =>
       Effect.succeed({
         info: chrome,
@@ -417,6 +420,7 @@ export const BrowserWithoutVideo = browserWith({}, [], {
 export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   videoSupport: Effect.succeed({ ok: true } as const),
+  stillVideo: () => Effect.succeed(undefined),
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   deviceLabel: fakeDeviceLabel,
   annotate: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),

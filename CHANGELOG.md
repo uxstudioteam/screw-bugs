@@ -10,6 +10,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - The Share page, its messages, the Share button's tooltip and the `share` command call the
   Cloud product by its name, Screw Bugs Cloud (was screw-bugs Cloud).
+- The walkthrough's "Skip inactive" now skips where nothing happens on screen, also while a step
+  waits: when a session ends, Playwright's ffmpeg reads its video as small grey frames and the run
+  records where the picture stood still (`still` on the session in `ledger.json`). Time around
+  each click and key press always plays. Before, it skipped only gaps between steps, so a long
+  wait on a frozen page (a `waitFor` that timed out after two minutes) played in full and the
+  switch often did not show at all. Runs recorded before keep the old behaviour. The switch is now
+  remembered in the browser, like Cursor.
 
 ## [0.1.6] - 2026-11-13
 

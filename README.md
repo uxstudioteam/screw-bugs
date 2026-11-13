@@ -857,7 +857,7 @@ reports](#viewing-reports)).
 With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. The
 video in a browser window (a phone, for a run on a phone, with the script beside it on a wide
 screen) with the page's address at each moment, controls under it (speed, "Skip inactive" to jump
-over stretches where no step ran, the cursor overlay, fullscreen), and below it the script: every
+over stretches where nothing happened, the cursor overlay, fullscreen), and below it the script: every
 step of every case in run order, grouped by case (its title and status), each with its timecode
 and the step in words (`0:01.5  Fill the field labelled "Note" with "this is a new line"`). As the
 video plays, the step playing now is the script's top row, highlighted (without motion when the

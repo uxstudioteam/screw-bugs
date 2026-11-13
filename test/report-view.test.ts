@@ -17,7 +17,10 @@ import {
   evaluationOf,
   formatClock,
   formatDate,
+  ACTION_AFTER_MS,
+  ACTION_BEFORE_MS,
   IDLE_MARGIN_MS,
+  IDLE_MIN_MS,
   idleStretches,
   reportHeading,
   urlAt,
@@ -426,6 +429,50 @@ describe('cases on the video', () => {
     // The wait in step 2 of `rename` (5.6 s to 10.6 s) is not idle: what it waited for could
     // show at any moment. Gaps shorter than 1.5 s are played.
     expect(idleStretches(bundle).some((g) => g.fromMs < 10_600 && g.toMs > 5_600)).toBe(false);
+  });
+
+  it('skips where the measured video stood still, even in a wait, but never around an action', () => {
+    const [first, second, ...rest] = ledger.cases;
+    const measured: CaseLedger = {
+      ...ledger,
+      sessions: [
+        {
+          ...ledger.sessions![0]!,
+          still: [
+            // The click at 1.4 s happened in here: the cursor and its ripple are kept.
+            { fromMs: 0, toMs: 4_000 },
+            // A wait in which the page stood still.
+            { fromMs: 6_000, toMs: 10_000 },
+            // Too short to skip once a little of either end is kept.
+            { fromMs: 11_000, toMs: 12_800 },
+          ],
+        },
+      ],
+      cases: [
+        {
+          ...first!,
+          steps: first!.steps!.map((s) =>
+            s.index === 2 ? { ...s, action: { kind: 'click' as const, atMs: 1_400 } } : s,
+          ),
+        },
+        second!,
+        ...rest,
+      ],
+    };
+    // Without the click, the first still stretch would be skipped from the start of the video.
+    expect(idleStretches(reportBundleOf(job, { ...measured, cases: ledger.cases }))[0]).toEqual({
+      session: 1,
+      fromMs: 0,
+      toMs: 4_000 - IDLE_MARGIN_MS,
+    });
+    // With it, what is left of that stretch around the click (ACTION_BEFORE_MS before it,
+    // ACTION_AFTER_MS after) is shorter than IDLE_MIN_MS once its margins are kept, so it plays;
+    // after the last step the video moved, so nothing there is skipped.
+    expect(1_400 - ACTION_BEFORE_MS - IDLE_MARGIN_MS).toBeLessThan(IDLE_MIN_MS);
+    expect(4_000 - (1_400 + ACTION_AFTER_MS) - 2 * IDLE_MARGIN_MS).toBeLessThan(IDLE_MIN_MS);
+    expect(idleStretches(reportBundleOf(job, measured))).toEqual([
+      { session: 1, fromMs: 6_000 + IDLE_MARGIN_MS, toMs: 10_000 - IDLE_MARGIN_MS },
+    ]);
   });
 });
 
