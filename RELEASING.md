@@ -6,7 +6,7 @@ a section in `CHANGELOG.md`. Run each command from the repository root on an up-
 ## Versions and the report bundle
 
 Every bundle records the screw-bugs version that built it in `generator` (`ReportBundle` in
-`src/schema/ledger.ts`). screw-bugs Cloud keeps a renderer for each release and shows a shared
+`src/schema/ledger.ts`). Screw Bugs Cloud keeps a renderer for each release and shows a shared
 report in two ways:
 
 - `https://reports.screwbugs.dev/<slug>/report` (and `/latest/<slug>/report`): with the newest
@@ -116,7 +116,7 @@ with the values above, and release within 2 days.
    gh run view <run-id> -R uxstudioteam/screw-bugs --web
    ```
 
-6. Add the release to screw-bugs Cloud (`uxstudioteam/screw-bugs-cloud`; its `docs/deploy.md`,
+6. Add the release to Screw Bugs Cloud (`uxstudioteam/screw-bugs-cloud`; its `docs/deploy.md`,
    "Adding a renderer", has the details): a PR that adds the alias
    `"report-<x>-<y>-<z>": "npm:screw-bugs@<x.y.z>"` to `apps/web/package.json` and the
    `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. A release under a day old also goes in
@@ -178,7 +178,7 @@ A re-run keeps its run number, and so its version, so it only works when that ru
 already: a version that reached npm can never be published again. To publish the same commit
 again, start the workflow by hand on `main` (when `main`'s head is that commit).
 
-screw-bugs Cloud has no renderers for `next` builds, so their shares have one link only,
+Screw Bugs Cloud has no renderers for `next` builds, so their shares have one link only,
 `https://reports.screwbugs.dev/<slug>/report`: no `/latest/` and no `/v…/` one. When Cloud has a
 renderer of their line, that link shows them with its newest one; otherwise Cloud refuses them as
 an unsupported version.
