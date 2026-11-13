@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-13
+
 ### Added
 
 - Findings can mark a case failed: a case's `failed` (one line, at most 160 characters) says what
@@ -14,9 +16,19 @@ All notable changes to screw-bugs are listed here. The format follows
   failed everywhere results are shown: the report (labelled as the agent's verdict, with the
   code's result, such as "Checks passed", beside it) and its counts, the walkthrough, the PR
   summary, the `submit_findings` reply, `run_status` (its counts and case order) and the CLI's
-  `status`, `findings`, `report` and `runs` (`--json` adds `cases` with each case's status as
+  `status`, `findings`, `report` (also `--format markdown`) and `runs` (`--json` adds `cases` with each case's status as
   shown, the code's `checkStatus` and `agentFailed`). Findings can never make a case pass, and
   `ledger.json` and `evidence.json` keep the code's statuses.
+- When a run's video does not load, the note in the report and the walkthrough has a button that
+  copies a prompt for your coding agent: the run, the video file, the page's address, the browser
+  and the video's error, and what to check (the file, `doctor`, WebM support, the report server).
+  It uses the clipboard where the page allows it, else shows the prompt selected in a box. Only
+  local pages offer it.
+
+### Changed
+
+- The live view's Start button shows a spinner and cannot be pressed again until the browser
+  shows. When the sign-in's server cannot be reached, the button comes back with a short note.
 
 ## [0.1.5] - 2026-11-13
 
@@ -173,7 +185,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.2...v0.1.3
