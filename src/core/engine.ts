@@ -474,12 +474,16 @@ export class Engine extends Context.Service<
           /**
            * One write at a time, each finished even when interrupted (but bounded, see
            * `WRITE_TIMEOUT_MS`), so a heartbeat never lands over a newer ledger such as the final one.
+           * Once a ledger has ended, only another final write may follow it (`stop` after a final
+           * write that failed): a write that was waiting its turn behind it (the heartbeat) writes
+           * nothing, as it would rewrite live.html without the report's links.
            */
           const writes = yield* Semaphore.make(1);
           const write = (change: (current: CaseLedger) => CaseLedger, ends: boolean) =>
             writes.withPermits(1)(
               Effect.uninterruptible(
                 Effect.gen(function* () {
+                  if (!ends && ledger.state !== 'running') return;
                   const next = yield* stamped(withProgress(change(ledger)));
                   // The report goes first, so whoever sees the run end in the ledger can open it;
                   // then live.html, so whoever sees it running there can open that.
