@@ -305,6 +305,25 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
+  it.effect('schema prints the JSON Schema of the files a caller writes', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      for (const [file, field] of [
+        ['job', 'cases'],
+        ['findings', 'headline'],
+      ] as const) {
+        const { printed, run } = capturing();
+        expect(yield* run(exitCodeIn(root, ['schema', file]))).toBe(ExitCode.Ok);
+        // One line, so an agent reads it in one go.
+        expect(printed).toHaveLength(1);
+        const schema = JSON.parse(printed[0] ?? '');
+        expect(schema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
+        expect(schema.properties).toHaveProperty(field);
+      }
+      expect(yield* exitCodeIn(root, ['schema', 'nope'])).toBe(ExitCode.Usage);
+    }),
+  );
+
   it.effect('stubs exit with the not-implemented code', () =>
     Effect.gen(function* () {
       for (const command of ['share']) {
