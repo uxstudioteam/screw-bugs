@@ -320,6 +320,16 @@ layer(NodeServices.layer)('cli', (it) => {
         expect(schema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
         expect(schema.properties).toHaveProperty(field);
       }
+      // run fills in version, and the URL may come from --url or screw-bugs.json, so a spec
+      // file needs neither.
+      const { printed, run } = capturing();
+      yield* run(exitCodeIn(root, ['schema', 'job']));
+      const job = JSON.parse(printed[0] ?? '');
+      expect(job.required ?? []).not.toContain('version');
+      expect(job.required ?? []).not.toContain('url');
+      expect(Object.keys(job.properties)).toEqual(
+        expect.arrayContaining(['version', 'url', 'cases', 'account']),
+      );
       expect(yield* exitCodeIn(root, ['schema', 'nope'])).toBe(ExitCode.Usage);
     }),
   );
