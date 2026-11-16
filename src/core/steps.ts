@@ -735,6 +735,11 @@ export const runCase = (
      * ledger records it.
      */
     readonly continuedFrom?: string | undefined;
+    /**
+     * Told as each step starts: its number, as the ledger numbers steps (0 is the opening
+     * navigation), and its action. For showing where a running job is; it must not fail or block.
+     */
+    readonly onStep?: ((step: number, kind: Step['action']) => Effect.Effect<void>) | undefined;
   },
 ): Effect.Effect<CaseEntry> =>
   Effect.gen(function* () {
@@ -973,6 +978,7 @@ export const runCase = (
         const settled = yield* settle(index);
         if (settled !== undefined) return settled;
         current = index + 1 - offset;
+        if (options.onStep !== undefined) yield* options.onStep(current, step.action);
         acted = undefined;
         measured = undefined;
         const from = Math.round(yield* options.now);

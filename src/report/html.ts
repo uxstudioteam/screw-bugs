@@ -33,6 +33,7 @@ import {
   videoFixPrompt,
 } from './player.js';
 import { CHROME_LOGO } from './logos.js';
+import { renderLivePage } from './live.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, viewerShot } from './shots.js';
@@ -1075,4 +1076,5 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
 export const ReportRendererHtml = Layer.succeed(ReportRenderer, {
   html: (bundle) => renderHtmlReport(bundle),
   walkthrough: (bundle) => renderWalkthrough(bundle),
+  live: (page) => renderLivePage(page),
 });

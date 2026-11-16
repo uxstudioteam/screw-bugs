@@ -105,6 +105,7 @@ const ops: Operations['Service'] = {
           runDir: '/p/.screw-bugs/runs/job-1',
           reportPath: '/p/.screw-bugs/runs/job-1/report.html',
           walkthroughPath: '/p/.screw-bugs/runs/job-1/walkthrough.html',
+          livePath: undefined,
           evidence: {
             version: 1,
             jobId: 'job-1',
@@ -739,6 +740,53 @@ layer(platform)('MCP server', (it) => {
             '/p/.screw-bugs/runs/job-1/annotated/01-01.png',
         );
       }),
+  );
+
+  it.effect('run_status of a running run says its case and step, and gives the live page', () =>
+    Effect.gen(function* () {
+      const running: CaseLedger = {
+        jobId: 'job-1' as never,
+        state: 'running',
+        cases: [
+          { id: 'home', title: 'Home', status: 'failed', reason: 'Step 1: no.', evidence: [] },
+          { id: 'reply-maya', title: 'Reply', status: 'not_verified', evidence: [] },
+          { id: 'logout', title: 'Logout', status: 'not_verified', evidence: [] },
+        ],
+        progress: { case: 2, step: 4, kind: 'click' },
+      };
+      const going: Operations['Service'] = {
+        ...ops,
+        runStatus: (jobId, options) =>
+          ops.runStatus(jobId, options).pipe(
+            Effect.map((status) => ({
+              ...status,
+              ledger: running,
+              judged: judgedLedger(running, undefined),
+              reportPath: undefined,
+              walkthroughPath: undefined,
+              livePath: '/p/.screw-bugs/runs/job-1/live.html',
+              evidencePath: undefined,
+            })),
+          ),
+      };
+      const reply = (server: ReportServer['Service']) =>
+        connect(going, server).pipe(
+          Effect.flatMap((request) =>
+            request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+          ),
+          Effect.map(text),
+        );
+      expect(yield* reply(reportServer)).toBe(
+        'Job job-1 is running case 2 of 3 (reply-maya), step 4 (click): 0 passed, 1 failed, ' +
+          '0 blocked, 2 not verified; follow it as it runs in live.html (the URL below).\n' +
+          '/p/.screw-bugs/runs/job-1\n' +
+          '/p/.screw-bugs/runs/job-1/ledger.json\n' +
+          'http://127.0.0.1:4321/job-1/live.html',
+      );
+      const noUrl = yield* reply({ urlOf: () => Effect.succeed(undefined) });
+      expect(noUrl.split('\n')[0]).toContain('in live.html (the path below).');
+      expect(noUrl.split('\n').at(-1)).toBe('/p/.screw-bugs/runs/job-1/live.html');
+    }),
   );
 
   it.effect('run_status gives the report and walkthrough paths when the server gives no URL', () =>
@@ -1593,6 +1641,11 @@ layer(platform)('MCP server', (it) => {
         );
         expect(reply).not.toContain('report.html');
         expect(reply).not.toContain('walkthrough.html');
+        // While it runs: the page to follow it on, written by the run, on its own line.
+        expect(reply.split('\n')[0]).toMatch(
+          /: 0 passed, 0 failed, 0 blocked, 1 not verified; follow it as it runs in live\.html \(the path below\)\.$/,
+        );
+        expect(reply.split('\n').at(-1)).toBe(path.join(going.runDir, 'live.html'));
       }).pipe(Effect.provide(app));
     }),
   );

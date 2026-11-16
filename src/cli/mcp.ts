@@ -18,6 +18,7 @@ import {
   type JudgedCase,
   type JudgedLedger,
   type PlacedMark,
+  progressText,
   REASON_MAX,
 } from '../schema/index.js';
 import type { Failure } from './failure.js';
@@ -98,9 +99,16 @@ const failedByAgent = (c: CaseEntry | JudgedCase): string | undefined =>
 /**
  * `Job … is finished: 3 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not verified.`
  * The counts are the statuses results show: a case the agent's findings mark failed is failed.
+ * A running job also says where it is (`progressText`): `Job … is running case 2 of 3
+ * (reply-maya), step 4 (click): …`.
  */
-export const formatLedger = (ledger: ShownLedger): string =>
-  `Job ${ledger.jobId} is ${ledger.state.replaceAll('_', ' ')}: ${countsText(ledger)}.`;
+export const formatLedger = (ledger: ShownLedger): string => {
+  const where = progressText(ledger);
+  return (
+    `Job ${ledger.jobId} is ${ledger.state.replaceAll('_', ' ')}` +
+    `${where === undefined ? '' : ` ${where}`}: ${countsText(ledger)}.`
+  );
+};
 
 /** `3 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not verified`. */
 const countsText = (ledger: ShownLedger): string => {
@@ -254,17 +262,22 @@ export const formatNotPassing = (ledger: ShownLedger): ReadonlyArray<string> =>
 /** How a reply gives the walkthrough: its URL, or its path when there is no URL. */
 export type WalkthroughLink = 'url' | 'path';
 
-/** The counts sentence, saying where to watch the run when it has a walkthrough. */
+/**
+ * The counts sentence, saying where to watch the run: in its walkthrough, when it has one, or
+ * while it is going, in its `live.html` (`live`).
+ */
 export const countsSentence = (
   ledger: ShownLedger,
   walkthrough: WalkthroughLink | undefined,
+  live?: WalkthroughLink,
 ): string => {
   const counts = formatLedger(ledger);
-  return walkthrough === undefined
-    ? counts
-    : `${trimPeriod(counts)}; watch it step by step in walkthrough.html (the ${
-        walkthrough === 'url' ? 'URL' : 'path'
-      } below).`;
+  const below = (link: WalkthroughLink) => `(the ${link === 'url' ? 'URL' : 'path'} below)`;
+  return walkthrough !== undefined
+    ? `${trimPeriod(counts)}; watch it step by step in walkthrough.html ${below(walkthrough)}.`
+    : live !== undefined
+      ? `${trimPeriod(counts)}; follow it as it runs in live.html ${below(live)}.`
+      : counts;
 };
 
 /**
@@ -275,9 +288,10 @@ export const formatStatus = (
   ledger: ShownLedger,
   pack?: EvidencePack,
   walkthrough?: WalkthroughLink,
+  live?: WalkthroughLink,
 ): string =>
   [
-    countsSentence(ledger, walkthrough),
+    countsSentence(ledger, walkthrough, live),
     ...(pack ? formatEvidence(ledger, pack) : formatNotPassing(ledger)),
   ].join('\n');
 
@@ -594,7 +608,7 @@ export const makeMcpServer = Effect.gen(function* () {
     'run_status',
     {
       description:
-        'Get the state and case results of a run by job ID; an ended run gives its report and video walkthrough URLs.',
+        'Get the state and case results of a run by job ID; a running run gives a live page URL, an ended run its report and video walkthrough URLs.',
       inputSchema: input(RunStatusInput),
     },
     ({ jobId, waitSeconds }) =>
@@ -603,11 +617,13 @@ export const makeMcpServer = Effect.gen(function* () {
           .runStatus(jobId, { waitSeconds })
           .pipe(
             Effect.flatMap((status) =>
-              reportLinks(status).pipe(Effect.map((report) => ({ ...status, report }))),
+              Effect.all({ report: reportLinks(status), live: pageLink(status.livePath) }).pipe(
+                Effect.map(({ report, live }) => ({ ...status, report, live })),
+              ),
             ),
           ),
-        ({ ledger, judged, runDir, report, evidence, evidencePath }) =>
-          reply(formatStatus(judged, evidence, report.walkthrough), [
+        ({ ledger, judged, runDir, report, live, evidence, evidencePath }) =>
+          reply(formatStatus(judged, evidence, report.walkthrough, live?.kind), [
             runDir,
             path.join(runDir, LEDGER_FILE),
             ...(evidencePath ? [evidencePath] : []),
@@ -619,6 +635,8 @@ export const makeMcpServer = Effect.gen(function* () {
                 )
               : []),
             ...report.links,
+            // While the run is going: the page to follow it on.
+            ...(live ? [live.link] : []),
           ]),
       ),
   );

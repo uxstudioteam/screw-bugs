@@ -15,6 +15,7 @@ import {
   type PlacedMark,
   type ReportBundle,
   reportBundleOf,
+  type RunProgress,
   runFiles,
   type Session,
   type Shot,
@@ -46,6 +47,7 @@ import {
   type AnnotateJob,
   Browser,
   type BrowserSessionPage,
+  type LivePage,
   Notifier,
   ReportRenderer,
   Storage,
@@ -387,25 +389,32 @@ export class Engine extends Context.Service<
         );
 
       /**
-       * Writes the report of a run that just ended. The report is derived from the ledger and can
-       * be rewritten with `screw-bugs report`, so failing to write it never changes the run's
-       * result: the notifier says so.
+       * Writes the report of a run that just ended, and returns the pages written with it,
+       * relative to the run folder, for `live.html` to link. The report is derived from the ledger
+       * and can be rewritten with `screw-bugs report`, so failing to write it never changes the
+       * run's result: the notifier says so.
        */
       const reportOnEnd = (ledger: CaseLedger) =>
         storage.readJob(ledger.jobId).pipe(
           Effect.flatMap((job) =>
             writeEvidence(job, ledger).pipe(Effect.andThen(renderReport(job, ledger))),
           ),
+          Effect.map(({ bundle }): Pick<LivePage, 'report' | 'walkthrough'> => ({
+            report: runFiles.html,
+            walkthrough: bundle.files.walkthrough,
+          })),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.failCause(cause)
-              : notifier.notify({
-                  jobId: ledger.jobId,
-                  state: ledger.state,
-                  message:
-                    `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
-                    `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
-                }),
+              : notifier
+                  .notify({
+                    jobId: ledger.jobId,
+                    state: ledger.state,
+                    message:
+                      `The run ended, but report.html could not be written: ${messageOf(Cause.squash(cause)).replace(/\.$/, '')}. ` +
+                      `Run \`screw-bugs report ${ledger.jobId}\` to try again.`,
+                  })
+                  .pipe(Effect.as<Pick<LivePage, 'report' | 'walkthrough'>>({})),
           ),
         );
 
@@ -440,6 +449,29 @@ export class Engine extends Context.Service<
             ...(version !== undefined ? { version } : {}),
           };
           /**
+           * Where the job is (see `RunProgress`): set as each case and step starts, and saved with
+           * the next ledger write (the heartbeat, or the case's end), never a write of its own.
+           */
+          let progress: RunProgress | undefined;
+          /** The ledger with the progress as it is now; only a running ledger has one. */
+          const withProgress = (next: CaseLedger): CaseLedger => {
+            const { progress: _, ...rest } = next;
+            return next.state === 'running' && progress !== undefined
+              ? { ...rest, progress }
+              : rest;
+          };
+          /**
+           * Writes `live.html` from the ledger just written, with the pages its report came with
+           * once the run ended. Only a page to watch: a failed write changes nothing else.
+           */
+          const writeLive = (next: CaseLedger, pages: Pick<LivePage, 'report' | 'walkthrough'>) =>
+            bounded(
+              runFiles.live,
+              Effect.sync(() => renderer.live({ spec, ledger: next, ...pages })).pipe(
+                Effect.flatMap((page) => storage.writeFile(jobId, runFiles.live, page)),
+              ),
+            ).pipe(Effect.catchCause(() => Effect.void));
+          /**
            * One write at a time, each finished even when interrupted (but bounded, see
            * `WRITE_TIMEOUT_MS`), so a heartbeat never lands over a newer ledger such as the final one.
            */
@@ -448,9 +480,11 @@ export class Engine extends Context.Service<
             writes.withPermits(1)(
               Effect.uninterruptible(
                 Effect.gen(function* () {
-                  const next = yield* stamped(change(ledger));
-                  // The report goes first, so whoever sees the run end in the ledger can open it.
-                  if (ends) yield* reportOnEnd(next);
+                  const next = yield* stamped(withProgress(change(ledger)));
+                  // The report goes first, so whoever sees the run end in the ledger can open it;
+                  // then live.html, so whoever sees it running there can open that.
+                  const pages = ends ? yield* reportOnEnd(next) : {};
+                  yield* writeLive(next, pages);
                   ledger = next;
                   yield* bounded('ledger.json', storage.writeLedger(next));
                 }),
@@ -595,6 +629,7 @@ export class Engine extends Context.Service<
                 // A case that continues goes on from the page the one before it left, whatever
                 // that case came to; the first case of a job cannot (see `JobSpec`).
                 const continuedFrom = caseSpec.continue === true ? cases[index - 1]?.id : undefined;
+                progress = { case: index + 1 };
                 yield* session.beginCase({ continues: continuedFrom !== undefined });
                 const entry = yield* runCase(session.page, caseSpec, {
                   continuedFrom,
@@ -612,7 +647,13 @@ export class Engine extends Context.Service<
                       JSON.stringify(page),
                     ),
                   uploads: (path) => sources.get(path),
+                  onStep: (step, kind) =>
+                    Effect.sync(() => {
+                      progress = { case: index + 1, step, kind };
+                    }),
                 });
+                // Saved with this case's result: the next case, which starts now, if there is one.
+                progress = index + 1 < cases.length ? { case: index + 2 } : undefined;
                 yield* update((current) => ({
                   ...current,
                   cases: current.cases.with(index, { ...entry, session: 1 }),

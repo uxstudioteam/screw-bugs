@@ -564,6 +564,18 @@ export class Storage extends Context.Service<
 >()('screw-bugs/Storage') {}
 
 /**
+ * What `live.html` (`runFiles.live`) shows: the job and its ledger as just written. Once the run
+ * has ended (the ledger says so), `report` and `walkthrough` name the pages written with its
+ * report, relative to the run folder, when they were.
+ */
+export interface LivePage {
+  readonly spec: JobSpec;
+  readonly ledger: CaseLedger;
+  readonly report?: string | undefined;
+  readonly walkthrough?: string | undefined;
+}
+
+/**
  * Turns a run into its HTML report. Pure: the `report` module provides it, and the engine writes
  * what it returns through `Storage`.
  */
@@ -573,6 +585,8 @@ export class ReportRenderer extends Context.Service<
     readonly html: (bundle: ReportBundle) => string;
     /** The run's walkthrough (`runFiles.walkthrough`): its video and every step as a script. */
     readonly walkthrough: (bundle: ReportBundle) => string;
+    /** The page a person watches the run on while it goes (`runFiles.live`). */
+    readonly live: (page: LivePage) => string;
   }
 >()('screw-bugs/ReportRenderer') {}
 

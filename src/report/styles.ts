@@ -14,7 +14,7 @@ import { CROP_WIDE } from './view.js';
  * and no weight or slant is ever faked (`font-synthesis: none`).
  */
 
-const light = `
+export const light = `
   --bg: #ffffff; --bg-2: #f9f9f9; --panel: #fcfdfc; --subtle: #eff1ef;
   --border: #d7dad7; --border-strong: #b9bcb8;
   --muted: #60655f; --header: #9a9e98; --text: #1d211c;
@@ -28,7 +28,7 @@ const light = `
   color-scheme: light;
 `;
 
-const dark = `
+export const dark = `
   --bg: #111210; --bg-2: #181917; --panel: #181917; --subtle: #212220;
   --border: #383a36; --border-strong: #5c625b;
   --muted: #afb5ad; --header: #5c625b; --text: #eceeec;

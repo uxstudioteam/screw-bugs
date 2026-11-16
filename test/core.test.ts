@@ -38,6 +38,7 @@ import { ReportRendererHtml } from '../src/report/index.js';
 import {
   AccountBookEmpty,
   browserHangingAfterFirstPage,
+  browserHangingOnClick,
   BrowserMissing,
   browserWith,
   type FakePage,
@@ -557,6 +558,28 @@ describe('step executor', () => {
         [files[4]!]: 'a.',
         [files[5]!]: 'step6-failed',
       });
+    }),
+  );
+
+  it.effect('tells each step as it starts, numbered as the ledger numbers them', () =>
+    Effect.gen(function* () {
+      const told: Array<string> = [];
+      yield* runCase(
+        fakePage(site),
+        { id: 'c', title: 'C', steps: login },
+        caseOptions({
+          onStep: (step, kind) => Effect.sync(() => void told.push(`${step} ${kind}`)),
+        }),
+      );
+      // Step 0 is the opening navigation the case gets, as its first step is not goto.
+      expect(told).toEqual([
+        '0 goto',
+        '1 fill',
+        '2 click',
+        '3 expectUrl',
+        '4 expectText',
+        '5 screenshot',
+      ]);
     }),
   );
 
@@ -1450,6 +1473,93 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('saves where a running job is with the heartbeat, and shows it on live.html', () =>
+    Effect.gen(function* () {
+      const memory = yield* storageInMemory;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [
+            { id: 'open', title: 'Opens', steps: [{ action: 'goto', url: '/' }] },
+            { id: 'login', title: 'Login works', steps: login },
+          ],
+        });
+        // Barrier: the ledger write that records the first case.
+        let ledger = yield* storage.readLedger(jobId);
+        while (ledger.cases[0]?.status !== 'passed') {
+          yield* Queue.take(memory.writes);
+          ledger = yield* storage.readLedger(jobId);
+        }
+        // Saved with the first case's end: the case that starts next, before it has a step.
+        expect(ledger.progress).toEqual({ case: 2 });
+        // The step it is on is saved with the next heartbeat, not as it starts.
+        yield* Queue.clear(memory.writes);
+        yield* TestClock.adjust(HEARTBEAT_INTERVAL_MS);
+        yield* Queue.take(memory.writes);
+        ledger = yield* storage.readLedger(jobId);
+        expect(ledger.progress).toEqual({ case: 2, step: 2, kind: 'click' });
+        const live = (yield* storage.readFile(jobId, 'live.html')) ?? '';
+        expect(live).toContain('Running case 2 of 2 (login), step 2 (click).');
+        expect(live).toContain('<meta http-equiv="refresh" content="3" />');
+        expect(live).toContain('Running step 2 (click)');
+        expect(live).toMatch(/Last updated 1 Jan 1970, [\d:]+ UTC\./);
+        expect(live).not.toContain('report.html"');
+
+        // Once it ended: no progress, and the page stops reloading and links the report.
+        yield* engine.stopRun(jobId);
+        ledger = yield* storage.readLedger(jobId);
+        expect(ledger.state).toBe('errored');
+        expect(ledger.progress).toBeUndefined();
+        const ended = (yield* storage.readFile(jobId, 'live.html')) ?? '';
+        expect(ended).not.toContain('http-equiv="refresh"');
+        expect(ended).toContain('The run stopped: The run was stopped before it finished.');
+        expect(ended).toContain('<a href="report.html">Open the report</a>');
+        expect(ended).toContain('<a href="walkthrough.html">watch it step by step</a>');
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Engine.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  browserHangingOnClick(site),
+                  memory.layer,
+                  AccountBookEmpty,
+                  NotifierSilent,
+                  ReportRendererHtml,
+                ),
+              ),
+            ),
+            memory.layer,
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect('writes live.html from the start, and links the report once the run finished', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const storage = yield* Storage;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.progress).toBeUndefined();
+        const live = yield* readText(`${storage.runDir(jobId)}/live.html`);
+        expect(live).toContain('The run finished.');
+        expect(live).toContain('1 passed, 0 failed, 1 blocked, 0 not verified');
+        expect(live).toContain('href="report.html"');
+        expect(live).toContain('href="walkthrough.html"');
+        expect(live).not.toContain('http-equiv="refresh"');
+        // Its own page, never the report: report.html is written only at the end, as before.
+        expect(yield* storage.findReport(jobId)).toBe(ownReport(storage, jobId));
+      }).pipe(Effect.provide(Layer.merge(engineWith(root, browserWith(site)), storageAt(root))));
+    }),
+  );
+
   it.effect('writes report.html when a run ends, finished or errored', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
@@ -1576,6 +1686,7 @@ layer(NodeServices.layer)('Engine', (it) => {
             engineWith(root, browserWith(site), {
               renderer: Layer.succeed(ReportRenderer, {
                 walkthrough: () => '<p>Walkthrough</p>',
+                live: () => '<p>Live</p>',
                 html: () => {
                   throw new Error('disk full');
                 },
