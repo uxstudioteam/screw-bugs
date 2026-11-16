@@ -717,7 +717,7 @@ default 0): with it, the call waits up to that long for you to press **Save sign
 starts the run, so nobody has to tell the agent you are done. Since the link reaches you only in a
 reply, an agent calls once without `waitSeconds` to get the link and show it to you, then again
 with `waitSeconds` to wait. The wait counts from the call, opening the sign-in included; when it
-runs out, the call looks for a saved session once more and otherwise gives the same link again.
+runs out, a save already in progress gets up to 5 seconds to finish, then the call looks for a saved session once more and otherwise gives the same link again.
 The live view opens the app at once, so when the account is not in `.screw-bugs/accounts.json`
 yet, agents first get the app running and what that user needs to sign in (the user itself, in a
 local database), then start the job before the rest of their preparation (seeding test data), so
