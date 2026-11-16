@@ -235,6 +235,8 @@ All code must:
 - Every command accepts `--json`.
 - Exit codes are stable; they live in `src/cli/exit-codes.ts`. Add new ones, never renumber.
 - `screw-bugs findings <job-id> <file|->` is the CLI twin of `submit_findings`.
+- `screw-bugs schema <job|findings>` prints the JSON Schema of the file a caller writes (for
+  `run --spec`, or `findings`) on one line; `run --help` and `findings --help` point to it.
 - `screw-bugs accounts` lists the test accounts; `accounts sign-in <label> --url <url> [--about
   <text>]` opens a live view, prints its link (to stderr with `--json`) and waits until the person
   saves (exit 0) or cancels or leaves it (`SignInNeeded`, 9); never in CI. `accounts remove

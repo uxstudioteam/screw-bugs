@@ -1,10 +1,12 @@
-import { Console, Data, Duration, Effect, Option, Path } from 'effect';
+import { Console, Data, Duration, Effect, Option, Path, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import {
   type CaseStatus,
   type DoctorReport,
+  Findings,
   type JudgedLedger,
   judgedLedger,
+  NewJobSpec,
   summaryOf,
 } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
@@ -178,7 +180,9 @@ const run = Command.make(
   {
     json,
     spec: Flag.String('spec').pipe(
-      Flag.withDescription('JSON file with the job: url, plus optional cases and their steps'),
+      Flag.withDescription(
+        'JSON file with the job: {"version":1,"url":"http://localhost:3000","cases":[{"id":"home-loads","title":"Home page loads","steps":[{"action":"goto","url":"/"},{"action":"expectText","text":"Welcome"}]}]}. `screw-bugs schema job` prints its full JSON Schema: every field and step',
+      ),
       Flag.optional,
     ),
     url: Flag.String('url').pipe(
@@ -497,7 +501,7 @@ const findings = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
+    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input; `screw-bugs schema findings` prints its JSON Schema); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
   ),
 );
 
@@ -793,6 +797,31 @@ const accounts = accountsList.pipe(
   Command.withSubcommands([accountSignIn, accountRemove]),
 );
 
+/** The JSON files a caller writes for the CLI, by the name `schema` takes. */
+const FILE_SCHEMAS = { job: NewJobSpec, findings: Findings } as const;
+
+const schema = Command.make(
+  'schema',
+  {
+    json,
+    file: Argument.Literals('job|findings', ['job', 'findings'] as const),
+  },
+  // Always JSON, on one line (it is long, and read mostly by agents): --json is accepted like
+  // every command's, and changes nothing.
+  (flags) =>
+    Console.log(
+      JSON.stringify(
+        Schema.toStandardJSONSchemaV1(FILE_SCHEMAS[flags.file])['~standard'].jsonSchema.input({
+          target: 'draft-2020-12',
+        }),
+      ),
+    ),
+).pipe(
+  Command.withDescription(
+    'Print the JSON Schema of a file you write: job (for run --spec) or findings (for findings)',
+  ),
+);
+
 const mcp = Command.make('mcp', {}, () => serveMcp).pipe(
   Command.withDescription('Serve the screw-bugs MCP server over stdio, for coding agents'),
 );
@@ -829,6 +858,7 @@ export const root = Command.make('screw-bugs').pipe(
     report,
     walkthrough,
     findings,
+    schema,
     stub('share', 'Share a report through Screw Bugs Cloud'),
     runs,
     analytics,
