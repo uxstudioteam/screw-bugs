@@ -125,7 +125,18 @@ Without a write-up the report still renders from the run alone.
 
 `run_status` takes a `jobId` and an optional `waitSeconds` (0–60, default 0): if the run is still
 queued or running, it waits up to that long for the run to end before replying. It rereads the
-ledger, so it also works for runs started by another process. Once the run has ended, its reply is
+ledger, so it also works for runs started by another process. While the run is still going, the
+reply says which case and step it is on, then gives the run folder, `ledger.json` and its live page
+(see [Following a run](#following-a-run)):
+
+```text
+Job 20261029-104857-3f9a01c2 is running case 2 of 3 (reply-maya), step 4 (click): 0 passed, 1 failed, 0 blocked, 1 not verified; follow it as it runs in live.html (the URL below).
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2
+/path/to/project/.screw-bugs/runs/20261029-104857-3f9a01c2/ledger.json
+http://127.0.0.1:41234/20261029-104857-3f9a01c2/live.html
+```
+
+Once the run has ended, its reply is
 the counts, then a compact evidence pack: two lines per case (cases that did not pass first), the
 status and reason, then the deciding step and when it ran, the screenshot IDs, the timecodes (ms
 into the session video) a write-up may use, where the page was, HTTP errors, the visible text
@@ -776,8 +787,9 @@ Runs go to `.screw-bugs/runs/<job-id>/` in your project: `job.json`, `ledger.jso
 reason of every case, and when each case and step ran in the video), `evidence/` (screenshots, each
 with a `.json` file of the page state at that moment), `video/` (one video per session),
 `evidence.json` (the evidence pack), `findings.json` and `annotated/` (once an agent submitted a
-write-up), `report.html` (or `report-interrupted.html`; see [Report](#report)) and
-`walkthrough.html` (see [Walkthrough](#walkthrough)). The folder
+write-up), `live.html` (see [Following a run](#following-a-run)), `report.html` (or
+`report-interrupted.html`; see [Report](#report)) and `walkthrough.html` (see
+[Walkthrough](#walkthrough)). The folder
 ignores itself in git.
 
 Besides screenshot steps and the page when a case stopped, a case gets a screenshot at each step
@@ -806,6 +818,23 @@ wakes, so `status` and `run_status` write a report showing it errored, `report-i
 only once the heartbeat is 10 minutes old. They never write or remove `report.html`: only the run
 itself writes that. If the process comes back anyway, its `report.html` takes precedence, and it
 deletes the interrupted report once it has written its own.
+
+### Following a run
+
+While a run is going, it writes `live.html` into its folder: a page to watch it on, with the
+counts, every case (passed, failed, blocked, running or pending) and the case and step it is on.
+The run writes it when it starts and again with every write of `ledger.json` (when a case ends,
+and every 5 seconds with its heartbeat), and the page reloads itself every 3 seconds. `ledger.json`
+keeps where the run is as `progress` (`{ "case": 2, "step": 4, "kind": "click" }`), saved with
+those writes, so it may be a few seconds behind. When the run ends, its last write of `live.html`
+stops the reloading and links `report.html` (and `walkthrough.html`). If the run's process dies,
+the page's "last updated" time stops moving; `status` and `run_status` then report the run as
+errored and give its interrupted report, as above.
+
+`run_status` and `status` give its URL while the run is going (its path when there is no URL, see
+[Viewing reports](#viewing-reports); with `--json`, `livePath` and `liveUrl`), and say which case
+and step the run is on in their first sentence. `live.html` is never the report: the
+report rules below do not change.
 
 ### Report
 
@@ -948,12 +977,13 @@ Browsers built into coding tools, such as Cursor's browser or the browser pane o
 desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. Use a URL instead:
 
 - From an agent, `run_status` (and `submit_findings`) give the report's URL (and the
-  walkthrough's) in place of its path. The MCP server starts a small local server for this the first time it has a report to give,
+  walkthrough's, or while the run is going, its `live.html`'s) in place of its path. The MCP server starts a small local server for this the first time it has a report to give,
   and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
   replies then give the paths.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
-  `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`). They use the
+  `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
+  a running run's `live.html` (`liveUrl` beside `livePath`). They use the
   project's report server when one is up (an MCP server's, say); otherwise they start one in the
   background, which keeps serving after the command ends and stops on its own after 30 minutes
   without a request (an MCP server of the project then takes its port over). A command waits at

@@ -65,6 +65,19 @@ export const BrowserRecord = Schema.Struct({
 });
 export type BrowserRecord = typeof BrowserRecord.Type;
 
+/**
+ * Where a running job is: the case (1-based, in job order) and, once it started one, the step
+ * running in it, numbered as `CaseEntry.step` numbers steps (0 is the opening navigation), with
+ * its action (`click`). Saved with the heartbeat and when a case ends, so it may be a few seconds
+ * behind; only a running ledger has it.
+ */
+export const RunProgress = Schema.Struct({
+  case: Schema.Int,
+  step: Schema.optionalKey(Schema.Int),
+  kind: Schema.optionalKey(Schema.String),
+});
+export type RunProgress = typeof RunProgress.Type;
+
 /** The running record of every case in a job; the source of truth for status and reports. */
 export const CaseLedger = Schema.Struct({
   jobId: JobId,
@@ -89,6 +102,8 @@ export const CaseLedger = Schema.Struct({
   sessions: Schema.optionalKey(Schema.Array(Session)),
   /** The screw-bugs version that ran the job. */
   version: Schema.optionalKey(Schema.String),
+  /** Where the job is while it runs (see `RunProgress`). */
+  progress: Schema.optionalKey(RunProgress),
 });
 export type CaseLedger = typeof CaseLedger.Type;
 
@@ -184,6 +199,12 @@ export const runFiles = {
    * `report.html`, by whoever writes that, never by itself or with `report-interrupted.html`.
    */
   walkthrough: 'walkthrough.html',
+  /**
+   * The page a person watches a run on while it goes: written only by the run, when it starts and
+   * with every ledger write, refreshing itself while the run is going; its last write links the
+   * report (and the walkthrough). Never the report, and nothing else reads it.
+   */
+  live: 'live.html',
   evidenceDir: 'evidence',
   /** The evidence pack of an ended run, written by the run. */
   evidence: 'evidence.json',
@@ -292,4 +313,20 @@ export type JudgedLedger = Omit<CaseLedger, 'cases'> & {
 export const judgedLedger = (ledger: CaseLedger, findings: Findings | undefined): JudgedLedger => {
   const failures = agentFailures(findings);
   return { ...ledger, cases: ledger.cases.map((entry) => judgedCase(entry, failures)) };
+};
+
+/**
+ * Where a running job is, in words: `case 2 of 3 (reply-maya), step 4 (click)`, or without the
+ * step before its case started one. Undefined unless the ledger is running and has a progress
+ * that names one of its cases.
+ */
+export const progressText = (ledger: Pick<CaseLedger, 'state' | 'cases' | 'progress'>) => {
+  const { progress } = ledger;
+  if (ledger.state !== 'running' || progress === undefined) return undefined;
+  const entry = ledger.cases[progress.case - 1];
+  if (entry === undefined) return undefined;
+  const where = `case ${progress.case} of ${ledger.cases.length} (${entry.id})`;
+  return progress.step === undefined
+    ? where
+    : `${where}, step ${progress.step}${progress.kind !== undefined ? ` (${progress.kind})` : ''}`;
 };

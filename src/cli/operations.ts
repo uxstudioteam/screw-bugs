@@ -151,6 +151,11 @@ export interface RunResult {
    */
   readonly walkthroughPath: string | undefined;
   /**
+   * While the run is queued or running: its `live.html`, the page to watch it on, once the run
+   * wrote it. Only read: the run writes it.
+   */
+  readonly livePath: string | undefined;
+  /**
    * The ledger as results show it: each case's status after the agent's saved findings, if any
    * (see `judgedLedger`). `ledger` keeps the code's statuses.
    */
@@ -429,11 +434,22 @@ export class Operations extends Context.Service<
               ? yield* reportOf(jobId, ledger, writeReport)
               : undefined;
             const walkthroughPath = yield* walkthroughOf(jobId, reportPath);
+            const livePath =
+              ledger.state === 'queued' || ledger.state === 'running'
+                ? yield* storage
+                    .probe(jobId, runFiles.live, 0)
+                    .pipe(
+                      Effect.map((file) =>
+                        file === undefined ? undefined : storage.filePath(jobId, runFiles.live),
+                      ),
+                    )
+                : undefined;
             return {
               ledger,
               runDir: storage.runDir(jobId),
               reportPath,
               walkthroughPath,
+              livePath,
               judged: judgedLedger(ledger, findings),
             } satisfies RunResult;
           });

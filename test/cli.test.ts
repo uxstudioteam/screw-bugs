@@ -1056,6 +1056,65 @@ layer(NodeServices.layer)('cli', (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect('status of a running run says its case and step, and links its live.html', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const jobId = yield* Effect.gen(function* () {
+        const storage = yield* Storage;
+        const jobId = yield* storage.createRun({ version: 1, url: 'https://a.dev/' });
+        yield* storage.writeLedger({
+          jobId,
+          state: 'running',
+          heartbeatAt: DateTime.formatIso(yield* DateTime.now),
+          cases: [
+            { id: 'home', title: 'Home', status: 'passed', evidence: [] },
+            { id: 'reply-maya', title: 'Reply', status: 'not_verified', evidence: [] },
+          ],
+          progress: { case: 2, step: 4, kind: 'click' },
+        });
+        yield* storage.writeFile(jobId, 'live.html', '<p>Live</p>');
+        return jobId;
+      }).pipe(Effect.provide(storageAt(root)));
+      const runs = path.join(root, '.screw-bugs', 'runs');
+      const { base } = yield* startReportServer(runs, { port: 0 });
+      const links = ReportLinks.layer(root, { preferredPort: Number(new URL(base).port) }).pipe(
+        Layer.provide(
+          Layer.succeed(ReportServerLauncher, { launch: () => Effect.die('must not start') }),
+        ),
+      );
+      const { printed, run } = capturing();
+      const printedBy = (args: ReadonlyArray<string>) =>
+        run(exitCodeIn(root, args, { links })).pipe(Effect.map(() => printed.at(-1)!));
+      const liveUrl = `${base}/${jobId}/live.html`;
+      const lines = (yield* printedBy(['status', jobId])).split('\n');
+      expect(lines.find((line) => line.startsWith(`Job ${jobId}`))).toBe(
+        `Job ${jobId} is running case 2 of 2 (reply-maya), step 4 (click): 1 passed, 0 failed, ` +
+          '0 blocked, 1 not verified; follow it as it runs in live.html (the URL below).',
+      );
+      expect(lines.at(-1)).toBe(liveUrl);
+      const json = JSON.parse(yield* printedBy(['status', jobId, '--json']));
+      expect(json).toMatchObject({
+        livePath: path.join(runs, jobId, 'live.html'),
+        liveUrl,
+      });
+      expect(json.reportUrl).toBeUndefined();
+      // The report server serves it as it serves the other report files.
+      const page = yield* HttpClient.get(liveUrl).pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.provide(NodeHttpClient.layerNodeHttp),
+      );
+      expect(page).toBe('<p>Live</p>');
+
+      // Once its process is gone, the run reads as errored: no live page, no progress.
+      yield* TestClock.adjust(HEARTBEAT_STALE_MS + 1);
+      const gone = JSON.parse(yield* printedBy(['status', jobId, '--json']));
+      expect(gone.livePath).toBeUndefined();
+      expect(gone.liveUrl).toBeUndefined();
+      expect(yield* printedBy(['status', jobId])).not.toContain('live.html');
+    }).pipe(Effect.scoped),
+  );
+
   /** A run left running by a process that stopped beating at the current test time. */
   const runLeftBehind = (root: string) =>
     Effect.gen(function* () {
@@ -1387,6 +1446,7 @@ layer(NodeServices.layer)('cli', (it) => {
       let renders = 0;
       const failing = Layer.succeed(ReportRenderer, {
         walkthrough: () => '<p>Walkthrough</p>',
+        live: () => '<p>Live</p>',
         html: () => {
           renders += 1;
           throw new Error('disk full');

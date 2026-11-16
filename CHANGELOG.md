@@ -26,6 +26,15 @@ All notable changes to screw-bugs are listed here. The format follows
   in a reply, so an agent calls once without `waitSeconds` to get it, then again to wait. While it
   waits, a client that asked for progress gets a progress notification with the link every 15
   seconds.
+- Watch a run while it is going: the run writes `live.html` into its folder when it starts and
+  with every ledger write, showing the counts, every case (running and pending ones too) and the
+  case and step it is on, and reloading itself every 3 seconds. When the run ends, it links the
+  report and the walkthrough. `run_status` and `screw-bugs status` give its URL on the report
+  server for a running run (its path when there is no URL; `--json`: `livePath`, `liveUrl`).
+- A running run's `run_status` and `screw-bugs status` say which case and step it is on: `Job …
+  is running case 2 of 3 (reply-maya), step 4 (click): 0 passed, 1 failed, 0 blocked, 1 not
+  verified; follow it as it runs in live.html (the URL below).` `ledger.json` keeps it as
+  `progress`, saved with the heartbeat and each case's end.
 
 ### Changed
 

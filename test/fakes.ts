@@ -431,6 +431,25 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
   });
 };
 
+/**
+ * Every case starts, but a click never ends, so a run stays busy on the first click step until it
+ * is interrupted.
+ */
+export const browserHangingOnClick = (site: FakeSite) =>
+  Layer.succeed(Browser, {
+    detect: Effect.succeed(chrome),
+    videoSupport: Effect.succeed({ ok: true } as const),
+    stillVideo: () => Effect.succeed(undefined),
+    open: () =>
+      Effect.succeed({
+        info: chrome,
+        newSession: () => fakeSession({ ...fakePage(site), click: () => Effect.never }),
+      }),
+    deviceLabel: fakeDeviceLabel,
+    annotate: fakeAnnotate([]),
+    signIn: () => Effect.die('No sign-in browser in this test'),
+  });
+
 export const BrowserFound = browserWith({});
 
 /** A browser that is there, on a machine that cannot record video (no Playwright ffmpeg). */

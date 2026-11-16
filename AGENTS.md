@@ -60,6 +60,14 @@ All code must:
   walkthrough plays it), then the report, then the walkthrough when the run has one, each as its
   URL, see below). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
+- `run_status` (and `screw-bugs status`) for a queued or running run: the counts sentence, which
+  for a running run with a `progress` says where it is (`Job … is running case 2 of 3
+  (reply-maya), step 4 (click): 0 passed, 1 failed, 0 blocked, 1 not verified`), and once the run
+  wrote its `live.html` ends `; follow it as it runs in live.html (the URL below).` (`(the path
+  below)` when there is no URL); then the run folder and `ledger.json`, then `live.html` on its own
+  line as its URL on the report server like the report (below), its path when there is none
+  (`status --json`: `livePath` and `liveUrl`). Only while the ledger reads queued or running: a run
+  whose process is gone reads errored and gets its reports as below, never `live.html`.
 - A second documented exception: `start_run` (and `screw-bugs run`) whose upload files are
   missing or unusable starts nothing and lists the files needed. First line: the count sentence;
   then at most 10 lines `- <path> (<type>): <why>` (`(<type>, type check skipped on purpose)` for a
@@ -237,6 +245,20 @@ All code must:
   (`framePoint`). Recording never changes how an action behaves, whether it passes,
   its error or its timing, nor anything the page can observe: it never scrolls, measures or sends
   input.
+- `live.html` (`runFiles.live`, `renderLivePage`): the page a person watches a run on while it
+  goes. Only the run writes it: when it starts and with every ledger write (each case's end and
+  the heartbeat), just before the ledger, from that ledger: the counts, every case (running and
+  pending ones too) and the case and step it is on. While the run goes it reloads itself
+  (`LIVE_REFRESH_S`, a meta refresh; no script); its last write, after the report, stops that and
+  links `report.html` and `walkthrough.html` when they were written. A failed write changes nothing
+  else. It is never the report: no rule about `report.html`, `report-interrupted.html` or
+  `walkthrough.html` depends on it, read paths never write it, and a run whose process died leaves
+  it as it was (its "last updated" time stops moving). The report server serves it like the other
+  report files.
+- Where a running job is (`CaseLedger.progress`: the case, and the step as `CaseEntry.step`
+  numbers steps with its action) is told by `runCase` (`onStep`) and saved only with the next
+  ledger write (the heartbeat, a case's end, which names the next case without a step), never in a
+  write of its own. Only a running ledger has it; `withLiveness` drops it.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it

@@ -293,11 +293,22 @@ const oneLine = (text: string, max = 100): string => {
 const status = Command.make('status', { json, jobId: Argument.String('job-id') }, (flags) =>
   handle(flags.json)(
     Effect.gen(function* () {
-      const { ledger, judged, job, runDir, reportPath, walkthroughPath, evidence, evidencePath } =
-        yield* (yield* Operations).runStatus(flags.jobId);
+      const {
+        ledger,
+        judged,
+        job,
+        runDir,
+        reportPath,
+        walkthroughPath,
+        livePath,
+        evidence,
+        evidencePath,
+      } = yield* (yield* Operations).runStatus(flags.jobId);
       const { instructions, title } = job.spec;
       const summary = summaryOf(job.spec);
       const links = yield* pageLinks({ reportPath, walkthroughPath });
+      // While the run is going: the page to follow it on.
+      const live = yield* pageLink(livePath);
       yield* flags.json
         ? printJson({
             ok: true,
@@ -312,19 +323,22 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             reportPath,
             walkthroughPath,
             ...urlFields(links),
+            livePath,
+            liveUrl: live?.url,
           })
         : Console.log(
             [
               ...(title?.trim() ? [`Title: ${oneLine(title)}`] : []),
               `Summary: ${oneLine(summary.text)}`,
               ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
-              countsSentence(judged, links.walkthrough?.kind),
+              countsSentence(judged, links.walkthrough?.kind, live?.kind),
               ...(ledger.error ? [ledger.error] : []),
               ...formatEvidence(judged, evidence),
               runDir,
               ...(evidencePath ? [evidencePath] : []),
               ...(links.report ? [links.report.link] : []),
               ...(links.walkthrough ? [links.walkthrough.link] : []),
+              ...(live ? [live.link] : []),
             ].join('\n'),
           );
     }),

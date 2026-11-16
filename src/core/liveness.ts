@@ -59,7 +59,9 @@ export const withLiveness = (ledger: CaseLedger, nowMs: number): CaseLedger => {
   if (ledger.state !== 'queued' && ledger.state !== 'running') return ledger;
   const beat = ledger.heartbeatAt === undefined ? Number.NaN : Date.parse(ledger.heartbeatAt);
   if (nowMs - beat <= HEARTBEAT_STALE_MS) return ledger;
-  return { ...ledger, state: 'errored', error: PROCESS_GONE, cases: markUnreached(ledger.cases) };
+  // Where it was is no longer where it is: only a running ledger has a progress.
+  const { progress: _, ...rest } = ledger;
+  return { ...rest, state: 'errored', error: PROCESS_GONE, cases: markUnreached(ledger.cases) };
 };
 
 /**
