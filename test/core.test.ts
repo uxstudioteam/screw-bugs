@@ -917,6 +917,50 @@ describe('frames, waitFor and scroll', () => {
     }),
   );
 
+  it.effect('hovers over an element, then measures and shows what it revealed', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const shown = { shown: 1 };
+      const page = fakePage(
+        {
+          ...site,
+          elements: [...(site.elements ?? []), 'text "Hi there"'],
+          onScreen: { 'text "Hi there"': shown },
+        },
+        log,
+      );
+      const entry = yield* runCase(
+        page,
+        {
+          id: 'c',
+          title: 'C',
+          steps: [
+            { action: 'hover', target: { text: 'Hi there' }, timeoutMs: 2_000 },
+            { action: 'click', target: { role: 'button', name: 'Sign in' } },
+          ],
+        },
+        caseOptions(),
+      );
+      expect(entry.status).toBe('passed');
+      // The step's screenshot comes after the hover, as for a fill: what the hover showed.
+      const hovered = log.indexOf('hover text "Hi there" (timeout 2000)');
+      expect(hovered).toBeGreaterThan(-1);
+      const shot = log.findIndex((line) => line.includes('step1-hover'));
+      expect(shot).toBeGreaterThan(hovered);
+      const [, hover] = entry.steps ?? [];
+      // No time and no point: the browser's own mouse moves could not be told from it.
+      expect(hover?.action).toEqual({ kind: 'hover' });
+      expect(hover?.onScreen).toEqual(shown);
+      expect(entry.shots?.[0]).toMatchObject({ name: 'step1-hover', step: 1 });
+
+      // One that is not there blocks the case.
+      const missing = yield* runSteps([{ action: 'hover', target: { text: 'Nowhere' } }]);
+      expect(missing.status).toBe('blocked');
+      expect(missing.reason).toContain('Step 1 (hover text "Nowhere")');
+      expect(missing.shots?.some((s) => s.name === 'step1-hover')).toBe(false);
+    }),
+  );
+
   it.effect('records how checked and clicked elements showed, without changing the status', () =>
     Effect.gen(function* () {
       const log: Array<string> = [];

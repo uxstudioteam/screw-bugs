@@ -128,7 +128,7 @@ All code must:
 - How a step's element showed on the screen (`OnScreen`: how much of it was on the screen after
   clipping, and whether it was clipped, covered, off screen or faded out) is measured by code for
   every check of an element or text that held (waitFor visible, expectText, expectLink), before a
-  click and after a fill. It is recorded on the step, listed in `evidence.json` with the step's
+  click and after a fill or a hover. It is recorded on the step, listed in `evidence.json` with the step's
   screenshot ID and flagged in `run_status`, for the agent to compare with the screenshot. It
   never changes a status. A check scrolls the page to an element that only the page's own
   scrolling keeps away, as the step's screenshot does next; an action's measurement does not

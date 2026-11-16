@@ -182,6 +182,13 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         }),
         Effect.as(fakeTrace(true)),
       ),
+    hover: (target, wait) =>
+      find(target).pipe(
+        Effect.map((name) => {
+          log.push(`hover ${name}${waited(wait)}`);
+          return {};
+        }),
+      ),
     fill: (target, _value, wait) =>
       find(target).pipe(
         Effect.map((name) => {

@@ -316,6 +316,15 @@ export const Step = Schema.Union([
       'window, the case fails. Later steps act on this page, not a new tab.',
   }),
   Schema.Struct({
+    action: Schema.Literal('hover'),
+    target: Target,
+    timeoutMs: timeoutMs('for the element (default 5000)'),
+  }).annotate({
+    description:
+      'Move the pointer over an element, for controls that only show on hover, such as a ' +
+      "message's Reply button. The pointer stays there until the next action moves it.",
+  }),
+  Schema.Struct({
     action: Schema.Literal('fill'),
     target: Target,
     value: Schema.String,

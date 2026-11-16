@@ -169,8 +169,9 @@ export interface TextScope {
 export interface ActionTrace {
   /**
    * How long after the operation was called it acted, in ms: when the browser dispatched the
-   * click or the key to the page, or the load started. Missing when that was not seen, and for a
-   * fill or files set on a file input directly (a page can make their edits itself).
+   * click or the key to the page, or the load started. Missing when that was not seen, for a
+   * fill or files set on a file input directly (a page can make their edits itself), and for a
+   * hover (see `StepAction.atMs`).
    */
   readonly afterMs?: number | undefined;
   /**
@@ -211,13 +212,19 @@ export interface UploadSource {
  */
 export interface BrowserPage {
   /**
-   * goto, reload, click, fill, upload and press fail only when the action itself could not be
+   * goto, reload, click, hover, fill, upload and press fail only when the action itself could not be
    * performed. What the documents they load come to is judged by `settle`. Each says when it
    * acted and, for an element, where (see `ActionTrace`).
    */
   readonly goto: (url: string, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   readonly reload: (wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   readonly click: (target: Target, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
+  /**
+   * Moves the mouse over `target` (waiting for it like `click` does, and scrolling it into view),
+   * so the page's own hover styles and handlers run; the mouse stays there until the next action
+   * moves it. Records no time or point (see `StepAction.atMs`).
+   */
+  readonly hover: (target: Target, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   readonly fill: (
     target: Target,
     value: string,
@@ -274,7 +281,7 @@ export interface BrowserPage {
    * How `target` shows on the screen now (see `OnScreen`), for the step's record; never changes
    * what the step decided. For a `check` (a step that held: waitFor visible, expectText,
    * expectLink), the best of its visible matches, scrolling the page to one that only the page's
-   * scrolling keeps off the screen, as a person would. For an `act` (a click or fill), the match
+   * scrolling keeps off the screen, as a person would. For an `act` (a click, hover or fill), the match
    * the action takes, as it is: the action scrolls to it, through anything that scrolls. While it
    * does not show, it is measured again for a few seconds (at most `wait`'s timeout, after one
    * whole look at the first match), for what is still moving into place. Undefined when nothing matches visibly or it could not be measured. Never fails.

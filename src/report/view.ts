@@ -116,6 +116,8 @@ export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
       return [t('Reload the page')];
     case 'click':
       return [t('Click '), ...targetParts(step.target)];
+    case 'hover':
+      return [t('Hover over '), ...targetParts(step.target)];
     case 'fill':
       return step.value === ''
         ? [t('Clear '), ...targetParts(step.target)]

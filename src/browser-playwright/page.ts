@@ -1907,6 +1907,22 @@ const pageOperations = (
         return yield* tracedAfterPause(began, dispatched, true);
       }),
 
+    hover: (target, wait) =>
+      Effect.gen(function* () {
+        const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;
+        const locator = yield* element(target, timeout);
+        // Not watched: a page can make trusted mouse moves happen itself (see
+        // `StepAction.atMs`), so a hover records no time or point.
+        yield* attempt(
+          () => locator.hover({ timeout }),
+          (error) =>
+            isTimeout(error)
+              ? `The element was found but the mouse could not be moved over it within ${seconds(timeout)}.`
+              : firstLine(error),
+        );
+        return {} satisfies ActionTrace;
+      }),
+
     fill: (target, value, wait) =>
       Effect.gen(function* () {
         const timeout = wait?.timeoutMs ?? ACTION_TIMEOUT_MS;

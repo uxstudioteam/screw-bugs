@@ -355,6 +355,8 @@ const StartRunInput = Schema.Struct({
         '{"action":"goto","url":"/login"}, ' +
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
         '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
+        '{"action":"hover","target":{"text":"Hi there"}} (moves the pointer over it, for controls ' +
+        "that only show on hover, such as a message's Reply button; it stays there), " +
         '{"action":"press","key":"Enter"}, {"action":"expectText","text":"Welcome"}, ' +
         '{"action":"expectNoText","text":"Acme"} (passes when it does not show as text, image ' +
         'alt text or ARIA label, in the page and its frames, or with frame or target only there), ' +
