@@ -77,13 +77,13 @@ All code must:
   `start_run`'s optional `waitSeconds` (0–`MAX_SIGN_IN_WAIT_SECONDS`, 600; default 0) first
   waits that long for the person to save that sign-in (the `SignInHandle` that `SignIns.begin`
   gave, bound to that sign-in and never to one that replaced it; never polling files). The time
-  counts from the call, opening the sign-in included; the opening is never cut short (every reply
+  counts from the call (its checks before the sign-in and the opening included); the opening is never cut short (every reply
   needs its link), but no save is waited for past the deadline. On a save it checks the session
   again and starts as if called afresh (a normal `start_run` reply);
   on a cancel it replies `Nothing was started: the sign-in to test account "<label>" (<about>)
   was cancelled. Start the same job again only if the user wants to sign in; it gives a new
   link.` and `accounts.json`; when the time runs out (or the sign-in was left idle) it first lets a
-  save in progress finish (`SignInHandle.outcome`) and checks the session once more, starting the
+  save in progress finish (`SignInHandle.outcome`, for at most `SAVE_SETTLE`, 5 s) and checks the session once more, starting the
   run when it is saved by then; otherwise it replies as without a wait, with the link of the
   sign-in it waited on while that is still open (never opening another), `<why>` ending `, and the user did not save one within <N> seconds` and the
   sentence `…, then start the same job again, with waitSeconds to wait for the save.` A reply is

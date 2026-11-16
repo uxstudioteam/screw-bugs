@@ -17,12 +17,18 @@ import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
 import { formatDoctor, formatStatus, makeMcpServer } from '../src/cli/mcp.js';
-import { MAX_SIGN_IN_WAIT_SECONDS, Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
+import {
+  MAX_SIGN_IN_WAIT_SECONDS,
+  Operations,
+  SAVE_SETTLE,
+  STATUS_POLL_MS,
+} from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { ReportServer } from '../src/cli/report-server.js';
 import { type SignInOutcome, SignIns } from '../src/cli/sign-in.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
 import {
+  Browser,
   Engine,
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_STALE_MS,
@@ -1087,15 +1093,21 @@ layer(platform)('MCP server', (it) => {
    * clock), its wait ends with
    * whatever the test puts in `outcome`, and `begins` lists every sign-in asked for. With
    * `saving`, the sign-in has a save in progress until the test completes it: how it ended is
-   * known only then.
+   * known only then. With `preflight`, the checks before the sign-in (video support) take that
+   * long on the test clock.
    */
   const withSignIn = (
-    options: { readonly opening?: Duration.Input; readonly saving?: Deferred.Deferred<void> } = {},
+    options: {
+      readonly opening?: Duration.Input;
+      readonly saving?: Deferred.Deferred<void>;
+      readonly preflight?: Duration.Input;
+    } = {},
   ) =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
       const asked = yield* Deferred.make<void>();
       const begun = yield* Deferred.make<string>();
+      const checking = yield* Deferred.make<void>();
       const outcome = yield* Deferred.make<SignInOutcome>();
       const begins: Array<string> = [];
       const link = 'http://127.0.0.1:43210/tok/';
@@ -1127,7 +1139,24 @@ layer(platform)('MCP server', (it) => {
         Layer.provide(Engine.layer),
         Layer.provideMerge(
           Layer.mergeAll(
-            browserHangingAfterFirstPage({}),
+            options.preflight === undefined
+              ? browserHangingAfterFirstPage({})
+              : Layer.effect(
+                  Browser,
+                  Effect.gen(function* () {
+                    const browser = yield* Browser;
+                    return {
+                      ...browser,
+                      // Asleep before the test hears the checks began, so it can move the clock.
+                      videoSupport: Effect.forkChild(Effect.sleep(options.preflight!)).pipe(
+                        Effect.tap(() => Effect.yieldNow),
+                        Effect.tap(() => Deferred.succeed(checking, undefined)),
+                        Effect.flatMap(Fiber.join),
+                        Effect.andThen(browser.videoSupport),
+                      ),
+                    };
+                  }),
+                ).pipe(Layer.provide(browserHangingAfterFirstPage({}))),
             storageAt(root),
             AccountBookLocal(root),
             NotifierSilent,
@@ -1137,7 +1166,7 @@ layer(platform)('MCP server', (it) => {
         Layer.provideMerge(platform),
       );
       const accounts = (yield* Path.Path).join(root, '.screw-bugs', 'accounts.json');
-      return { root, asked, begun, outcome, begins, app, accounts };
+      return { root, asked, begun, checking, outcome, begins, app, accounts };
     });
 
   const trialJob = {
@@ -1307,6 +1336,51 @@ layer(platform)('MCP server', (it) => {
           expect(yield* ops.listRuns(10)).toHaveLength(1);
         }).pipe(Effect.provide(app));
       }),
+  );
+
+  it.effect('start_run with waitSeconds does not wait past the deadline for a stalled save', () =>
+    Effect.gen(function* () {
+      // A save that never finishes: the session is not written and the sign-in never says so.
+      const saving = yield* Deferred.make<void>();
+      const { begun, begins, app, accounts } = yield* withSignIn({ saving });
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const call = yield* ops
+          .startRun({ spec: trialJob }, waitFor(60))
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(begun);
+        yield* TestClock.adjust('60 seconds');
+        expect(call.pollUnsafe()).toBeUndefined();
+        // The save in progress gets SAVE_SETTLE to finish, and no longer.
+        yield* TestClock.adjust(SAVE_SETTLE);
+        const failure = yield* Fiber.join(call);
+        expect(failure.reason).toBe('sign_in_needed');
+        expect(failure.paths).toEqual(['http://127.0.0.1:43210/tok/', accounts]);
+        expect(begins).toEqual(['trial-user']);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run with waitSeconds counts its checks before the sign-in in its wait', () =>
+    Effect.gen(function* () {
+      const { begun, checking, begins, app } = yield* withSignIn({ preflight: '30 seconds' });
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const call = yield* ops
+          .startRun({ spec: trialJob }, waitFor(60))
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(checking);
+        yield* TestClock.adjust('30 seconds');
+        yield* Deferred.await(begun);
+        yield* TestClock.adjust('29 seconds');
+        expect(call.pollUnsafe()).toBeUndefined();
+        // Sixty seconds after the call, the checks included, not sixty after the sign-in opened.
+        yield* TestClock.adjust('1 second');
+        const failure = yield* Fiber.join(call);
+        expect(failure.reason).toBe('sign_in_needed');
+        expect(begins).toEqual(['trial-user']);
+      }).pipe(Effect.provide(app));
+    }),
   );
 
   it.effect('start_run with waitSeconds looks for a session once more when the time runs out', () =>

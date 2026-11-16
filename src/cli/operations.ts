@@ -70,6 +70,13 @@ export const MAX_WAIT_SECONDS = 60;
  */
 export const MAX_SIGN_IN_WAIT_SECONDS = 600;
 
+/**
+ * How long, once a sign-in wait's time is up, a save already in progress may take to finish and
+ * count. A save that takes longer (a stalled disk, a browser not answering) is not waited for: the
+ * call looks for a session once more and replies with the link.
+ */
+export const SAVE_SETTLE = Duration.seconds(5);
+
 /** A sign-in `startRun` waits for: the account, and the link the person signs in at. */
 export interface SignInWait {
   readonly label: string;
@@ -597,11 +604,13 @@ export class Operations extends Context.Service<
             readonly waitSeconds?: number | undefined;
             readonly onSignInWait?: ((wait: SignInWait) => Effect.Effect<void>) | undefined;
           },
+          /** When the call began (ms): its checks before this count against the wait too. */
+          since: number,
         ) =>
           Effect.gen(function* () {
             const mode = options.signIn ?? 'command';
             const waitSeconds = options.waitSeconds ?? 0;
-            const deadline = (yield* Clock.currentTimeMillis) + waitSeconds * 1000;
+            const deadline = since + waitSeconds * 1000;
             const left = Clock.currentTimeMillis.pipe(
               Effect.map((now) => Duration.millis(Math.max(0, deadline - now))),
             );
@@ -641,8 +650,15 @@ export class Operations extends Context.Service<
                   ? (self) => self
                   : (self) => Effect.raceFirst(self, waiting.pipe(Effect.andThen(Effect.never))),
               );
-              // At the deadline, a save in progress finishes first and counts.
-              const outcome = Option.isSome(ended) ? ended.value : yield* signIn.outcome;
+              // At the deadline, a save in progress finishes first and counts, if it does so within
+              // SAVE_SETTLE; one that stalls is treated as not done (the look below may still
+              // find its session).
+              const outcome = Option.isSome(ended)
+                ? ended.value
+                : yield* signIn.outcome.pipe(
+                    Effect.timeoutOption(SAVE_SETTLE),
+                    Effect.map(Option.getOrUndefined),
+                  );
               if (outcome === 'cancelled')
                 return yield* new Failure({
                   code: ExitCode.SignInNeeded,
@@ -708,6 +724,8 @@ export class Operations extends Context.Service<
 
           startRun: (input, options) =>
             Effect.gen(function* () {
+              // waitSeconds counts from here: the checks before a sign-in is opened count too.
+              const since = yield* Clock.currentTimeMillis;
               const config = yield* platform(loadConfig(projectRoot));
               if (!config && options.requireConfig) return yield* missingConfig(projectRoot);
               const fromSpec = Predicate.isObject(input.spec) ? input.spec : {};
@@ -745,6 +763,7 @@ export class Operations extends Context.Service<
                   .startRun(spec, { uploads: uploads.sources })
                   .pipe(Effect.catchTag('StorageFailed', (e) => Effect.fail(storageFailure(e)))),
                 options,
+                since,
               );
               return { jobId, runDir: storage.runDir(jobId) };
             }),
