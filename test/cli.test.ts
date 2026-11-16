@@ -349,6 +349,7 @@ layer(NodeServices.layer)('cli', (it) => {
         maximum: 180_000,
       });
       expect(job.description).toContain('case IDs are unique');
+      expect(job.description).toContain('UTF-16');
       expect(yield* exitCodeIn(root, ['schema', 'nope'])).toBe(ExitCode.Usage);
     }),
   );

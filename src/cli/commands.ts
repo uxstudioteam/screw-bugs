@@ -817,13 +817,15 @@ const FILE_SCHEMAS = {
   job: SpecFile.annotate({
     description:
       'A job for `screw-bugs run --spec`. Checked when it runs, beyond this schema: case IDs are ' +
-      'unique, also ignoring case; url is http or https; upload paths stay inside the project. ' +
-      'An error names the field to fix.',
+      'unique, also ignoring case; url is http or https; upload paths stay inside the project; ' +
+      'lengths count UTF-16 code units, as JavaScript does, so an emoji can count as 2. An error ' +
+      'names the field to fix.',
   }),
   findings: Findings.annotate({
     description:
       'A write-up for `screw-bugs findings`. Checked against the run when it is submitted, beyond ' +
-      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave. An error ' +
+      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave; ' +
+      'lengths count UTF-16 code units, as JavaScript does, so an emoji can count as 2. An error ' +
       'lists what to fix.',
   }),
 } as const;

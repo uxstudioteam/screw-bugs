@@ -31,10 +31,12 @@ export const AccountAbout = Schema.String.check(
             ? 'Must be one line'
             : undefined,
     {
-      toJsonSchema: () => ({
-        maxLength: ACCOUNT_ABOUT_MAX,
-        pattern: '^[^\\r\\n]*\\S[^\\r\\n]*$',
-      }),
+      // Approximate (looser): JSON Schema's maxLength counts characters, the filter counts
+      // UTF-16 code units, where an emoji can count as 2.
+      toJsonSchema: () => [
+        { maxLength: ACCOUNT_ABOUT_MAX, pattern: '^[^\\r\\n]*\\S[^\\r\\n]*$' },
+        true,
+      ],
     },
   ),
 ).annotate({
