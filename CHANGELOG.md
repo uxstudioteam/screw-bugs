@@ -18,6 +18,19 @@ All notable changes to screw-bugs are listed here. The format follows
   step plays; it records no cursor point or time (the browser sends trusted mouse moves of its own
   when a page moves under the pointer), and the cursor hides from then until the next click,
   also after a hover that failed or was blocked.
+- `start_run` takes `waitSeconds` (0–600, default 0). When the job's test account still needs a
+  sign-in, it waits up to that long for the user to press Save sign-in in the live view and then
+  starts the run, instead of the agent asking the user whether they are done. A cancelled sign-in
+  says so; when the time runs out, the reply gives the link again. The link reaches the user only
+  in a reply, so an agent calls once without `waitSeconds` to get it, then again to wait. While it
+  waits, a client that asked for progress gets a progress notification with the link every 15
+  seconds.
+
+### Changed
+
+- The `account` descriptions tell agents to read `.screw-bugs/accounts.json` first and, when the
+  account the cases need is not saved there, to start the job right away, before other
+  preparation, so the user can sign in while the agent prepares.
 
 ## [0.1.7] - 2026-11-13
 
