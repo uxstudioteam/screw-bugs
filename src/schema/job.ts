@@ -12,7 +12,9 @@ export type JobId = typeof JobId.Type;
 /** One short line of plain text: not blank, at most `max` characters. */
 export const ShortLine = (max: number, description?: string) =>
   Schema.String.check(
-    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank')),
+    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank'), {
+      toJsonSchema: () => ({ pattern: '\\S' }),
+    }),
     Schema.isMaxLength(max, { message: `Use at most ${max} characters` }),
   ).annotate({
     description: `${description ? `${description} ` : ''}One line, at most ${max} characters.`,
@@ -43,6 +45,8 @@ const Slug = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, {
     message:
       'Use 1-64 letters, digits, dots, dashes or underscores, starting with a letter or digit',
+    // Effect leaves isPattern out of JSON Schema; this puts it in.
+    toJsonSchema: () => ({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' }),
   }),
 );
 
@@ -76,6 +80,12 @@ const targetFields = {
   css: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'A CSS selector.' })),
 };
 
+/** {@link oneWay} in JSON Schema: exactly one way of finding the element, and name only with role. */
+const oneWayJson = {
+  oneOf: targetKeys.map((key) => ({ required: [key] })),
+  dependentRequired: { name: ['role'] },
+};
+
 const oneWay = (target: { readonly [K in (typeof targetKeys)[number] | 'name']?: string }) => {
   const set = targetKeys.filter((key) => target[key] !== undefined);
   if (set.length !== 1) return 'Set exactly one of role, text, label, alt or css';
@@ -99,10 +109,12 @@ export const FrameTarget = Schema.Struct({
   ),
 })
   .check(
-    Schema.makeFilter((target) =>
-      target.frame !== undefined
-        ? 'A frame cannot have its own frame; give frames inside frames as a list, outermost first'
-        : oneWay(target),
+    Schema.makeFilter(
+      (target) =>
+        target.frame !== undefined
+          ? 'A frame cannot have its own frame; give frames inside frames as a list, outermost first'
+          : oneWay(target),
+      { toJsonSchema: () => ({ ...oneWayJson, not: { required: ['frame'] } }) },
     ),
   )
   .annotate({
@@ -115,10 +127,12 @@ export type FrameTarget = typeof FrameTarget.Type;
 export const FramePath = Schema.Union([
   FrameTarget,
   Schema.Array(FrameTarget).check(
-    Schema.makeFilter((frames) =>
-      frames.length >= 1 && frames.length <= FRAME_DEPTH_MAX
-        ? undefined
-        : `Give 1-${FRAME_DEPTH_MAX} frames, outermost first`,
+    Schema.makeFilter(
+      (frames) =>
+        frames.length >= 1 && frames.length <= FRAME_DEPTH_MAX
+          ? undefined
+          : `Give 1-${FRAME_DEPTH_MAX} frames, outermost first`,
+      { toJsonSchema: () => ({ minItems: 1, maxItems: FRAME_DEPTH_MAX }) },
     ),
   ),
 ]).annotate({
@@ -133,7 +147,7 @@ export type FramePath = typeof FramePath.Type;
  * first visible one in page order is used. With `frame`, it is looked for inside that `<iframe>`.
  */
 export const Target = Schema.Struct({ ...targetFields, frame: Schema.optionalKey(FramePath) })
-  .check(Schema.makeFilter(oneWay))
+  .check(Schema.makeFilter(oneWay, { toJsonSchema: () => oneWayJson }))
   .annotate({
     description:
       'Exactly one of role (optionally with name), text, label, alt or css. The first visible match ' +
@@ -165,11 +179,21 @@ export const TIMEOUT_MAX_MS = 180_000;
 const timeoutMs = (what: string) =>
   Schema.optionalKey(
     // A plain number checked here, so a fraction gets the same plain error as one out of range.
-    Schema.Number.check(
-      Schema.makeFilter((ms) =>
-        Number.isInteger(ms) && ms >= TIMEOUT_MIN_MS && ms <= TIMEOUT_MAX_MS
-          ? undefined
-          : `timeoutMs must be a whole number of milliseconds from ${TIMEOUT_MIN_MS} to ${TIMEOUT_MAX_MS} (180 s)`,
+    // Finite, not Number: JSON has no NaN or Infinity, and Number's JSON Schema allows them as
+    // strings.
+    Schema.Finite.check(
+      Schema.makeFilter(
+        (ms) =>
+          Number.isInteger(ms) && ms >= TIMEOUT_MIN_MS && ms <= TIMEOUT_MAX_MS
+            ? undefined
+            : `timeoutMs must be a whole number of milliseconds from ${TIMEOUT_MIN_MS} to ${TIMEOUT_MAX_MS} (180 s)`,
+        {
+          toJsonSchema: () => ({
+            type: 'integer',
+            minimum: TIMEOUT_MIN_MS,
+            maximum: TIMEOUT_MAX_MS,
+          }),
+        },
       ),
     ).annotate({
       description: `Optional, ${TIMEOUT_MIN_MS}-${TIMEOUT_MAX_MS} ms: how long to wait ${what}.`,
@@ -304,10 +328,12 @@ export const Step = Schema.Union([
     target: Target,
     files: Schema.Array(UploadFile)
       .check(
-        Schema.makeFilter((files) =>
-          files.length >= 1 && files.length <= UPLOAD_FILES_MAX
-            ? undefined
-            : `Give 1-${UPLOAD_FILES_MAX} files`,
+        Schema.makeFilter(
+          (files) =>
+            files.length >= 1 && files.length <= UPLOAD_FILES_MAX
+              ? undefined
+              : `Give 1-${UPLOAD_FILES_MAX} files`,
+          { toJsonSchema: () => ({ minItems: 1, maxItems: UPLOAD_FILES_MAX }) },
         ),
       )
       .annotate({
@@ -354,10 +380,12 @@ export const Step = Schema.Union([
     timeoutMs: timeoutMs('for the page, frame or target to show something (default 5000)'),
   })
     .check(
-      Schema.makeFilter((step) =>
-        step.target !== undefined && step.frame !== undefined
-          ? 'With target, give the frame in the target itself'
-          : undefined,
+      Schema.makeFilter(
+        (step) =>
+          step.target !== undefined && step.frame !== undefined
+            ? 'With target, give the frame in the target itself'
+            : undefined,
+        { toJsonSchema: () => ({ not: { required: ['target', 'frame'] } }) },
       ),
     )
     .annotate({
@@ -396,11 +424,20 @@ export const Step = Schema.Union([
     ),
     by: Schema.optionalKey(
       // A plain number checked here, so a fraction gets the same plain error as one out of range.
-      Schema.Number.check(
-        Schema.makeFilter((px) =>
-          Number.isInteger(px) && px !== 0 && Math.abs(px) <= SCROLL_BY_MAX
-            ? undefined
-            : `by must be a whole number of pixels from -${SCROLL_BY_MAX} to ${SCROLL_BY_MAX}, not 0`,
+      Schema.Finite.check(
+        Schema.makeFilter(
+          (px) =>
+            Number.isInteger(px) && px !== 0 && Math.abs(px) <= SCROLL_BY_MAX
+              ? undefined
+              : `by must be a whole number of pixels from -${SCROLL_BY_MAX} to ${SCROLL_BY_MAX}, not 0`,
+          {
+            toJsonSchema: () => ({
+              type: 'integer',
+              minimum: -SCROLL_BY_MAX,
+              maximum: SCROLL_BY_MAX,
+              not: { const: 0 },
+            }),
+          },
         ),
       ).annotate({
         description: `Scroll the page, or with frame that frame, down this many CSS pixels (negative: up); at most ${SCROLL_BY_MAX}.`,
@@ -410,13 +447,21 @@ export const Step = Schema.Union([
     timeoutMs: timeoutMs('for the target or frame (default 5000)'),
   })
     .check(
-      Schema.makeFilter((step) => {
-        const set = (['target', 'to', 'by'] as const).filter((key) => step[key] !== undefined);
-        if (set.length !== 1) return 'Set exactly one of target, to or by';
-        if (step.target !== undefined && step.frame !== undefined)
-          return 'With target, give the frame in the target itself';
-        return undefined;
-      }),
+      Schema.makeFilter(
+        (step) => {
+          const set = (['target', 'to', 'by'] as const).filter((key) => step[key] !== undefined);
+          if (set.length !== 1) return 'Set exactly one of target, to or by';
+          if (step.target !== undefined && step.frame !== undefined)
+            return 'With target, give the frame in the target itself';
+          return undefined;
+        },
+        {
+          toJsonSchema: () => ({
+            oneOf: [{ required: ['target'] }, { required: ['to'] }, { required: ['by'] }],
+            not: { required: ['target', 'frame'] },
+          }),
+        },
+      ),
     )
     .annotate({
       description:
@@ -593,14 +638,28 @@ export const JobSpec = Schema.Struct({
   cases: Schema.optionalKey(
     Schema.Array(CaseSpec)
       .check(
-        Schema.makeFilter((cases) => {
-          const ids = cases.map((c) => c.id);
-          const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
-          if (duplicate !== undefined) return `Case ID "${duplicate}" is used twice`;
-          return cases[0]?.continue === true
-            ? `The first case, "${cases[0].id}", cannot continue: there is no case before it to continue from. Remove "continue" from it, or put the case that sets the page up before it`
-            : undefined;
-        }),
+        Schema.makeFilter(
+          (cases) => {
+            const ids = cases.map((c) => c.id);
+            const duplicate = ids.find((id, i) => ids.indexOf(id) !== i);
+            if (duplicate !== undefined) return `Case ID "${duplicate}" is used twice`;
+            return cases[0]?.continue === true
+              ? `The first case, "${cases[0].id}", cannot continue: there is no case before it to continue from. Remove "continue" from it, or put the case that sets the page up before it`
+              : undefined;
+          },
+          // Unique IDs have no JSON Schema form (uniqueItems compares whole cases); the first
+          // case's continue does.
+          {
+            toJsonSchema: () => [
+              {
+                prefixItems: [
+                  { not: { required: ['continue'], properties: { continue: { const: true } } } },
+                ],
+              },
+              true,
+            ],
+          },
+        ),
       )
       .annotate({
         description: 'Cases to run in order. Without cases, one "page loads" case runs.',

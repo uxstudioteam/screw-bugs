@@ -70,8 +70,9 @@ export const CaseFindings = Schema.Struct({
         'Leave it out when the case did what it should; minor issues go in didnt. It can never ' +
         'make a case pass.',
     ).check(
-      Schema.makeFilter((text) =>
-        /[\r\n]/.test(text) ? 'Use one line, with no line breaks' : undefined,
+      Schema.makeFilter(
+        (text) => (/[\r\n]/.test(text) ? 'Use one line, with no line breaks' : undefined),
+        { toJsonSchema: () => ({ pattern: '^[^\\r\\n]*$' }) },
       ),
     ),
   ),

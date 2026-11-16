@@ -813,7 +813,20 @@ const SpecFile = Schema.Struct({
 });
 
 /** The JSON files a caller writes for the CLI, by the name `schema` takes. */
-const FILE_SCHEMAS = { job: SpecFile, findings: Findings } as const;
+const FILE_SCHEMAS = {
+  job: SpecFile.annotate({
+    description:
+      'A job for `screw-bugs run --spec`. Checked when it runs, beyond this schema: case IDs are ' +
+      'unique, also ignoring case; url is http or https; upload paths stay inside the project. ' +
+      'An error names the field to fix.',
+  }),
+  findings: Findings.annotate({
+    description:
+      'A write-up for `screw-bugs findings`. Checked against the run when it is submitted, beyond ' +
+      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave. An error ' +
+      'lists what to fix.',
+  }),
+} as const;
 
 const schema = Command.make(
   'schema',
