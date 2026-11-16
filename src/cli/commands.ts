@@ -4,9 +4,9 @@ import {
   type CaseStatus,
   type DoctorReport,
   Findings,
+  JobSpec,
   type JudgedLedger,
   judgedLedger,
-  NewJobSpec,
   summaryOf,
 } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
@@ -797,8 +797,23 @@ const accounts = accountsList.pipe(
   Command.withSubcommands([accountSignIn, accountRemove]),
 );
 
+/**
+ * A `--spec` file as `run` reads it: `run` fills in `version` itself, and the URL may come from
+ * `--url` or `baseUrl` in screw-bugs.json instead, so neither is required here.
+ */
+const SpecFile = Schema.Struct({
+  ...JobSpec.fields,
+  version: Schema.optionalKey(JobSpec.fields.version),
+  url: Schema.optionalKey(
+    JobSpec.fields.url.annotate({
+      description:
+        'http or https URL of the app to test. Optional here when run gets --url, or screw-bugs.json has baseUrl.',
+    }),
+  ),
+});
+
 /** The JSON files a caller writes for the CLI, by the name `schema` takes. */
-const FILE_SCHEMAS = { job: NewJobSpec, findings: Findings } as const;
+const FILE_SCHEMAS = { job: SpecFile, findings: Findings } as const;
 
 const schema = Command.make(
   'schema',
