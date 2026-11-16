@@ -88,7 +88,34 @@ interface Pending {
   readonly done: Deferred.Deferred<SignInOutcome>;
   /** Ends it, after any input or save in progress (see `makeSignInApp`'s `lock`). */
   readonly end: (outcome: SignInOutcome) => Effect.Effect<void>;
+  /** Held while an input or a save is in progress (`makeSignInApp`'s `lock`). */
+  readonly steps: Semaphore.Semaphore;
 }
+
+/**
+ * One open sign-in, as `SignIns.begin` gave it: bound to that sign-in, never to whichever one its
+ * label has later (another origin's replaces it).
+ */
+export interface SignInHandle {
+  readonly link: string;
+  /** Waits for this sign-in to end. */
+  readonly done: Effect.Effect<SignInOutcome>;
+  /**
+   * How this sign-in ended, once any input or save in progress is over (a session that was
+   * written is then also reported saved); undefined while it is still open.
+   */
+  readonly outcome: Effect.Effect<SignInOutcome | undefined>;
+}
+
+/** The handle for an open sign-in. */
+const handleOf = (entry: Pending): SignInHandle => ({
+  link: entry.link,
+  done: Deferred.await(entry.done),
+  outcome: Effect.gen(function* () {
+    if (!(yield* Deferred.isDone(entry.done))) return undefined;
+    return yield* Deferred.await(entry.done);
+  }).pipe(Semaphore.withPermit(entry.steps)),
+});
 
 const randomToken = SecureRandom.SecureRandom.use((random) => random.randomBytes(32)).pipe(
   Effect.map(hex),
@@ -288,12 +315,11 @@ export class SignIns extends Context.Service<
   SignIns,
   {
     /**
-     * Opens a sign-in for the account, or gives the link of the one already open for it at the
-     * same origin (another origin's is ended first). Resolves with its link at once.
+     * Opens a sign-in for the account, or gives the one already open for it at the same origin
+     * (another origin's is ended first). Resolves at once with a handle bound to that sign-in, so
+     * a wait on it never moves to one that replaces it later.
      */
-    readonly begin: (request: SignInRequest) => Effect.Effect<{ readonly link: string }, Failure>;
-    /** Waits for the sign-in open for `label` to end; undefined when none is open. */
-    readonly wait: (label: string) => Effect.Effect<SignInOutcome | undefined>;
+    readonly begin: (request: SignInRequest) => Effect.Effect<SignInHandle, Failure>;
   }
 >()('screw-bugs/SignIns') {
   static readonly layer = Layer.effect(
@@ -407,7 +433,7 @@ export class SignIns extends Context.Service<
                 if (idle >= Duration.toMillis(SIGN_IN_IDLE)) yield* end('idle');
               }
             }).pipe(Effect.forkIn(own));
-            return { link: `http://${urlHost(host)}:${port}/${token}/`, done, end };
+            return { link: `http://${urlHost(host)}:${port}/${token}/`, done, end, steps };
           }).pipe(
             Scope.provide(own),
             Effect.onError(() => Scope.close(own, Exit.void)),
@@ -433,19 +459,12 @@ export class SignIns extends Context.Service<
           Effect.gen(function* () {
             const open_ = pending.get(request.label);
             if (open_ !== undefined && !(yield* Deferred.isDone(open_.done))) {
-              if (open_.origin === request.origin) return { link: open_.link };
+              if (open_.origin === request.origin) return handleOf(open_);
               // After a save in progress, which then stands until this one saves.
               yield* open_.end('cancelled');
             }
-            const opened = yield* open(request);
-            return { link: opened.link };
+            return handleOf(yield* open(request));
           }).pipe(Semaphore.withPermit(lock)),
-
-        wait: (label) =>
-          Effect.suspend(() => {
-            const open_ = pending.get(label);
-            return open_ === undefined ? Effect.succeed(undefined) : Deferred.await(open_.done);
-          }),
       });
     }),
   );

@@ -188,7 +188,7 @@ export class Operations extends Context.Service<
     readonly signIn: (
       input: SignInInput,
     ) => Effect.Effect<
-      { readonly link: string; readonly done: Effect.Effect<SignInOutcome | undefined> },
+      { readonly link: string; readonly done: Effect.Effect<SignInOutcome> },
       Failure
     >;
     /** Removes a saved account and its session; false when there was none. */
@@ -520,9 +520,16 @@ export class Operations extends Context.Service<
         /**
          * Nothing started: a person has to sign in to the job's account first. A process that
          * stays (`serve`) opens the sign-in now (or gives the one already open) and its link;
-         * otherwise the command. `waited`: the seconds it already waited for a save, in vain.
+         * otherwise the command. `waited`: the seconds it already waited for a save, in vain;
+         * `link`: the link of the sign-in it waited on, still open, given again instead of
+         * opening one.
          */
-        const signInNeeded = (needed: SignInNeeded, mode: 'serve' | 'command', waited?: number) =>
+        const signInNeeded = (
+          needed: SignInNeeded,
+          mode: 'serve' | 'command',
+          waited?: number,
+          link?: string,
+        ) =>
           Effect.gen(function* () {
             const account = accountText(needed);
             const why =
@@ -538,12 +545,14 @@ export class Operations extends Context.Service<
               accountsFile: accountBook.file,
             };
             if (mode === 'serve' && Option.isSome(signIns)) {
-              const { link } = yield* signIns.value.begin({
-                label: needed.label,
-                about: needed.about,
-                origin: needed.origin,
-                url: needed.url,
-              });
+              const signInUrl =
+                link ??
+                (yield* signIns.value.begin({
+                  label: needed.label,
+                  about: needed.about,
+                  origin: needed.origin,
+                  url: needed.url,
+                })).link;
               return yield* new Failure({
                 code: ExitCode.SignInNeeded,
                 reason: 'sign_in_needed',
@@ -553,10 +562,10 @@ export class Operations extends Context.Service<
                   (waited !== undefined
                     ? 'again, with waitSeconds to wait for the save.'
                     : 'again.'),
-                paths: [link, accountBook.file],
+                paths: [signInUrl, accountBook.file],
                 details: {
                   ...details,
-                  signInUrl: link,
+                  signInUrl,
                   ...(waited !== undefined ? { waitedSeconds: waited } : {}),
                 },
               });
@@ -575,9 +584,11 @@ export class Operations extends Context.Service<
 
         /**
          * Starts `start` (a run that may need a sign-in). With `serve`, a sign-in service and
-         * `waitSeconds`, a run that needs one opens it and waits up to `waitSeconds` in all for
-         * the person to save it, then starts as if called afresh; a cancel ends it. Otherwise, and
-         * when the time runs out, it fails as `signInNeeded` says.
+         * `waitSeconds`, a run that needs one opens it and waits for the person to save it, then
+         * starts as if called afresh; a cancel ends it. `waitSeconds` bounds the whole wait,
+         * opening the sign-in included: a call never waits for a save past it. When the time runs
+         * out it looks once more (a save may have landed just then), and then fails as
+         * `signInNeeded` says, with the link of the sign-in it waited on while that is open.
          */
         const startSignedIn = <A>(
           start: Effect.Effect<A, SignInNeeded | Failure>,
@@ -591,44 +602,70 @@ export class Operations extends Context.Service<
             const mode = options.signIn ?? 'command';
             const waitSeconds = options.waitSeconds ?? 0;
             const deadline = (yield* Clock.currentTimeMillis) + waitSeconds * 1000;
+            const left = Clock.currentTimeMillis.pipe(
+              Effect.map((now) => Duration.millis(Math.max(0, deadline - now))),
+            );
+            /** Started, or the `SignInNeeded` that stopped it. */
+            const attempt: Effect.Effect<
+              { readonly started: A } | { readonly needed: SignInNeeded },
+              Failure
+            > = start.pipe(
+              Effect.map((started) => ({ started })),
+              Effect.catchTag('SignInNeeded', (needed) => Effect.succeed({ needed })),
+            );
+            let tried = yield* attempt;
             while (true) {
-              const tried = yield* Effect.result(start);
-              if (tried._tag === 'Success') return tried.success;
-              const failure = tried.failure;
-              if (failure._tag !== 'SignInNeeded') return yield* failure;
-              const left = deadline - (yield* Clock.currentTimeMillis);
+              if ('started' in tried) return tried.started;
+              const needed = tried.needed;
               if (mode !== 'serve' || Option.isNone(signIns) || waitSeconds <= 0)
-                return yield* signInNeeded(failure, mode);
-              if (left <= 0) return yield* signInNeeded(failure, mode, waitSeconds);
-              const { link } = yield* signIns.value.begin({
-                label: failure.label,
-                about: failure.about,
-                origin: failure.origin,
-                url: failure.url,
+                return yield* signInNeeded(needed, mode);
+              if (Duration.isZero(yield* left))
+                return yield* signInNeeded(needed, mode, waitSeconds);
+              // The opening counts against the deadline; the link is needed for any reply, so it is
+              // never cut short, but no save is waited for past the deadline after it.
+              const signIn = yield* signIns.value.begin({
+                label: needed.label,
+                about: needed.about,
+                origin: needed.origin,
+                url: needed.url,
               });
-              const waiting = options.onSignInWait?.({ label: failure.label, link });
-              const outcome = yield* signIns.value.wait(failure.label).pipe(
-                Effect.timeoutOption(Duration.millis(left)),
+              const waiting = options.onSignInWait?.({ label: needed.label, link: signIn.link });
+              const remaining = yield* left;
+              const ended = yield* (
+                Duration.isZero(remaining)
+                  ? Effect.succeedNone
+                  : signIn.done.pipe(Effect.timeoutOption(remaining))
+              ).pipe(
                 // Whatever the wait does meanwhile ends with it.
                 waiting === undefined
                   ? (self) => self
                   : (self) => Effect.raceFirst(self, waiting.pipe(Effect.andThen(Effect.never))),
               );
-              const ended = Option.getOrUndefined(outcome);
-              if (ended === 'cancelled')
+              // At the deadline, a save in progress finishes first and counts.
+              const outcome = Option.isSome(ended) ? ended.value : yield* signIn.outcome;
+              if (outcome === 'cancelled')
                 return yield* new Failure({
                   code: ExitCode.SignInNeeded,
                   reason: 'sign_in_cancelled',
                   message:
-                    `Nothing was started: the sign-in to ${accountText(failure)} was cancelled. ` +
+                    `Nothing was started: the sign-in to ${accountText(needed)} was cancelled. ` +
                     'Start the same job again only if the user wants to sign in; it gives a new link.',
                   paths: [accountBook.file],
-                  details: { account: failure.label, accountsFile: accountBook.file },
+                  details: { account: needed.label, accountsFile: accountBook.file },
                 });
-              // Not saved in time, or it ended unsaved (left idle): the reply gives its link, or a
-              // new one's.
-              if (ended !== 'saved') return yield* signInNeeded(failure, mode, waitSeconds);
               // Saved: start again, as a call made now would.
+              tried = yield* attempt;
+              if (outcome === 'saved') continue;
+              // Not saved in time, or it ended unsaved (left idle). The look just now may still
+              // find a session (saved as the time ran out); otherwise the reply gives the link of
+              // the sign-in still open, or a new one's.
+              if ('started' in tried) return tried.started;
+              return yield* signInNeeded(
+                tried.needed,
+                mode,
+                waitSeconds,
+                outcome === undefined ? signIn.link : undefined,
+              );
             }
           });
 
@@ -862,13 +899,13 @@ export class Operations extends Context.Service<
               const saved = (yield* accountBook.list.pipe(Effect.mapError(accountsFailure))).find(
                 (a) => a.label === label,
               );
-              const { link } = yield* signIns.value.begin({
+              const { link, done } = yield* signIns.value.begin({
                 label,
                 about: about ?? saved?.about,
                 origin,
                 url: input.url,
               });
-              return { link, done: signIns.value.wait(label) };
+              return { link, done };
             }),
 
           removeAccount: (raw) =>

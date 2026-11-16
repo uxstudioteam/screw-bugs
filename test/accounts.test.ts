@@ -1,9 +1,15 @@
-import { NodeHttpServer, NodeServices } from '@effect/platform-node';
+import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
 import { Deferred, Effect, Fiber, FileSystem, Layer, Path, Schema, Semaphore } from 'effect';
-import { Headers, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import {
+  Headers,
+  HttpClient,
+  HttpClientRequest,
+  HttpServerRequest,
+  HttpServerResponse,
+} from 'effect/http';
 import { bestIconsFirst, type IconLink, stateOfSite } from '../src/browser-playwright/sign-in.js';
-import { makeSignInApp, type SignInOutcome } from '../src/cli/sign-in.js';
+import { makeSignInApp, type SignInOutcome, SignIns } from '../src/cli/sign-in.js';
 import {
   AccountBook,
   Engine,
@@ -492,6 +498,98 @@ layer(NodeServices.layer)('sign-in server', (it) => {
       expect((yield* call(`/${TOKEN}/cancel`, { method: 'POST', body: '{}' })).status).toBe(200);
       expect(yield* Deferred.await(done)).toBe('cancelled');
       expect(saves).toEqual([]);
+    }),
+  );
+});
+
+describe('open sign-ins', () => {
+  /**
+   * The real `SignIns` over a fake browser, whose save is held until `release` (so a save can be
+   * in progress; `saving` resolves once one is), at a temporary project.
+   */
+  const signInsAt = Effect.gen(function* () {
+    const root = yield* tempRoot;
+    const held = yield* Deferred.make<void>();
+    const saving = yield* Deferred.make<void>();
+    const live = fakeLive([]);
+    const browser = browserWith({}, [], {
+      signIn: () =>
+        Effect.succeed({
+          ...live,
+          save: (origin) =>
+            Deferred.succeed(saving, undefined).pipe(
+              Effect.andThen(Deferred.await(held)),
+              Effect.andThen(live.save(origin)),
+            ),
+        }),
+    });
+    const layer = SignIns.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(browser, AccountBookLocal(root), NodeHttpClient.layerNodeHttp),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    return { layer, saving, release: Deferred.succeed(held, undefined) };
+  }).pipe(Effect.provide(NodeServices.layer));
+
+  const request = (origin: string) => ({
+    label: 'trial-user',
+    about: 'On a trial',
+    origin,
+    url: `${origin}/`,
+  });
+
+  /** Presses Save sign-in on the live view at `link`, as its page does. */
+  const pressSave = (link: string) =>
+    HttpClient.HttpClient.use((client) =>
+      client.execute(
+        HttpClientRequest.post(`${link}save`).pipe(
+          HttpClientRequest.setHeader('sec-fetch-site', 'same-origin'),
+          HttpClientRequest.bodyText('{}', 'application/json'),
+        ),
+      ),
+    );
+
+  it.live('a wait stays with the sign-in begin gave, not one that replaced it', () =>
+    Effect.gen(function* () {
+      const { layer } = yield* signInsAt;
+      yield* Effect.gen(function* () {
+        const signIns = yield* SignIns;
+        const first = yield* signIns.begin(request('http://localhost:3000'));
+        // Another call replaces it, for another origin, before the first one waits.
+        const second = yield* signIns.begin(request('http://localhost:4000'));
+        expect(second.link).not.toBe(first.link);
+        expect(yield* first.done).toBe('cancelled');
+        expect(yield* first.outcome).toBe('cancelled');
+        expect(yield* second.outcome).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.live('every wait on one sign-in sees how it ended, a save in progress counted', () =>
+    Effect.gen(function* () {
+      const { layer, saving: savingStarted, release } = yield* signInsAt;
+      yield* Effect.gen(function* () {
+        const signIns = yield* SignIns;
+        const first = yield* signIns.begin(request('http://localhost:3000'));
+        const again = yield* signIns.begin(request('http://localhost:3000'));
+        expect(again.link).toBe(first.link);
+        const waits = yield* Effect.forkChild(
+          Effect.all([first.done, again.done], { concurrency: 'unbounded' }),
+        );
+        const saving = yield* Effect.forkChild(pressSave(first.link));
+        // The save is in progress: how it ended is known once it is over.
+        yield* Deferred.await(savingStarted);
+        const outcome = yield* Effect.forkChild(first.outcome);
+        yield* Effect.sleep('20 millis');
+        expect(outcome.pollUnsafe()).toBeUndefined();
+        yield* release;
+        expect((yield* Fiber.join(saving)).status).toBe(200);
+        expect(yield* Fiber.join(outcome)).toBe('saved');
+        expect(yield* Fiber.join(waits)).toEqual(['saved', 'saved']);
+        const book = yield* AccountBook;
+        expect((yield* book.find('trial-user'))?.entry.origin).toBe('http://localhost:3000');
+      }).pipe(Effect.provide(layer));
     }),
   );
 });

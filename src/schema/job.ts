@@ -687,7 +687,8 @@ export const JobSpec = Schema.Struct({
         'fits what the cases need (such as a user on a trial, or a paying one), or a new ' +
         '{"label":"paid-user","about":"Pro plan, paying monthly"} for the user to sign in to. ' +
         'Read .screw-bugs/accounts.json first: when the account the cases need is not saved ' +
-        'there, start the job right away, before other preparation. Without a saved session ' +
+        'there, get the app running and that user in place (the sign-in opens the app at once), ' +
+        'then start the job before the rest of your preparation. Without a saved session ' +
         'nothing starts and the reply gives a link for the user, who signs in while you prepare.',
     }),
   ),

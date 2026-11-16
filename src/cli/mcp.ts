@@ -411,10 +411,11 @@ const StartRunInput = Schema.Struct({
         'user signs in to first. Every case starts signed in. When it has no saved session for ' +
         "this URL's origin, nothing starts and the reply gives a link: show it to the user, who " +
         'signs in there, then start the same job again (with waitSeconds to wait for the save). ' +
-        'So when the account the cases need is not in accounts.json, start the job right away, ' +
-        'before other preparation, and the user signs in while you prepare. If its session ' +
-        'stopped working (the run lands on a sign-in page), give {"label":…,"renew":true} once ' +
-        'to have the user sign in again.',
+        'The sign-in opens the app at once, so when the account the cases need is not in ' +
+        'accounts.json, get the app running and that user in place first, then start the job ' +
+        'before the rest of your preparation, and the user signs in while you prepare. If its ' +
+        'session stopped working (the run lands on a sign-in page), give ' +
+        '{"label":…,"renew":true} once to have the user sign in again.',
     }),
   ),
   waitSeconds: Schema.optionalKey(
