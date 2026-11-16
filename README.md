@@ -900,8 +900,8 @@ those count, because a page cannot make them trusted itself. It can make trusted
 time or point of their own: their label shows while the step plays. A `hover` has none either:
 when a page moves or scrolls under a mouse that stands still, the browser itself sends trusted
 mouse events, so no mouse move proves where or when a hover moved it. Its label shows while the
-step plays, and the cursor is hidden from then until the next click, never left where the mouse
-no longer is. A step whose input was not
+step plays, and the cursor is hidden from then until the next click (also after a hover that
+failed, which may have moved the mouse all the same), never left where the mouse no longer is. A step whose input was not
 seen, such as a click inside an iframe, gets no cursor point and no ripple, never a guessed one,
 and its label shows while the step plays. With reduced
 motion the cursor jumps instead of gliding and there is no ripple. **Show cursor** under the video
