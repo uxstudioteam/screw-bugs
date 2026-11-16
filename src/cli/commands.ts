@@ -309,6 +309,9 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
       const links = yield* pageLinks({ reportPath, walkthroughPath });
       // While the run is going: the page to follow it on.
       const live = yield* pageLink(livePath);
+      // A queued or running run gives its ledger.json after its folder, as run_status does.
+      const going = ledger.state === 'queued' || ledger.state === 'running';
+      const ledgerPath = going ? (yield* Path.Path).join(runDir, 'ledger.json') : undefined;
       yield* flags.json
         ? printJson({
             ok: true,
@@ -335,6 +338,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
               ...(ledger.error ? [ledger.error] : []),
               ...formatEvidence(judged, evidence),
               runDir,
+              ...(ledgerPath ? [ledgerPath] : []),
               ...(evidencePath ? [evidencePath] : []),
               ...(links.report ? [links.report.link] : []),
               ...(links.walkthrough ? [links.walkthrough.link] : []),

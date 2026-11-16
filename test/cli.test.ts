@@ -1092,7 +1092,12 @@ layer(NodeServices.layer)('cli', (it) => {
         `Job ${jobId} is running case 2 of 2 (reply-maya), step 4 (click): 1 passed, 0 failed, ` +
           '0 blocked, 1 not verified; follow it as it runs in live.html (the URL below).',
       );
-      expect(lines.at(-1)).toBe(liveUrl);
+      // As run_status: the run folder, its ledger.json, then live.html.
+      expect(lines.slice(-3)).toEqual([
+        path.join(runs, jobId),
+        path.join(runs, jobId, 'ledger.json'),
+        liveUrl,
+      ]);
       const json = JSON.parse(yield* printedBy(['status', jobId, '--json']));
       expect(json).toMatchObject({
         livePath: path.join(runs, jobId, 'live.html'),
@@ -1111,7 +1116,9 @@ layer(NodeServices.layer)('cli', (it) => {
       const gone = JSON.parse(yield* printedBy(['status', jobId, '--json']));
       expect(gone.livePath).toBeUndefined();
       expect(gone.liveUrl).toBeUndefined();
-      expect(yield* printedBy(['status', jobId])).not.toContain('live.html');
+      const goneText = yield* printedBy(['status', jobId]);
+      expect(goneText).not.toContain('live.html');
+      expect(goneText).not.toContain('ledger.json');
     }).pipe(Effect.scoped),
   );
 
