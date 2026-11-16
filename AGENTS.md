@@ -74,6 +74,22 @@ All code must:
   sign-in (`SignIns`) and replies with one sentence (`Nothing was started: test account "<label>"
   (<about>) <why>. Ask the user to open the link below, sign in there as that user and press Save
   sign-in, then start the same job again.`), then the live view's link, then `accounts.json`.
+  `start_run`'s optional `waitSeconds` (0–`MAX_SIGN_IN_WAIT_SECONDS`, 600; default 0) first
+  waits that long for the person to save that sign-in (`SignIns.wait`, never polling files): on
+  a save it checks the session again and starts as if called afresh (a normal `start_run` reply);
+  on a cancel it replies `Nothing was started: the sign-in to test account "<label>" (<about>)
+  was cancelled. Start the same job again only if the user wants to sign in; it gives a new
+  link.` and `accounts.json`; when the time runs out (or the sign-in was left idle) it replies as
+  without a wait, `<why>` ending `, and the user did not save one within <N> seconds` and the
+  sentence `…, then start the same job again, with waitSeconds to wait for the save.` A reply is
+  the only sure way to get the link to the person (Claude Code shows a call's progress message
+  only as a one-line status that may cut it), so the documented flow is: call once without
+  `waitSeconds` for the link, show it, then call again with `waitSeconds`. While it waits it sends
+  a `notifications/progress` with the link every `SIGN_IN_PROGRESS_INTERVAL` (15 s) when the call
+  carried a `progressToken` (for clients that time out a call making no progress), and a call the
+  client cancels is interrupted, so no run starts unseen. Both `account` descriptions tell the
+  agent to read `accounts.json` first and, when the account is not saved there, start the job
+  right away, before other preparation, so the person signs in while it prepares.
   `screw-bugs run` opens nothing: it exits with `SignInNeeded` (9) and gives the `npx screw-bugs
   accounts sign-in <label> --url <url> [--about <about>]` command (`--json`: `command`).
 - Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's

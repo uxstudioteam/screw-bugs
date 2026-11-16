@@ -1,6 +1,6 @@
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { Effect, Option, Path, Schema } from 'effect';
+import { Duration, Effect, Option, Path, Schedule, Schema } from 'effect';
 import { describeOnScreen } from '../core/index.js';
 import { LEDGER_FILE } from '../store-local/index.js';
 import {
@@ -21,7 +21,13 @@ import {
   REASON_MAX,
 } from '../schema/index.js';
 import type { Failure } from './failure.js';
-import { type FindingsResult, MAX_WAIT_SECONDS, Operations } from './operations.js';
+import {
+  type FindingsResult,
+  MAX_SIGN_IN_WAIT_SECONDS,
+  MAX_WAIT_SECONDS,
+  Operations,
+  type SignInWait,
+} from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { ReportServer } from './report-server.js';
 import { UpdateCheck } from './update-check.js';
@@ -35,7 +41,8 @@ import { UpdateCheck } from './update-check.js';
  * unusable starts nothing and lists the files needed, one line each (`formatFilesNeeded`), then
  * one sentence asking the agent to create them, then the project folder. start_run whose test
  * account has no session to start from starts nothing either: one sentence, then the link of the
- * sign-in it opened for the user, then `accounts.json`.
+ * sign-in it opened for the user, then `accounts.json`; with `waitSeconds` it first waits for the
+ * user to save that sign-in, then starts the run (a normal reply), or says it was cancelled.
  * Wherever the report is given, it is its http://127.0.0.1 URL (see `ReportServer`) in place of
  * its path, for browsers built into coding tools, which cannot open file:// pages and whose file
  * viewers do not play its video; the path only when there is no URL. Then the run's walkthrough
@@ -399,12 +406,24 @@ const StartRunInput = Schema.Struct({
         'accounts are saved (for public pages, the sign-up or sign-in flow itself, or what a ' +
         'visitor sees). Give it to run signed in as a test account: ' +
         'the label of one in .screw-bugs/accounts.json (in the ' +
-        'project; read it to pick the one whose about fits, such as a user on a trial or a paying ' +
-        'one), or {"label":"paid-user","about":"Pro plan, paying monthly"} for one the user signs ' +
-        "in to first. Every case starts signed in. When it has no saved session for this URL's " +
-        'origin, nothing starts and the reply gives a link: ask the user to sign in there, then ' +
-        'start the same job again. If its session stopped working (the run lands on a sign-in ' +
-        'page), give {"label":…,"renew":true} once to have the user sign in again.',
+        'project; read it first, to pick the one whose about fits, such as a user on a trial or a ' +
+        'paying one), or {"label":"paid-user","about":"Pro plan, paying monthly"} for one the ' +
+        'user signs in to first. Every case starts signed in. When it has no saved session for ' +
+        "this URL's origin, nothing starts and the reply gives a link: show it to the user, who " +
+        'signs in there, then start the same job again (with waitSeconds to wait for the save). ' +
+        'So when the account the cases need is not in accounts.json, start the job right away, ' +
+        'before other preparation, and the user signs in while you prepare. If its session ' +
+        'stopped working (the run lands on a sign-in page), give {"label":…,"renew":true} once ' +
+        'to have the user sign in again.',
+    }),
+  ),
+  waitSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_SIGN_IN_WAIT_SECONDS })).annotate({
+      description:
+        `0-${MAX_SIGN_IN_WAIT_SECONDS}, default 0. If the account still needs the user to sign ` +
+        'in, wait up to this many seconds for them to press Save sign-in, then start the run. ' +
+        'The link reaches the user only in a reply, so first call with 0 to get it and show it, ' +
+        'then call again with waitSeconds.',
     }),
   ),
 });
@@ -441,6 +460,46 @@ const AnswerQuestionInput = Schema.Struct({
   questionId: Schema.NonEmptyString,
   answer: Schema.String,
 });
+
+/** How often `start_run` sends progress while it waits for a sign-in. */
+export const SIGN_IN_PROGRESS_INTERVAL = Duration.seconds(15);
+
+/**
+ * While `start_run` waits for a sign-in, a progress notification with the link every
+ * `SIGN_IN_PROGRESS_INTERVAL`, when the client asked for progress (`progressToken`). Clients that
+ * time a call out unless it makes progress keep waiting; Claude Code shows the message as the
+ * tool's one-line status, which may cut the link, so the reply that gives it stays the way to
+ * reach the user.
+ */
+const signInProgress =
+  (request: {
+    readonly _meta?: { readonly progressToken?: string | number | undefined } | undefined;
+    readonly notify: (notification: {
+      method: 'notifications/progress';
+      params: { progressToken: string | number; progress: number; message: string };
+    }) => Promise<void>;
+  }) =>
+  (wait: SignInWait): Effect.Effect<void> => {
+    const token = request._meta?.progressToken;
+    if (token === undefined) return Effect.void;
+    let progress = 0;
+    // Boundary: the MCP SDK sends notifications through promises.
+    const send = Effect.promise(() =>
+      request
+        .notify({
+          method: 'notifications/progress',
+          params: {
+            progressToken: token,
+            progress: ++progress,
+            message:
+              `Waiting for the user to sign in to test account "${wait.label}" and press ` +
+              `Save sign-in: ${wait.link}`,
+          },
+        })
+        .catch(() => undefined),
+    );
+    return send.pipe(Effect.repeat(Schedule.spaced(SIGN_IN_PROGRESS_INTERVAL)), Effect.asVoid);
+  };
 
 /** The MCP server: exactly five tools, each a thin call into `Operations`. */
 export const makeMcpServer = Effect.gen(function* () {
@@ -485,8 +544,16 @@ export const makeMcpServer = Effect.gen(function* () {
   // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
   // server was made with (clock, config, logger), not a fresh default runtime.
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  const run = <A>(effect: Effect.Effect<A, Failure>, onSuccess: (a: A) => CallToolResult) =>
-    runPromise(effect.pipe(Effect.match({ onFailure: replyFailure, onSuccess })));
+  const run = <A>(
+    effect: Effect.Effect<A, Failure>,
+    onSuccess: (a: A) => CallToolResult,
+    // Interrupts the call when the client cancels it (or times it out), so nothing starts unseen.
+    signal?: AbortSignal,
+  ) =>
+    runPromise(
+      effect.pipe(Effect.match({ onFailure: replyFailure, onSuccess })),
+      signal ? { signal } : undefined,
+    );
 
   const server = new McpServer({ name, version }, instructions ? { instructions } : undefined);
 
@@ -506,10 +573,19 @@ export const makeMcpServer = Effect.gen(function* () {
         'Run your QA cases (structured steps) in a headless browser; returns a job ID immediately. Upload files are yours to create in the project (such as fixtures/), with synthetic content.',
       inputSchema: input(StartRunInput),
     },
-    (args) =>
+    ({ waitSeconds, ...spec }, ctx) =>
       run(
-        ops.startRun({ spec: args }, { requireConfig: false, signIn: 'serve' }),
+        ops.startRun(
+          { spec },
+          {
+            requireConfig: false,
+            signIn: 'serve',
+            waitSeconds,
+            onSignInWait: signInProgress(ctx.mcpReq),
+          },
+        ),
         ({ jobId, runDir }) => reply(`Started job ${jobId}; check it with run_status.`, [runDir]),
+        ctx.mcpReq.signal,
       ),
   );
 

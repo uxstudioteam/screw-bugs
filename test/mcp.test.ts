@@ -1,15 +1,15 @@
 import { NodeServices } from '@effect/platform-node';
 import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/server';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Clock, DateTime, Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
+import { Clock, DateTime, Deferred, Effect, Fiber, FileSystem, Layer, Path, Queue } from 'effect';
 import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
 import { formatDoctor, formatStatus, makeMcpServer } from '../src/cli/mcp.js';
-import { Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
+import { MAX_SIGN_IN_WAIT_SECONDS, Operations, STATUS_POLL_MS } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { ReportServer } from '../src/cli/report-server.js';
-import { SignIns } from '../src/cli/sign-in.js';
+import { type SignInOutcome, SignIns } from '../src/cli/sign-in.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
 import {
   Engine,
@@ -26,6 +26,7 @@ import {
   REASON_MAX,
 } from '../src/schema/index.js';
 import { ReportRendererHtml } from '../src/report/index.js';
+import { AccountBook } from '../src/core/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import {
   AccountBookEmpty,
@@ -165,6 +166,8 @@ const connect = (
     readonly updateCheck?: UpdateCheck['Service'];
     /** Gets the reply to `initialize`. */
     readonly onInitialize?: (response: any) => void;
+    /** Gets every notification the server sends. */
+    readonly onNotification?: (notification: any) => void;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -178,7 +181,10 @@ const connect = (
     const [client, serverSide] = InMemoryTransport.createLinkedPair();
     yield* Effect.promise(() => server.connect(serverSide));
     const pending = new Map<number, (message: any) => void>();
-    client.onmessage = (message: any) => pending.get(message.id)?.(message);
+    client.onmessage = (message: any) =>
+      message.id === undefined
+        ? options.onNotification?.(message)
+        : pending.get(message.id)?.(message);
     yield* Effect.promise(() => client.start());
     let id = 0;
     const request = (method: string, params: object = {}) =>
@@ -1057,6 +1063,205 @@ layer(platform)('MCP server', (it) => {
         ]);
         // Nothing was recorded for the run that did not start.
         expect(yield* (yield* Operations).listRuns(10)).toEqual([]);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  /**
+   * Operations at a temporary project with a sign-in the test controls: `begun` resolves with the
+   * link once a sign-in is opened, and its wait ends with whatever the test puts in `outcome`.
+   */
+  const withSignIn = Effect.gen(function* () {
+    const root = yield* tempRoot;
+    const begun = yield* Deferred.make<string>();
+    const outcome = yield* Deferred.make<SignInOutcome>();
+    const waits: Array<string> = [];
+    const signIns = Layer.succeed(SignIns, {
+      begin: () =>
+        Deferred.succeed(begun, 'http://127.0.0.1:43210/tok/').pipe(
+          Effect.as({ link: 'http://127.0.0.1:43210/tok/' }),
+        ),
+      wait: (label) =>
+        Effect.sync(() => waits.push(label)).pipe(Effect.andThen(Deferred.await(outcome))),
+    });
+    const app = Operations.layer(root).pipe(
+      Layer.provide(signIns),
+      Layer.provide(Engine.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          browserHangingAfterFirstPage({}),
+          storageAt(root),
+          AccountBookLocal(root),
+          NotifierSilent,
+          ReportRendererHtml,
+        ),
+      ),
+      Layer.provideMerge(platform),
+    );
+    const accounts = (yield* Path.Path).join(root, '.screw-bugs', 'accounts.json');
+    return { root, begun, outcome, waits, app, accounts };
+  });
+
+  const trialJob = {
+    url: 'http://localhost:3000/billing',
+    summary: 'A trial user sees the upgrade banner.',
+    account: { label: 'trial-user', about: 'On a 14-day trial, no card' },
+  };
+
+  /** What pressing Save sign-in leaves behind: the account's session, saved for the app. */
+  const saveTrialUser = Effect.gen(function* () {
+    const book = yield* AccountBook;
+    yield* book.save(
+      {
+        label: 'trial-user',
+        about: 'On a 14-day trial, no card',
+        origin: 'http://localhost:3000',
+        savedAt: DateTime.formatIso(yield* DateTime.now),
+      },
+      JSON.stringify({ cookies: [], origins: [] }),
+    );
+  });
+
+  it.effect('start_run takes waitSeconds from 0 to 600, explained in its schema', () =>
+    Effect.gen(function* () {
+      const request = yield* connect();
+      const { result } = yield* request('tools/list');
+      const schema = result.tools.find((t: any) => t.name === 'start_run').inputSchema;
+      expect(MAX_SIGN_IN_WAIT_SECONDS).toBe(600);
+      expect(schema.properties.waitSeconds).toMatchObject({ minimum: 0, maximum: 600 });
+      expect(schema.properties.waitSeconds.description).toContain('Save sign-in');
+      expect(schema.properties.account.description).toContain('start the job right away');
+      for (const waitSeconds of [-1, 601, 1.5]) {
+        const response = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: { url: 'https://a.dev', summary: 'Loads.', waitSeconds },
+        });
+        expect(response.result.isError).toBe(true);
+      }
+      // waitSeconds is the call's, never part of the job.
+      started.length = 0;
+      yield* request('tools/call', {
+        name: 'start_run',
+        arguments: { url: 'https://a.dev', summary: 'Loads.', waitSeconds: 30 },
+      });
+      expect(started).toEqual([{ url: 'https://a.dev', summary: 'Loads.' }]);
+    }),
+  );
+
+  it.effect('start_run with waitSeconds starts the run once the user saves the sign-in', () =>
+    Effect.gen(function* () {
+      const { begun, outcome, waits, app } = yield* withSignIn;
+      yield* Effect.gen(function* () {
+        const progress: Array<any> = [];
+        const request = yield* connect(yield* Operations, undefined, {
+          onNotification: (n) => {
+            if (n.method === 'notifications/progress') progress.push(n.params);
+          },
+        });
+        const call = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: { ...trialJob, waitSeconds: 300 },
+          _meta: { progressToken: 'p1' },
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(begun);
+        yield* saveTrialUser;
+        yield* Deferred.succeed(outcome, 'saved');
+        const response = yield* Fiber.join(call);
+        expect(response.result.isError).toBeFalsy();
+        expect(text(response)).toMatch(/^Started job \S+; check it with run_status\.\n/);
+        expect(waits).toEqual(['trial-user']);
+        // While it waited, the client that asked for progress got the link.
+        expect(progress[0]).toMatchObject({
+          progressToken: 'p1',
+          progress: 1,
+          message:
+            'Waiting for the user to sign in to test account "trial-user" and press Save ' +
+            'sign-in: http://127.0.0.1:43210/tok/',
+        });
+        const runs = yield* (yield* Operations).listRuns(10);
+        expect(runs).toHaveLength(1);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run with waitSeconds says so when the user cancels the sign-in', () =>
+    Effect.gen(function* () {
+      const { begun, outcome, app, accounts } = yield* withSignIn;
+      yield* Effect.gen(function* () {
+        const request = yield* connect(yield* Operations);
+        const call = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: { ...trialJob, waitSeconds: 300 },
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(begun);
+        yield* Deferred.succeed(outcome, 'cancelled');
+        const response = yield* Fiber.join(call);
+        expect(response.result.isError).toBe(true);
+        expect(text(response)).toBe(
+          [
+            'Nothing was started: the sign-in to test account "trial-user" (On a 14-day trial, ' +
+              'no card) was cancelled. Start the same job again only if the user wants to sign ' +
+              'in; it gives a new link.',
+            accounts,
+          ].join('\n'),
+        );
+        expect(yield* (yield* Operations).listRuns(10)).toEqual([]);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run with waitSeconds gives the link again when the time runs out', () =>
+    Effect.gen(function* () {
+      const { begun, waits, app, accounts } = yield* withSignIn;
+      yield* Effect.gen(function* () {
+        const ops = yield* Operations;
+        const waiting = yield* ops
+          .startRun({ spec: trialJob }, { requireConfig: false, signIn: 'serve', waitSeconds: 120 })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(begun);
+        yield* TestClock.adjust('119 seconds');
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust('1 second');
+        const failure = yield* Fiber.join(waiting);
+        expect(failure.code).toBe(ExitCode.SignInNeeded);
+        expect(failure.message).toBe(
+          'Nothing was started: test account "trial-user" (On a 14-day trial, no card) has no ' +
+            'saved sign-in yet, and the user did not save one within 120 seconds. Ask the user ' +
+            'to open the link below, sign in there as that user and press Save sign-in, then ' +
+            'start the same job again, with waitSeconds to wait for the save.',
+        );
+        expect(failure.paths).toEqual(['http://127.0.0.1:43210/tok/', accounts]);
+        expect(waits).toEqual(['trial-user']);
+        expect(yield* ops.listRuns(10)).toEqual([]);
+      }).pipe(Effect.provide(app));
+    }),
+  );
+
+  it.effect('start_run without waitSeconds gives the link at once and does not wait', () =>
+    Effect.gen(function* () {
+      const { waits, app, accounts } = yield* withSignIn;
+      yield* Effect.gen(function* () {
+        const request = yield* connect(yield* Operations);
+        for (const waitSeconds of [undefined, 0]) {
+          const response = yield* request('tools/call', {
+            name: 'start_run',
+            arguments: { ...trialJob, ...(waitSeconds === undefined ? {} : { waitSeconds }) },
+          });
+          expect(text(response)).toBe(
+            [
+              'Nothing was started: test account "trial-user" (On a 14-day trial, no card) has ' +
+                'no saved sign-in yet. Ask the user to open the link below, sign in there as ' +
+                'that user and press Save sign-in, then start the same job again.',
+              'http://127.0.0.1:43210/tok/',
+              accounts,
+            ].join('\n'),
+          );
+        }
+        expect(waits).toEqual([]);
+        // Saved since: the same call starts the run.
+        yield* saveTrialUser;
+        const response = yield* request('tools/call', { name: 'start_run', arguments: trialJob });
+        expect(text(response)).toMatch(/^Started job /);
       }).pipe(Effect.provide(app));
     }),
   );

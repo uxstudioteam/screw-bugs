@@ -712,7 +712,13 @@ When the account has no saved session for the job URL's origin, nothing starts. 
 reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`); open it, sign in as that
 user (OAuth redirects and codes by email or an app work; passkeys and security keys do not, since
 they need your own device), press **Save sign-in**, then
-have your agent start the job again. From the CLI, `screw-bugs run` exits with code 9
+have your agent start the job again. `start_run` also takes an optional `waitSeconds` (0–600,
+default 0): with it, the call waits up to that long for you to press **Save sign-in** and then
+starts the run, so nobody has to tell the agent you are done. Since the link reaches you only in a
+reply, an agent calls once without `waitSeconds` to get the link and show it to you, then again
+with `waitSeconds` to wait. When the account is not in `.screw-bugs/accounts.json` yet, agents
+start the job before anything else they prepare (starting the app, seeding data), so you can sign
+in meanwhile. From the CLI, `screw-bugs run` exits with code 9
 (`SignInNeeded`) and prints the command that opens the live view:
 
 ```sh

@@ -62,6 +62,20 @@ export const STATUS_POLL_MS = 500;
 /** The longest a status call may wait for a run to end. */
 export const MAX_WAIT_SECONDS = 60;
 
+/**
+ * The longest `start_run` may wait for a person to sign in to its test account. A person is
+ * slower than a run: finding the tab, typing a password, a code from an email or a second factor.
+ * Ten minutes covers that, stays under a sign-in's own `SIGN_IN_IDLE` (15 minutes), and bounds how
+ * long an agent sits blocked; Claude Code's default MCP tool timeout is far longer.
+ */
+export const MAX_SIGN_IN_WAIT_SECONDS = 600;
+
+/** A sign-in `startRun` waits for: the account, and the link the person signs in at. */
+export interface SignInWait {
+  readonly label: string;
+  readonly link: string;
+}
+
 /** Whether a run is past queued and running: it ended, or it waits for an answer. */
 const hasEnded = (ledger: CaseLedger) => ledger.state !== 'queued' && ledger.state !== 'running';
 
@@ -149,10 +163,18 @@ export class Operations extends Context.Service<
      * Starts a run. A job whose test account needs a person to sign in first starts nothing and
      * fails with `SignInNeeded`: with `signIn: 'serve'` (a process that lives on, the MCP
      * server), a sign-in is opened and its link given; otherwise the command that opens one.
+     * With `signIn: 'serve'` and `waitSeconds`, it first waits up to that long for the person to
+     * save that sign-in, and then starts the run as if called afresh; `onSignInWait` runs for as
+     * long as it waits (the MCP server sends progress with the link).
      */
     readonly startRun: (
       input: StartRunInput,
-      options: { readonly requireConfig: boolean; readonly signIn?: 'serve' | 'command' },
+      options: {
+        readonly requireConfig: boolean;
+        readonly signIn?: 'serve' | 'command';
+        readonly waitSeconds?: number | undefined;
+        readonly onSignInWait?: ((wait: SignInWait) => Effect.Effect<void>) | undefined;
+      },
     ) => Effect.Effect<{ readonly jobId: JobId; readonly runDir: string }, Failure>;
     /** The saved test accounts and the file that lists them. */
     readonly accounts: Effect.Effect<
@@ -490,16 +512,24 @@ export class Operations extends Context.Service<
             ...(needed.about !== undefined ? ['--about', shellWord(needed.about)] : []),
           ].join(' ');
 
+        /** `test account "trial-user" (On a trial)`. */
+        const accountText = (needed: SignInNeeded) =>
+          `test account "${needed.label}"` +
+          (needed.about !== undefined ? ` (${needed.about})` : '');
+
         /**
          * Nothing started: a person has to sign in to the job's account first. A process that
-         * stays (`serve`) opens the sign-in now and gives its link; otherwise the command.
+         * stays (`serve`) opens the sign-in now (or gives the one already open) and its link;
+         * otherwise the command. `waited`: the seconds it already waited for a save, in vain.
          */
-        const signInNeeded = (needed: SignInNeeded, mode: 'serve' | 'command') =>
+        const signInNeeded = (needed: SignInNeeded, mode: 'serve' | 'command', waited?: number) =>
           Effect.gen(function* () {
-            const account =
-              `test account "${needed.label}"` +
-              (needed.about !== undefined ? ` (${needed.about})` : '');
-            const why = describeSignInWhy(needed.why);
+            const account = accountText(needed);
+            const why =
+              describeSignInWhy(needed.why) +
+              (waited !== undefined
+                ? `, and the user did not save one within ${waited} seconds`
+                : '');
             const details = {
               account: needed.label,
               ...(needed.about !== undefined ? { about: needed.about } : {}),
@@ -519,9 +549,16 @@ export class Operations extends Context.Service<
                 reason: 'sign_in_needed',
                 message:
                   `Nothing was started: ${account} ${why}. Ask the user to open the link below, ` +
-                  'sign in there as that user and press Save sign-in, then start the same job again.',
+                  'sign in there as that user and press Save sign-in, then start the same job ' +
+                  (waited !== undefined
+                    ? 'again, with waitSeconds to wait for the save.'
+                    : 'again.'),
                 paths: [link, accountBook.file],
-                details: { ...details, signInUrl: link },
+                details: {
+                  ...details,
+                  signInUrl: link,
+                  ...(waited !== undefined ? { waitedSeconds: waited } : {}),
+                },
               });
             }
             const command = signInCommand(needed);
@@ -534,6 +571,65 @@ export class Operations extends Context.Service<
               paths: [accountBook.file],
               details: { ...details, command },
             });
+          });
+
+        /**
+         * Starts `start` (a run that may need a sign-in). With `serve`, a sign-in service and
+         * `waitSeconds`, a run that needs one opens it and waits up to `waitSeconds` in all for
+         * the person to save it, then starts as if called afresh; a cancel ends it. Otherwise, and
+         * when the time runs out, it fails as `signInNeeded` says.
+         */
+        const startSignedIn = <A>(
+          start: Effect.Effect<A, SignInNeeded | Failure>,
+          options: {
+            readonly signIn?: 'serve' | 'command';
+            readonly waitSeconds?: number | undefined;
+            readonly onSignInWait?: ((wait: SignInWait) => Effect.Effect<void>) | undefined;
+          },
+        ) =>
+          Effect.gen(function* () {
+            const mode = options.signIn ?? 'command';
+            const waitSeconds = options.waitSeconds ?? 0;
+            const deadline = (yield* Clock.currentTimeMillis) + waitSeconds * 1000;
+            while (true) {
+              const tried = yield* Effect.result(start);
+              if (tried._tag === 'Success') return tried.success;
+              const failure = tried.failure;
+              if (failure._tag !== 'SignInNeeded') return yield* failure;
+              const left = deadline - (yield* Clock.currentTimeMillis);
+              if (mode !== 'serve' || Option.isNone(signIns) || waitSeconds <= 0)
+                return yield* signInNeeded(failure, mode);
+              if (left <= 0) return yield* signInNeeded(failure, mode, waitSeconds);
+              const { link } = yield* signIns.value.begin({
+                label: failure.label,
+                about: failure.about,
+                origin: failure.origin,
+                url: failure.url,
+              });
+              const waiting = options.onSignInWait?.({ label: failure.label, link });
+              const outcome = yield* signIns.value.wait(failure.label).pipe(
+                Effect.timeoutOption(Duration.millis(left)),
+                // Whatever the wait does meanwhile ends with it.
+                waiting === undefined
+                  ? (self) => self
+                  : (self) => Effect.raceFirst(self, waiting.pipe(Effect.andThen(Effect.never))),
+              );
+              const ended = Option.getOrUndefined(outcome);
+              if (ended === 'cancelled')
+                return yield* new Failure({
+                  code: ExitCode.SignInNeeded,
+                  reason: 'sign_in_cancelled',
+                  message:
+                    `Nothing was started: the sign-in to ${accountText(failure)} was cancelled. ` +
+                    'Start the same job again only if the user wants to sign in; it gives a new link.',
+                  paths: [accountBook.file],
+                  details: { account: failure.label, accountsFile: accountBook.file },
+                });
+              // Not saved in time, or it ended unsaved (left idle): the reply gives its link, or a
+              // new one's.
+              if (ended !== 'saved') return yield* signInNeeded(failure, mode, waitSeconds);
+              // Saved: start again, as a call made now would.
+            }
           });
 
         const accountsFailure = (error: StorageFailed) => storageFailure(error);
@@ -607,11 +703,11 @@ export class Operations extends Context.Service<
               // Upload files are the caller's to make; nothing starts until every one will do.
               const uploads = yield* platform(checkUploads(projectRoot, spec));
               if (uploads.needed.length > 0) return yield* filesNeeded(projectRoot, uploads.needed);
-              const jobId = yield* engine.startRun(spec, { uploads: uploads.sources }).pipe(
-                Effect.catchTags({
-                  SignInNeeded: (e) => signInNeeded(e, options.signIn ?? 'command'),
-                  StorageFailed: (e) => Effect.fail(storageFailure(e)),
-                }),
+              const jobId = yield* startSignedIn(
+                engine
+                  .startRun(spec, { uploads: uploads.sources })
+                  .pipe(Effect.catchTag('StorageFailed', (e) => Effect.fail(storageFailure(e)))),
+                options,
               );
               return { jobId, runDir: storage.runDir(jobId) };
             }),
