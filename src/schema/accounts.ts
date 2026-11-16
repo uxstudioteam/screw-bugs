@@ -14,19 +14,28 @@ export const ACCOUNT_ABOUT_MAX = 200;
 export const AccountLabel = Schema.String.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,39}$/, {
     message: 'Use 1-40 lower-case letters, digits or dashes, starting with a letter or digit',
+    // Effect leaves isPattern out of JSON Schema; this puts it in.
+    toJsonSchema: () => ({ pattern: '^[a-z0-9][a-z0-9-]{0,39}$' }),
   }),
 ).annotate({ description: 'Label of a test account, such as trial-user.' });
 
 /** What kind of user an account is, for the agent picking one: one line. */
 export const AccountAbout = Schema.String.check(
-  Schema.makeFilter((text) =>
-    !text.trim()
-      ? 'Must not be blank'
-      : text.length > ACCOUNT_ABOUT_MAX
-        ? `At most ${ACCOUNT_ABOUT_MAX} characters`
-        : /[\r\n]/.test(text)
-          ? 'Must be one line'
-          : undefined,
+  Schema.makeFilter(
+    (text) =>
+      !text.trim()
+        ? 'Must not be blank'
+        : text.length > ACCOUNT_ABOUT_MAX
+          ? `At most ${ACCOUNT_ABOUT_MAX} characters`
+          : /[\r\n]/.test(text)
+            ? 'Must be one line'
+            : undefined,
+    {
+      toJsonSchema: () => ({
+        maxLength: ACCOUNT_ABOUT_MAX,
+        pattern: '^[^\\r\\n]*\\S[^\\r\\n]*$',
+      }),
+    },
   ),
 ).annotate({
   description: 'What kind of user this is, such as "On a 14-day trial, no card on file".',

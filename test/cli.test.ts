@@ -330,6 +330,25 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(Object.keys(job.properties)).toEqual(
         expect.arrayContaining(['version', 'url', 'cases', 'account']),
       );
+      // The rules the decoder checks reach the schema too: Effect leaves isPattern and custom
+      // filters out unless they say how, and gives plain numbers as strings such as "NaN".
+      const text = printed[0] ?? '';
+      expect(text).not.toContain('Infinity');
+      const caseSchema = job.properties.cases.items;
+      expect(caseSchema.properties.id.pattern).toBe('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$');
+      const click = caseSchema.properties.steps.items.anyOf.find(
+        (step: { properties: { action: { enum: Array<string> } } }) =>
+          step.properties.action.enum[0] === 'click',
+      );
+      expect(JSON.stringify(click.properties.target)).toContain(
+        '"oneOf":[{"required":["role"]},{"required":["text"]},{"required":["label"]},{"required":["alt"]},{"required":["css"]}]',
+      );
+      expect(click.properties.timeoutMs).toMatchObject({
+        type: 'integer',
+        minimum: 100,
+        maximum: 180_000,
+      });
+      expect(job.description).toContain('case IDs are unique');
       expect(yield* exitCodeIn(root, ['schema', 'nope'])).toBe(ExitCode.Usage);
     }),
   );
