@@ -82,11 +82,13 @@ export type Shot = typeof Shot.Type;
 
 /**
  * What a step did to the page, by its action: `click` (and an `upload` through a file chooser)
- * moved the mouse and pressed it; `fill` typed into a field; `press` pressed a key; `scroll`,
- * `goto` and `reload` moved or loaded the page.
+ * moved the mouse and pressed it; `hover` moved the mouse over an element without pressing it;
+ * `fill` typed into a field; `press` pressed a key; `scroll`, `goto` and `reload` moved or loaded
+ * the page.
  */
 export const ActionKind = Schema.Literals([
   'click',
+  'hover',
   'fill',
   'upload',
   'press',
@@ -111,7 +113,10 @@ export const StepAction = Schema.Struct({
    * or a key, when the browser dispatched its input event to the page (the mouse press, the key
    * going down), not when the page's handlers for it were done. Missing when that event was not
    * seen (see `point`), and always for a fill and for files set on a file input directly: a page
-   * can make their edits itself, so an edit is no proof of when they acted.
+   * can make their edits itself, so an edit is no proof of when they acted. Always missing for a
+   * hover too: when the page moves or scrolls under a pointer that stands still, the browser
+   * itself sends trusted mouse events (`mouseover`, and in some versions `mousemove`), at a time
+   * the page chooses, so none proves when or where a hover moved the mouse.
    */
   atMs: Schema.optionalKey(Schema.Number),
   /**
@@ -146,7 +151,7 @@ export type OnScreenProblem = typeof OnScreenProblem.Type;
 /**
  * How the element a step checked or acted on showed on the screen, measured by code as the step
  * ran: for a check (waitFor visible, expectText, expectLink) once it held, for a click before it
- * and for a fill after it. A measurement only, for whoever writes the case up: it never changes
+ * and for a fill or a hover after it. A measurement only, for whoever writes the case up: it never changes
  * a status.
  */
 export const OnScreen = Schema.Struct({

@@ -326,6 +326,7 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | `goto`         | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
 | `reload`       |                                       | Reload the page; judged like `goto`                             |
 | `click`        | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
+| `hover`        | `target`                              | Move the pointer over an element, for controls shown on hover   |
 | `fill`         | `target`, `value`                     | Replace the value of an input                                   |
 | `upload`       | `target`, `files`                     | Choose files for a file input (see [Uploads](#uploads))         |
 | `press`        | `key`                                 | Press a key, such as `Enter`; a page it opens with 400+ fails   |
@@ -771,7 +772,8 @@ write-up), `report.html` (or `report-interrupted.html`; see [Report](#report)) a
 ignores itself in git.
 
 Besides screenshot steps and the page when a case stopped, a case gets a screenshot at each step
-that acts on or finds an element: before a click, after a fill, and when expected text appears,
+that acts on or finds an element: before a click, after a fill or a hover (showing what the hover
+revealed), and when expected text appears,
 with the box of that element; and after each `waitFor` and `scroll`, of what is in view. Each
 screenshot's `.json` holds the elements of the page and of the frames visible on it (at most 8
 frames and 150 elements each, 400 in all frames together), with their boxes on the image. Video problems (no recording possible, an empty or cut-short file)
@@ -895,7 +897,11 @@ apart from a page zoomed in and moved, so a phone click there records only its t
 On a desktop, where only pinch zoom moves the page, every browser records the point. Only
 those count, because a page cannot make them trusted itself. It can make trusted edits
 (`document.execCommand`), so typing into a field, and files set on a file input directly, have no
-time or point of their own: their label shows while the step plays. A step whose input was not
+time or point of their own: their label shows while the step plays. A `hover` has none either:
+when a page moves or scrolls under a mouse that stands still, the browser itself sends trusted
+mouse events, so no mouse move proves where or when a hover moved it. Its label shows while the
+step plays, and the cursor is hidden from then until the next click, never left where the mouse
+no longer is. A step whose input was not
 seen, such as a click inside an iframe, gets no cursor point and no ripple, never a guessed one,
 and its label shows while the step plays. With reduced
 motion the cursor jumps instead of gliding and there is no ripple. **Show cursor** under the video

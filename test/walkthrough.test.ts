@@ -377,6 +377,58 @@ describe('walkthrough', () => {
       expect(WALKTHROUGH_SCRIPT).toContain("x.k==='fill'||!(x.at>=0)?t>=x.t0&&t<=x.t1");
     });
 
+    it('labels a hover by its element, with no time or point, and hides the cursor after it', () => {
+      const note = job.spec.cases?.[0];
+      const hovered = renderWalkthrough(
+        reportBundleOf(
+          {
+            ...job,
+            spec: {
+              ...job.spec,
+              cases: [
+                {
+                  ...note!,
+                  steps: [
+                    note!.steps![0]!,
+                    { action: 'hover', target: { text: 'Pinned note' } },
+                    note!.steps![2]!,
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            ...ledger,
+            cases: [
+              {
+                ...ledger.cases[0]!,
+                steps: [
+                  { index: 1, startMs: 100, endMs: 1500, action: { kind: 'goto', atMs: 100 } },
+                  { index: 2, startMs: 1500, endMs: 3000, action: { kind: 'hover' } },
+                ],
+              },
+            ],
+          },
+        ),
+      );
+      const hover = row(hovered, 'note-2');
+      expect(hover).toContain('data-act="hover"');
+      expect(hover).toContain('data-al="Hover &quot;Pinned note&quot;"');
+      // Its label sits by the step's own box, from the screenshot taken after it.
+      expect(hover).toContain('data-tb="0.1 0.1 0.5 0.05"');
+      expect(hover).not.toContain('data-at');
+      expect(hover).not.toContain('data-pt');
+      expect(hover).toContain('Hover over');
+      expect(hover).toContain('M4.037 4.688');
+      expect(WALKTHROUGH_SCRIPT).toContain(
+        "if(a&&mine.some(x=>x.k==='hover'&&x.t0>a.at&&x.t0<=t))c=null;",
+      );
+      expect(actionLabel({ action: 'hover', target: { role: 'button', name: 'Reply' } })).toBe(
+        'Hover "Reply"',
+      );
+      expect(stepAction({ kind: 'hover' })).toEqual({});
+    });
+
     it('draws nothing without its script: the cursor and the switch start hidden', () => {
       for (const id of ['wt-cursor', 'wt-ripple', 'wt-ring', 'wt-act', 'wt-cursor-toggle'])
         expect(acted).toMatch(new RegExp(`id="${id}"[^>]*hidden`));

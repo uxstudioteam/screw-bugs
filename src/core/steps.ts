@@ -124,6 +124,8 @@ export const describeStep = (step: Step): string => {
       return 'reload';
     case 'click':
       return `click ${describeTarget(step.target)}`;
+    case 'hover':
+      return `hover ${describeTarget(step.target)}`;
     case 'fill':
       return `fill ${describeTarget(step.target)}`;
     case 'upload':
@@ -282,6 +284,7 @@ const ACTIONS: ReadonlyArray<Step['action']> = [
   'goto',
   'reload',
   'click',
+  'hover',
   'fill',
   'upload',
   'press',
@@ -291,7 +294,7 @@ const ACTIONS: ReadonlyArray<Step['action']> = [
  * What a page load that went wrong means for the step during which it started: an HTTP error
  * fails it; a load that failed or did not finish blocks it. Every page load is counted against
  * the step that was running when it started (`BrowserPage.settle`). An action (goto, reload,
- * click, fill, upload, press) is taken to have caused it; during an expectation or a screenshot, which cause nothing,
+ * click, hover, fill, upload, press) is taken to have caused it; during an expectation or a screenshot, which cause nothing,
  * the page did it on its own, so the reason says only when it started.
  */
 const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _tag: 'ok' }> => {
@@ -318,7 +321,7 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
 /**
  * Takes the screenshot of a step that acts on or finds an element, showing that element. Called
  * by `runStep` at the moment that shows it best: before a click (the element may go away), after a
- * fill (with its value) or an upload (with the files chosen) and after expectText finds its text. Never fails: evidence never changes
+ * fill (with its value) or a hover (with what the hover shows, such as a control it reveals) or an upload (with the files chosen) and after expectText finds its text. Never fails: evidence never changes
  * a status.
  */
 type StepShot = (target: Target | undefined) => Effect.Effect<void>;
@@ -447,6 +450,20 @@ const runStep = (
                   message: `It links to a ${scheme} URL, so it was not clicked; ${ONLY_WEB}.`,
                 }),
         }),
+      );
+    case 'hover':
+      // Measured and shown after it, like a fill: the step is there for what the hover shows.
+      return action(
+        page.hover(step.target, { timeoutMs: step.timeoutMs }),
+        lookedFor(step.target, noMatch),
+      ).pipe(
+        Effect.tap((outcome) =>
+          outcome._tag === 'ok'
+            ? page
+                .onScreen(step.target, 'act', { timeoutMs: step.timeoutMs })
+                .pipe(Effect.andThen(stepShot(step.target)))
+            : Effect.void,
+        ),
       );
     case 'fill':
       return action(
@@ -671,6 +688,7 @@ const runStep = (
 /** The element a step acts on, if it has one. */
 const targetOf = (step: Step): Target | undefined =>
   step.action === 'click' ||
+  step.action === 'hover' ||
   step.action === 'fill' ||
   step.action === 'upload' ||
   step.action === 'waitFor' ||
@@ -917,6 +935,7 @@ export const runCase = (
       goto: (url, wait) => traced('goto', page.goto(url, wait)),
       reload: (wait) => traced('reload', page.reload(wait)),
       click: (target, wait) => traced('click', page.click(target, wait)),
+      hover: (target, wait) => traced('hover', page.hover(target, wait)),
       fill: (target, value, wait) => traced('fill', page.fill(target, value, wait)),
       upload: (target, files, wait) => traced('upload', page.upload(target, files, wait)),
       press: (key) => traced('press', page.press(key)),

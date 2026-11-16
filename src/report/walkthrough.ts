@@ -97,7 +97,9 @@ export const GLIDE_S = 0.6;
  * typed into (when that box shows: a fill records no time or element of its own), and a short
  * label of the action (the latest one that happened, else the one the cursor is gliding to; the
  * box's own label gives way to it; one whose time was not recorded is labelled while its step
- * plays, and has no cursor or ripple). All of it follows the player's time, so seeking or pausing
+ * plays, and has no cursor or ripple). A hover moves the mouse but records no point (see
+ * `StepAction.atMs`), so from when its step starts the cursor is hidden until the next point the
+ * mouse pressed, rather than shown where the mouse no longer is. All of it follows the player's time, so seeking or pausing
  * shows the state at that moment. With less motion preferred, the cursor jumps instead of gliding
  * and there is no ripple. A "Cursor" switch turns it off, remembered like the theme. Nothing is
  * added to the page under test or to the video.
@@ -133,6 +135,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});
     const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;
     if(n&&a){const gw=Math.min(${GLIDE_S},n.at-a.at),q=gw>0?(t-n.at+gw)/gw:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}
+    if(a&&mine.some(x=>x.k==='hover'&&x.t0>a.at&&x.t0<=t))c=null;
     if(c){const xy0=xy(c);put(C,xy0[0]-3,xy0[1]-2);C.hidden=false}
     if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,xy1=xy(a.p);put(R,xy1[0],xy1[1]);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}
     let f=null,l=null,u=null;
@@ -447,6 +450,8 @@ export const actionLabel = (step: Step): string => {
     switch (step.action) {
       case 'click':
         return quoted(0) === undefined ? undefined : `Click ${quoted(0)}`;
+      case 'hover':
+        return quoted(0) === undefined ? undefined : `Hover ${quoted(0)}`;
       case 'fill':
         return step.value === ''
           ? quoted(0) === undefined
@@ -523,10 +528,12 @@ const agentWhy = (view: CaseView) =>
 
 /**
  * The input a step gives the page, as an icon by its words in the fullscreen caption: a left
- * click, typing, a key or the mouse wheel. Steps that only look or wait have none.
+ * click, a pointer moved over something, typing, a key or the mouse wheel. Steps that only look
+ * or wait have none.
  */
 const stepIcon: Partial<Record<Step['action'], IconName>> = {
   click: 'mouse-left',
+  hover: 'mouse-pointer-2',
   fill: 'text-cursor',
   press: 'keyboard',
   scroll: 'mouse',
@@ -541,10 +548,12 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   const timed = ms !== undefined && sessions.has(session);
   const box = timed ? stepBox(entry, step) : undefined;
   const acted = timed ? stepAction(step.timing?.action) : undefined;
-  // A fill records no element of its own (its input is not watched): its ring is the step's box,
-  // drawn when that is, from the screenshot taken at the step.
+  // A fill or a hover records no element of its own (its input is not watched): its ring (a
+  // fill's) and its label are placed by the step's box, when there is one, from the screenshot
+  // taken at the step.
+  const unwatched = step.timing?.action?.kind === 'fill' || step.timing?.action?.kind === 'hover';
   const action =
-    acted !== undefined && acted.tb === undefined && step.timing?.action?.kind === 'fill' && box
+    acted !== undefined && acted.tb === undefined && unwatched && box
       ? { ...acted, tb: box.box }
       : acted;
   const decided = step.state === 'decided';

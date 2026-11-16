@@ -61,7 +61,7 @@ describe('schema', () => {
       expect(unseen.cases[0]?.steps?.[0]?.action).toEqual({ kind: 'click' });
       // An action of a kind it does not know, or with a time that is not a number, does not fit.
       for (const bad of [
-        { kind: 'hover', atMs: 1 },
+        { kind: 'drag', atMs: 1 },
         { kind: 'click', atMs: 'soon' },
       ])
         expect(
@@ -113,6 +113,7 @@ describe('schema', () => {
         { action: 'goto', url: '/login' },
         { action: 'click', target: { role: 'button', name: 'Sign in' } },
         { action: 'click', target: { text: 'More' } },
+        { action: 'hover', target: { text: 'Hi there' }, timeoutMs: 2_000 },
         { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
         { action: 'fill', target: { css: '#password' }, value: '' },
         { action: 'press', key: 'Enter' },
@@ -131,9 +132,10 @@ describe('schema', () => {
 
   it.effect('rejects unknown actions and missing fields', () =>
     Effect.gen(function* () {
-      expect(Exit.isFailure(yield* decodeStep({ action: 'hover', target: { text: 'x' } }))).toBe(
+      expect(Exit.isFailure(yield* decodeStep({ action: 'drag', target: { text: 'x' } }))).toBe(
         true,
       );
+      expect(Exit.isFailure(yield* decodeStep({ action: 'hover' }))).toBe(true);
       expect(Exit.isFailure(yield* decodeStep({ action: 'fill', target: { text: 'x' } }))).toBe(
         true,
       );
@@ -564,6 +566,7 @@ describe('schema', () => {
           { action: 'expectText', text: 'Hi', frame },
           { action: 'expectText', text: 'Hi', frame: [frame, { css: '#inner' }] },
           { action: 'click', target: { frame, text: 'Contact' } },
+          { action: 'hover', target: { frame, text: 'Contact' } },
           { action: 'fill', target: { frame, label: 'Name' }, value: 'Ada' },
           { action: 'upload', target: { frame, label: 'CV' }, files: ['a.pdf'] },
           { action: 'waitFor', target: { frame, css: '.ready' } },
