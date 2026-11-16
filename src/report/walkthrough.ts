@@ -98,8 +98,9 @@ export const GLIDE_S = 0.6;
  * label of the action (the latest one that happened, else the one the cursor is gliding to; the
  * box's own label gives way to it; one whose time was not recorded is labelled while its step
  * plays, and has no cursor or ripple). A hover moves the mouse but records no point (see
- * `StepAction.atMs`), so from when its step starts the cursor is hidden until the next point the
- * mouse pressed, rather than shown where the mouse no longer is. All of it follows the player's time, so seeking or pausing
+ * `StepAction.atMs`), so from when its step starts (any hover step that ran, also one that failed
+ * or was blocked, which may have moved the mouse all the same; its row's `data-hv`) the cursor is
+ * hidden until the next point the mouse pressed, rather than shown where the mouse no longer is. All of it follows the player's time, so seeking or pausing
  * shows the state at that moment. With less motion preferred, the cursor jumps instead of gliding
  * and there is no ripple. A "Cursor" switch turns it off, remembered like the theme. Nothing is
  * added to the page under test or to the video.
@@ -127,6 +128,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const C=d.getElementById('wt-cursor'),R=d.getElementById('wt-ripple'),G=d.getElementById('wt-ring'),L=d.getElementById('wt-act'),T=d.getElementById('wt-cursor-on'),ck='screw-bugs-cursor';
   const nums=x=>x?x.split(' ').map(Number):null;
   const acts=[...d.querySelectorAll('.wt-step[data-act][data-s]')].map(e=>({s:e.dataset.s,at:e.dataset.at?Number(e.dataset.at):NaN,t0:Number(e.dataset.t),t1:Number(e.dataset.a1),b0:Number(e.dataset.b0),b1:Number(e.dataset.b1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>(a.at>=0?a.at:a.t0)-(b.at>=0?b.at:b.t0));
+  const hv=[...d.querySelectorAll('.wt-step[data-hv][data-s]')].map(e=>({s:e.dataset.s,t0:Number(e.dataset.t)}));
   let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}
   const fx=(t,g)=>{
     C.hidden=R.hidden=G.hidden=L.hidden=true;box.querySelector('span').hidden=false;
@@ -135,7 +137,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});
     const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;
     if(n&&a){const gw=Math.min(${GLIDE_S},n.at-a.at),q=gw>0?(t-n.at+gw)/gw:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}
-    if(a&&mine.some(x=>x.k==='hover'&&x.t0>a.at&&x.t0<=t))c=null;
+    if(a&&hv.some(x=>x.s===P.cur()&&x.t0>a.at&&x.t0<=t))c=null;
     if(c){const xy0=xy(c);put(C,xy0[0]-3,xy0[1]-2);C.hidden=false}
     if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,xy1=xy(a.p);put(R,xy1[0],xy1[1]);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}
     let f=null,l=null,u=null;
@@ -562,6 +564,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
     class="wt-step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
     ${timed ? html` data-s="${String(session)}" data-t="${fragmentSeconds(ms)}"` : ''}
+    ${timed && step.step.action === 'hover' ? html` data-hv` : ''}
     ${
       box
         ? html` data-box="${box.box}" data-b0="${fragmentSeconds(box.from)}"

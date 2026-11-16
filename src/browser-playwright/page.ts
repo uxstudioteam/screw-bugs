@@ -94,8 +94,8 @@ export const NAVIGATION_TIMEOUT_MS = DEFAULT_LOAD_MS;
 export const EXPECT_TIMEOUT_MS = DEFAULT_WAIT_MS;
 export const SCREENSHOT_TIMEOUT_MS = 10_000;
 /**
- * How long a click or key press waits after it is dispatched, so that a navigation it causes
- * starts while it is still the current step, such as a form that the Enter key submits.
+ * How long a click, hover or key press waits after it is dispatched, so that a navigation it
+ * causes starts while it is still the current step, such as a form that the Enter key submits.
  */
 export const NAVIGATION_START_MS = 250;
 
@@ -1920,6 +1920,9 @@ const pageOperations = (
               ? `The element was found but the mouse could not be moved over it within ${seconds(timeout)}.`
               : firstLine(error),
         );
+        // As after a click: a navigation the hover starts (a `mouseenter` handler's) starts while
+        // it is still the current step, so its load is judged as the hover's.
+        yield* Effect.sleep(NAVIGATION_START_MS);
         return {} satisfies ActionTrace;
       }),
 

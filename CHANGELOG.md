@@ -11,10 +11,13 @@ All notable changes to screw-bugs are listed here. The format follows
 - A `hover` step: `{ "action": "hover", "target": … }` moves the pointer over an element (frames
   included), so the page's own `:hover` styles and `mouseover`/`mouseenter` handlers run, for
   controls that only show on hover, such as a message's Reply button. The pointer stays there
-  until the next action moves it. Its screenshot and on-screen measurement are taken after it, as
+  until the next action moves it. Like a click, it waits a moment after moving the pointer, so a
+  page load the hover starts (a `mouseenter` handler that navigates) is judged as the hover's
+  step, and a load that fails fails it. Its screenshot and on-screen measurement are taken after it, as
   for a fill, so they show what the hover revealed. In the walkthrough it is labelled while its
   step plays; it records no cursor point or time (the browser sends trusted mouse moves of its own
-  when a page moves under the pointer), and the cursor hides from then until the next click.
+  when a page moves under the pointer), and the cursor hides from then until the next click,
+  also after a hover that failed or was blocked.
 
 ## [0.1.7] - 2026-11-13
 

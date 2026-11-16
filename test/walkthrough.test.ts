@@ -420,9 +420,9 @@ describe('walkthrough', () => {
       expect(hover).not.toContain('data-pt');
       expect(hover).toContain('Hover over');
       expect(hover).toContain('M4.037 4.688');
-      expect(WALKTHROUGH_SCRIPT).toContain(
-        "if(a&&mine.some(x=>x.k==='hover'&&x.t0>a.at&&x.t0<=t))c=null;",
-      );
+      // Marked as a hover that ran, which hides the cursor (tested in a real browser).
+      expect(hover).toContain('data-hv');
+      expect(row(hovered, 'note-1')).not.toContain('data-hv');
       expect(actionLabel({ action: 'hover', target: { role: 'button', name: 'Reply' } })).toBe(
         'Hover "Reply"',
       );
