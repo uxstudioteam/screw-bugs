@@ -250,11 +250,11 @@ All code must:
   the heartbeat), just before the ledger, from that ledger: the counts, every case (running and
   pending ones too) and the case and step it is on. While the run goes it reloads itself
   (`LIVE_REFRESH_S`, a meta refresh; no script); its last write, after the report, stops that and
-  links `report.html` and `walkthrough.html` when they were written. A failed write changes nothing
-  else. It is never the report: no rule about `report.html`, `report-interrupted.html` or
-  `walkthrough.html` depends on it, read paths never write it, and a run whose process died leaves
-  it as it was (its "last updated" time stops moving). The report server serves it like the other
-  report files.
+  links `report.html` and `walkthrough.html` when they were written; no write after it (a heartbeat
+  that waited its turn) touches it or the ended ledger. A failed write changes nothing else. It is
+  never the report: no rule about `report.html`, `report-interrupted.html` or `walkthrough.html`
+  depends on it, read paths never write it, and a run whose process died leaves it as it was (its
+  "last updated" time stops moving). The report server serves it like the other report files.
 - Where a running job is (`CaseLedger.progress`: the case, and the step as `CaseEntry.step`
   numbers steps with its action) is told by `runCase` (`onStep`) and saved only with the next
   ledger write (the heartbeat, a case's end, which names the next case without a step), never in a

@@ -1539,6 +1539,76 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('never lets a heartbeat queued behind the final write overwrite the ended run', () =>
+    Effect.gen(function* () {
+      const memory = yield* storageInMemory;
+      const base = yield* Effect.provide(
+        Effect.gen(function* () {
+          return yield* Storage;
+        }),
+        memory.layer,
+      );
+      const reached = yield* Queue.unbounded<string>();
+      // The final write's evidence.json and report.html take 3 s each, so it spans the heartbeat
+      // due at 5 s; each is within WRITE_TIMEOUT_MS.
+      const slow = <A, E>(what: string, write: Effect.Effect<A, E>) =>
+        Queue.offer(reached, what).pipe(Effect.andThen(Effect.sleep(3_000)), Effect.andThen(write));
+      const storage = Layer.succeed(Storage, {
+        ...base,
+        writeFile: (jobId, relative, text) =>
+          relative === 'evidence.json'
+            ? slow(relative, base.writeFile(jobId, relative, text))
+            : base.writeFile(jobId, relative, text),
+        writeReport: (jobId, html) => slow('report.html', base.writeReport(jobId, html)),
+      });
+      // The run's last step after its final write: held, so the queued heartbeat gets its turn
+      // before the run's scope closes.
+      const notifier = Layer.succeed(Notifier, {
+        notify: (event) =>
+          event.state === 'finished'
+            ? Queue.offer(reached, 'finished').pipe(Effect.andThen(Effect.sleep(1_000)))
+            : Effect.void,
+      });
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({
+          version: 1,
+          url: jobUrl,
+          cases: [{ id: 'open', title: 'Opens', steps: [{ action: 'goto', url: '/' }] }],
+        });
+        expect(yield* Queue.take(reached)).toBe('evidence.json');
+        yield* TestClock.adjust(3_000);
+        expect(yield* Queue.take(reached)).toBe('report.html');
+        // The heartbeat is due now, while report.html is still being written: it waits its turn.
+        yield* TestClock.adjust(HEARTBEAT_INTERVAL_MS - 3_000);
+        yield* TestClock.adjust(1_000);
+        expect(yield* Queue.take(reached)).toBe('finished');
+        yield* TestClock.adjust(1_000);
+        const ledger = yield* engine.awaitRun(jobId);
+        expect(ledger.state).toBe('finished');
+        const live = (yield* base.readFile(jobId, 'live.html')) ?? '';
+        expect(live).toContain('The run finished.');
+        expect(live).toContain('href="report.html"');
+        expect(live).toContain('href="walkthrough.html"');
+        expect(live).not.toContain('http-equiv="refresh"');
+      }).pipe(
+        Effect.provide(
+          Engine.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                browserWith(site),
+                storage,
+                AccountBookEmpty,
+                notifier,
+                ReportRendererHtml,
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect('writes live.html from the start, and links the report once the run finished', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;
