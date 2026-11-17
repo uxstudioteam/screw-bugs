@@ -253,7 +253,8 @@ export interface Recorder {
   readonly finish: Effect.Effect<string | undefined>;
   /**
    * Waits, after the first frame (or once there is none), until ffmpeg has opened the video it
-   * writes, for at most `READY_TIMEOUT_MS`; fails when ffmpeg has ended instead.
+   * writes, for at most `READY_TIMEOUT_MS`; fails when ffmpeg has ended instead, or has not
+   * opened it by then (no frame came, or it is stuck).
    */
   readonly ready: Effect.Effect<void, Error>;
   /** Why the video stopped being recorded before `finish`, once ffmpeg ended early. */
@@ -347,11 +348,16 @@ export const startRecorder = (
       Effect.gen(function* () {
         ended = true;
         const now = yield* Clock.currentTimeMillis;
-        if (last !== undefined)
-          Queue.offerUnsafe(
-            queue,
-            matroskaFrame(gate.at(lastFrameTime(last.paintedAt, now - last.came)), last.jpeg),
+        if (last !== undefined) {
+          const end = matroskaFrame(
+            gate.at(lastFrameTime(last.paintedAt, now - last.came)),
+            last.jpeg,
           );
+          // The frame that gives the video its length waits for room, unlike the others; the
+          // session's close bounds how long (`CLOSE_TIMEOUT_MS`).
+          while (endedWith === undefined && !Queue.offerUnsafe(queue, end))
+            yield* Effect.sleep(READY_POLL);
+        }
         yield* Queue.end(queue);
         const code = yield* Deferred.await(exited);
         if (last === undefined) {
@@ -382,12 +388,18 @@ export const startRecorder = (
         yield* Effect.raceFirst(Deferred.await(first), Deferred.await(exited)).pipe(
           Effect.timeoutOption(READY_TIMEOUT_MS),
         );
-        yield* Effect.gen(function* () {
+        const opened = yield* Effect.gen(function* () {
           while (endedWith === undefined && !(yield* fs.exists(partial)))
             yield* Effect.sleep(READY_POLL);
         }).pipe(Effect.ignore, Effect.timeoutOption(READY_TIMEOUT_MS));
         if (endedWith !== undefined)
           return yield* Effect.fail(new Error(`${ffmpegEnded(endedWith)}.`));
+        if (opened._tag === 'None')
+          return yield* Effect.fail(
+            new Error(
+              `ffmpeg did not start writing the video within ${READY_TIMEOUT_MS / 1000} s.`,
+            ),
+          );
       }),
       stopped: Effect.sync(() =>
         ended || endedWith === undefined

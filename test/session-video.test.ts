@@ -11,6 +11,7 @@ import {
 } from '../src/browser-playwright/page.js';
 import {
   BACKLOG_FRAMES,
+  READY_TIMEOUT_MS,
   ffmpegArgs,
   fits,
   frameGate,
@@ -219,6 +220,8 @@ const recorderRig = (
     readonly failsWith?: number;
     /** Reads nothing until this is done. */
     readonly reads?: Effect.Effect<void>;
+    /** Opens its output at once, as a real one does once it has a frame; else only at the end. */
+    readonly opens?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -254,6 +257,7 @@ const recorderRig = (
             getOutputFd: () => Stream.empty,
             unref: Effect.succeed(Effect.void),
           });
+        if (ffmpeg.opens === true) yield* fs.writeFileString(output, '');
         const done = yield* (ffmpeg.reads ?? Effect.void).pipe(
           Effect.andThen(
             Stream.runForEach(input, (chunk) => Effect.sync(() => written.push(chunk))),
@@ -374,14 +378,33 @@ describe('recording a session', () => {
       // The header waits too, so this many frames fit.
       const fit = BACKLOG_FRAMES - 1;
       for (let n = 0; n < fit + 20; n++) rig.send(n % 200, 1_000 + n * 40);
+      // The session closes while ffmpeg is still behind: its last frame waits for room.
+      const finishing = yield* Effect.forkChild(rig.recorder.finish);
+      yield* TestClock.adjust(500);
       yield* Deferred.succeed(reading, undefined);
-      expect(yield* rig.recorder.finish).toBeUndefined();
+      yield* TestClock.adjust(100);
+      expect(yield* Fiber.join(finishing)).toBeUndefined();
       const frames = rig.frames();
       // Those that fit, then the last of them again; the 20 after were dropped.
       expect(frames).toHaveLength(fit + 1);
       expect(frames.at(-2)).toEqual([(fit - 1) * 40, (fit - 1) % 200]);
       expect(frames.at(-1)![1]).toBe((fit - 1) % 200);
       expect(yield* rig.recorder.stopped).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('is ready once ffmpeg has opened the video, and fails when it never does', () =>
+    Effect.gen(function* () {
+      const opened = yield* recorderRig({ opens: true });
+      opened.send(1, 1_000);
+      yield* opened.recorder.ready;
+      const stuck = yield* recorderRig();
+      stuck.send(1, 1_000);
+      const waiting = yield* Effect.forkChild(Effect.flip(stuck.recorder.ready));
+      yield* TestClock.adjust(READY_TIMEOUT_MS);
+      expect((yield* Fiber.join(waiting)).message).toBe(
+        'ffmpeg did not start writing the video within 3 s.',
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
