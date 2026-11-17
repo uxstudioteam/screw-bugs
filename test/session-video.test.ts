@@ -5,9 +5,12 @@ import { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
 import {
+  deviceScale,
   FIRST_FRAME_TIMEOUT_MS,
   firstFrameAt,
+  launchArgs,
   newSession,
+  videoSize,
 } from '../src/browser-playwright/page.js';
 import {
   BACKLOG_FRAMES,
@@ -107,6 +110,21 @@ describe("the video's first frame", () => {
   );
 });
 
+describe("the video's resolution", () => {
+  it('renders a phone at its device pixels, and a desktop as it is', () => {
+    expect(deviceScale('mobile')).toBe(3);
+    expect(launchArgs('mobile')).toEqual(['--force-device-scale-factor=3']);
+    expect(deviceScale('desktop')).toBe(1);
+    expect(launchArgs('desktop')).toEqual([]);
+  });
+
+  it('is the viewport at that scale, never scaled down, each side rounded up to even', () => {
+    expect(videoSize({ width: 402, height: 681 }, 3)).toEqual({ width: 1206, height: 2044 });
+    expect(videoSize({ width: 1280, height: 800 }, 1)).toEqual({ width: 1280, height: 800 });
+    expect(videoSize({ width: 2560, height: 1441 }, 1)).toEqual({ width: 2560, height: 1442 });
+  });
+});
+
 describe('reading a frame', () => {
   it('reads a JPEG’s size from its frame header, past other segments', () => {
     expect(jpegSize(jpeg(401, 680))).toEqual({ width: 401, height: 680 });
@@ -148,6 +166,16 @@ describe('which frames go on the video', () => {
     // The video starts at the first frame it keeps.
     expect(gate.admit(size, 1_020)).toBe(0);
     expect(gate.first()).toBe(1_020);
+  });
+
+  it('leaves out a frame smaller than one it kept, whose missing row would flash', () => {
+    const gate = frameGate({ width: 1206, height: 2044 });
+    // Until the browser sends its full size, a slightly smaller frame is all there is.
+    expect(gate.admit({ width: 1206, height: 2042 }, 1_000)).toBe(0);
+    expect(gate.admit({ width: 1206, height: 2043 }, 1_040)).toBe(40);
+    expect(gate.admit({ width: 1206, height: 2042 }, 1_080)).toBeUndefined();
+    expect(gate.admit({ width: 1205, height: 2043 }, 1_090)).toBeUndefined();
+    expect(gate.admit({ width: 1206, height: 2043 }, 1_120)).toBe(120);
   });
 
   it('leaves out frames painted while a screenshot was taken, even ones that come after it', () => {

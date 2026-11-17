@@ -12,7 +12,7 @@ import {
 import { annotateAll } from './annotate.js';
 import { stillVideo } from './still.js';
 import { signInBrowser } from './sign-in.js';
-import { deviceLabel, newSession } from './page.js';
+import { deviceLabel, deviceScale, launchArgs, newSession } from './page.js';
 import { videoRecording } from './recorder.js';
 
 interface Candidate {
@@ -31,11 +31,12 @@ const candidates: ReadonlyArray<Candidate> = [
 const LAUNCH_TIMEOUT_MS = 30_000;
 
 /** Boundary: Playwright's launch is a promise; failures are collected into BrowserNotFound. */
-const launch = (candidate: Candidate, headed: boolean) =>
+const launch = (candidate: Candidate, headed: boolean, device: Device) =>
   Effect.tryPromise(() =>
     chromium.launch({
       ...(candidate.channel ? { channel: candidate.channel } : {}),
       headless: !headed,
+      args: [...launchArgs(device)],
       timeout: LAUNCH_TIMEOUT_MS,
       // The CLI handles SIGINT and SIGTERM (src/cli/signals.ts) and closes the browser with its
       // scope. Playwright's own handlers would close it at once (and exit with 130 on Ctrl+C),
@@ -45,13 +46,13 @@ const launch = (candidate: Candidate, headed: boolean) =>
     }),
   );
 
-/** The first browser that launches, closed with the scope. */
-const launchAny = (headed: boolean) =>
+/** The first browser that launches, for sessions on `device`; closed with the scope. */
+const launchAny = (headed: boolean, device: Device = 'desktop') =>
   Effect.gen(function* () {
     const errors: Array<unknown> = [];
     for (const candidate of candidates) {
       const result = yield* Effect.result(
-        Effect.acquireRelease(launch(candidate, headed), (browser) =>
+        Effect.acquireRelease(launch(candidate, headed, device), (browser) =>
           // Everything it was for has ended by now; a browser that fails to close changes none of
           // it, and ends with the process.
           Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
@@ -84,10 +85,10 @@ const recording = (video: { readonly dir: string; readonly path: string }) =>
   );
 
 const open = (
-  options: { readonly headed: boolean },
+  options: { readonly headed: boolean; readonly device?: Device | undefined },
   platform: Context.Context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>,
 ) =>
-  launchAny(options.headed).pipe(
+  launchAny(options.headed, options.device).pipe(
     Effect.map(({ candidate, browser }: { candidate: Candidate; browser: PlaywrightBrowser }) => ({
       info: {
         kind: candidate.kind,
@@ -105,7 +106,14 @@ const open = (
             session.video === undefined
               ? undefined
               : yield* recording(session.video).pipe(Effect.provideContext(platform));
-          return yield* newSession(browser, session.device, video, true, session.session);
+          return yield* newSession(
+            browser,
+            session.device,
+            video,
+            true,
+            session.session,
+            deviceScale(options.device ?? 'desktop'),
+          );
         }),
     })),
   );

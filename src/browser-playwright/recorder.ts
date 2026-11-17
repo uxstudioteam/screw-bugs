@@ -8,12 +8,14 @@ import type { Page } from 'playwright-core';
  * Matroska on its stdin, which writes VP9 WebM at a constant frame rate, as Playwright's own
  * recorder does (same container, encoder settings, frame times and last frame).
  *
- * Two frames are left out, so the video only ever shows the page as it renders on its own:
+ * Three frames are left out, so the video only ever shows the page as it renders on its own:
  *
- * - A frame that does not fit the video's size (`fits`). Chromium sends frames at the page's CSS
- *   size whatever size is asked for, except around a device-pixel capture on an emulated phone,
- *   where one may come at full device size (3x); Playwright's recorder crops it into the video,
- *   which shows the page's top left corner magnified for one frame.
+ * - A frame that does not fit the video's size (`fits`). Chromium sends frames at the browser's
+ *   own scale whatever size is asked for, except around a device-pixel capture on an emulated
+ *   phone in a browser at 1x, where one may come at full device size (3x); Playwright's recorder
+ *   crops it into the video, which shows the page's top left corner magnified for one frame.
+ * - A frame smaller than one already kept. Now and then Chromium sends one a pixel short (a phone
+ *   at 3x: 1206x2042 among 1206x2043), whose missing row would flash as padding.
  * - A frame painted while a screenshot is taken (`hold`). Every device-pixel capture (the step
  *   screenshots) changes how the page renders for a moment: on a phone, text comes out crisper
  *   and darker, then pale again, a flicker at every step. Such a frame is painted during the
@@ -89,6 +91,10 @@ export const frameGate = (video: FrameSize) => {
   let holds: Array<{ readonly start: number; end: number | undefined }> = [];
   let first: number | undefined;
   let lastMs: number | undefined;
+  /** The largest frame kept so far: the size the browser sends once it settles. */
+  let largest: FrameSize | undefined;
+  const short = (size: FrameSize) =>
+    largest !== undefined && (size.width < largest.width || size.height < largest.height);
   const held = (timestamp: number) =>
     holds.some((h) => timestamp >= h.start && (h.end === undefined || timestamp <= h.end));
   return {
@@ -102,15 +108,21 @@ export const frameGate = (video: FrameSize) => {
     },
     /**
      * The frame's time on the video in ms when it is kept, else undefined: when it does not fit
-     * (`size` undefined is a frame that could not be read), was painted while a screenshot was
-     * taken, or does not come after the last kept frame (the video's frames only go forward).
+     * (`size` undefined is a frame that could not be read), is smaller than a frame kept before,
+     * was painted while a screenshot was taken, or does not come after the last kept frame (the
+     * video's frames only go forward).
      */
     admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
-      if (size === undefined || !fits(size, video) || held(timestamp)) return undefined;
+      if (size === undefined || !fits(size, video) || short(size) || held(timestamp))
+        return undefined;
       const ms = Math.round(timestamp - (first ?? timestamp));
       if (lastMs !== undefined && ms <= lastMs) return undefined;
       first ??= timestamp;
       lastMs = ms;
+      largest = {
+        width: Math.max(size.width, largest?.width ?? 0),
+        height: Math.max(size.height, largest?.height ?? 0),
+      };
       // A screenshot taken before this frame was painted cannot hold back any later frame.
       holds = holds.filter((h) => h.end === undefined || h.end >= timestamp);
       return ms;

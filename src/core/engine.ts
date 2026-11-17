@@ -599,7 +599,10 @@ export class Engine extends Context.Service<
                 Effect.forkScoped,
               );
               yield* notifier.notify({ jobId, state: 'running', message: 'Run started.' });
-              const browserSession = yield* browser.open({ headed: false });
+              const browserSession = yield* browser.open({
+                headed: false,
+                device: spec.device ?? 'desktop',
+              });
               // One session: one test user in one browser, recorded as one video. Its cases run
               // one after another in job order and share cookies and storage.
               const video = videoFile(1);

@@ -2,10 +2,10 @@ import { expect } from '@effect/vitest';
 import { Effect } from 'effect';
 import { type Browser as Chromium, chromium } from 'playwright-core';
 import { findFfmpeg } from '../src/browser-playwright/launch.js';
-import { newSession, widgetAtOrigin } from '../src/browser-playwright/page.js';
+import { launchArgs, newSession, widgetAtOrigin } from '../src/browser-playwright/page.js';
 import { videoRecording } from '../src/browser-playwright/recorder.js';
 import { type ActionTrace, type PageActionFailed } from '../src/core/index.js';
-import { type Point } from '../src/schema/index.js';
+import { type Device, type Point } from '../src/schema/index.js';
 import { fixtureUrl, pages } from './browser-fixture.js';
 
 // Helpers for the tests of how input is recorded: sessions on served pages, and checks that
@@ -54,11 +54,21 @@ export const GOT = `<script>(() => {
 export const recording = (dir: string, path: string) =>
   findFfmpeg.pipe(Effect.flatMap((ffmpeg) => videoRecording({ dir, path, ffmpeg: ffmpeg.path! })));
 
-/** A real browser: the installed Chrome, else Playwright's own. Boundary: Playwright promises. */
-export const launched = Effect.acquireRelease(
-  Effect.tryPromise(() => chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch())),
-  (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
-);
+/**
+ * A real browser for sessions on `device`, launched as runs launch theirs (`launchArgs`): the
+ * installed Chrome, else Playwright's own. Boundary: Playwright promises.
+ */
+export const launchedFor = (device: Device) =>
+  Effect.acquireRelease(
+    Effect.tryPromise(() => {
+      const args = [...launchArgs(device)];
+      return chromium.launch({ channel: 'chrome', args }).catch(() => chromium.launch({ args }));
+    }),
+    (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+  );
+
+/** A real browser for desktop sessions (see `launchedFor`). */
+export const launched = launchedFor('desktop');
 
 /**
  * A real video of a 320 x 200 page whose text changes every frame, about `ms` long, in `dir`:

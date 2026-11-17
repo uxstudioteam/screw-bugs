@@ -426,6 +426,11 @@ export class Browser extends Context.Service<
     readonly stillVideo: (file: string) => Effect.Effect<ReadonlyArray<StillStretch> | undefined>;
     readonly open: (options: {
       readonly headed: boolean;
+      /**
+       * The device its sessions are on (desktop when left out): the browser renders at its scale,
+       * so their videos have its resolution.
+       */
+      readonly device?: Device | undefined;
     }) => Effect.Effect<BrowserSession, BrowserNotFound, Scope.Scope>;
     /** What `device` emulates, for people reading a run: "Desktop", "iPhone 17 (Chromium)". */
     readonly deviceLabel: (device: Device) => string;

@@ -117,18 +117,34 @@ export const deviceLabel = (device: Device): string =>
 const contextOptions = (device: Device) =>
   device === 'mobile' ? devices[MOBILE_DEVICE]! : { viewport: { width: 1280, height: 800 } };
 
-/**
- * Session videos fit in this box, keeping the viewport's shape. It is larger than every viewport
- * we set (desktop 1280x800), so videos are recorded 1:1: scaling frames down (as a 1280x720 box
- * once did, to 1152x720) resamples every glyph and blurs text. Chromium's screencast sends frames
- * in CSS pixels, so a box larger than the viewport would only pad the frame, not sharpen it.
- */
-export const VIDEO_MAX = { width: 1920, height: 1080 } as const;
+/** The device pixels per CSS pixel `device` is shown at (3 on the phone). */
+export const deviceScale = (device: Device): number => {
+  const options = contextOptions(device);
+  return 'deviceScaleFactor' in options ? options.deviceScaleFactor : 1;
+};
 
-/** The size of a session's video for a viewport: the viewport, scaled down into `VIDEO_MAX`. */
-export const videoSize = (viewport: { readonly width: number; readonly height: number }) => {
-  const scale = Math.min(1, VIDEO_MAX.width / viewport.width, VIDEO_MAX.height / viewport.height);
-  const even = (n: number) => Math.max(2, Math.floor((n * scale) / 2) * 2);
+/**
+ * Chromium's flags for a browser whose sessions are on `device`: one above 1x renders at its
+ * device pixels (`--force-device-scale-factor`), so the screencast, which sends frames at the
+ * browser's own scale and ignores the emulated one, records the phone at full resolution. The
+ * emulated scale stays what pages see (`devicePixelRatio`) and what screenshots are taken at.
+ */
+export const launchArgs = (device: Device): ReadonlyArray<string> => {
+  const scale = deviceScale(device);
+  return scale > 1 ? [`--force-device-scale-factor=${scale}`] : [];
+};
+
+/**
+ * The size of a session's video: the viewport at the scale the browser renders at (`launchArgs`),
+ * the size of the screencast's frames, so a video is never scaled. Each side is rounded up to an
+ * even number, as video needs, and the frame padded: the screencast shrinks a frame larger than
+ * the size it is asked for (an iPhone 17's 1206x2043 to 1205x2042 for 1206x2042), resampling it.
+ */
+export const videoSize = (
+  viewport: { readonly width: number; readonly height: number },
+  scale: number,
+) => {
+  const even = (n: number) => Math.max(2, Math.ceil((n * scale) / 2) * 2);
   return { width: even(viewport.width), height: even(viewport.height) };
 };
 
@@ -2955,6 +2971,8 @@ export const newSession = (
   observed = true,
   /** A saved session (an account's storage state, as JSON text) the context starts from. */
   savedSession?: string,
+  /** The scale `browser` renders at (see `launchArgs`): its screencast frames, so its videos. */
+  renderScale = 1,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
@@ -3001,7 +3019,7 @@ export const newSession = (
     const recorder =
       video === undefined
         ? undefined
-        : yield* video.record(page, videoSize(options.viewport)).pipe(
+        : yield* video.record(page, videoSize(options.viewport, renderScale)).pipe(
             Effect.mapError(
               (error) =>
                 new PageActionFailed({
@@ -3073,10 +3091,10 @@ export const newSession = (
         watch,
         input,
         drawn,
-        // Only a capture in device pixels disturbs the screencast: one at 1x (a desktop's) sends
-        // the page as it is, and holding would only drop frames of what it does meanwhile.
-        recorder !== undefined &&
-          ('deviceScaleFactor' in options ? options.deviceScaleFactor : 1) > 1
+        // Only a capture at a finer scale than the browser renders at disturbs the screencast.
+        // A run's browser renders at its device's scale (`launchArgs`), so its captures send the
+        // page as it is, and holding would only drop frames of what it does meanwhile.
+        recorder !== undefined && deviceScale(device) > renderScale
           ? recorder.hold
           : (effect) => effect,
       ),
