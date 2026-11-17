@@ -8,6 +8,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- The report's player has "Skip inactive" too, beside "Loop case": on by default, it jumps over
+  the stretches where nothing happened, marked on the scrubber over the case segments. It shares
+  its setting with the walkthrough's switch. Where a stretch runs past the end of the case being
+  looped, the case starts again.
+
 - `SCREW_BUGS_REPORT_HOST`: set it to this machine's MagicDNS name or Tailscale IP, and the
   report server listens there instead of on 127.0.0.1, so report, walkthrough and `live.html`
   links open from another device. With a name, it also answers the address the name resolved to.

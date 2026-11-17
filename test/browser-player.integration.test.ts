@@ -295,6 +295,72 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'report: "Skip inactive" jumps over a stretch where nothing happened',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 4500),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        // Nothing ran between 0.4 s and 3.5 s, so 0.7 s to 3.2 s is skipped.
+        const entry = {
+          ...caseIn('c1', 'Waits', 1),
+          endMs: 3900,
+          steps: [
+            { index: 0, startMs: 100, endMs: 400 },
+            { index: 1, startMs: 3500, endMs: 3900 },
+          ],
+        };
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [entry],
+        };
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          file,
+          renderHtmlReport(reportBundleOf(job([{ id: 'c1', title: 'Waits' }]), ledger)),
+        );
+        const time = `document.getElementById('rp-video').currentTime`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          const pressed = await page.locator('#rp-skip').getAttribute('aria-pressed');
+          await page.locator('#rp-controls .play').click();
+          const started = performance.now();
+          // At 1x, 3.2 s of video plays in about 0.7 s of real time once 0.7 s to 3.2 s is skipped.
+          await until<number>(page, time, (t) => t >= 3.2);
+          const skipped = performance.now() - started;
+          // Off, it plays the stretch: back in it, it stays there.
+          await page.locator('#rp-skip').click();
+          const off = await page.locator('#rp-skip').getAttribute('aria-pressed');
+          await page.evaluate(`document.getElementById('rp-video').currentTime = 1`);
+          await page.waitForTimeout(500);
+          const played = await page.evaluate<number>(time);
+          return { errors, pressed, skipped, off, played };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.pressed).toBe('true');
+        expect(result.skipped).toBeLessThan(2000);
+        expect(result.off).toBe('false');
+        expect(result.played).toBeGreaterThan(1);
+        expect(result.played).toBeLessThan(3);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'offers "Show full prompt" only while the prompt does not fit, measured as the page resizes',
     () =>
       Effect.gen(function* () {
