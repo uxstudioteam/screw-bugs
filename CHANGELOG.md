@@ -8,9 +8,9 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
-- `SCREW_BUGS_REPORT_HOST`: set it to an address of this machine, such as its Tailscale IP, and
-  the report server listens there instead of on 127.0.0.1, so report, walkthrough and `live.html`
-  links open from another device. One address, never every interface. The Share button works
+- `SCREW_BUGS_REPORT_HOST`: set it to this machine's MagicDNS name or Tailscale IP, and the
+  report server listens there instead of on 127.0.0.1, so report, walkthrough and `live.html`
+  links open from another device. With a name, it also answers the address the name resolved to. One address, never every interface. The Share button works
   there too: as `stripe login` does, the report shows a pairing code, you type it on screwbugs.dev,
   and the report server fetches the upload ticket from Cloud (on 127.0.0.1 it still uses Cloud's
   callback, with no code).

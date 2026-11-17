@@ -46,6 +46,7 @@ import {
   TAKEOVER_INTERVAL,
 } from '../src/cli/report-server.js';
 import { hex, hmacSha256 } from '../src/report/index.js';
+import { Failure } from '../src/cli/failure.js';
 import { ShareSource } from '../src/cli/share.js';
 import { tempRoot } from './fakes.js';
 
@@ -93,9 +94,15 @@ const serving = Effect.gen(function* () {
 });
 
 /** Calls the app directly, with a path no client would normalize first (such as `/../x`). */
-const callApp = (root: string, url: string, host = '127.0.0.1:1', serverHost?: string) =>
+const callApp = (
+  root: string,
+  url: string,
+  host = '127.0.0.1:1',
+  serverHost?: string,
+  boundAt?: string,
+) =>
   Effect.gen(function* () {
-    const app = yield* makeReportApp(root, 1, undefined, undefined, serverHost);
+    const app = yield* makeReportApp(root, 1, undefined, undefined, serverHost, () => boundAt);
     const request = HttpServerRequest.fromWeb(new Request('http://127.0.0.1:1/')).modify({
       url,
       headers: Headers.fromInput({ host }),
@@ -316,6 +323,42 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(yield* status('pop-os:1', '100.64.0.7')).toBe(403);
       expect(yield* status('[fd7a::1]:1', 'fd7a::1')).toBe(200);
       expect(yield* status('localhost:1', '127.0.0.1')).toBe(200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('answers a name, and the address it bound, but no loopback name besides', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const status = (host: string, boundAt: string) =>
+        callApp(runs, '/job-1/report.html', host, 'pop-os', boundAt).pipe(
+          Effect.map((r) => r.status),
+        );
+      expect(yield* status('pop-os:1', '100.64.0.7')).toBe(200);
+      expect(yield* status('100.64.0.7:1', '100.64.0.7')).toBe(200);
+      expect(yield* status('100.64.0.8:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('127.0.0.1:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('localhost:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('[fd7a::1]:1', 'fd7a::1')).toBe(200);
+      expect(yield* status('fd7a::1:1', 'fd7a::1')).toBe(403);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('refuses a name that resolves to loopback, other than localhost', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      // `localhost.` is a name other than `localhost` that resolves to loopback.
+      const failed = yield* listen(runs, 0).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { SCREW_BUGS_REPORT_HOST: 'localhost.' } }),
+          ),
+        ),
+        Effect.flip,
+      );
+      // Skipped where `localhost.` does not resolve or bind (a `ServeError`); listening fails it.
+      if (!(failed instanceof Failure)) return;
+      expect(failed.reason).toBe('report_host');
+      expect(failed.message).toContain('loopback address');
     }).pipe(Effect.scoped),
   );
 
