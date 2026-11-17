@@ -288,7 +288,9 @@ All code must:
   taken (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the
   page differently for a moment (a flicker); the video holds its last kept frame meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
-  recorded.
+  recorded. A session starts only once ffmpeg has opened the video (`Recorder.ready`); an ffmpeg
+  that ends during the session ends it as a crashed browser does (`crashed`), and one that falls
+  behind gets no more frames (at most `BACKLOG_FRAMES` wait) until it catches up.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it

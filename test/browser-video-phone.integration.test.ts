@@ -95,4 +95,29 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+
+  it.live(
+    'fails, and runs nothing unrecorded, when ffmpeg cannot write the video',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-readonly-' });
+        const video = path.join(dir, 'video');
+        yield* fs.makeDirectory(video);
+        yield* fs.chmod(video, 0o555);
+        const browser = yield* launched;
+        const error = yield* Effect.scoped(
+          newSession(
+            browser,
+            'mobile',
+            yield* recording(video, path.join(video, 'session-1.webm')),
+          ),
+        ).pipe(Effect.flip);
+        yield* fs.chmod(video, 0o755);
+        expect(error.message).toContain('could not be recorded as video');
+        expect(error.message).toContain('ffmpeg ended with code');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });

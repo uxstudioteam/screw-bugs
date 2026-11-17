@@ -3015,6 +3015,17 @@ export const newSession = (
       recorder === undefined
         ? tabOpenedAt
         : ((yield* firstFrameAt(page, recorder.firstFrame)) ?? tabOpenedAt);
+    // An ffmpeg that cannot write the video ends once it has a frame: nothing runs unrecorded.
+    if (recorder !== undefined)
+      yield* recorder.ready.pipe(
+        Effect.mapError(
+          (error) =>
+            new PageActionFailed({
+              message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${error.message}`,
+              cause: error,
+            }),
+        ),
+      );
 
     // Boundary: Playwright reports crashes and closes through event callbacks.
     let closing = false;
@@ -3077,7 +3088,12 @@ export const newSession = (
           Effect.ignore,
           Effect.andThen(Effect.sync(() => watch.reset(options?.continues === true))),
         ),
-      crashed: Effect.sync(() => crashed),
+      // A recording that stopped ends the session as a crash does: it does not go on unrecorded.
+      crashed: Effect.suspend(() =>
+        crashed !== undefined || recorder === undefined
+          ? Effect.succeed(crashed)
+          : recorder.stopped,
+      ),
       videoStartedAt,
       close,
     } satisfies BrowserSessionPage;
