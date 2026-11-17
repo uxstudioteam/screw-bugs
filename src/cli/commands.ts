@@ -357,9 +357,9 @@ const portFlag = Flag.Int('port').pipe(
 );
 
 /**
- * Serves the run folders on 127.0.0.1 (the project's port, see `startReportServer`) and prints
- * the URL of `path`, a page in a run folder; runs until Ctrl+C, unless another screw-bugs process
- * already serves them. `report --serve` and `walkthrough --serve` share it.
+ * Serves the run folders on 127.0.0.1 or `SCREW_BUGS_REPORT_HOST` (the project's port, see
+ * `startReportServer`) and prints the URL of `path`, a page in a run folder; runs until Ctrl+C,
+ * unless another screw-bugs process already serves them. `report --serve` and `walkthrough --serve` share it.
  */
 const serve = (
   path: string,
@@ -414,7 +414,7 @@ const report = Command.make(
     ),
     serve: Flag.Boolean('serve').pipe(
       Flag.withDescription(
-        'Serve the run folders on 127.0.0.1 and print the report URL, for browsers that cannot open files (such as those built into coding tools); runs until Ctrl+C',
+        'Serve the run folders on 127.0.0.1 (or SCREW_BUGS_REPORT_HOST) and print the report URL, for browsers that cannot open files (such as those built into coding tools); runs until Ctrl+C',
       ),
       Flag.withDefault(false),
     ),
@@ -462,7 +462,7 @@ const walkthrough = Command.make(
     jobId: Argument.String('job-id'),
     serve: Flag.Boolean('serve').pipe(
       Flag.withDescription(
-        'Serve the run folders on 127.0.0.1 and print the walkthrough URL, as report --serve does; runs until Ctrl+C',
+        'Serve the run folders on 127.0.0.1 (or SCREW_BUGS_REPORT_HOST) and print the walkthrough URL, as report --serve does; runs until Ctrl+C',
       ),
       Flag.withDefault(false),
     ),

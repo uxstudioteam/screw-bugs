@@ -31,6 +31,7 @@ import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
+import { isLoopback, urlHost } from './report-server.js';
 
 /*
  * Signing in to a test account: a headless browser at the app, which a person drives from a web
@@ -55,8 +56,6 @@ export const SIGN_IN_ICON_TIMEOUT = Duration.seconds(3);
 /** The largest input request taken: a few hundred inputs. */
 const INPUT_BYTES_MAX = 256 * 1024;
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
-
 /**
  * `SCREW_BUGS_SIGN_IN_HOST`: the address the sign-in server listens on, and the host in its link.
  * 127.0.0.1 unless set; set it to this machine's tailnet IP or name to sign in from another device.
@@ -66,9 +65,6 @@ export const signInHost = Config.String('SCREW_BUGS_SIGN_IN_HOST').pipe(
   Config.withDefault('127.0.0.1'),
   Effect.orDie,
 );
-
-/** A host as it goes in a URL: an IPv6 address in brackets. */
-const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
 
 /** How a sign-in ended. */
 export type SignInOutcome = 'saved' | 'cancelled' | 'idle';
@@ -422,7 +418,7 @@ export class SignIns extends Context.Service<
             );
             if ('port' in server.address) port = server.address.port;
             hosts.add(`${urlHost(host)}:${port}`);
-            if (LOOPBACK.has(host))
+            if (isLoopback(host))
               for (const name of ['127.0.0.1', 'localhost', '[::1]']) hosts.add(`${name}:${port}`);
             yield* server.serve(app).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
             // Ends a sign-in nobody looks at any more.

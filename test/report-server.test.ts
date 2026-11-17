@@ -35,6 +35,7 @@ import {
   makeReportApp,
   noProofs,
   proofOf,
+  reportHost,
   ReportServer,
   SECRET_FILE,
   serveOnPreferredPort,
@@ -45,6 +46,7 @@ import {
   TAKEOVER_INTERVAL,
 } from '../src/cli/report-server.js';
 import { hex, hmacSha256 } from '../src/report/index.js';
+import { ShareSource } from '../src/cli/share.js';
 import { tempRoot } from './fakes.js';
 
 const VIDEO = Uint8Array.from({ length: 1000 }, (_, i) => i % 256);
@@ -91,9 +93,9 @@ const serving = Effect.gen(function* () {
 });
 
 /** Calls the app directly, with a path no client would normalize first (such as `/../x`). */
-const callApp = (root: string, url: string, host = '127.0.0.1:1') =>
+const callApp = (root: string, url: string, host = '127.0.0.1:1', serverHost?: string) =>
   Effect.gen(function* () {
-    const app = yield* makeReportApp(root, 1);
+    const app = yield* makeReportApp(root, 1, undefined, undefined, serverHost);
     const request = HttpServerRequest.fromWeb(new Request('http://127.0.0.1:1/')).modify({
       url,
       headers: Headers.fromInput({ host }),
@@ -272,6 +274,71 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     Effect.gen(function* () {
       const { base } = yield* serving;
       expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('reads SCREW_BUGS_REPORT_HOST, refusing every interface', () =>
+    Effect.gen(function* () {
+      const read = (env: Record<string, string>) =>
+        reportHost.pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          Effect.result,
+        );
+      const ok = (env: Record<string, string>) =>
+        read(env).pipe(Effect.map((r) => (r._tag === 'Success' ? r.success : r.failure.reason)));
+      expect(yield* ok({})).toBe('127.0.0.1');
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: ' 100.64.0.7 ' })).toBe('100.64.0.7');
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '[fd7a::1]' })).toBe('fd7a::1');
+      for (const every of ['0.0.0.0', '::', '[::]']) {
+        expect(yield* ok({ SCREW_BUGS_REPORT_HOST: every })).toBe('report_host');
+      }
+    }),
+  );
+
+  it.effect('answers only its own host name off loopback', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const status = (host: string, serverHost: string) =>
+        callApp(runs, '/job-1/report.html', host, serverHost).pipe(Effect.map((r) => r.status));
+      expect(yield* status('100.64.0.7:1', '100.64.0.7')).toBe(200);
+      expect(yield* status('127.0.0.1:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('localhost:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('pop-os:1', '100.64.0.7')).toBe(403);
+      expect(yield* status('[fd7a::1]:1', 'fd7a::1')).toBe(200);
+      expect(yield* status('localhost:1', '127.0.0.1')).toBe(200);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('binds SCREW_BUGS_REPORT_HOST, without the Share routes off loopback', () =>
+    Effect.gen(function* () {
+      // 127.0.0.2 is this machine on Linux but not in the loopback names; skipped where it is not.
+      const free = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.2' }).pipe(
+        Effect.scoped,
+        Effect.option,
+      );
+      if (Option.isNone(free)) return;
+      const { runs } = yield* project;
+      const env = { SCREW_BUGS_REPORT_HOST: '127.0.0.2', SCREW_BUGS_CLOUD_URL: 'https://c.test' };
+      const base = yield* listen(runs, 0).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ShareSource, { bundle: () => Effect.fail(new Error('no')) }),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+          ),
+        ),
+      );
+      expect(base).toMatch(/^http:\/\/127\.0\.0\.2:\d+$/);
+      const client = yield* HttpClient.HttpClient;
+      expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
+      const share = yield* client.get(`${base}/.screw-bugs/share/start?run=job-1`);
+      expect(share.status).toBe(404);
+      const port = new URL(base).port;
+      const loopbackName = yield* client.execute(
+        HttpClientRequest.get(`${base}/job-1/report.html`, {
+          headers: { host: `127.0.0.1:${port}` },
+        }),
+      );
+      expect(loopbackName.status).toBe(403);
     }).pipe(Effect.scoped),
   );
 

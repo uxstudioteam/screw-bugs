@@ -112,8 +112,11 @@ All code must:
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
   starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
-  127.0.0.1, checks the Host header and serves only report files inside `.screw-bugs/runs`, plus
-  the Share button's routes (below).
+  `SCREW_BUGS_REPORT_HOST` (127.0.0.1 by default; one address, never every interface, so reports
+  open from another device on the tailnet; its links then use that address), checks the Host
+  header (only that address, plus 127.0.0.1 and localhost when it is loopback) and serves only
+  report files inside `.screw-bugs/runs`, plus the Share button's routes (below) on a loopback
+  address only.
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
   HMAC-SHA256 of the nonce, the folder's hash and its port under the project's private secret
@@ -125,7 +128,8 @@ All code must:
   the project's MCP servers that gave links to it. On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
-- The Share button (both pages; shown only when the page came from a report server) puts a run on
+- The Share button (both pages; shown only when the page came from a report server on 127.0.0.1
+  or localhost, since Cloud takes only a loopback callback) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
   it in a page of that server (`Sec-Fetch-Site`) and confirms on Cloud. The ticket goes only to the

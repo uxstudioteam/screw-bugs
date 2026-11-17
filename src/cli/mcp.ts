@@ -44,7 +44,8 @@ import { UpdateCheck } from './update-check.js';
  * account has no session to start from starts nothing either: one sentence, then the link of the
  * sign-in it opened for the user, then `accounts.json`; with `waitSeconds` it first waits for the
  * user to save that sign-in, then starts the run (a normal reply), or says it was cancelled.
- * Wherever the report is given, it is its http://127.0.0.1 URL (see `ReportServer`) in place of
+ * Wherever the report is given, it is its http://127.0.0.1 URL (or `SCREW_BUGS_REPORT_HOST`'s, see
+ * `ReportServer`) in place of
  * its path, for browsers built into coding tools, which cannot open file:// pages and whose file
  * viewers do not play its video; the path only when there is no URL. Then the run's walkthrough
  * (`walkthrough.html`), when it has one, the same way, and the reply's sentence names it as the

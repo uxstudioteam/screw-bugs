@@ -8,6 +8,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- `SCREW_BUGS_REPORT_HOST`: set it to an address of this machine, such as its Tailscale IP, and
+  the report server listens there instead of on 127.0.0.1, so report, walkthrough and `live.html`
+  links open from another device. One address, never every interface; the Share button stays on
+  127.0.0.1 only.
+
 - A `hover` step: `{ "action": "hover", "target": … }` moves the pointer over an element (frames
   included), so the page's own `:hover` styles and `mouseover`/`mouseenter` handlers run, for
   controls that only show on hover, such as a message's Reply button. The pointer stays there
