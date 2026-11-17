@@ -12,4 +12,11 @@ export {
 export { AssetBaseUrl, type RenderOptions } from './assets.js';
 export { renderSignInPage, SIGN_IN_CSP, SIGN_IN_SCRIPT } from './sign-in.js';
 export { LIVE_CSP, LIVE_REFRESH_S, renderLivePage } from './live.js';
-export { renderSharePage, SHARE_PAGE_SCRIPT, type SharePage, sharePageCsp } from './share-page.js';
+export {
+  renderSharePage,
+  SHARE_PAGE_SCRIPT,
+  SHARE_POLL_MS,
+  SHARE_WEBP_QUALITY,
+  type SharePage,
+  sharePageCsp,
+} from './share-page.js';

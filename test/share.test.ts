@@ -1,24 +1,22 @@
-import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
+import { NodeHttpClient, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Option, Path, Stream } from 'effect';
-import {
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-  HttpServerRequest,
-  HttpServerResponse,
-} from 'effect/http';
+import { Effect, FileSystem, Layer } from 'effect';
+import { HttpClient, HttpClientRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { createHash } from 'node:crypto';
-import { createServer } from 'node:http';
 import {
+  encodableFiles,
   HIDDEN,
+  pngSize,
+  renameFiles,
   scrubBundle,
   scrubText,
   scrubUrl,
   shareable,
   shareFiles,
   typesSecret,
+  WEBP_MAX_SIDE,
+  webpPath,
+  webpSize,
 } from '../src/core/index.js';
 import { listen } from '../src/cli/report-server.js';
 import {
@@ -28,77 +26,40 @@ import {
   originOf,
   SHARE_PATHS,
   SHARES_KEPT,
-  ShareSource,
+  UPLOAD_CONCURRENCY,
 } from '../src/cli/share.js';
 import {
   cspHash,
   renderHtmlReport,
+  renderSharePage,
   renderWalkthrough,
   SHARE_PAGE_SCRIPT,
+  sharePageCsp,
 } from '../src/report/index.js';
-import {
-  type CaseLedger,
-  type JobRecord,
-  type ReportBundle,
-  reportBundleOf,
-} from '../src/schema/index.js';
+import { type ReportBundle, reportBundleOf } from '../src/schema/index.js';
 import { tempRoot } from './fakes.js';
-
-const job: JobRecord = {
-  jobId: '20261030-100000-aaaaaaaa' as never,
-  createdAt: '2026-10-30T10:00:00.000Z',
-  spec: {
-    version: 1,
-    url: 'https://a.dev/?invite_token=s3cr3t&lang=en',
-    cases: [
-      {
-        id: 'login',
-        title: 'Login works',
-        steps: [
-          { action: 'fill', target: { label: 'Email' }, value: 'a@b.co' },
-          { action: 'fill', target: { label: 'Password' }, value: 'hunter2' },
-          { action: 'fill', target: { css: 'input[name="otp"]' }, value: '123456' },
-          { action: 'click', target: { role: 'button', name: 'Sign in' } },
-          { action: 'goto', url: 'https://user:pw@a.dev/reset?code=abc#access_token=xyz' },
-        ],
-      },
-    ],
-  },
-};
-
-const ledger: CaseLedger = {
-  jobId: job.jobId,
-  state: 'finished',
-  sessions: [{ number: 1, startedAt: job.createdAt, video: 'video/session-1.webm' }],
-  cases: [
-    {
-      id: 'login',
-      title: 'Login works',
-      status: 'failed',
-      step: 4,
-      reason: 'Step 4 (click): HTTP 500 at https://a.dev/api/login?session=s1&x=1.',
-      evidence: ['evidence/01/01-step4-failed.png', '../outside.png', 'evidence/01/notes.json'],
-      session: 1,
-      startMs: 10,
-      endMs: 7_000,
-      steps: [{ index: 0, startMs: 10, endMs: 400 }],
-      shots: [
-        {
-          id: '01-01',
-          path: 'evidence/01/01-step4-failed.png',
-          name: 'step4-failed',
-          kind: 'failure',
-          step: 4,
-          fullPage: false,
-          width: 1280,
-          height: 800,
-        },
-      ],
-    },
-  ],
-};
-
-const bundle: ReportBundle = reportBundleOf(job, ledger, {}, '0.1.0');
+import {
+  awayFromThisMachine,
+  bundle,
+  confirm,
+  fakeCloud,
+  fakePng,
+  fakeWebp,
+  job,
+  ledger,
+  location,
+  offered,
+  own,
+  PNG,
+  settle,
+  settleClaims,
+  settleTicking,
+  sharing,
+  tick,
+  TICKET,
+  VIDEO,
+  withShots,
+} from './share-fixture.js';
 
 describe('what a share holds', () => {
   it('hides credentials and secret-looking parameters in URLs, and leaves others byte for byte', () => {
@@ -199,271 +160,6 @@ describe('the Share button', () => {
   });
 });
 
-const TICKET = 'T'.repeat(43);
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const VIDEO = Uint8Array.from({ length: 1000 }, (_, i) => i % 256);
-
-interface Received {
-  readonly method: string;
-  readonly path: string;
-  readonly auth: string | undefined;
-  readonly body: unknown;
-  readonly size: number;
-}
-
-/**
- * A fake screw-bugs Cloud on a free port, speaking the upload protocol; `mode` makes it refuse the
- * share, ask for files somewhere else, or not answer its start until `release` (`stall`: then with
- * an error; `hold`: then as usual). Everything it got,
- * in order.
- */
-const fakeCloud = (
-  mode:
-    | 'ok'
-    | 'refuse'
-    | 'elsewhere'
-    | 'stall'
-    | 'hold'
-    | 'old'
-    | 'expire'
-    | 'slow-claim'
-    | 'hold-claim' = 'ok',
-) =>
-  Effect.gen(function* () {
-    const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
-    const origin = `http://127.0.0.1:${'port' in server.address ? server.address.port : 0}`;
-    const received: Array<Received> = [];
-    const stalled = yield* Deferred.make<void>();
-    // The pairing hand-off: the challenge it was asked with, every claim's secret, and whether
-    // the person typed the code yet.
-    const pairing = { challenge: '', claims: [] as Array<string>, approved: false, held: 0 };
-    const REQUEST = 'R'.repeat(43);
-    yield* server.serve(
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const path = new URL(request.url, origin).pathname;
-        const auth = request.headers['authorization'];
-        if (path === '/api/share-requests') {
-          if (mode === 'old') return HttpServerResponse.text('Not found', { status: 404 });
-          pairing.challenge = ((yield* request.json) as { challenge: string }).challenge;
-          return HttpServerResponse.jsonUnsafe(
-            {
-              id: REQUEST,
-              code: 'K7QM-4MDX',
-              confirmUrl: `${origin}/share/new?request=${REQUEST}`,
-              interval: 1,
-              expiresAt: '2026-11-18T00:00:00.000Z',
-            },
-            { status: 201 },
-          );
-        }
-        if (path === `/api/share-requests/${REQUEST}/claim`) {
-          const { secret } = (yield* request.json) as { secret: string };
-          pairing.claims.push(secret);
-          if (createHash('sha256').update(secret).digest('base64url') !== pairing.challenge)
-            return HttpServerResponse.jsonUnsafe(
-              { error: 'wrong_secret', message: 'Wrong secret.' },
-              { status: 403 },
-            );
-          if (mode === 'expire')
-            return HttpServerResponse.jsonUnsafe(
-              { error: 'request_expired', message: 'This code expired.' },
-              { status: 410 },
-            );
-          if (!pairing.approved)
-            return HttpServerResponse.jsonUnsafe({ status: 'pending' }, { status: 202 });
-          // The first claim that gets the ticket: its body never comes (`slow-claim`), or it waits
-          // for `release` (`hold-claim`).
-          const first = pairing.claims.length === pairing.held + 1 && pairing.held === 0;
-          if (mode === 'slow-claim' && first) {
-            pairing.held++;
-            return HttpServerResponse.stream(
-              Stream.concat(Stream.make(new TextEncoder().encode('{"tick')), Stream.never),
-              {
-                status: 200,
-                contentType: 'application/json',
-              },
-            );
-          }
-          if (mode === 'hold-claim') {
-            pairing.held++;
-            yield* Deferred.await(stalled);
-          }
-          return HttpServerResponse.jsonUnsafe({ ticket: TICKET, api: origin });
-        }
-        if (request.method === 'PUT') {
-          const bytes = yield* request.arrayBuffer;
-          received.push({ method: 'PUT', path, auth, body: undefined, size: bytes.byteLength });
-          return HttpServerResponse.jsonUnsafe({});
-        }
-        if (path === '/api/shares') {
-          const body = (yield* request.json) as { files: Array<{ path: string }> };
-          received.push({ method: 'POST', path, auth, body, size: 0 });
-          if (mode === 'stall' || mode === 'hold') yield* Deferred.await(stalled);
-          if (mode === 'stall') return HttpServerResponse.text('Stopped', { status: 503 });
-          if (mode === 'refuse')
-            return HttpServerResponse.jsonUnsafe(
-              { error: 'daily_limit', message: 'You can share 10 reports a day.' },
-              { status: 429 },
-            );
-          const files = mode === 'elsewhere' ? 'http://elsewhere.invalid' : origin;
-          return HttpServerResponse.jsonUnsafe(
-            {
-              slug: 'abc',
-              uploads: body.files.map((f) => ({
-                path: f.path,
-                url: `${files}/api/shares/abc/files/${f.path}`,
-              })),
-              completeUrl: `${origin}/api/shares/abc/complete`,
-              expiresAt: '2026-11-18T00:00:00.000Z',
-            },
-            { status: 201 },
-          );
-        }
-        received.push({ method: request.method, path, auth, body: undefined, size: 0 });
-        return HttpServerResponse.jsonUnsafe({
-          slug: 'abc',
-          url: 'https://reports.screwbugs.dev/abc/',
-          resultUrl: `${origin}/shares/abc`,
-          expiresAt: '2026-11-18T00:00:00.000Z',
-        });
-      }).pipe(Effect.orDie),
-    );
-    return { origin, received, pairing, release: Deferred.succeed(stalled, undefined) };
-  });
-
-/**
- * A runs folder with the run's files, served with sharing on, to the Cloud at `cloud`. `video`
- * makes the run's video something other than a plain file (by default, a file).
- */
-const sharing = (
-  cloud: string,
-  run: ReportBundle = bundle,
-  video: (place: {
-    readonly file: string;
-    readonly runs: string;
-    readonly dir: string;
-  }) => Effect.Effect<void, unknown, FileSystem.FileSystem> = ({ file }) =>
-    FileSystem.FileSystem.use((fs) => fs.writeFile(file, VIDEO)),
-  env: Record<string, string> = {},
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const runs = yield* tempRoot;
-    const dir = path.join(runs, job.jobId);
-    yield* fs.makeDirectory(path.join(dir, 'evidence', '01'), { recursive: true });
-    yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
-    yield* fs.writeFile(path.join(dir, 'evidence', '01', '01-step4-failed.png'), PNG);
-    yield* video({ file: path.join(dir, 'video', 'session-1.webm'), runs, dir });
-    const base = yield* listen(runs, 0).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(ShareSource, {
-            bundle: (id) =>
-              id === job.jobId ? Effect.succeed(run) : Effect.fail(new Error('no such run')),
-          }),
-          ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { SCREW_BUGS_CLOUD_URL: cloud, ...env } }),
-          ),
-        ),
-      ),
-    );
-    const client = yield* HttpClient.HttpClient;
-    const get = (url: string, headers: Record<string, string> = {}) =>
-      client.execute(
-        HttpClientRequest.get(url.startsWith('http') ? url : `${base}${url}`, { headers }),
-      );
-    const post = (url: string, headers: Record<string, string> = {}) =>
-      client.execute(HttpClientRequest.post(`${base}${url}`, { headers }));
-    /**
-     * Clicks Share as a browser does on an `http:` tailnet address (no `Sec-Fetch-Site`): the
-     * page that asks first, then its form's post, with this server's `Origin`.
-     */
-    const startAway = () =>
-      Effect.gen(function* () {
-        const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
-        const asked = yield* get(start);
-        expect(asked.status).toBe(200);
-        expect(yield* asked.text).toContain(`<form method="post" action="${start}">`);
-        return yield* post(start, { origin: base });
-      });
-    return { base, get, post, startAway };
-  });
-
-const location = (response: HttpClientResponse.HttpClientResponse) =>
-  response.headers['location'] ?? '';
-
-/** Clicks Share and comes back from Cloud with a ticket; where the browser is sent next. */
-const confirm = (
-  get: (
-    url: string,
-    headers?: Record<string, string>,
-  ) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>,
-  base: string,
-  cloud: string,
-) =>
-  Effect.gen(function* () {
-    const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`, {
-      'sec-fetch-site': 'same-origin',
-    });
-    expect(started.status).toBe(303);
-    const next = new URL(location(started));
-    expect(next.origin + next.pathname).toBe(`${cloud}/share/new`);
-    expect(next.searchParams.get('callback')).toBe(`${base}${SHARE_PATHS.callback}`);
-    const state = next.searchParams.get('state')!;
-    expect(state).toMatch(/^[0-9a-f]{64}$/);
-    const query = new URLSearchParams({ state, ticket: TICKET, api: cloud });
-    return { state, back: yield* get(`${SHARE_PATHS.callback}?${query}`) };
-  });
-
-/** Follows the progress page until it stops reloading. */
-const settle = (
-  get: (url: string) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>,
-  url: string,
-) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 200; i++) {
-      const page = yield* get(url);
-      const text = yield* page.text;
-      if (!text.includes('http-equiv="refresh"')) return { page, text };
-      yield* TestClock.withLive(Effect.sleep('10 millis'));
-    }
-    throw new Error('The share never settled');
-  });
-
-/**
- * The report server's env for an address of this machine that is not a loopback name, as a
- * tailnet address would be: 127.0.0.2 on Linux; undefined (the test is skipped) where it is not.
- */
-const awayFromThisMachine = NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.2' }).pipe(
-  Effect.scoped,
-  Effect.option,
-  Effect.map((free) => (Option.isSome(free) ? { SCREW_BUGS_REPORT_HOST: '127.0.0.2' } : undefined)),
-);
-
-/** Lets a claim go out: time passes on the test clock, and a little on the real one. */
-const tick = Effect.gen(function* () {
-  yield* TestClock.adjust('1 second');
-  yield* TestClock.withLive(Effect.sleep('10 millis'));
-});
-
-/** Follows the pairing page, claims and all, until it stops reloading. */
-const settleClaims = (
-  get: (url: string) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>,
-  url: string,
-) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 200; i++) {
-      const page = yield* get(url);
-      if (page.status !== 200) return page;
-      const text = yield* page.text;
-      if (!text.includes('http-equiv="refresh"')) return page;
-      yield* tick;
-    }
-    throw new Error('The share never settled');
-  });
-
 layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing a run', (it) => {
   it.effect(
     'uploads the scrubbed bundle and its files with the ticket, then goes to the share',
@@ -479,12 +175,15 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         expect(page.status).toBe(303);
         expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
 
-        expect(cloud.received.map((r) => `${r.method} ${r.path} ${r.size}`)).toEqual([
+        expect(cloud.received.map((r) => `${r.method} ${r.path} ${r.size}`).sort()).toEqual([
           'POST /api/shares 0',
+          'POST /api/shares/abc/complete 0',
           'PUT /api/shares/abc/files/evidence/01/01-step4-failed.png 8',
           'PUT /api/shares/abc/files/video/session-1.webm 1000',
-          'POST /api/shares/abc/complete 0',
         ]);
+        // The share starts first and completes last.
+        expect(cloud.received[0]!.path).toBe('/api/shares');
+        expect(cloud.received.at(-1)!.path).toBe('/api/shares/abc/complete');
         expect(cloud.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
         const sent = cloud.received[0]!.body as {
           generator: unknown;
@@ -648,9 +347,10 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const { page, text } = yield* settle(get, location(back));
       expect(page.status).toBe(502);
       expect(text).toContain('video/session-1.webm changed while it was being shared');
-      expect(cloud.received.filter((r) => r.method === 'PUT').map((r) => r.path)).toEqual([
-        '/api/shares/abc/files/evidence/01/01-step4-failed.png',
-      ]);
+      // Files go up together, so the screenshot may or may not have; the swapped one never does.
+      expect(cloud.received.filter((r) => r.method === 'PUT').map((r) => r.path)).not.toContain(
+        '/api/shares/abc/files/video/session-1.webm',
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -714,15 +414,15 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         cloud.pairing.approved = true;
         // The script moves on once the body's own phase is no longer the code's.
         while (cloud.received.length === 0) yield* tick;
-        expect(yield* (yield* get(progress)).text).not.toMatch(/<body[^>]*\sdata-phase=/);
+        expect(yield* (yield* get(progress)).text).not.toMatch(/<body[^>]*\sdata-phase="pairing"/);
         const page = yield* settleClaims(get, progress);
         expect(page.status).toBe(303);
         expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
-        expect(cloud.received.map((r) => `${r.method} ${r.path}`)).toEqual([
+        expect(cloud.received.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
           'POST /api/shares',
+          'POST /api/shares/abc/complete',
           'PUT /api/shares/abc/files/evidence/01/01-step4-failed.png',
           'PUT /api/shares/abc/files/video/session-1.webm',
-          'POST /api/shares/abc/complete',
         ]);
         expect(cloud.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
       }).pipe(Effect.scoped),
@@ -832,6 +532,220 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         HttpClientRequest.get(`${base}${SHARE_PATHS.start}?run=${job.jobId}`),
       );
       expect(response.status).toBe(404);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe('smaller screenshots', () => {
+  it('reads the size of a PNG and of whole WebP files only', () => {
+    expect(pngSize(fakePng(1280, 4130, 40))).toEqual({
+      width: 1280,
+      height: 4130,
+    });
+    expect(pngSize(PNG)).toBeUndefined();
+    for (const kind of ['VP8 ', 'VP8L', 'VP8X'] as const)
+      expect(webpSize(fakeWebp(1280, 4130, 40, kind))).toEqual({
+        width: 1280,
+        height: 4130,
+      });
+    // Cut short, or with something after it: not one whole file.
+    expect(webpSize(fakeWebp(4, 3, 40).subarray(0, 39))).toBeUndefined();
+    expect(webpSize(Uint8Array.from([...fakeWebp(4, 3, 40), 0]))).toBeUndefined();
+    expect(webpSize(fakePng(4, 3, 40))).toBeUndefined();
+  });
+
+  it('offers only screenshots the ledger describes, and renames them everywhere', () => {
+    const run = {
+      ...withShots(2),
+      annotated: { '01-01': 'annotated/01-01-abc.png' },
+    };
+    expect([...encodableFiles(run)].sort()).toEqual([
+      'annotated/01-01-abc.png',
+      'evidence/01/01-shot.png',
+      'evidence/01/02-shot.png',
+    ]);
+    // An older run without shots keeps its PNGs, whose names the report reads.
+    expect(encodableFiles(bundle).size).toBe(1);
+    expect(
+      encodableFiles(
+        reportBundleOf(
+          job,
+          {
+            ...ledger,
+            cases: [{ ...ledger.cases[0]!, shots: undefined } as never],
+          },
+          {},
+          '0.1.0',
+        ),
+      ).size,
+    ).toBe(0);
+    const from = 'evidence/01/01-shot.png';
+    const renamed = renameFiles(
+      run,
+      new Map([
+        [from, webpPath(from)],
+        ['annotated/01-01-abc.png', 'annotated/01-01-abc.webp'],
+      ]),
+    );
+    const entry = renamed.ledger.cases[0]!;
+    expect(entry.evidence).toEqual(['evidence/01/01-shot.webp', 'evidence/01/02-shot.png']);
+    expect(Object.keys(entry.evidenceNames!)).toEqual(entry.evidence);
+    expect(entry.shots!.map((shot) => shot.path)).toEqual(entry.evidence);
+    expect(renamed.annotated).toEqual({ '01-01': 'annotated/01-01-abc.webp' });
+  });
+
+  it('follows the upload on a Share page whose script is allowed by its hash', () => {
+    const page = renderSharePage({
+      title: 'Sharing on Screw Bugs Cloud',
+      text: 'Uploading the report…',
+      refresh: 1,
+      follow: { state: 'a'.repeat(64), run: job.jobId, routes: SHARE_PATHS },
+    });
+    expect(page).toContain('data-phase="following"');
+    expect(page).toContain(`data-encoded="${SHARE_PATHS.encoded}"`);
+    // Without script it reloads itself; with it, the script follows the share instead.
+    expect(page).toContain('<noscript><meta http-equiv="refresh" content="1" /></noscript>');
+    expect(page).not.toContain('data-refresh');
+    expect(sharePageCsp()).toContain(`script-src ${cspHash(SHARE_PAGE_SCRIPT)};`);
+    expect(sharePageCsp()).toContain("connect-src 'self'");
+    expect(sharePageCsp()).toContain("img-src 'self' data:");
+    expect(SHARE_PAGE_SCRIPT).not.toMatch(/innerHTML|eval\(/);
+  });
+});
+
+layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing faster', (it) => {
+  it.effect('uploads several files at a time, never more than its limit', () =>
+    Effect.gen(function* () {
+      const cloud = yield* fakeCloud('ok', { putMillis: 50 });
+      const run = withShots(8);
+      const files = Object.fromEntries(
+        run.ledger.cases[0]!.evidence.map((file) => [file, PNG] as const),
+      );
+      const { base, get } = yield* sharing(cloud.origin, run, undefined, {}, files);
+      const { back } = yield* confirm(get, base, cloud.origin);
+      const { page } = yield* settleTicking(get, location(back));
+      expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
+      expect(cloud.received.filter((r) => r.method === 'PUT')).toHaveLength(9);
+      expect(cloud.puts.most).toBeGreaterThan(1);
+      expect(cloud.puts.most).toBeLessThanOrEqual(UPLOAD_CONCURRENCY);
+      expect(cloud.received.at(-1)!.path).toBe('/api/shares/abc/complete');
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "uploads the page's WebP copies in place of the screenshots, and only fitting ones",
+    () =>
+      Effect.gen(function* () {
+        const cloud = yield* fakeCloud();
+        const run = withShots(3);
+        const [first, second, third] = run.ledger.cases[0]!.evidence as [string, string, string];
+        const pngs = {
+          [first]: fakePng(4, 3, 200),
+          [second]: fakePng(4, 3, 200),
+          [third]: fakePng(4, 3, 200),
+        };
+        const {
+          base,
+          get,
+          postBytes: post,
+        } = yield* sharing(cloud.origin, run, undefined, {}, pngs);
+        const { state, back } = yield* confirm(get, base, cloud.origin);
+        const progress = yield* get(location(back));
+        expect(progress.headers['content-security-policy']).toBe(sharePageCsp());
+        const text = yield* progress.text;
+        expect(text).toContain(SHARE_PAGE_SCRIPT);
+        expect(text).toContain('data-phase="following"');
+        const files = yield* offered(get, state);
+        expect(files).toEqual([first, second, third].map((path) => ({ path, size: 200 })));
+        // The page reads each screenshot through the share, as it was checked.
+        const source = yield* get(`${SHARE_PATHS.source}?state=${state}&path=${first}`);
+        expect(new Uint8Array(yield* source.arrayBuffer)).toEqual(pngs[first]);
+        const at = (path: string) => `${SHARE_PATHS.encoded}?state=${state}&path=${path}`;
+        const copy = fakeWebp(4, 3, 60);
+        // As from a tailnet address: no Sec-Fetch-Site, only this server's Origin.
+        expect((yield* post(at(first), copy, { 'content-type': 'image/webp' })).status).toBe(204);
+        // Not the screenshot's size: refused, and the PNG goes up.
+        expect((yield* post(at(second), fakeWebp(8, 6, 60), own)).status).toBe(422);
+        // The page could not encode it.
+        expect((yield* post(at(third), new Uint8Array(), own)).status).toBe(204);
+        const { page } = yield* settle(get, location(back));
+        expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
+        // Too late now.
+        expect((yield* post(at(third), copy, own)).status).toBe(410);
+
+        const sent = cloud.received[0]!.body as {
+          bundle: ReportBundle;
+          files: unknown;
+        };
+        const webp = webpPath(first);
+        expect(sent.files).toEqual([
+          { path: webp, size: 60 },
+          { path: second, size: 200 },
+          { path: third, size: 200 },
+          { path: 'video/session-1.webm', size: 1000 },
+        ]);
+        expect(sent.bundle.ledger.cases[0]!.evidence).toEqual([webp, second, third]);
+        expect(sent.bundle.ledger.cases[0]!.shots!.map((shot) => shot.path)).toEqual([
+          webp,
+          second,
+          third,
+        ]);
+        const put = cloud.received.find((r) => r.path === `/api/shares/abc/files/${webp}`)!;
+        expect(put.type).toBe('image/webp');
+        expect(put.bytes).toEqual(copy);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect('uploads the PNGs when no page comes, and takes copies only from its own page', () =>
+    Effect.gen(function* () {
+      const cloud = yield* fakeCloud();
+      const run = withShots(2);
+      const [first, second] = run.ledger.cases[0]!.evidence as [string, string];
+      // The second is taller than a WebP can be: never offered.
+      const pngs = {
+        [first]: fakePng(4, 3, 200),
+        [second]: fakePng(4, WEBP_MAX_SIDE + 1, 200),
+      };
+      const { base, get, postBytes: post } = yield* sharing(cloud.origin, run, undefined, {}, pngs);
+      const { state, back } = yield* confirm(get, base, cloud.origin);
+      expect(yield* offered(get, state)).toEqual([{ path: first, size: 200 }]);
+      const at = (path: string, of = state) => `${SHARE_PATHS.encoded}?state=${of}&path=${path}`;
+      const copy = fakeWebp(4, 3, 60);
+      // Another site's page: its Origin, or its Sec-Fetch-Site.
+      expect(
+        (yield* post(at(first), copy, {
+          'content-type': 'image/webp',
+          origin: 'http://elsewhere.invalid',
+        })).status,
+      ).toBe(403);
+      expect(
+        (yield* post(at(first), copy, {
+          ...own,
+          'sec-fetch-site': 'cross-site',
+        })).status,
+      ).toBe(403);
+      expect(
+        (yield* post(at(first), copy, {
+          ...own,
+          'content-type': 'text/plain',
+        })).status,
+      ).toBe(415);
+      expect((yield* post(at('evidence/01/09-x.png'), copy, own)).status).toBe(404);
+      expect((yield* post(at(first, 'b'.repeat(64)), copy, own)).status).toBe(404);
+      expect((yield* post(SHARE_PATHS.progress, copy, own)).status).toBe(405);
+      expect(
+        (yield* get(`${SHARE_PATHS.source}?state=${state}&path=video/session-1.webm`)).status,
+      ).toBe(404);
+      // No bigger than the screenshot: refused without reading it, and the PNG goes up.
+      expect((yield* post(at(first), fakeWebp(4, 3, 300), own)).status).toBe(413);
+      // Nothing more comes: it goes on with the PNGs.
+      const { page } = yield* settleTicking(get, location(back));
+      expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
+      expect((cloud.received[0]!.body as { files: unknown }).files).toEqual([
+        { path: first, size: 200 },
+        { path: second, size: 200 },
+        { path: 'video/session-1.webm', size: 1000 },
+      ]);
     }).pipe(Effect.scoped),
   );
 });

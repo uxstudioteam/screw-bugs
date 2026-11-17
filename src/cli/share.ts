@@ -10,6 +10,7 @@ import {
   Layer,
   Option,
   Path,
+  Queue,
   Ref,
   Schema,
   Stream,
@@ -23,13 +24,26 @@ import {
   HttpIncomingMessage,
   HttpServerResponse,
 } from 'effect/http';
-import { Engine, scrubBundle, shareable, shareFiles } from '../core/index.js';
+import {
+  encodableFiles,
+  Engine,
+  PNG_HEADER_BYTES,
+  pngSize,
+  renameFiles,
+  scrubBundle,
+  shareable,
+  shareFiles,
+  WEBP_MAX_SIDE,
+  webpPath,
+  webpSize,
+} from '../core/index.js';
 import {
   base64,
   hex,
   renderSharePage,
   SHARE_START_PATH,
   sha256,
+  type SharePage,
   sharePageCsp,
 } from '../report/index.js';
 import {
@@ -53,8 +67,12 @@ import {
  *             browser to Cloud's `/share/new` with it and this server's callback
  *   callback  where Cloud sends the browser back, with the `state` and a one-time upload ticket:
  *             starts the upload in the background and sends the browser to `progress`
- *   progress  a page that reloads itself while the files upload, then sends the browser to the
- *             share's page on Cloud, or says what went wrong
+ *   progress  the page that follows the upload live (`renderSharePage` with `follow`), then
+ *             sends the browser to the share's page on Cloud, or says what went wrong; without
+ *             script it reloads itself
+ *   status    how the share is going, as JSON, for that page's script
+ *   source    a screenshot of the share, for the page to encode (only while it prepares)
+ *   encoded   where the page hands that screenshot back as WebP (POST; only while it prepares)
  *
  * That is for a report opened on this machine (127.0.0.1, localhost), the only callback Cloud
  * takes. A report opened from another device (`http://pop-os:<port>`, over a tailnet) can only use
@@ -66,12 +84,29 @@ import {
  * The upload is the run's report bundle with secrets taken out (`scrubBundle`) and the screenshots
  * and videos it links to (`shareFiles`). The ticket only ever goes to the Cloud origin this
  * process was configured with (`cloudOrigin`), and the browser only to pages there.
+ *
+ * Smaller screenshots: Node has no image encoder, the person's browser does. Before it starts the
+ * share on Cloud (whose file list names every file), the upload prepares: it offers its PNG
+ * screenshots (`encodableFiles`) to the progress page, which encodes each as WebP at its own size
+ * and hands it back. The server takes a WebP only from its own page (the post's `Origin` is this
+ * server's, as on a tailnet address that has no `Sec-Fetch-Site`), only when it is one whole file,
+ * of the screenshot's exact size in pixels, and smaller than the PNG; it then goes up as
+ * `<name>.webp`, and the bundle names it so (`renameFiles`). It waits for the page
+ * `ENCODE_FIRST_WAIT` to show up, then `ENCODE_IDLE` after each screenshot it hands back,
+ * `ENCODE_WINDOW` in all; whatever the page has not handed back by then (it was closed, has no
+ * script, the browser cannot encode WebP) goes up as the original PNG. So the share never depends
+ * on the page staying open.
+ *
+ * Up to `UPLOAD_CONCURRENCY` files upload at a time; the first one that fails stops the rest.
  */
 
 export const SHARE_PATHS = {
   start: SHARE_START_PATH,
   callback: '/.screw-bugs/share/callback',
   progress: '/.screw-bugs/share/progress',
+  status: '/.screw-bugs/share/status',
+  source: '/.screw-bugs/share/source',
+  encoded: '/.screw-bugs/share/encoded',
 } as const;
 
 /**
@@ -137,6 +172,18 @@ export const challengeOf = (secret: string) => base64url(sha256(new TextEncoder(
 /** How often the progress page reloads itself while files upload, in seconds. */
 export const PROGRESS_REFRESH_S = 1;
 
+/** How many files upload at a time. */
+export const UPLOAD_CONCURRENCY = 4;
+
+/** How long the upload waits for the progress page to ask for the screenshots to encode. */
+export const ENCODE_FIRST_WAIT = Duration.seconds(5);
+
+/** How long the upload waits for the page's next screenshot once it has started encoding. */
+export const ENCODE_IDLE = Duration.seconds(5);
+
+/** The longest the upload waits for the page's screenshots in all. */
+export const ENCODE_WINDOW = Duration.minutes(1);
+
 /**
  * What sharing needs from the app: a run's report bundle, as `screw-bugs report` builds it (its
  * `generator` names this screw-bugs' version, which picks the renderer Cloud shows it with).
@@ -156,10 +203,46 @@ export class ShareSource extends Context.Service<
   );
 }
 
+/** A screenshot the progress page may make smaller: its path, and its size in bytes and pixels. */
+export interface Encodable {
+  readonly path: string;
+  readonly size: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Waits for smaller copies of `files` (each read with `read`, which gives its checked bytes, or
+ * undefined when it changed), and gives the WebP of each one it got, by path.
+ */
+export type Encoder = (input: {
+  readonly files: ReadonlyArray<Encodable>;
+  readonly read: (path: string) => Effect.Effect<Uint8Array | undefined>;
+}) => Effect.Effect<ReadonlyMap<string, Uint8Array>>;
+
+/** How far an upload is: files up, files in all, and the local paths of those going up now. */
+export interface UploadProgress {
+  readonly done: number;
+  readonly total: number;
+  readonly current: ReadonlyArray<string>;
+}
+
+/** What the progress page did while the upload prepared: it looked, or handed a screenshot back. */
+type PageEvent =
+  | { readonly _tag: 'seen' }
+  | { readonly _tag: 'handed'; readonly path: string; readonly webp: Uint8Array | undefined };
+
 type Phase =
   | { readonly _tag: 'waiting' }
   | { readonly _tag: 'pairing'; readonly code: string; readonly confirmUrl: string }
-  | { readonly _tag: 'uploading'; readonly done: number; readonly total: number }
+  | {
+      readonly _tag: 'preparing';
+      readonly files: ReadonlyArray<Encodable>;
+      readonly settled: number;
+      readonly read: (path: string) => Effect.Effect<Uint8Array | undefined>;
+      readonly events: Queue.Queue<PageEvent>;
+    }
+  | ({ readonly _tag: 'uploading' } & UploadProgress)
   | { readonly _tag: 'done'; readonly resultUrl: string }
   | { readonly _tag: 'failed'; readonly message: string };
 
@@ -196,6 +279,8 @@ export const sharePage = (
       readonly label: string;
       readonly cloud: string;
     };
+    /** The upload's page: it follows the share `state` of the run `run` live, at `routes`. */
+    readonly follow?: SharePage['follow'];
   } = {},
 ) => {
   const status = options.status ?? 200;
@@ -217,6 +302,7 @@ export const sharePage = (
         ? {}
         : { form: { action: options.form.action, label: options.form.label } }),
       ...(options.back === undefined ? {} : { back: options.back }),
+      ...(options.follow === undefined ? {} : { follow: options.follow }),
     }),
     {
       status,
@@ -275,10 +361,10 @@ const answer = <S extends Schema.Constraint & { readonly DecodingServices: never
 const CHUNK = 64 * 1024;
 
 /**
- * A request body of the file at `path`, read from a handle opened here (without following a
- * symlink at its end), but only when that handle is the very file `checked` described: the same
- * device, inode and size. Otherwise undefined: something replaced it, or a folder on its way,
- * since it was checked. Reads exactly its checked size; the handle closes with the scope.
+ * A handle on the file at `path`, opened here (without following a symlink at its end), but only
+ * when it is the very file `checked` described: the same device, inode and size. Otherwise
+ * undefined: something replaced it, or a folder on its way, since it was checked. The handle
+ * closes with the scope.
  */
 const openChecked = (fs: FileSystem.FileSystem, path: string, checked: FileSystem.File.Info) =>
   Effect.gen(function* () {
@@ -291,33 +377,66 @@ const openChecked = (fs: FileSystem.FileSystem, path: string, checked: FileSyste
       Option.isSome(checked.ino) &&
       info.ino.value === checked.ino.value &&
       info.size === checked.size;
-    if (!same) return undefined;
-    const size = Number(info.size);
-    const bytes = Stream.unfold(size, (left) =>
-      left <= 0
-        ? Effect.succeed(undefined)
-        : handle.readAlloc(Math.min(CHUNK, left)).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.fail(new Error('The file got shorter while it was read')),
-                onSome: (chunk) => Effect.succeed([chunk, left - chunk.length] as const),
-              }),
-            ),
-          ),
-    );
-    return HttpBody.stream(bytes, 'application/octet-stream', size);
+    return same ? handle : undefined;
   });
 
+/** The first `size` bytes of `handle`, as a stream; it fails when the file is shorter. */
+const bytesOf = (handle: FileSystem.File, size: number) =>
+  Stream.unfold(size, (left) =>
+    left <= 0
+      ? Effect.succeed(undefined)
+      : handle.readAlloc(Math.min(CHUNK, left)).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(new Error('The file got shorter while it was read')),
+              onSome: (chunk) => Effect.succeed([chunk, left - chunk.length] as const),
+            }),
+          ),
+        ),
+  );
+
+/** All of the checked file at `path` (see `openChecked`), or undefined when it changed. */
+const readChecked = (fs: FileSystem.FileSystem, path: string, checked: FileSystem.File.Info) =>
+  Effect.gen(function* () {
+    const handle = yield* openChecked(fs, path, checked);
+    if (handle === undefined) return undefined;
+    const size = Number(checked.size);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    yield* Stream.runForEach(bytesOf(handle, size), (chunk) =>
+      Effect.sync(() => {
+        bytes.set(chunk, at);
+        at += chunk.length;
+      }),
+    );
+    return bytes;
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  );
+
+/** A file of the share as it goes up: the checked file itself, or a smaller copy made of it. */
+type Upload =
+  | {
+      readonly _tag: 'file';
+      readonly local: string;
+      readonly path: string;
+      readonly info: FileSystem.File.Info;
+    }
+  | { readonly _tag: 'bytes'; readonly local: string; readonly bytes: Uint8Array };
+
 /**
- * Uploads the run `jobId` of the runs folder `root` with `ticket`: the scrubbed bundle, then each
- * file, then completes it; the share's page on Cloud. `progress` hears how many files are up.
+ * Uploads the run `jobId` of the runs folder `root` with `ticket`: the scrubbed bundle, then its
+ * files, then completes it; the share's page on Cloud. With `encode`, its PNG screenshots may go
+ * up as the WebP copies that gives back first. `progress` hears how far it is.
  */
 export const uploadShare = (input: {
   readonly root: string;
   readonly jobId: JobId;
   readonly ticket: string;
   readonly cloud: string;
-  readonly progress: (done: number, total: number) => Effect.Effect<void>;
+  readonly progress: (progress: UploadProgress) => Effect.Effect<void>;
+  readonly encode?: Encoder | undefined;
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -343,7 +462,7 @@ export const uploadShare = (input: {
               ),
           }),
         );
-    const bundle = scrubBundle(
+    const scrubbed = scrubBundle(
       yield* source
         .bundle(input.jobId)
         .pipe(
@@ -352,29 +471,31 @@ export const uploadShare = (input: {
           ),
         ),
     );
-    if (bundle.generator === undefined)
+    if (scrubbed.generator === undefined)
       return yield* new ShareFailed({
         message:
           'This screw-bugs build does not know its version, which Screw Bugs Cloud needs to show the report.',
       });
-    const generator = bundle.generator;
+    const generator = scrubbed.generator;
     // Each file by its real path, and only one that really is a file Cloud takes inside the run
     // folder, itself inside the runs folder: a symlink never brings in a file from elsewhere. Its
     // identity (device and inode) is taken from a handle opened there (not following a symlink at
     // its end), and its real path checked again once it is open; the upload then reads from a
     // handle proven to be that same file (`openChecked`), so a symlink swapped in later uploads
-    // nothing. What this cannot stop: another process of the same user that swaps a folder on the
-    // path back and forth in the moment between those checks. Such a process can already read
-    // and send anything the user can; Node has no `openat` to walk the path by handles.
+    // nothing. The page encodes a screenshot from bytes read the same way (`readChecked`). What
+    // this cannot stop: another process of the same user that swaps a folder on the path back and
+    // forth in the moment between those checks. Such a process can already read and send anything
+    // the user can; Node has no `openat` to walk the path by handles.
     const unreadable = new ShareFailed({ message: `Could not read the run ${input.jobId}.` });
     const realRoot = yield* fs.realPath(input.root).pipe(Effect.mapError(() => unreadable));
     const runDir = yield* fs
       .realPath(path.join(input.root, input.jobId))
       .pipe(Effect.mapError(() => unreadable));
     if (!runDir.startsWith(realRoot + path.sep)) return yield* unreadable;
-    const files: Array<{ readonly path: string; readonly size: number }> = [];
+    const encodable = encodableFiles(scrubbed);
     /** Each file to upload, by its path in the bundle: its real path and what it was. */
     const real = new Map<string, { readonly path: string; readonly info: FileSystem.File.Info }>();
+    const screenshots: Array<Encodable> = [];
     const realInside = (file: string) =>
       fs.realPath(path.join(runDir, ...file.split('/'))).pipe(
         Effect.option,
@@ -385,25 +506,72 @@ export const uploadShare = (input: {
           }),
         ),
       );
-    for (const file of shareFiles(bundle)) {
+    for (const file of shareFiles(scrubbed)) {
       const found = yield* realInside(file);
       if (Option.isNone(found)) continue;
-      const info = yield* Effect.scoped(
+      const checked = yield* Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* fs.open(found.value, { flag: 'r', noFollow: true });
           const info = yield* handle.stat;
           // Still the same place once open: nothing on the way was swapped meanwhile.
           const again = yield* realInside(file);
-          return Option.isSome(again) && again.value === found.value && info.type === 'File'
-            ? Option.some(info)
-            : Option.none<FileSystem.File.Info>();
+          if (Option.isNone(again) || again.value !== found.value || info.type !== 'File')
+            return Option.none();
+          // A screenshot's size in pixels, which its WebP copy must have too.
+          const pixels = encodable.has(file)
+            ? pngSize(
+                Option.getOrElse(yield* handle.readAlloc(PNG_HEADER_BYTES), () => new Uint8Array()),
+              )
+            : undefined;
+          return Option.some({ info, pixels });
         }),
-      ).pipe(Effect.orElseSucceed(() => Option.none<FileSystem.File.Info>()));
-      if (Option.isNone(info)) continue;
-      files.push({ path: file, size: Number(info.value.size) });
-      real.set(file, { path: found.value, info: info.value });
+      ).pipe(
+        Effect.orElseSucceed(() =>
+          Option.none<{ info: FileSystem.File.Info; pixels: ReturnType<typeof pngSize> }>(),
+        ),
+      );
+      if (Option.isNone(checked)) continue;
+      const { info, pixels } = checked.value;
+      real.set(file, { path: found.value, info });
+      if (pixels !== undefined && Math.max(pixels.width, pixels.height) <= WEBP_MAX_SIDE)
+        screenshots.push({ path: file, size: Number(info.size), ...pixels });
     }
-    yield* input.progress(0, files.length);
+    // Smaller copies of the screenshots, from the page while it is there; a copy's path must be
+    // one no other file of the share has.
+    const copies =
+      input.encode === undefined || screenshots.length === 0
+        ? new Map<string, Uint8Array>()
+        : yield* input.encode({
+            files: screenshots,
+            read: (file) => {
+              const checked = real.get(file);
+              return checked === undefined
+                ? Effect.succeed(undefined)
+                : readChecked(fs, checked.path, checked.info);
+            },
+          });
+    const renames = new Map<string, string>();
+    const uploads = new Map<string, Upload>();
+    for (const [file, checked] of real) {
+      const copy = copies.get(file);
+      const renamed = webpPath(file);
+      if (copy !== undefined && renamed !== file && !real.has(renamed) && !uploads.has(renamed)) {
+        renames.set(file, renamed);
+        uploads.set(renamed, { _tag: 'bytes', local: file, bytes: copy });
+      } else uploads.set(file, { _tag: 'file', local: file, ...checked });
+    }
+    const bundle = renameFiles(scrubbed, renames);
+    const files = [...uploads].map(([file, upload]) => ({
+      path: file,
+      size: upload._tag === 'bytes' ? upload.bytes.length : Number(upload.info.size),
+    }));
+    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const current = new Set<string>();
+    let done = 0;
+    const report = Effect.suspend(() =>
+      input.progress({ done, total: files.length, current: [...current] }),
+    );
+    yield* report;
     const authorized = HttpClientRequest.bearerToken(input.ticket);
     const created = yield* client
       .execute(
@@ -424,36 +592,64 @@ export const uploadShare = (input: {
     const wrongPlace = new ShareFailed({
       message: 'Screw Bugs Cloud asked for an upload somewhere else; nothing more was sent.',
     });
-    let done = 0;
-    for (const upload of created.uploads) {
-      const file = real.get(upload.path);
-      if (file === undefined || !onOrigin(upload.url, input.cloud)) return yield* wrongPlace;
-      const changed = new ShareFailed({
-        message: `${upload.path} changed while it was being shared; the share was not made.`,
-      });
-      yield* Effect.gen(function* () {
-        const body = yield* openChecked(fs, file.path, file.info).pipe(
-          Effect.mapError(() => changed),
-          Effect.flatMap((body) =>
-            body === undefined ? Effect.fail(changed) : Effect.succeed(body),
-          ),
-        );
-        yield* client
-          .execute(
-            HttpClientRequest.put(upload.url).pipe(authorized, HttpClientRequest.setBody(body)),
-          )
-          .pipe(
-            Effect.mapError(unreachable),
-            Effect.flatMap((response) =>
-              response.status >= 200 && response.status < 300 ? Effect.void : refusal(response),
-            ),
-            answeredWithin(FILE_UPLOAD_TIMEOUT),
-          );
-      }).pipe(Effect.scoped);
-      done++;
-      yield* input.progress(done, files.length);
+    // Every place is checked before anything goes up.
+    const places: Array<{ readonly url: string; readonly upload: Upload }> = [];
+    for (const place of created.uploads) {
+      const upload = uploads.get(place.path);
+      if (upload === undefined || !onOrigin(place.url, input.cloud)) return yield* wrongPlace;
+      places.push({ url: place.url, upload });
     }
     if (!onOrigin(created.completeUrl, input.cloud)) return yield* wrongPlace;
+    yield* Effect.forEach(
+      places,
+      ({ url, upload }) =>
+        Effect.gen(function* () {
+          const changed = new ShareFailed({
+            message: `${upload.local} changed while it was being shared; the share was not made.`,
+          });
+          const body =
+            upload._tag === 'bytes'
+              ? HttpBody.uint8Array(upload.bytes, 'image/webp')
+              : yield* openChecked(fs, upload.path, upload.info).pipe(
+                  Effect.mapError(() => changed),
+                  Effect.flatMap((handle) =>
+                    handle === undefined
+                      ? Effect.fail(changed)
+                      : Effect.succeed(
+                          HttpBody.stream(
+                            bytesOf(handle, Number(upload.info.size)),
+                            'application/octet-stream',
+                            Number(upload.info.size),
+                          ),
+                        ),
+                  ),
+                );
+          yield* client
+            .execute(HttpClientRequest.put(url).pipe(authorized, HttpClientRequest.setBody(body)))
+            .pipe(
+              Effect.mapError(unreachable),
+              Effect.flatMap((response) =>
+                response.status >= 200 && response.status < 300 ? Effect.void : refusal(response),
+              ),
+              answeredWithin(FILE_UPLOAD_TIMEOUT),
+            );
+        }).pipe(
+          Effect.scoped,
+          Effect.onExit((exit) =>
+            Effect.suspend(() => {
+              current.delete(upload.local);
+              if (exit._tag === 'Success') done++;
+              return report;
+            }),
+          ),
+          (send) =>
+            Effect.suspend(() => {
+              current.add(upload.local);
+              return report;
+            }).pipe(Effect.andThen(send)),
+        ),
+      { concurrency: UPLOAD_CONCURRENCY, discard: true },
+    );
     const completed = yield* client
       .execute(HttpClientRequest.post(created.completeUrl).pipe(authorized))
       .pipe(
@@ -483,7 +679,13 @@ export type ShareRoutes = (request: {
   readonly headers: Readonly<Record<string, string | undefined>>;
   /** This server's origin as the browser reached it, such as `http://127.0.0.1:41234`. */
   readonly base: string;
+  /** The request's body, read only when asked for, failing when it is longer than `max` bytes. */
+  readonly body: (max: number) => Effect.Effect<Uint8Array, unknown>;
 }) => Effect.Effect<HttpServerResponse.HttpServerResponse | undefined>;
+
+/** A small answer of a share route, never cached. */
+const reply = (status: number, body: unknown = {}) =>
+  HttpServerResponse.jsonUnsafe(body, { status, headers: { 'cache-control': 'no-store' } });
 
 /**
  * The share routes of a report server for the runs folder `root`, while `scope` is open (uploads
@@ -579,7 +781,8 @@ export const makeShareRoutes = (root: string) =>
                 confirmUrl: pairing.request.confirmUrl,
               };
         yield* Ref.update(shares, (map) => {
-          const running = (entry: Pending) => entry.phase._tag === 'uploading';
+          const running = (entry: Pending) =>
+            entry.phase._tag === 'uploading' || entry.phase._tag === 'preparing';
           const kept = [...map].filter(
             ([, entry]) => running(entry) || now - entry.created < SHARE_WAIT_MS,
           );
@@ -733,7 +936,7 @@ export const makeShareRoutes = (root: string) =>
             now - entry.created >= SHARE_WAIT_MS
           )
             return [undefined, map] as const;
-          const phase: Phase = { _tag: 'uploading', done: 0, total: 0 };
+          const phase: Phase = { _tag: 'uploading', done: 0, total: 0, current: [] };
           return [entry.jobId, new Map(map).set(state, { ...entry, phase })] as const;
         });
         if (jobId === undefined) {
@@ -745,7 +948,8 @@ export const makeShareRoutes = (root: string) =>
           jobId,
           ticket,
           cloud,
-          progress: (done, total) => set(state, { _tag: 'uploading', done, total }),
+          progress: (progress) => set(state, { _tag: 'uploading', ...progress }),
+          encode: encoder(state),
         }).pipe(
           Effect.matchEffect({
             onSuccess: (completed) => set(state, { _tag: 'done', resultUrl: completed.resultUrl }),
@@ -806,11 +1010,164 @@ export const makeShareRoutes = (root: string) =>
         return redirect(`${SHARE_PATHS.progress}?state=${state}`);
       });
 
+    /**
+     * The encoder of the share `state`: it offers the screenshots to the progress page and takes
+     * what the page hands back, while the page keeps at it (see the top of this file).
+     */
+    const encoder =
+      (state: string): Encoder =>
+      ({ files, read }) =>
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<PageEvent>();
+          const copies = new Map<string, Uint8Array>();
+          const settled = new Set<string>();
+          yield* set(state, { _tag: 'preparing', files, settled: 0, read, events });
+          const start = yield* Clock.currentTimeMillis;
+          const window = Duration.toMillis(ENCODE_WINDOW);
+          /** When it stops waiting unless the page hands something back first. */
+          let until = start + Duration.toMillis(ENCODE_FIRST_WAIT);
+          let seen = false;
+          while (settled.size < files.length) {
+            const now = yield* Clock.currentTimeMillis;
+            const left = Math.min(until, start + window) - now;
+            if (left <= 0) break;
+            const event = yield* Queue.take(events).pipe(Effect.timeoutOption(left));
+            if (Option.isNone(event)) break;
+            const at = yield* Clock.currentTimeMillis;
+            if (event.value._tag === 'seen') {
+              if (!seen) until = at + Duration.toMillis(ENCODE_IDLE);
+              seen = true;
+              continue;
+            }
+            seen = true;
+            until = at + Duration.toMillis(ENCODE_IDLE);
+            settled.add(event.value.path);
+            if (event.value.webp !== undefined) copies.set(event.value.path, event.value.webp);
+            yield* set(state, { _tag: 'preparing', files, settled: settled.size, read, events });
+          }
+          // Whatever the page sends from now on is refused (410): the phase moves on.
+          yield* set(state, { _tag: 'uploading', done: 0, total: 0, current: [] });
+          return copies;
+        });
+
+    /** The share a request's `state` names, while it prepares, and its screenshot `path`. */
+    const preparing = (query: URLSearchParams) =>
+      Effect.gen(function* () {
+        const state = Schema.decodeUnknownOption(ShareState)(query.get('state'));
+        if (Option.isNone(state)) return undefined;
+        const entry = (yield* Ref.get(shares)).get(state.value);
+        if (entry === undefined) return undefined;
+        const phase = entry.phase;
+        return { entry, phase, file: query.get('path') };
+      });
+
+    const status = (query: URLSearchParams) =>
+      Effect.gen(function* () {
+        const found = yield* preparing(query);
+        if (found === undefined || found.phase._tag === 'waiting') return reply(404);
+        const phase = found.phase;
+        switch (phase._tag) {
+          case 'preparing':
+            yield* Queue.offer(phase.events, { _tag: 'seen' });
+            return reply(200, {
+              phase: 'preparing',
+              settled: phase.settled,
+              files: phase.files.map((file) => ({ path: file.path, size: file.size })),
+            });
+          case 'uploading':
+            return reply(200, {
+              phase: 'uploading',
+              done: phase.done,
+              total: phase.total,
+              current: phase.current,
+            });
+          default:
+            return reply(200, { phase: phase._tag });
+        }
+      });
+
+    /**
+     * A request from a page of this server. A browser says where a request came from
+     * (`Sec-Fetch-Site`) only to a trustworthy origin, never on an `http:` tailnet address; a post
+     * always carries its `Origin`, which must then be this server's own.
+     */
+    const fromOwnPage = (
+      headers: Record<string, string | undefined>,
+      base: string,
+      post: boolean,
+    ) => {
+      const site = headers['sec-fetch-site'];
+      if (site !== undefined && site !== 'same-origin') return false;
+      return !post || headers['origin'] === base;
+    };
+
+    const screenshot = (
+      query: URLSearchParams,
+      headers: Record<string, string | undefined>,
+      base: string,
+    ) =>
+      Effect.gen(function* () {
+        if (!fromOwnPage(headers, base, false)) return reply(403);
+        const found = yield* preparing(query);
+        if (found === undefined) return reply(404);
+        if (found.phase._tag !== 'preparing') return reply(410);
+        const file = found.phase.files.find((f) => f.path === found.file);
+        if (file === undefined) return reply(404);
+        const bytes = yield* found.phase.read(file.path);
+        if (bytes === undefined) return reply(410);
+        return HttpServerResponse.uint8Array(bytes, {
+          contentType: 'image/png',
+          headers: { 'cache-control': 'no-store' },
+        });
+      });
+
+    const encoded = (
+      query: URLSearchParams,
+      headers: Record<string, string | undefined>,
+      base: string,
+      body: (max: number) => Effect.Effect<Uint8Array, unknown>,
+    ) =>
+      Effect.gen(function* () {
+        // Only the progress page: a fetch from this origin, as WebP (which no form can send).
+        if (!fromOwnPage(headers, base, true)) return reply(403);
+        if (headers['content-type'] !== 'image/webp') return reply(415);
+        const found = yield* preparing(query);
+        if (found === undefined) return reply(404);
+        const phase = found.phase;
+        if (phase._tag !== 'preparing') return reply(410);
+        const file = phase.files.find((f) => f.path === found.file);
+        if (file === undefined) return reply(404);
+        // A copy must be smaller than the screenshot; nothing longer is read.
+        const declared = Number(headers['content-length'] ?? '0');
+        const bytes =
+          declared >= file.size ? undefined : yield* body(file.size - 1).pipe(Effect.option);
+        if (bytes === undefined || Option.isNone(bytes)) {
+          yield* Queue.offer(phase.events, { _tag: 'handed', path: file.path, webp: undefined });
+          return reply(413);
+        }
+        if (bytes.value.length === 0) {
+          yield* Queue.offer(phase.events, { _tag: 'handed', path: file.path, webp: undefined });
+          return reply(204);
+        }
+        const size = webpSize(bytes.value);
+        const fits =
+          size !== undefined &&
+          size.width === file.width &&
+          size.height === file.height &&
+          bytes.value.length < file.size;
+        yield* Queue.offer(phase.events, {
+          _tag: 'handed',
+          path: file.path,
+          webp: fits ? bytes.value : undefined,
+        });
+        return reply(fits ? 204 : 422);
+      });
+
     const progress = (query: URLSearchParams) =>
       Effect.gen(function* () {
         const state = Schema.decodeUnknownOption(ShareState)(query.get('state'));
         const entry = Option.isSome(state) ? (yield* Ref.get(shares)).get(state.value) : undefined;
-        if (entry === undefined || entry.phase._tag === 'waiting')
+        if (entry === undefined || entry.phase._tag === 'waiting' || Option.isNone(state))
           return sharePage('No such share', 'There is no share in progress here.', { status: 404 });
         const phase = entry.phase;
         switch (phase._tag) {
@@ -825,13 +1182,17 @@ export const makeShareRoutes = (root: string) =>
                 back: back(entry.jobId),
               },
             );
+          case 'preparing':
           case 'uploading':
             return sharePage(
               'Sharing on Screw Bugs Cloud',
-              phase.total === 0
+              phase._tag === 'preparing' || phase.total === 0
                 ? 'Uploading the report…'
                 : `Uploading screenshots and videos: ${phase.done} of ${phase.total}.`,
-              { refresh: PROGRESS_REFRESH_S },
+              {
+                refresh: PROGRESS_REFRESH_S,
+                follow: { state: state.value, run: entry.jobId, routes: SHARE_PATHS },
+              },
             );
           case 'done':
             return redirect(phase.resultUrl);
@@ -843,8 +1204,10 @@ export const makeShareRoutes = (root: string) =>
         }
       });
 
-    const routes: ShareRoutes = ({ method, url, headers, base }) => {
+    const routes: ShareRoutes = ({ method, url, headers, base, body }) => {
       const parsed = new URL(url, base);
+      if (method === 'POST' && parsed.pathname === SHARE_PATHS.encoded)
+        return encoded(parsed.searchParams, headers, base, body);
       if (method === 'POST' && parsed.pathname !== SHARE_PATHS.start)
         return Effect.succeed(undefined);
       switch (parsed.pathname) {
@@ -854,6 +1217,10 @@ export const makeShareRoutes = (root: string) =>
           return callback(parsed.searchParams);
         case SHARE_PATHS.progress:
           return progress(parsed.searchParams);
+        case SHARE_PATHS.status:
+          return status(parsed.searchParams);
+        case SHARE_PATHS.source:
+          return screenshot(parsed.searchParams, headers, base);
         default:
           return Effect.succeed(undefined);
       }

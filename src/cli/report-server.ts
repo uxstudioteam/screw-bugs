@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
 // Boundary: NodeHttpServer serves a Node `http.Server`, made here (see `holdingServer`).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
+  ByteSize,
   Config,
   Context,
   Duration,
@@ -397,7 +398,8 @@ export const makeReportApp = Effect.fnUntraced(function* (
       status: 405,
       headers: { allow: 'GET, HEAD' },
     });
-    // POST only for the Share button's start, which its page posts (see `ShareRoutes`).
+    // POST only for the Share routes that take one: the Share button's start, which its page
+    // posts, and the screenshots the upload's page hands back (see `ShareRoutes`).
     if (request.method === 'POST') {
       const shared = share
         ? yield* share({
@@ -405,6 +407,11 @@ export const makeReportApp = Effect.fnUntraced(function* (
             url: request.url,
             headers: request.headers,
             base: `http://${host}`,
+            body: (max) =>
+              request.arrayBuffer.pipe(
+                Effect.map((buffer) => new Uint8Array(buffer)),
+                Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(max)),
+              ),
           })
         : undefined;
       return shared ?? notAllowed;
@@ -418,6 +425,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
         url: request.url,
         headers: request.headers,
         base: `http://${host}`,
+        body: () => Effect.succeed(new Uint8Array()),
       });
       if (shared) return shared;
     }

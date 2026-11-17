@@ -14,7 +14,20 @@ import { styles } from './styles.js';
  * many seconds; the pairing code's page (`data-phase="pairing"`) asks for itself again every
  * `data-wait` seconds and reloads only once it is no longer the code (so a copy or a selection is
  * not lost every few seconds). Without the script, a meta refresh does both.
+ *
+ * The upload's page (`data-phase="following"`) follows the share live instead: it asks how it is
+ * going (`status`, as JSON) and shows the screenshot going up right now. While the server prepares
+ * the share, it makes the screenshots smaller: it fetches each one (`source`), encodes it as WebP
+ * at its own size and hands it back (`encoded`), or hands back nothing when it cannot (an empty
+ * body: a browser without a WebP encoder, such as Safari, or one that fails). The upload never
+ * needs the page; it goes on with the original files when the page is closed or has no script.
  */
+
+/** The quality the upload's page encodes screenshots with (0 to 1). */
+export const SHARE_WEBP_QUALITY = 0.8;
+
+/** How often the upload's page asks how the share is going, in milliseconds. */
+export const SHARE_POLL_MS = 500;
 
 /** Plain ES2020, without backslashes. */
 export const SHARE_PAGE_SCRIPT = `(() => {
@@ -59,6 +72,100 @@ export const SHARE_PAGE_SCRIPT = `(() => {
     };
     setTimeout(tick, Number(b.wait) * 1000);
   }
+  if (b.phase === 'following') {
+    const ask = (route, path) =>
+      route + '?state=' + encodeURIComponent(b.state) +
+      (path === undefined ? '' : '&path=' + encodeURIComponent(path));
+    const text = d.getElementById('text'), bar = d.getElementById('bar');
+    const shot = d.getElementById('shot'), name = d.getElementById('name');
+    let shown;
+    const show = (path) => {
+      if (path === shown) return;
+      shown = path;
+      name.textContent = path === undefined ? '' : path;
+      if (path !== undefined && /[.](png|jpe?g|webp)$/i.test(path)) {
+        shot.src = '/' + encodeURIComponent(b.run) + '/' + path.split('/').map(encodeURIComponent).join('/');
+        shot.hidden = false;
+      } else {
+        shot.hidden = true;
+        shot.removeAttribute('src');
+      }
+    };
+    const say = (sentence, done, total) => {
+      text.textContent = sentence;
+      if (total > 0) { bar.max = total; bar.value = done; } else bar.removeAttribute('value');
+    };
+    const webp = async (blob) => {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        if (typeof OffscreenCanvas === 'function') {
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0);
+          return await canvas.convertToBlob({ type: 'image/webp', quality: ${SHARE_WEBP_QUALITY} });
+        }
+        const canvas = d.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0);
+        return await new Promise((done) => canvas.toBlob(done, 'image/webp', ${SHARE_WEBP_QUALITY}));
+      } finally {
+        bitmap.close();
+      }
+    };
+    // Each screenshot once, one at a time; anything that goes wrong hands back nothing, and the
+    // original goes up instead. A 410 means the server stopped waiting.
+    let encoding = false;
+    const encode = async (files) => {
+      encoding = true;
+      for (const file of files) {
+        show(file.path);
+        let made = null;
+        try {
+          const source = await fetch(ask(b.source, file.path), { cache: 'no-store' });
+          if (source.ok) {
+            const blob = await webp(await source.blob());
+            if (blob && blob.type === 'image/webp' && blob.size < file.size) made = blob;
+          }
+        } catch (e) {}
+        let answer;
+        try {
+          answer = await fetch(ask(b.encoded, file.path), {
+            method: 'POST',
+            headers: { 'content-type': 'image/webp' },
+            body: made || new Blob([]),
+          });
+        } catch (e) {
+          return;
+        }
+        if (answer.status === 410) return;
+      }
+    };
+    const poll = async () => {
+      let status;
+      try {
+        const answer = await fetch(ask(b.status), { cache: 'no-store' });
+        if (answer.status !== 200) return location.reload();
+        status = await answer.json();
+      } catch (e) {
+        return setTimeout(poll, ${SHARE_POLL_MS} * 4);
+      }
+      if (status.phase === 'preparing') {
+        say('Making the screenshots smaller: ' + status.settled + ' of ' + status.files.length + '.', status.settled, status.files.length);
+        if (!encoding) encode(status.files);
+      } else if (status.phase === 'uploading') {
+        say(
+          status.total === 0
+            ? 'Uploading the report…'
+            : 'Uploading screenshots and videos: ' + status.done + ' of ' + status.total + '.',
+          status.done,
+          status.total,
+        );
+        show(status.current[status.current.length - 1]);
+      } else return location.reload();
+      setTimeout(poll, ${SHARE_POLL_MS});
+    };
+    poll();
+  }
 })();`;
 
 /**
@@ -66,7 +173,7 @@ export const SHARE_PAGE_SCRIPT = `(() => {
  * page with a form may post it to this server, then follow its redirect to `formTo` (Cloud).
  */
 export const sharePageCsp = (formTo?: string) =>
-  "default-src 'none'; img-src data:; font-src https://fonts.gstatic.com; " +
+  "default-src 'none'; img-src 'self' data:; font-src https://fonts.gstatic.com; " +
   "style-src 'unsafe-inline' https://fonts.googleapis.com; " +
   `script-src ${cspHash(SHARE_PAGE_SCRIPT)}; connect-src 'self'; base-uri 'none'; ` +
   "frame-ancestors 'none'; " +
@@ -96,6 +203,10 @@ main { display: flex; flex: 1; align-items: center; justify-content: center; pad
 .pill.copied .i-check { display: inline-flex; }
 .pill .icon { width: 16px; height: 16px; }
 .pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.follow progress { display: block; width: 100%; height: 6px; margin: 4px 0 20px; accent-color: var(--accent); }
+.follow figure { margin: 0; }
+.follow img { display: block; width: 100%; max-height: 40vh; object-fit: contain; object-position: center top; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.follow figcaption { margin-top: 8px; font: 12px/16px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 `;
 
 export interface SharePage {
@@ -114,8 +225,14 @@ export interface SharePage {
   readonly form?: { readonly action: string; readonly label: string };
   /** The report to go back to. */
   readonly back?: string;
-  /** Reload after this many seconds. */
+  /** Reload after this many seconds (without script, for the upload's page). */
   readonly refresh?: number;
+  /** The upload's page: it follows the share `state` of the run `run` live, at `routes`. */
+  readonly follow?: {
+    readonly state: string;
+    readonly run: string;
+    readonly routes: { readonly status: string; readonly source: string; readonly encoded: string };
+  };
 }
 
 /** A page of the Share button's routes (see the top of this file). */
@@ -139,21 +256,40 @@ export const renderSharePage = (page: SharePage): string => {
     <body
       ${page.code === undefined ? '' : new Markup('data-phase="pairing"')}
       ${
+        page.follow === undefined
+          ? ''
+          : html`data-phase="following" data-state="${page.follow.state}"
+            data-run="${page.follow.run}" data-status="${page.follow.routes.status}"
+            data-source="${page.follow.routes.source}" data-encoded="${page.follow.routes.encoded}"`
+      }
+      ${
         page.code === undefined || page.wait === undefined
           ? ''
           : new Markup(`data-wait="${page.wait}"`)
       }
       ${
-        page.code === undefined && page.refresh !== undefined
+        page.code === undefined && page.follow === undefined && page.refresh !== undefined
           ? new Markup(`data-refresh="${page.refresh}"`)
           : ''
       }
     >
       ${menuBar({ ends: html`${githubLink(640)}${themeButton(true)}` })}
       <main>
-        <section class="${page.failed ? 'card failed' : 'card'}" aria-labelledby="title">
+        <section
+          class="${['card', page.failed ? 'failed' : '', page.follow ? 'follow' : ''].filter(Boolean).join(' ')}"
+          aria-labelledby="title"
+        >
           <h1 id="title">${page.title}</h1>
-          <p>${page.text}</p>
+          <p id="text" aria-live="polite">${page.text}</p>
+          ${
+            page.follow === undefined
+              ? ''
+              : html`<progress id="bar" aria-label="Upload progress"></progress>
+                  <figure>
+                    <img id="shot" alt="The screenshot going up now" hidden />
+                    <figcaption id="name"></figcaption>
+                  </figure>`
+          }
           ${
             page.code === undefined
               ? ''
