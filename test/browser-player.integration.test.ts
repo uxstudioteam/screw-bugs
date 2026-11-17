@@ -4,6 +4,7 @@ import { Effect, FileSystem, Path } from 'effect';
 import { type Page } from 'playwright-core';
 import { type CaseLedger, type JobRecord, reportBundleOf } from '../src/schema/index.js';
 import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
+import { idleStretches } from '../src/report/view.js';
 import { tempRoot } from './fakes.js';
 import { found } from './browser-fixture.js';
 import { launched, recorded } from './browser-input.js';
@@ -373,7 +374,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           yield* recorded(browser, path.join(dir, 'raw'), 4500),
           path.join(dir, 'video', 'session-1.webm'),
         );
-        // Nothing ran from 0.4 s to 3.6 s, so 0.7 s to 3.3 s is skipped, past the first case's end.
+        // Nothing ran from 1.68 s to 4 s, so 1.98 s to 3.7 s is skipped: it starts just before the
+        // first case ends (2 s) and runs past it.
         const ledger: CaseLedger = {
           jobId: job([]).jobId,
           state: 'finished',
@@ -384,19 +386,22 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             {
               ...caseIn('a', 'First', 1),
               endMs: 2000,
-              steps: [{ index: 0, startMs: 100, endMs: 400 }],
+              steps: [{ index: 0, startMs: 100, endMs: 1680 }],
             },
             {
               ...caseIn('b', 'Second', 1),
               startMs: 2000,
-              endMs: 4000,
-              steps: [{ index: 0, startMs: 3600, endMs: 3900 }],
+              endMs: 4400,
+              steps: [{ index: 0, startMs: 4000, endMs: 4300 }],
             },
           ],
         };
         const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
         const file = path.join(dir, 'report.html');
         yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+        expect(idleStretches(reportBundleOf(job(cases), ledger))).toEqual([
+          { session: 1, fromMs: 1980, toMs: 3700 },
+        ]);
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
           const errors: Array<string> = [];
@@ -405,7 +410,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           await page.locator('#rp-controls .play').click();
-          // Each skip restarts the case; nothing past its end ever plays.
+          // The case loops; nothing past its end ever plays.
           let latest = 0;
           const end = performance.now() + 2000;
           while (performance.now() < end) {
@@ -419,12 +424,31 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             `document.querySelector('#rp-now .np-title').textContent`,
           );
           const paused = await page.evaluate<boolean>(`document.getElementById('rp-video').paused`);
-          return { errors, latest, title, paused };
+          // A late tick: the player last saw the video just before the case ends, and next past
+          // its end, inside the stretch (set here without the player's seek, which a tick that
+          // comes late is like). It still restarts the case.
+          await page.evaluate(`document.getElementById('rp-video').currentTime = 1.85`);
+          const before = await page.evaluate<number>(`new Promise((done) => {
+            const v = document.getElementById('rp-video');
+            const look = () => {
+              const at = v.currentTime;
+              if (v.seeking || at < 1.86 || at > 1.95) return requestAnimationFrame(look);
+              requestAnimationFrame(() => { v.currentTime = 2.1; done(at) });
+            };
+            requestAnimationFrame(look);
+          })`);
+          await page.waitForTimeout(150);
+          const after = await page.evaluate<number>(
+            `document.getElementById('rp-video').currentTime`,
+          );
+          return { errors, latest, title, paused, before, after };
         });
         expect(result.errors).toEqual([]);
         expect(result.paused).toBe(false);
         expect(result.latest).toBeLessThan(2);
         expect(result.title).toBe('First');
+        expect(result.before).toBeLessThan(1.97);
+        expect(result.after).toBeLessThan(1);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
