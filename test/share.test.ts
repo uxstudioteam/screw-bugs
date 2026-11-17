@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Path } from 'effect';
+import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Option, Path } from 'effect';
 import {
   HttpClient,
   HttpClientRequest,
@@ -9,6 +9,7 @@ import {
   HttpServerResponse,
 } from 'effect/http';
 import { TestClock } from 'effect/testing';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import {
   HIDDEN,
@@ -20,7 +21,14 @@ import {
   typesSecret,
 } from '../src/core/index.js';
 import { listen } from '../src/cli/report-server.js';
-import { CLOUD_ANSWER_TIMEOUT, originOf, SHARE_PATHS, ShareSource } from '../src/cli/share.js';
+import {
+  challengeOf,
+  CLOUD_ANSWER_TIMEOUT,
+  onThisMachine,
+  originOf,
+  SHARE_PATHS,
+  ShareSource,
+} from '../src/cli/share.js';
 import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
 import {
   type CaseLedger,
@@ -203,17 +211,54 @@ interface Received {
  * an error; `hold`: then as usual). Everything it got,
  * in order.
  */
-const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' | 'hold' = 'ok') =>
+const fakeCloud = (
+  mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' | 'hold' | 'old' | 'expire' = 'ok',
+) =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
     const origin = `http://127.0.0.1:${'port' in server.address ? server.address.port : 0}`;
     const received: Array<Received> = [];
     const stalled = yield* Deferred.make<void>();
+    // The pairing hand-off: the challenge it was asked with, every claim's secret, and whether
+    // the person typed the code yet.
+    const pairing = { challenge: '', claims: [] as Array<string>, approved: false };
+    const REQUEST = 'R'.repeat(43);
     yield* server.serve(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const path = new URL(request.url, origin).pathname;
         const auth = request.headers['authorization'];
+        if (path === '/api/share-requests') {
+          if (mode === 'old') return HttpServerResponse.text('Not found', { status: 404 });
+          pairing.challenge = ((yield* request.json) as { challenge: string }).challenge;
+          return HttpServerResponse.jsonUnsafe(
+            {
+              id: REQUEST,
+              code: 'K7QM-4MDX',
+              confirmUrl: `${origin}/share/new?request=${REQUEST}`,
+              interval: 1,
+              expiresAt: '2026-11-18T00:00:00.000Z',
+            },
+            { status: 201 },
+          );
+        }
+        if (path === `/api/share-requests/${REQUEST}/claim`) {
+          const { secret } = (yield* request.json) as { secret: string };
+          pairing.claims.push(secret);
+          if (createHash('sha256').update(secret).digest('base64url') !== pairing.challenge)
+            return HttpServerResponse.jsonUnsafe(
+              { error: 'wrong_secret', message: 'Wrong secret.' },
+              { status: 403 },
+            );
+          if (mode === 'expire')
+            return HttpServerResponse.jsonUnsafe(
+              { error: 'request_expired', message: 'This code expired.' },
+              { status: 410 },
+            );
+          if (!pairing.approved)
+            return HttpServerResponse.jsonUnsafe({ status: 'pending' }, { status: 202 });
+          return HttpServerResponse.jsonUnsafe({ ticket: TICKET, api: origin });
+        }
         if (request.method === 'PUT') {
           const bytes = yield* request.arrayBuffer;
           received.push({ method: 'PUT', path, auth, body: undefined, size: bytes.byteLength });
@@ -252,7 +297,7 @@ const fakeCloud = (mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' | 'hold' = 'ok'
         });
       }).pipe(Effect.orDie),
     );
-    return { origin, received, release: Deferred.succeed(stalled, undefined) };
+    return { origin, received, pairing, release: Deferred.succeed(stalled, undefined) };
   });
 
 /**
@@ -268,6 +313,7 @@ const sharing = (
     readonly dir: string;
   }) => Effect.Effect<void, unknown, FileSystem.FileSystem> = ({ file }) =>
     FileSystem.FileSystem.use((fs) => fs.writeFile(file, VIDEO)),
+  env: Record<string, string> = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -285,7 +331,9 @@ const sharing = (
             bundle: (id) =>
               id === job.jobId ? Effect.succeed(run) : Effect.fail(new Error('no such run')),
           }),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { SCREW_BUGS_CLOUD_URL: cloud } })),
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { SCREW_BUGS_CLOUD_URL: cloud, ...env } }),
+          ),
         ),
       ),
     );
@@ -334,6 +382,38 @@ const settle = (
       const text = yield* page.text;
       if (!text.includes('http-equiv="refresh"')) return { page, text };
       yield* TestClock.withLive(Effect.sleep('10 millis'));
+    }
+    throw new Error('The share never settled');
+  });
+
+/**
+ * The report server's env for an address of this machine that is not a loopback name, as a
+ * tailnet address would be: 127.0.0.2 on Linux; undefined (the test is skipped) where it is not.
+ */
+const awayFromThisMachine = NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.2' }).pipe(
+  Effect.scoped,
+  Effect.option,
+  Effect.map((free) => (Option.isSome(free) ? { SCREW_BUGS_REPORT_HOST: '127.0.0.2' } : undefined)),
+);
+
+/** Lets a claim go out: time passes on the test clock, and a little on the real one. */
+const tick = Effect.gen(function* () {
+  yield* TestClock.adjust('1 second');
+  yield* TestClock.withLive(Effect.sleep('10 millis'));
+});
+
+/** Follows the pairing page, claims and all, until it stops reloading. */
+const settleClaims = (
+  get: (url: string) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>,
+  url: string,
+) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 200; i++) {
+      const page = yield* get(url);
+      if (page.status !== 200) return page;
+      const text = yield* page.text;
+      if (!text.includes('http-equiv="refresh"')) return page;
+      yield* tick;
     }
     throw new Error('The share never settled');
   });
@@ -547,6 +627,72 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       expect((yield* get(`${SHARE_PATHS.callback}?${again}`)).status).toBe(303);
       // Let the fake Cloud's held requests end, so its server can close.
       yield* cloud.release;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    'from another device, shows a pairing code, claims the ticket with its secret, and uploads',
+    () =>
+      Effect.gen(function* () {
+        const away = yield* awayFromThisMachine;
+        if (away === undefined) return;
+        const cloud = yield* fakeCloud();
+        const { base, get } = yield* sharing(cloud.origin, bundle, undefined, away);
+        expect(onThisMachine(base)).toBe(false);
+        const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`, {
+          'sec-fetch-site': 'same-origin',
+        });
+        expect(started.status).toBe(303);
+        const progress = location(started);
+        expect(progress).toMatch(new RegExp(`^${SHARE_PATHS.progress}\\?state=[0-9a-f]{64}$`));
+        const waiting = yield* (yield* get(progress)).text;
+        expect(waiting).toContain('<p class="code">K7QM-4MDX</p>');
+        expect(waiting).toContain(
+          `<a href="${cloud.origin}/share/new?request=${'R'.repeat(43)}" target="_blank"`,
+        );
+        expect(waiting).toContain('http-equiv="refresh"');
+        // Claims while the code is not typed yet, with the secret behind its challenge.
+        while (cloud.pairing.claims.length < 2) yield* tick;
+        expect(cloud.pairing.claims[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(challengeOf(cloud.pairing.claims[0]!)).toBe(cloud.pairing.challenge);
+        expect(cloud.received).toEqual([]);
+        cloud.pairing.approved = true;
+        const page = yield* settleClaims(get, progress);
+        expect(page.status).toBe(303);
+        expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
+        expect(cloud.received.map((r) => `${r.method} ${r.path}`)).toEqual([
+          'POST /api/shares',
+          'PUT /api/shares/abc/files/evidence/01/01-step4-failed.png',
+          'PUT /api/shares/abc/files/video/session-1.webm',
+          'POST /api/shares/abc/complete',
+        ]);
+        expect(cloud.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("from another device, says Cloud's sentence when the code expires", () =>
+    Effect.gen(function* () {
+      const away = yield* awayFromThisMachine;
+      if (away === undefined) return;
+      const cloud = yield* fakeCloud('expire');
+      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`);
+      const page = yield* settleClaims(get, location(started));
+      expect(page.status).toBe(502);
+      expect(yield* page.text).toContain('This code expired.');
+      expect(cloud.received).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('from another device, says when Cloud cannot take a share that way yet', () =>
+    Effect.gen(function* () {
+      const away = yield* awayFromThisMachine;
+      if (away === undefined) return;
+      const cloud = yield* fakeCloud('old');
+      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`);
+      expect(started.status).toBe(502);
+      expect(yield* started.text).toContain('Open the report on this computer (127.0.0.1)');
     }).pipe(Effect.scoped),
   );
 

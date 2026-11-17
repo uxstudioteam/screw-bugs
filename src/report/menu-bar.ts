@@ -22,9 +22,9 @@ export const SHARE_START_PATH = '/.screw-bugs/share/start';
 
 /**
  * The Share button, in the place of Cloud's Sign in button: a link to the report server's start of
- * a share. Hidden until the page's script finds it was served by the local report server (`http:`
- * on 127.0.0.1 or localhost): opened from disk or on a host such as screw-bugs Cloud, there is no
- * server to share it.
+ * a share. Hidden until the page's script finds it was served over `http:`, as the local report
+ * server serves it (on 127.0.0.1, or a tailnet address with `SCREW_BUGS_REPORT_HOST`): opened from
+ * disk or on a host such as screw-bugs Cloud (`https:`), there is no server to share it.
  */
 export const shareButton = (jobId: string) =>
   html`<a

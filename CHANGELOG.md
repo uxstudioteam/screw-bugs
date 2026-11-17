@@ -10,8 +10,10 @@ All notable changes to screw-bugs are listed here. The format follows
 
 - `SCREW_BUGS_REPORT_HOST`: set it to an address of this machine, such as its Tailscale IP, and
   the report server listens there instead of on 127.0.0.1, so report, walkthrough and `live.html`
-  links open from another device. One address, never every interface; the Share button stays on
-  127.0.0.1 only.
+  links open from another device. One address, never every interface. The Share button works
+  there too: as `stripe login` does, the report shows a pairing code, you type it on screwbugs.dev,
+  and the report server fetches the upload ticket from Cloud (on 127.0.0.1 it still uses Cloud's
+  callback, with no code).
 
 - A `hover` step: `{ "action": "hover", "target": … }` moves the pointer over an element (frames
   included), so the page's own `:hover` styles and `mouseover`/`mouseenter` handlers run, for

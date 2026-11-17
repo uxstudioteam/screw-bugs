@@ -319,7 +319,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     }).pipe(Effect.scoped),
   );
 
-  it.effect('binds SCREW_BUGS_REPORT_HOST, without the Share routes off loopback', () =>
+  it.effect('binds SCREW_BUGS_REPORT_HOST, and answers only that name there', () =>
     Effect.gen(function* () {
       // 127.0.0.2 is this machine on Linux but not in the loopback names; skipped where it is not.
       const free = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.2' }).pipe(
@@ -340,8 +340,6 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(base).toMatch(/^http:\/\/127\.0\.0\.2:\d+$/);
       const client = yield* HttpClient.HttpClient;
       expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
-      const share = yield* client.get(`${base}/.screw-bugs/share/start?run=job-1`);
-      expect(share.status).toBe(404);
       const port = new URL(base).port;
       const loopbackName = yield* client.execute(
         HttpClientRequest.get(`${base}/job-1/report.html`, {

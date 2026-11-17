@@ -998,8 +998,7 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   its Tailscale IP (`tailscale ip -4`), in the MCP server's environment (or the shell that runs
   the commands); links then use that address. It never listens on every interface, and it answers
   only requests addressed to that exact address (not a host name such as your MagicDNS name). The
-  Share button shows only on 127.0.0.1, because screw-bugs Cloud sends its upload ticket back to
-  this machine's loopback address only.
+  Share button works there with a pairing code (see Sharing below).
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP
@@ -1053,7 +1052,7 @@ The one other thing they answer is the Share button's routes, under `/.screw-bug
 
 ### Sharing
 
-A report or walkthrough opened through the report server (its `http://127.0.0.1` URL) has a
+A report or walkthrough opened through the report server (its `http://` URL) has a
 **Share** button that puts the run on Screw Bugs Cloud: a link anyone can open for 7 days. Opened
 from disk, or on Cloud itself, the page has no server to share it, so the button is not there.
 
@@ -1063,6 +1062,13 @@ from disk, or on Cloud itself, the page has no server to share it, so the button
    server uploads the run's report data, screenshots and videos (no HTML or other JSON), showing
    its progress, then sends the browser to the share's page on Cloud: its link, when it expires,
    and a button to delete it.
+
+Opened from another device (with `SCREW_BUGS_REPORT_HOST`, above), Cloud cannot send the browser
+back to this machine, so Share works as `stripe login` does: the report server asks Cloud for a
+share request and shows a pairing code with a link to `screwbugs.dev`. Type the code there and
+confirm; meanwhile the server asks Cloud for the ticket every couple of seconds, gets it once you
+confirmed, and uploads as above, and the page with the code moves on to the share. Only that page
+shows the code, so a share link someone else sends you cannot upload into your account.
 
 Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
 starts only from a click in a page of the same server, the ticket goes only to the Cloud the

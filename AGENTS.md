@@ -115,8 +115,7 @@ All code must:
   `SCREW_BUGS_REPORT_HOST` (127.0.0.1 by default; one address, never every interface, so reports
   open from another device on the tailnet; its links then use that address), checks the Host
   header (only that address, plus 127.0.0.1 and localhost when it is loopback) and serves only
-  report files inside `.screw-bugs/runs`, plus the Share button's routes (below) on a loopback
-  address only.
+  report files inside `.screw-bugs/runs`, plus the Share button's routes (below).
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
   HMAC-SHA256 of the nonce, the folder's hash and its port under the project's private secret
@@ -128,11 +127,17 @@ All code must:
   the project's MCP servers that gave links to it. On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
-- The Share button (both pages; shown only when the page came from a report server on 127.0.0.1
-  or localhost, since Cloud takes only a loopback callback) puts a run on
+- The Share button (both pages; shown only when the page came over `http:`, as from a report
+  server) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
-  it in a page of that server (`Sec-Fetch-Site`) and confirms on Cloud. The ticket goes only to the
+  it in a page of that server (`Sec-Fetch-Site`) and confirms on Cloud. Reached on 127.0.0.1,
+  localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
+  tailnet address, where the button would not work any other way) it uses the pairing hand-off:
+  the server makes a share request with the challenge of a secret it keeps, shows its pairing
+  code with a link to Cloud's confirm page, where the person types it, and claims the ticket with
+  the secret every `interval` seconds (an unreachable Cloud or a 5xx is tried again, a 4xx ends
+  it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
   (`scrubBundle`). No agent, MCP or CLI path shares; `share` stays unimplemented.
 - Wherever a reply gives the report, the run's `walkthrough.html` follows on its own line the
