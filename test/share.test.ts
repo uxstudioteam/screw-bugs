@@ -30,7 +30,12 @@ import {
   SHARES_KEPT,
   ShareSource,
 } from '../src/cli/share.js';
-import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
+import {
+  cspHash,
+  renderHtmlReport,
+  renderWalkthrough,
+  SHARE_PAGE_SCRIPT,
+} from '../src/report/index.js';
 import {
   type CaseLedger,
   type JobRecord,
@@ -686,12 +691,21 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         expect(started.status).toBe(303);
         const progress = location(started);
         expect(progress).toMatch(new RegExp(`^${SHARE_PATHS.progress}\\?state=[0-9a-f]{64}$`));
-        const waiting = yield* (yield* get(progress)).text;
-        expect(waiting).toContain('<p class="code">K7QM-4MDX</p>');
-        expect(waiting).toContain(
-          `<a href="${cloud.origin}/share/new?request=${'R'.repeat(43)}" target="_blank"`,
+        const codePage = yield* get(progress);
+        const waiting = yield* codePage.text;
+        expect(waiting).toMatch(/<output[^>]*>K7QM-4MDX<\/output>/);
+        expect(waiting).toMatch(/<button[^>]*id="copy"[^>]*data-code="K7QM-4MDX"/);
+        expect(waiting).toMatch(
+          new RegExp(
+            `href="${cloud.origin}/share/new\\?request=${'R'.repeat(43)}"\\s+target="_blank"`,
+          ),
         );
+        expect(waiting).toContain('data-phase="pairing"');
         expect(waiting).toContain('http-equiv="refresh"');
+        // Its one script, allowed by its hash; never in a frame.
+        const csp = codePage.headers['content-security-policy'] ?? '';
+        expect(csp).toContain(`script-src ${cspHash(SHARE_PAGE_SCRIPT)};`);
+        expect(csp).toContain("frame-ancestors 'none'");
         // Claims while the code is not typed yet, with the secret behind its challenge.
         while (cloud.pairing.claims.length < 2) yield* tick;
         expect(cloud.pairing.claims[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);

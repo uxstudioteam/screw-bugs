@@ -137,7 +137,8 @@ All code must:
   or none goes ahead; one without it (browsers send it only to trustworthy origins, so not to an
   `http:` tailnet address) only shows "Share this run on Screw Bugs Cloud?", whose form posts the
   start, taken only with this server's own `Origin` (the only POST the server takes). The share
-  pages send `frame-ancestors 'none'`. Reached on 127.0.0.1,
+  pages (`renderSharePage`, in the reports' look) send `frame-ancestors 'none'`; their one script, allowed by its
+  hash, keeps the theme, copies the pairing code and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
   localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
   tailnet address, where the button would not work any other way) it uses the pairing hand-off:
   the server makes a share request with the challenge of a secret it keeps, shows its pairing
