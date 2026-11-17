@@ -277,6 +277,18 @@ All code must:
   numbers steps with its action) is told by `runCase` (`onStep`) and saved only with the next
   ledger write (the heartbeat, a case's end, which names the next case without a step), never in a
   write of its own. Only a running ledger has it; `withLiveness` drops it.
+- A session's video is recorded by screw-bugs (`src/browser-playwright/recorder.ts`), never by
+  Playwright's `recordVideo`: the session's tab's screencast frames (`page.screencast`, JPEG) go
+  to Playwright's ffmpeg as Matroska on its stdin, written as Playwright's recorder writes them
+  (25 fps VP9 WebM, each frame at its paint time from the first kept frame, which is
+  `videoStartedAt`, the last again at least a second later), into `<video>.part`, moved into
+  place when the session closes. It leaves out a frame that does not fit the video (on an
+  emulated phone, the full-size frame a device-pixel capture sends, which would show the page's
+  corner magnified) and, on a device above 1x, every frame painted while a step's screenshot is
+  taken (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the
+  page differently for a moment (a flicker); the video holds its last kept frame meanwhile.
+  Recording never touches the page and never changes a screenshot. Tabs a case opens are not
+  recorded.
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it

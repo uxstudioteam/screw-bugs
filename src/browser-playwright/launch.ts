@@ -1,12 +1,19 @@
-import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { type Context, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
-import { Browser, BrowserNotFound, type BrowserKind, type VideoSupport } from '../core/index.js';
+import {
+  Browser,
+  BrowserNotFound,
+  type BrowserKind,
+  PageActionFailed,
+  type VideoSupport,
+} from '../core/index.js';
 import { annotateAll } from './annotate.js';
 import { stillVideo } from './still.js';
 import { signInBrowser } from './sign-in.js';
 import { deviceLabel, newSession } from './page.js';
+import { videoRecording } from './recorder.js';
 
 interface Candidate {
   readonly kind: BrowserKind;
@@ -59,7 +66,27 @@ const launchAny = (headed: boolean) =>
     });
   });
 
-const open = (options: { readonly headed: boolean }) =>
+/**
+ * How a session's video at `video` is recorded, with Playwright's ffmpeg; fails, saying what is
+ * missing, when there is no ffmpeg to record with.
+ */
+const recording = (video: { readonly dir: string; readonly path: string }) =>
+  findFfmpeg.pipe(
+    Effect.flatMap((lookup) =>
+      lookup.found && lookup.path !== undefined
+        ? videoRecording({ ...video, ffmpeg: lookup.path })
+        : Effect.fail(
+            new PageActionFailed({
+              message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${ffmpegProblem(lookup)}.`,
+            }),
+          ),
+    ),
+  );
+
+const open = (
+  options: { readonly headed: boolean },
+  platform: Context.Context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>,
+) =>
   launchAny(options.headed).pipe(
     Effect.map(({ candidate, browser }: { candidate: Candidate; browser: PlaywrightBrowser }) => ({
       info: {
@@ -72,7 +99,14 @@ const open = (options: { readonly headed: boolean }) =>
         readonly device: Device;
         readonly video: { readonly dir: string; readonly path: string } | undefined;
         readonly session?: string | undefined;
-      }) => newSession(browser, session.device, session.video, true, session.session),
+      }) =>
+        Effect.gen(function* () {
+          const video =
+            session.video === undefined
+              ? undefined
+              : yield* recording(session.video).pipe(Effect.provideContext(platform));
+          return yield* newSession(browser, session.device, video, true, session.session);
+        }),
     })),
   );
 
@@ -87,6 +121,9 @@ export const BrowserPlaywright = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const platform = yield* Effect.context<
+      FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
+    >();
     const videoSupport: Effect.Effect<VideoSupport> = Effect.gen(function* () {
       const lookup = yield* findFfmpeg;
       if (lookup.found) return { ok: true } as const;
@@ -96,7 +133,9 @@ export const BrowserPlaywright = Layer.effect(
       Effect.provideService(Path.Path, path),
     );
     return {
-      detect: Effect.scoped(open({ headed: false })).pipe(Effect.map((session) => session.info)),
+      detect: Effect.scoped(open({ headed: false }, platform)).pipe(
+        Effect.map((session) => session.info),
+      ),
       videoSupport,
       stillVideo: (file) =>
         findFfmpeg.pipe(
@@ -109,7 +148,7 @@ export const BrowserPlaywright = Layer.effect(
           Effect.provideService(Path.Path, path),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
-      open,
+      open: (options) => open(options, platform),
       deviceLabel,
       annotate: (jobs) =>
         Effect.scoped(

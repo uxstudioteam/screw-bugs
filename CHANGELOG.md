@@ -52,6 +52,12 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Fixed
 
+- Videos of runs on a phone (`--device mobile`) no longer flicker at every step (text turning
+  crisp and dark for a moment as the step's screenshot was taken) and no longer show a single
+  frame of the page's top left corner magnified 3x. screw-bugs now records the video itself from
+  the browser's screencast, through the same ffmpeg, leaving out the frames a screenshot
+  disturbed. The video's size, timing and "Skip inactive" are unchanged.
+
 - `SCREW_BUGS_SIGN_IN_HOST` is read as `SCREW_BUGS_REPORT_HOST` is: spellings of every interface
   such as `0` or `::0` are refused (they listened on every interface), values are written as a
   browser writes them (`Pop-OS`, `LOCALHOST` or `127.1` gave links that answered 403), an empty

@@ -1,4 +1,5 @@
 import { Clock, Effect, Option, Schema, type Scope } from 'effect';
+import type { PlatformError } from 'effect/PlatformError';
 import {
   type BrowserContext,
   type BrowserContextOptions,
@@ -82,6 +83,7 @@ import {
 import { frameElementInfo, frameSelector, scrollDocument } from './frames.js';
 import { INPUT_BINDING, INPUT_EVENTS, INPUT_WORLD, inputObserverSource } from './input.js';
 import { hiddenReason, measureOnScreen } from './onscreen.js';
+import type { FrameSize, Recorder } from './recorder.js';
 
 /** Waiting for an element to appear before acting on it, unless the step gives `timeoutMs`. */
 export const ACTION_TIMEOUT_MS = DEFAULT_WAIT_MS;
@@ -1357,6 +1359,8 @@ const pageOperations = (
   input: InputWatch,
   /** How the page is drawn, for placing a press in the video (see `framePoint`). */
   drawn: Drawn,
+  /** Keeps what a screenshot does to the page's rendering off the video (`Recorder.hold`). */
+  hold: Recorder['hold'],
 ): BrowserPage => {
   const { settle, refused } = watch;
 
@@ -2621,9 +2625,11 @@ const pageOperations = (
         // page's own were (`seen`), or the page was zoomed meanwhile and the boxes cannot be placed.
         const scaleNow = seen === undefined ? undefined : yield* visualScaleNow;
         const visual = visualOf(seen, scaleNow, fullPage);
-        const bytes = yield* attempt(
-          () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
-          (error) => `Could not take a screenshot: ${firstLine(error)}`,
+        const bytes = yield* hold(
+          attempt(
+            () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
+            (error) => `Could not take a screenshot: ${firstLine(error)}`,
+          ),
         );
         const { width, height } = pngSize(bytes);
         const scale = state?.scale ?? (viewport ? width / viewport.width : 1);
@@ -2882,45 +2888,21 @@ export const FIRST_FRAME_TIMEOUT_MS = 2_000;
 const REPAINT_EVERY_MS = 50;
 
 /**
- * When a recorded tab's video starts, in epoch ms; undefined when no frame came in time.
+ * When a recorded tab's video starts, in epoch ms (`first`, the recorder's first frame);
+ * undefined when no frame came in time.
  *
- * Playwright's video starts at the first frame the browser sends, not when the tab opens, and
- * every frame sits on the video at its paint time from there. Steps are timed from the video's
- * start, so it has to be known. The blank tab's own paint often comes before the browser starts
- * sending frames; then the first frame was the first page's, after its load, and every step came
- * up on the video early by that long: a field filled on the video while the walkthrough still
- * played the step before. So the blank tab is repainted (white and almost white, by turns) until
- * a frame comes, before any page of the run loads; a repaint that only arrives once a page has
- * loaded leaves it alone. A listener that starts after a frame is handed the latest one at once,
- * which for a blank tab is its first. Frame times are the browser's wall clock, the one `Clock`
- * reads in a run. The listener is let go of when this ends, timed out or not.
+ * The video starts at the first frame the browser sends, not when the tab opens, and every
+ * frame sits on the video at its paint time from there. Steps are timed from the video's start,
+ * so it has to be known. The blank tab's own paint often comes before the browser starts sending
+ * frames; then the first frame was the first page's, after its load, and every step came up on
+ * the video early by that long: a field filled on the video while the walkthrough still played
+ * the step before. So the blank tab is repainted (white and almost white, by turns) until a frame
+ * comes, before any page of the run loads; a repaint that only arrives once a page has loaded
+ * leaves it alone. Frame times are the browser's wall clock, the one `Clock` reads in a run.
  */
-export const firstFrameAt = (page: Page) =>
+export const firstFrameAt = (page: Page, first: Effect.Effect<number>) =>
   Effect.gen(function* () {
-    let frame: number | undefined;
-    let seen: () => void = () => undefined;
-    // Boundary: Playwright hands frames to a callback.
-    const first = new Promise<void>((resolve) => {
-      seen = resolve;
-    });
-    yield* Effect.acquireRelease(
-      attempt(
-        () =>
-          page.screencast.start({
-            onFrame: ({ timestamp }) => {
-              frame ??= timestamp;
-              seen();
-            },
-          }),
-        firstLine,
-      ),
-      (listening) =>
-        attempt(() => listening.dispose(), firstLine).pipe(
-          Effect.timeoutOption(ACTION_TIMEOUT_MS),
-          Effect.ignore,
-        ),
-    );
-    for (let turn = 0; frame === undefined; turn++) {
+    for (let turn = 0; ; turn++) {
       const color = turn % 2 === 1 ? '#fff' : '#fefefe';
       yield* attempt(
         () =>
@@ -2929,36 +2911,46 @@ export const firstFrameAt = (page: Page) =>
           ),
         firstLine,
       ).pipe(Effect.ignore);
-      yield* Effect.promise(() => first).pipe(Effect.timeoutOption(REPAINT_EVERY_MS));
+      const frame = yield* first.pipe(Effect.timeoutOption(REPAINT_EVERY_MS));
+      if (frame._tag === 'Some') return frame.value;
     }
-    return frame;
   }).pipe(
-    Effect.scoped,
     Effect.timeoutOption(FIRST_FRAME_TIMEOUT_MS),
     Effect.map((first) => (first._tag === 'Some' ? first.value : undefined)),
-    Effect.orElseSucceed(() => undefined),
   );
 
-/**
- * One session: a fresh context (no cookies or storage from other runs) with one tab that every
- * case of the session runs in, recorded as one continuous video. Tabs and windows a case opens
- * are in the same context and are closed before the next case. Closed with its scope; the video
- * is saved then too, so a run that is stopped keeps it.
- *
- * Playwright records each tab's video separately, so only the session's own tab is kept: the
- * videos of tabs the cases opened are deleted. Recording needs Playwright's ffmpeg: a session
- * with `video` that cannot be recorded fails rather than run without one.
- */
 /** A saved storage state as Playwright takes it; its cookies and origins are Playwright's own. */
 const StorageStateShape = Schema.Struct({
   cookies: Schema.Array(Schema.Unknown),
   origins: Schema.Array(Schema.Unknown),
 });
 
+/** Where a session's video goes, and how it is recorded (`videoRecording`). */
+export interface SessionVideo {
+  /** The video, a `.webm`. */
+  readonly path: string;
+  /** Starts recording a tab into `path` at `size`. */
+  readonly record: (
+    page: Page,
+    size: FrameSize,
+  ) => Effect.Effect<Recorder, PlatformError | Error, Scope.Scope>;
+}
+
+/**
+ * One session: a fresh context (no cookies or storage from other runs) with one tab that every
+ * case of the session runs in, recorded as one continuous video. Tabs and windows a case opens
+ * are in the same context and are closed before the next case; only the session's own tab is
+ * recorded. Closed with its scope; the video is saved then too, so a run that is stopped keeps
+ * it.
+ *
+ * The video is recorded by screw-bugs (`startRecorder`), not Playwright's `recordVideo`, so that
+ * a step's screenshot never shows on it (see `recorder.ts`). Recording needs Playwright's ffmpeg:
+ * a session with `video` that cannot be recorded fails rather than run without one.
+ */
 export const newSession = (
   browser: PlaywrightBrowser,
   device: Device,
-  video: { readonly dir: string; readonly path: string } | undefined,
+  video: SessionVideo | undefined,
   /** Whether to watch the input the page gets, for recording actions; for tests to compare. */
   observed = true,
   /** A saved session (an account's storage state, as JSON text) the context starts from. */
@@ -2980,55 +2972,53 @@ export const newSession = (
                 new PageActionFailed({ message: 'The saved session is not valid.', cause }),
             ),
           );
-    /** A context with its tab; with `record`, both are recorded. Boundary: Playwright promises. */
-    const open = (record: boolean) =>
-      Effect.acquireRelease(
-        attempt(
-          () =>
-            browser.newContext({
-              ...options,
-              ...(storageState !== undefined
-                ? {
-                    storageState: storageState as Exclude<
-                      BrowserContextOptions['storageState'],
-                      undefined
-                    >,
-                  }
-                : {}),
-              ...(record && video !== undefined
-                ? { recordVideo: { dir: video.dir, size: videoSize(options.viewport) } }
-                : {}),
-            }),
-          failed,
-        ),
-        // Only reached when opening it went wrong, or once the session closed it already
-        // (`closeAll`): a failure to close it again cannot change what the session found.
-        (context) => attempt(() => context.close(), firstLine).pipe(Effect.ignore),
-      ).pipe(
-        Effect.flatMap((context) =>
-          attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
-        ),
-      );
+    /** A context with its tab. Boundary: Playwright promises. */
+    const { context, page } = yield* Effect.acquireRelease(
+      attempt(
+        () =>
+          browser.newContext({
+            ...options,
+            ...(storageState !== undefined
+              ? {
+                  storageState: storageState as Exclude<
+                    BrowserContextOptions['storageState'],
+                    undefined
+                  >,
+                }
+              : {}),
+          }),
+        failed,
+      ),
+      // Only reached when opening it went wrong, or once the session closed it already
+      // (`close`): a failure to close it again cannot change what the session found.
+      (context) => attempt(() => context.close(), firstLine).pipe(Effect.ignore),
+    ).pipe(
+      Effect.flatMap((context) =>
+        attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
+      ),
+    );
     // Video is not optional: a session that cannot be recorded does not run.
-    const { context, page } = yield* video === undefined
-      ? open(false)
-      : open(true).pipe(
-          Effect.mapError(
-            (error) =>
-              new PageActionFailed({
-                message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${error.message}`,
-              }),
-          ),
-        );
+    const recorder =
+      video === undefined
+        ? undefined
+        : yield* video.record(page, videoSize(options.viewport)).pipe(
+            Effect.mapError(
+              (error) =>
+                new PageActionFailed({
+                  message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${firstLine(error)}`,
+                  cause: error,
+                }),
+            ),
+          );
     const tabOpenedAt = clock.currentTimeMillisUnsafe();
     const videoStartedAt =
-      video === undefined ? tabOpenedAt : ((yield* firstFrameAt(page)) ?? tabOpenedAt);
+      recorder === undefined
+        ? tabOpenedAt
+        : ((yield* firstFrameAt(page, recorder.firstFrame)) ?? tabOpenedAt);
 
     // Boundary: Playwright reports crashes and closes through event callbacks.
     let closing = false;
     let crashed: string | undefined;
-    const opened: Array<Page> = [];
-    context.on('page', (other) => opened.push(other));
     page.on('crash', () => {
       crashed ??= 'the page crashed.';
     });
@@ -3039,37 +3029,16 @@ export const newSession = (
       if (!closing) crashed ??= 'the browser closed.';
     });
 
-    /** Closes the context, then saves the session's video and deletes the other tabs' videos. */
-    let closed: Promise<string | undefined> | undefined;
-    const closeAll = () =>
-      (closed ??= (async () => {
+    /** Closes the context, then ends and saves the session's video. */
+    const closeAll = yield* Effect.cached(
+      Effect.gen(function* () {
         closing = true;
-        await context.close().catch(() => undefined);
-        const recorded = page.video();
-        if (video === undefined) return undefined;
-        if (recorded === null) return 'The session was not recorded.';
-        try {
-          await recorded.saveAs(video.path);
-          await recorded.delete();
-        } catch (error) {
-          return `The video could not be saved: ${firstLine(error)}`;
-        }
-        for (const other of opened)
-          if (other !== page)
-            await other
-              .video()
-              ?.delete()
-              .catch(() => undefined);
-        return undefined;
-      })());
+        yield* attempt(() => context.close(), firstLine).pipe(Effect.ignore);
+        return recorder === undefined ? undefined : yield* recorder.finish;
+      }),
+    );
     // Closing never fails the session: what went wrong is said about the video, which it is for.
-    const close = attempt(
-      closeAll,
-      (error) => `The video could not be saved: ${firstLine(error)}`,
-    ).pipe(
-      Effect.catchTag('PageActionFailed', (error) =>
-        Effect.succeed(video === undefined ? undefined : error.message),
-      ),
+    const close = closeAll.pipe(
       Effect.timeoutOption(CLOSE_TIMEOUT_MS),
       Effect.map((problem) => ({
         videoProblem:
@@ -3088,7 +3057,18 @@ export const newSession = (
       atOrigin: device === 'mobile' && observed ? yield* widgetAtOrigin(browser) : false,
     };
     return {
-      page: pageOperations(page, watch, input, drawn),
+      page: pageOperations(
+        page,
+        watch,
+        input,
+        drawn,
+        // Only a capture in device pixels disturbs the screencast: one at 1x (a desktop's) sends
+        // the page as it is, and holding would only drop frames of what it does meanwhile.
+        recorder !== undefined &&
+          ('deviceScaleFactor' in options ? options.deviceScaleFactor : 1) > 1
+          ? recorder.hold
+          : (effect) => effect,
+      ),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
           for (const other of context.pages()) if (other !== page) await other.close();
