@@ -4,14 +4,17 @@ import { describe, expect, it } from '@effect/vitest';
 import { Clock, Effect, FileSystem, Path } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { findFfmpeg } from '../src/browser-playwright/launch.js';
-import { newSession, videoSize } from '../src/browser-playwright/page.js';
+import { deviceScale, newSession, videoSize } from '../src/browser-playwright/page.js';
 import { VIDEO_FPS } from '../src/browser-playwright/recorder.js';
 import { grayPng, type GrayImage } from '../src/core/index.js';
 import { found, useFixtureSite } from './browser-fixture.js';
-import { launched, recording, servedPage } from './browser-input.js';
+import { launchedFor, recording, servedPage } from './browser-input.js';
 
-/** Every frame of the video at `file` from `fromS` seconds on, in grey, at full size. */
-const framesOf = (file: string, fromS: number) =>
+/**
+ * Every frame of the video at `file` from `fromS` seconds on, in grey, at full size; `input` tells
+ * ffmpeg what else the file is.
+ */
+const framesOf = (file: string, fromS: number, input: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -22,7 +25,9 @@ const framesOf = (file: string, fromS: number) =>
       ChildProcess.make(
         ffmpeg,
         [
-          ...'-hide_banner -loglevel error -nostdin -i'.split(' '),
+          ...'-hide_banner -loglevel error -nostdin'.split(' '),
+          ...input,
+          '-i',
           file,
           ...`-ss ${fromS} -pix_fmt gray -f image2`.split(' '),
           path.join(dir, 'f%05d.png'),
@@ -39,25 +44,34 @@ const framesOf = (file: string, fromS: number) =>
     return frames;
   });
 
-/** How many pixels of `b` differ from `a`'s by more than a codec's noise. */
+/** How many pixels of `a` differ from `b`'s at the same place by more than a codec's noise. */
 const changed = (a: GrayImage, b: GrayImage) => {
   let count = 0;
-  for (let i = 0; i < a.pixels.length; i++) if (Math.abs(a.pixels[i]! - b.pixels[i]!) > 24) count++;
+  for (let y = 0; y < Math.min(a.height, b.height); y++)
+    for (let x = 0; x < Math.min(a.width, b.width); x++)
+      if (Math.abs(a.pixels[y * a.width + x]! - b.pixels[y * b.width + x]!) > 24) count++;
   return count;
 };
 
 describe.skipIf(!found)('the video of an emulated phone in a real browser', () => {
   useFixtureSite();
 
-  it.live(
-    'never shows what a step screenshot does to the page: no zoomed and no re-rendered frame',
-    () =>
+  it.live.each([
+    {
+      browser: "a run's, rendering at the phone's scale",
+      launch: 'mobile',
+      scale: deviceScale('mobile'),
+    },
+    { browser: 'one rendering at 1x, where screenshots are held', launch: 'desktop', scale: 1 },
+  ] as const)(
+    'in $browser: records at that scale, and never shows what a step screenshot does to the page',
+    ({ launch, scale }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-phone-video-' });
         const file = path.join(dir, 'session-1.webm');
-        const browser = yield* launched;
+        const browser = yield* launchedFor(launch);
         // Still text, small and large, that a device-pixel capture renders crisper for a moment.
         const url = servedPage(
           `<style>body { margin: 16px; font: 13px/1.4 monospace; color: #555 }` +
@@ -67,7 +81,14 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
         );
         const { settledS, viewport } = yield* Effect.scoped(
           Effect.gen(function* () {
-            const session = yield* newSession(browser, 'mobile', yield* recording(dir, file));
+            const session = yield* newSession(
+              browser,
+              'mobile',
+              yield* recording(dir, file),
+              true,
+              undefined,
+              scale,
+            );
             yield* session.page.goto(url);
             yield* Effect.sleep('1 second');
             const settledS = ((yield* Clock.currentTimeMillis) - session.videoStartedAt) / 1000;
@@ -78,6 +99,12 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
             }
             const pw = browser.contexts().at(-1)!.pages()[0]!;
             const viewport = pw.viewportSize()!;
+            // The page as a screenshot shows it, as JPEG, which Playwright's ffmpeg can read. Not
+            // held, so only where captures do not disturb the video.
+            if (scale === 3)
+              yield* Effect.tryPromise(() =>
+                pw.screenshot({ path: path.join(dir, 'page.jpg'), type: 'jpeg', quality: 100 }),
+              );
             const { videoProblem } = yield* session.close;
             expect(videoProblem).toBeUndefined();
             return { settledS, viewport };
@@ -86,7 +113,17 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
         const frames = yield* framesOf(file, settledS);
         // Four screenshots, 400 ms apart, at 25 frames a second.
         expect(frames.length).toBeGreaterThan((4 * 0.4 * VIDEO_FPS) / 2);
-        const size = videoSize(viewport);
+        // At the scale the browser renders at, never scaled: the phone's device pixels in a run.
+        const size = videoSize(viewport, scale);
+        expect(size.width).toBe(viewport.width * scale);
+        if (scale === 3) {
+          // The video shows the page pixel for pixel as a screenshot does: never resampled.
+          // Playwright's ffmpeg reads a JPEG only as a stream of them.
+          const asJpeg = '-f image2pipe -c:v mjpeg'.split(' ');
+          const [shot] = yield* framesOf(path.join(dir, 'page.jpg'), 0, asJpeg);
+          expect(shot!.width).toBe(viewport.width * 3);
+          expect(changed(shot!, frames[0]!)).toBeLessThan(shot!.width * 4);
+        }
         for (const frame of frames) {
           expect([frame.width, frame.height]).toEqual([size.width, size.height]);
           // Once the page has settled it never changes on the video.
@@ -106,12 +143,15 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
         const video = path.join(dir, 'video');
         yield* fs.makeDirectory(video);
         yield* fs.chmod(video, 0o555);
-        const browser = yield* launched;
+        const browser = yield* launchedFor('mobile');
         const error = yield* Effect.scoped(
           newSession(
             browser,
             'mobile',
             yield* recording(video, path.join(video, 'session-1.webm')),
+            true,
+            undefined,
+            deviceScale('mobile'),
           ),
         ).pipe(Effect.flip);
         yield* fs.chmod(video, 0o755);

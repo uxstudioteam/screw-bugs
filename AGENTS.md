@@ -282,11 +282,17 @@ All code must:
   to Playwright's ffmpeg as Matroska on its stdin, written as Playwright's recorder writes them
   (25 fps VP9 WebM, each frame at its paint time from the first kept frame, which is
   `videoStartedAt`, the last again at least a second later), into `<video>.part`, moved into
-  place when the session closes. It leaves out a frame that does not fit the video (on an
-  emulated phone, the full-size frame a device-pixel capture sends, which would show the page's
-  corner magnified) and, on a device above 1x, every frame painted while a step's screenshot is
-  taken (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the
-  page differently for a moment (a flicker); the video holds its last kept frame meanwhile.
+  place when the session closes. The video has the resolution it was recorded at, never scaled:
+  the viewport at the scale the browser renders at (`videoSize`). The screencast sends frames at
+  the browser's own scale, not the emulated one, so a run launches its browser at its device's
+  scale (`launchArgs`, `--force-device-scale-factor`; `Browser.open`'s `device`), and a phone's
+  video is at its device pixels. It leaves out a frame that does not fit the video, one smaller
+  than a frame it kept (one a pixel short, now and then, whose padded row would flash) and, when the
+  device's scale is above the browser's (a phone in a browser at 1x), every frame painted while a
+  step's screenshot is taken (`Recorder.hold`, by paint time, also for frames that arrive after
+  it): such a capture sends a full-size frame that would show the page's corner magnified, and
+  renders the page differently for a moment (a flicker); the video holds its last kept frame
+  meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
   recorded. A session starts only once ffmpeg has opened the video (`Recorder.ready`); an ffmpeg
   that ends during the session ends it as a crashed browser does (`crashed`), and one that falls
