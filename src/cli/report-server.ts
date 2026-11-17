@@ -22,6 +22,7 @@ import {
   HttpServerRequest,
   HttpServerRespondable,
   HttpServerResponse,
+  HttpServer,
   type HttpServerError,
   HttpStaticServer,
 } from 'effect/http';
@@ -50,6 +51,9 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 /** Whether `host` (as `reportHost` gives it) is this machine's loopback. */
 export const isLoopback = (host: string) => LOOPBACK.has(host);
 
+/** A host without the brackets of an IPv6 address in a URL. */
+const unbracketed = (host: string) => host.replace(/^\[(.*)\]$/, '$1');
+
 /** A host as it goes in a URL: an IPv6 address in brackets. */
 export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
 
@@ -60,23 +64,42 @@ export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : hos
  * button's routes are served only on a loopback host, the only callback Cloud takes.
  */
 export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
-  Config.map((value) => value.trim().replace(/^\[(.*)\]$/, '$1')),
   Config.withDefault(REPORT_HOST),
   Effect.orDie,
-  Effect.flatMap((host) =>
-    host === '' || host === '0.0.0.0' || host === '::'
+  Effect.flatMap((value) => {
+    const host = canonicalHost(unbracketed(value.trim()));
+    return host === undefined || isUnspecified(host)
       ? Effect.fail(
           new Failure({
             code: ExitCode.Usage,
             reason: 'report_host',
             message:
-              `SCREW_BUGS_REPORT_HOST is "${host}"; give one address of this machine, such ` +
+              `SCREW_BUGS_REPORT_HOST is "${value}"; give one address of this machine, such ` +
               'as its tailnet IP, or leave it unset for 127.0.0.1.',
           }),
         )
-      : Effect.succeed(host),
-  ),
+      : Effect.succeed(host);
+  }),
 );
+
+/**
+ * `host` as a browser writes it in a URL (lowercase, IPv4 shorthand such as `0` expanded, IPv6
+ * compressed), without IPv6 brackets; undefined for what is not a host. Links, the Host check and
+ * the address bound all use this one spelling, so a browser's Host header matches it.
+ */
+export const canonicalHost = (host: string): string | undefined => {
+  if (host === '') return undefined;
+  try {
+    const url = new URL(`http://${urlHost(host)}/`);
+    if (url.port !== '' || url.username !== '' || url.password !== '') return undefined;
+    return unbracketed(url.hostname);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whether a canonical host is an unspecified address, which listens on every interface. */
+const isUnspecified = (host: string) => ['0.0.0.0', '::', '::ffff:0:0'].includes(host);
 
 /**
  * Without `--port`, a project's report server takes a port from this range, the same one every
@@ -415,6 +438,17 @@ export const listen = (
       }),
     );
     if ('port' in server.address) bound = server.address.port;
+    // A name that resolved to an unspecified address would listen on every interface.
+    // (A URL's hostname is already canonical.)
+    const address = Option.liftThrowable(
+      () => new URL(HttpServer.formatAddress(server.address)).hostname,
+    )().pipe(Option.map(unbracketed));
+    if (Option.isNone(address) || isUnspecified(address.value))
+      return yield* new Failure({
+        code: ExitCode.Usage,
+        reason: 'report_host',
+        message: `SCREW_BUGS_REPORT_HOST "${host}" is not one address of this machine; give one.`,
+      });
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);
     yield* Effect.sync(() => {
