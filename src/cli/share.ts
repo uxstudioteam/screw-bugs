@@ -171,9 +171,14 @@ const escapeHtml = (text: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 
-/** The pages these routes answer with: no script, nothing loaded, inline styles only. */
-const PAGE_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/**
+ * The pages these routes answer with: no script, nothing loaded, inline styles only, never in a
+ * frame (a page that shows a pairing code must not be shown inside another site's page). A page
+ * with a form may post it to this server, then follow its redirect to `cloud` (`formTo`).
+ */
+const pageCsp = (formTo?: string) =>
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; " +
+  (formTo === undefined ? "form-action 'none'" : `form-action 'self' ${formTo}`);
 
 /** A small page of its own (`text` is plain text), reloading itself every `refresh` seconds. */
 export const sharePage = (
@@ -187,6 +192,15 @@ export const sharePage = (
     readonly code?: string;
     /** A link to open in a new tab, under the text. */
     readonly link?: { readonly href: string; readonly text: string };
+    /**
+     * A button that posts to `action` on this server, which may then redirect to `cloud`. The page
+     * then sends its origin as its referrer, so the post carries this server's `Origin`.
+     */
+    readonly form?: {
+      readonly action: string;
+      readonly label: string;
+      readonly cloud: string;
+    };
   } = {},
 ) =>
   HttpServerResponse.text(
@@ -206,6 +220,10 @@ export const sharePage = (
         ? ''
         : `<p><a href="${escapeHtml(options.link.href)}" target="_blank" rel="noopener noreferrer">` +
           `${escapeHtml(options.link.text)}</a></p>`) +
+      (options.form === undefined
+        ? ''
+        : `<form method="post" action="${escapeHtml(options.form.action)}">` +
+          `<button type="submit">${escapeHtml(options.form.label)}</button></form>`) +
       (options.back === undefined
         ? ''
         : `<p><a href="${escapeHtml(options.back)}">Back to the report</a></p>`) +
@@ -214,9 +232,11 @@ export const sharePage = (
       status: options.status ?? 200,
       contentType: 'text/html; charset=utf-8',
       headers: {
-        'content-security-policy': PAGE_CSP,
+        'content-security-policy': pageCsp(options.form?.cloud),
         'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
+        // `no-referrer` would make a form's post send `Origin: null`.
+        'referrer-policy': options.form === undefined ? 'no-referrer' : 'same-origin',
+        'x-frame-options': 'DENY',
       },
     },
   );
@@ -467,6 +487,7 @@ export const uploadShare = (input: {
 
 /** A route's answer, or none for a request that is not one of them. */
 export type ShareRoutes = (request: {
+  readonly method: 'GET' | 'POST';
   readonly url: string;
   readonly headers: Readonly<Record<string, string | undefined>>;
   /** This server's origin as the browser reached it, such as `http://127.0.0.1:41234`. */
@@ -496,17 +517,28 @@ export const makeShareRoutes = (root: string) =>
     const back = (jobId: string) => `/${encodeURIComponent(jobId)}/report.html`;
 
     const start = (
+      method: 'GET' | 'POST',
       query: URLSearchParams,
       headers: Record<string, string | undefined>,
       base: string,
     ) =>
       Effect.gen(function* () {
-        // A click in a page of this server; another site cannot start a share in its name.
+        // Only a click in a page of this server starts a share; another site cannot start one
+        // in its name. A browser tells where a click came from (`Sec-Fetch-Site`) only to a
+        // trustworthy origin, such as 127.0.0.1 or localhost; on an `http:` tailnet address it
+        // says nothing. Then the link only asks first ("Share this run?"), and the share starts
+        // from that page's form, whose post must carry this server's own `Origin`.
         const site = headers['sec-fetch-site'];
-        if (site !== undefined && site !== 'same-origin' && site !== 'none')
-          return sharePage('Share from the report', 'Click Share in a report to share it.', {
-            status: 403,
-          });
+        const refused = sharePage('Share from the report', 'Click Share in a report to share it.', {
+          status: 403,
+        });
+        if (
+          method === 'POST'
+            ? headers['origin'] !== base
+            : site !== undefined && site !== 'same-origin' && site !== 'none'
+        )
+          return refused;
+        const ask = method === 'GET' && site === undefined;
         const jobId = Schema.decodeUnknownOption(JobId)(query.get('run'));
         if (Option.isNone(jobId))
           return sharePage('No such run', 'This link does not name a run.', { status: 404 });
@@ -519,6 +551,19 @@ export const makeShareRoutes = (root: string) =>
             'The run has not ended',
             'A run can be shared once it has ended. Try again when it has.',
             { status: 409, back: back(jobId.value) },
+          );
+        if (ask)
+          return sharePage(
+            'Share this run on Screw Bugs Cloud?',
+            `Run ${jobId.value} goes to Screw Bugs Cloud: a link anyone can open for 7 days, after you confirm there.`,
+            {
+              form: {
+                action: `${SHARE_PATHS.start}?run=${encodeURIComponent(jobId.value)}`,
+                label: 'Share',
+                cloud,
+              },
+              back: back(jobId.value),
+            },
           );
         const random = (bytes: number) =>
           SecureRandom.SecureRandom.use((random) => random.randomBytes(bytes)).pipe(
@@ -807,11 +852,13 @@ export const makeShareRoutes = (root: string) =>
         }
       });
 
-    const routes: ShareRoutes = ({ url, headers, base }) => {
+    const routes: ShareRoutes = ({ method, url, headers, base }) => {
       const parsed = new URL(url, base);
+      if (method === 'POST' && parsed.pathname !== SHARE_PATHS.start)
+        return Effect.succeed(undefined);
       switch (parsed.pathname) {
         case SHARE_PATHS.start:
-          return start(parsed.searchParams, headers, base);
+          return start(method, parsed.searchParams, headers, base);
         case SHARE_PATHS.callback:
           return callback(parsed.searchParams);
         case SHARE_PATHS.progress:

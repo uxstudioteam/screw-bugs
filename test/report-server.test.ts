@@ -47,6 +47,7 @@ import {
 } from '../src/cli/report-server.js';
 import { hex, hmacSha256 } from '../src/report/index.js';
 import { Failure } from '../src/cli/failure.js';
+import { signInHost } from '../src/cli/sign-in.js';
 import { ShareSource } from '../src/cli/share.js';
 import { tempRoot } from './fakes.js';
 
@@ -308,6 +309,36 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '100.64.0.7:80' })).toBe('report_host');
       for (const every of ['0.0.0.0', '::', '[::]', '0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
         expect(yield* ok({ SCREW_BUGS_REPORT_HOST: every })).toBe('report_host');
+      }
+    }),
+  );
+
+  it.effect('reads SCREW_BUGS_SIGN_IN_HOST the same way', () =>
+    Effect.gen(function* () {
+      const ok = (value: string) =>
+        signInHost.pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { SCREW_BUGS_SIGN_IN_HOST: value } }),
+            ),
+          ),
+          Effect.result,
+          Effect.map((r) => (r._tag === 'Success' ? r.success : r.failure.reason)),
+        );
+      expect(yield* ok('Pop-OS')).toBe('pop-os');
+      expect(yield* ok('LOCALHOST')).toBe('localhost');
+      expect(yield* ok('127.1')).toBe('127.0.0.1');
+      expect(yield* ok(' ')).toBe('127.0.0.1');
+      for (const every of [
+        '0',
+        '0.0',
+        '0x0',
+        '00.0.0.0',
+        '::0',
+        '0:0:0:0:0:0:0:0',
+        '::ffff:0.0.0.0',
+      ]) {
+        expect(yield* ok(every)).toBe('sign_in_host');
       }
     }),
   );

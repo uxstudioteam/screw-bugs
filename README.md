@@ -741,9 +741,10 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 
 - **On another device.** The live view listens on 127.0.0.1, so by default it opens only on this
   machine (in your coding tool's browser, for example). To sign in from your phone or another
-  computer on your network or tailnet, set `SCREW_BUGS_SIGN_IN_HOST` to an address of this machine
-  that it can reach, such as its Tailscale IP (`tailscale ip -4`); the link then uses that address.
-  It never listens on every interface. The link holds a random token and works only while that
+  computer on your network or tailnet, set `SCREW_BUGS_SIGN_IN_HOST` as `SCREW_BUGS_REPORT_HOST`
+  (below): this machine's full MagicDNS name or its Tailscale IP (`tailscale ip -4`). The link
+  then uses what you set, and with a name the IP it resolves to works too. It never listens on
+  every interface. The link holds a random token and works only while that
   sign-in is open; it closes when you save or cancel, after 15 minutes without use, or when the
   MCP server or the command stops.
 - **Keeping it current.** A session is saved for one origin; a job on another origin (staging
@@ -1077,7 +1078,10 @@ confirmed, and uploads as above, and the page with the code moves on to the shar
 shows the code, so a share link someone else sends you cannot upload into your account.
 
 Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
-starts only from a click in a page of the same server, the ticket goes only to the Cloud the
+starts only from a click in a page of the same server. Where the browser does not say where a
+click came from (it says so only to 127.0.0.1 and localhost), Share first asks "Share this run on
+Screw Bugs Cloud?", and only that page's button, posted from the same server, starts it. The
+share's pages never show inside another site's page, the ticket goes only to the Cloud the
 server was set up with, and a ticket works once, for the share it was made for. The `share`
 command is not implemented; there is no agent or CLI path.
 

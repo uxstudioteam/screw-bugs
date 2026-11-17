@@ -133,7 +133,11 @@ All code must:
   server) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
-  it in a page of that server (`Sec-Fetch-Site`) and confirms on Cloud. Reached on 127.0.0.1,
+  it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin
+  or none goes ahead; one without it (browsers send it only to trustworthy origins, so not to an
+  `http:` tailnet address) only shows "Share this run on Screw Bugs Cloud?", whose form posts the
+  start, taken only with this server's own `Origin` (the only POST the server takes). The share
+  pages send `frame-ancestors 'none'`. Reached on 127.0.0.1,
   localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
   tailnet address, where the button would not work any other way) it uses the pairing hand-off:
   the server makes a share request with the challenge of a secret it keeps, shows its pairing
@@ -200,9 +204,10 @@ All code must:
   cookies the browser sends to the origin's host (`sentTo`, RFC 6265 domain matching) and that
   origin's own storage, so another site's sign-in (GitHub's) is dropped.
 - Each sign-in has its own server (`src/cli/sign-in.ts`) on a free port, bound to
-  `SCREW_BUGS_SIGN_IN_HOST` (127.0.0.1 by default; one address, never every interface), so a
-  person can sign in from another device on their tailnet. It answers only under a 256-bit token,
-  only to its own Host, posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
+  `SCREW_BUGS_SIGN_IN_HOST` (read as `SCREW_BUGS_REPORT_HOST` is, `hostSetting` and
+  `boundAddress`: 127.0.0.1 by default; one address or name, never every interface, never a name
+  that resolves to loopback), so a person can sign in from another device on their tailnet. It
+  answers only under a 256-bit token, only to its own Host (the value set, or the address bound), posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
   `no-store`, `no-referrer`, `nosniff`, `DENY` and its script allowed by hash; every route answers
   410 once it ended. It ends on save or cancel, after `SIGN_IN_IDLE` (15 minutes) without a
   request, or with its process. The MCP server keeps one open per label and gives the same link

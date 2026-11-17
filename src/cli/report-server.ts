@@ -63,25 +63,72 @@ export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : hos
  * device (a name binds the one address it resolves to). Never every interface: `0.0.0.0` or `::`
  * is a `Failure` (an empty value is unset).
  */
-export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
-  Config.withDefault(REPORT_HOST),
-  Effect.orDie,
-  Effect.flatMap((value) => {
-    const trimmed = value.trim();
-    const host = trimmed === '' ? REPORT_HOST : canonicalHost(unbracketed(trimmed));
-    return host === undefined || isUnspecified(host)
-      ? Effect.fail(
-          new Failure({
-            code: ExitCode.Usage,
-            reason: 'report_host',
-            message:
-              `SCREW_BUGS_REPORT_HOST is "${value}"; give one address or name of this machine, ` +
-              'such as its MagicDNS name or tailnet IP, or leave it unset for 127.0.0.1.',
-          }),
-        )
-      : Effect.succeed(host);
-  }),
+export const reportHost = Effect.suspend(() =>
+  hostSetting('SCREW_BUGS_REPORT_HOST', 'report_host'),
 );
+
+/**
+ * A server's host setting (`SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_SIGN_IN_HOST`): one address or
+ * name of this machine, canonical (`canonicalHost`); 127.0.0.1 when unset or empty. Every
+ * spelling of every interface (`0.0.0.0`, `0`, `::`, …) is a `Failure` with `reason`.
+ */
+export const hostSetting = (variable: string, reason: string) =>
+  Config.String(variable).pipe(
+    Config.withDefault(REPORT_HOST),
+    Effect.orDie,
+    Effect.flatMap((value) => {
+      const trimmed = value.trim();
+      const host = trimmed === '' ? REPORT_HOST : canonicalHost(unbracketed(trimmed));
+      return host === undefined || isUnspecified(host)
+        ? Effect.fail(
+            new Failure({
+              code: ExitCode.Usage,
+              reason,
+              message:
+                `${variable} is "${value}"; give one address or name of this machine, ` +
+                'such as its MagicDNS name or tailnet IP, or leave it unset for 127.0.0.1.',
+            }),
+          )
+        : Effect.succeed(host);
+    }),
+  );
+
+/**
+ * The address a server set to `host` (from `variable`) listens on, as a URL writes it without
+ * brackets; a `Failure` with `reason` when that is every interface (a name that resolved to an
+ * unspecified address), or loopback for a name other than localhost (many Linux systems map the
+ * machine's own name to 127.0.1.1): its links would not open on another device.
+ */
+export const boundAddress = (
+  address: Parameters<typeof HttpServer.formatAddress>[0],
+  host: string,
+  variable: string,
+  reason: string,
+) => {
+  // A URL's hostname is already canonical.
+  const bound = Option.liftThrowable(
+    () => new URL(HttpServer.formatAddress(address)).hostname,
+  )().pipe(Option.map(unbracketed));
+  if (Option.isNone(bound) || isUnspecified(bound.value))
+    return Effect.fail(
+      new Failure({
+        code: ExitCode.Usage,
+        reason,
+        message: `${variable} "${host}" is not one address of this machine; give one.`,
+      }),
+    );
+  if (!isIpLiteral(host) && host !== 'localhost' && isLoopbackAddress(bound.value))
+    return Effect.fail(
+      new Failure({
+        code: ExitCode.Usage,
+        reason,
+        message:
+          `${variable} "${host}" resolves to ${bound.value}, a loopback address ` +
+          'other devices cannot reach; give the tailnet IP or the full MagicDNS name instead.',
+      }),
+    );
+  return Effect.succeed(bound.value);
+};
 
 /**
  * `host` as a browser writes it in a URL (lowercase, IPv4 shorthand such as `0` expanded, IPv6
@@ -346,16 +393,28 @@ export const makeReportApp = Effect.fnUntraced(function* (
     if (!addressed(host)) {
       return HttpServerResponse.text('Forbidden', { status: 403 });
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return HttpServerResponse.text('Method not allowed', {
-        status: 405,
-        headers: { allow: 'GET, HEAD' },
-      });
+    const notAllowed = HttpServerResponse.text('Method not allowed', {
+      status: 405,
+      headers: { allow: 'GET, HEAD' },
+    });
+    // POST only for the Share button's start, which its page posts (see `ShareRoutes`).
+    if (request.method === 'POST') {
+      const shared = share
+        ? yield* share({
+            method: 'POST',
+            url: request.url,
+            headers: request.headers,
+            base: `http://${host}`,
+          })
+        : undefined;
+      return shared ?? notAllowed;
     }
+    if (request.method !== 'GET' && request.method !== 'HEAD') return notAllowed;
     const proof = identity(request.url);
     if (proof) return proof;
     if (share && request.method === 'GET') {
       const shared = yield* share({
+        method: 'GET',
         url: request.url,
         headers: request.headers,
         base: `http://${host}`,
@@ -463,28 +522,7 @@ export const listen = (
       }),
     );
     if ('port' in server.address) bound = server.address.port;
-    // A name that resolved to an unspecified address would listen on every interface.
-    // (A URL's hostname is already canonical.)
-    const address = Option.liftThrowable(
-      () => new URL(HttpServer.formatAddress(server.address)).hostname,
-    )().pipe(Option.map(unbracketed));
-    if (Option.isNone(address) || isUnspecified(address.value))
-      return yield* new Failure({
-        code: ExitCode.Usage,
-        reason: 'report_host',
-        message: `SCREW_BUGS_REPORT_HOST "${host}" is not one address of this machine; give one.`,
-      });
-    // A name (other than localhost) that resolved to loopback, as many Linux systems map the
-    // machine's own name to 127.0.1.1: its links would not open on another device.
-    if (!isIpLiteral(host) && host !== 'localhost' && isLoopbackAddress(address.value))
-      return yield* new Failure({
-        code: ExitCode.Usage,
-        reason: 'report_host',
-        message:
-          `SCREW_BUGS_REPORT_HOST "${host}" resolves to ${address.value}, a loopback address ` +
-          'other devices cannot reach; give the tailnet IP or the full MagicDNS name instead.',
-      });
-    boundAt = address.value;
+    boundAt = yield* boundAddress(server.address, host, 'SCREW_BUGS_REPORT_HOST', 'report_host');
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);
     yield* Effect.sync(() => {

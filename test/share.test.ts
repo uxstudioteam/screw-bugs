@@ -369,7 +369,21 @@ const sharing = (
       client.execute(
         HttpClientRequest.get(url.startsWith('http') ? url : `${base}${url}`, { headers }),
       );
-    return { base, get };
+    const post = (url: string, headers: Record<string, string> = {}) =>
+      client.execute(HttpClientRequest.post(`${base}${url}`, { headers }));
+    /**
+     * Clicks Share as a browser does on an `http:` tailnet address (no `Sec-Fetch-Site`): the
+     * page that asks first, then its form's post, with this server's `Origin`.
+     */
+    const startAway = () =>
+      Effect.gen(function* () {
+        const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
+        const asked = yield* get(start);
+        expect(asked.status).toBe(200);
+        expect(yield* asked.text).toContain(`<form method="post" action="${start}">`);
+        return yield* post(start, { origin: base });
+      });
+    return { base, get, post, startAway };
   });
 
 const location = (response: HttpClientResponse.HttpClientResponse) =>
@@ -499,7 +513,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       });
       expect((yield* get(`${SHARE_PATHS.callback}?${made}`)).status).toBe(410);
       // A ticket from another Cloud.
-      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`);
+      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`, {
+        'sec-fetch-site': 'same-origin',
+      });
       const other = new URLSearchParams({
         state: new URL(location(started)).searchParams.get('state')!,
         ticket: TICKET,
@@ -664,11 +680,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         const away = yield* awayFromThisMachine;
         if (away === undefined) return;
         const cloud = yield* fakeCloud();
-        const { base, get } = yield* sharing(cloud.origin, bundle, undefined, away);
+        const { base, get, startAway } = yield* sharing(cloud.origin, bundle, undefined, away);
         expect(onThisMachine(base)).toBe(false);
-        const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`, {
-          'sec-fetch-site': 'same-origin',
-        });
+        const started = yield* startAway();
         expect(started.status).toBe(303);
         const progress = location(started);
         expect(progress).toMatch(new RegExp(`^${SHARE_PATHS.progress}\\?state=[0-9a-f]{64}$`));
@@ -697,13 +711,47 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    'without Sec-Fetch-Site, asks first, and starts only from a post with its own Origin',
+    () =>
+      Effect.gen(function* () {
+        const cloud = yield* fakeCloud();
+        const { base, get, post } = yield* sharing(cloud.origin);
+        const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
+        // A link from anywhere (a browser that says nothing about where it came from).
+        const asked = yield* get(start);
+        expect(asked.status).toBe(200);
+        expect(yield* asked.text).toContain('Share this run on Screw Bugs Cloud?');
+        const csp = asked.headers['content-security-policy'] ?? '';
+        expect(csp).toContain("frame-ancestors 'none'");
+        expect(csp).toContain(`form-action 'self' ${cloud.origin}`);
+        expect(asked.headers['referrer-policy']).toBe('same-origin');
+        expect(asked.headers['x-frame-options']).toBe('DENY');
+        // Another site's post, or one that hides where it came from.
+        expect((yield* post(start, { origin: 'http://evil.test' })).status).toBe(403);
+        expect((yield* post(start, { origin: 'null' })).status).toBe(403);
+        expect((yield* post(start)).status).toBe(403);
+        // Only the start takes a post.
+        const other = yield* post(`${SHARE_PATHS.progress}?state=${'a'.repeat(64)}`, {
+          origin: base,
+        });
+        expect(other.status).toBe(405);
+        expect((yield* post(`/${job.jobId}/report.html`, { origin: base })).status).toBe(405);
+        expect(cloud.received).toEqual([]);
+        // The page's own post starts it.
+        const started = yield* post(start, { origin: base });
+        expect(started.status).toBe(303);
+        expect(new URL(location(started)).pathname).toBe('/share/new');
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("from another device, says Cloud's sentence when the code expires", () =>
     Effect.gen(function* () {
       const away = yield* awayFromThisMachine;
       if (away === undefined) return;
       const cloud = yield* fakeCloud('expire');
-      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
-      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`);
+      const { get, startAway } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const started = yield* startAway();
       const page = yield* settleClaims(get, location(started));
       expect(page.status).toBe(502);
       expect(yield* page.text).toContain('This code expired.');
@@ -716,8 +764,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const away = yield* awayFromThisMachine;
       if (away === undefined) return;
       const cloud = yield* fakeCloud('slow-claim');
-      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
-      const progress = location(yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`));
+      const { get, startAway } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const progress = location(yield* startAway());
       cloud.pairing.approved = true;
       while (cloud.pairing.held === 0) yield* tick;
       yield* TestClock.adjust(CLOUD_ANSWER_TIMEOUT);
@@ -732,14 +780,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const away = yield* awayFromThisMachine;
       if (away === undefined) return;
       const cloud = yield* fakeCloud('hold-claim');
-      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
-      const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
-      const progress = location(yield* get(start));
+      const { get, startAway } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const progress = location(yield* startAway());
       cloud.pairing.approved = true;
       while (cloud.pairing.held === 0) yield* tick;
       // Newer shares push it out while Cloud holds its ticket; they themselves stay pending.
       cloud.pairing.approved = false;
-      for (let i = 0; i < SHARES_KEPT; i++) yield* get(start);
+      for (let i = 0; i < SHARES_KEPT; i++) yield* startAway();
       expect((yield* get(progress)).status).toBe(404);
       yield* cloud.release;
       for (let i = 0; i < 5; i++) yield* tick;
@@ -752,8 +799,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const away = yield* awayFromThisMachine;
       if (away === undefined) return;
       const cloud = yield* fakeCloud('old');
-      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
-      const started = yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`);
+      const { startAway } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const started = yield* startAway();
       expect(started.status).toBe(502);
       expect(yield* started.text).toContain('Open the report on this computer (127.0.0.1)');
     }).pipe(Effect.scoped),
