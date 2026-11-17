@@ -994,11 +994,17 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
 - **On another device.** The report server listens on 127.0.0.1, so by default its links open only
   on this machine. To open reports from your phone or another computer on your network or
-  tailnet, set `SCREW_BUGS_REPORT_HOST` to an address of this machine that it can reach, such as
-  its Tailscale IP (`tailscale ip -4`), in the MCP server's environment (or the shell that runs
-  the commands); links then use that address. It never listens on every interface, and it answers
-  only requests addressed to that exact address (not a host name such as your MagicDNS name). The
-  Share button works there with a pairing code (see Sharing below).
+  tailnet, set `SCREW_BUGS_REPORT_HOST` in the MCP server's environment (or the shell that runs
+  the commands) to this machine's full MagicDNS name (`pop-os.tail1234.ts.net`, from `tailscale
+  status --self`) or its Tailscale IP (`tailscale ip -4`). Links then use what you set. The
+  server listens only on the one address that resolves to, never on every interface, and answers
+  requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
+  the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each
+  time a server starts. The short name (`pop-os`) works too, but what it resolves to depends on
+  this machine's DNS setup: without Tailscale's DNS it can resolve to a LAN address (opening
+  reports to your LAN) or to loopback, which is refused (many Linux systems map the machine's own
+  name to 127.0.1.1). Check with `getent hosts pop-os`. The Share button works there with a
+  pairing code (see Sharing below).
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP

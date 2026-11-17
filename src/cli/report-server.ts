@@ -58,10 +58,10 @@ const unbracketed = (host: string) => host.replace(/^\[(.*)\]$/, '$1');
 export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
 
 /**
- * `SCREW_BUGS_REPORT_HOST`: the one address the report server listens on, and the host in its
- * links. 127.0.0.1 unless set; set it to this machine's tailnet IP to open reports from another
- * device. Never every interface: `0.0.0.0` or `::` is a `Failure` (an empty value is unset). The Share
- * button's routes are served only on a loopback host, the only callback Cloud takes.
+ * `SCREW_BUGS_REPORT_HOST`: where the report server listens, and the host in its links. 127.0.0.1
+ * unless set; set it to this machine's MagicDNS name or tailnet IP to open reports from another
+ * device (a name binds the one address it resolves to). Never every interface: `0.0.0.0` or `::`
+ * is a `Failure` (an empty value is unset).
  */
 export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
   Config.withDefault(REPORT_HOST),
@@ -75,8 +75,8 @@ export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
             code: ExitCode.Usage,
             reason: 'report_host',
             message:
-              `SCREW_BUGS_REPORT_HOST is "${value}"; give one address of this machine, such ` +
-              'as its tailnet IP, or leave it unset for 127.0.0.1.',
+              `SCREW_BUGS_REPORT_HOST is "${value}"; give one address or name of this machine, ` +
+              'such as its MagicDNS name or tailnet IP, or leave it unset for 127.0.0.1.',
           }),
         )
       : Effect.succeed(host);
@@ -101,6 +101,13 @@ export const canonicalHost = (host: string): string | undefined => {
 };
 
 /** Whether a canonical host is an unspecified address, which listens on every interface. */
+/** Whether `host` (canonical, unbracketed) is an IP address rather than a name. */
+const isIpLiteral = (host: string) => host.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+
+/** Whether `address` (canonical, unbracketed) is on the loopback interface. */
+const isLoopbackAddress = (address: string) =>
+  address === '::1' || address.startsWith('127.') || /^::ffff:7f[0-9a-f]{2}:/.test(address);
+
 const isUnspecified = (host: string) => ['0.0.0.0', '::', '::ffff:0:0'].includes(host);
 
 /**
@@ -282,11 +289,19 @@ export const makeReportApp = Effect.fnUntraced(function* (
   secret?: Uint8Array,
   share?: ShareRoutes,
   host: string = REPORT_HOST,
+  boundAt: () => string | undefined = () => undefined,
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
   const names = isLoopback(host) ? [urlHost(host), REPORT_HOST, 'localhost'] : [urlHost(host)];
-  const addressed = (header: string | undefined) =>
-    names.some((name) => header === `${name}:${portNow()}`);
+  // Also the address the server listens on, as it is written in a URL: when `host` is a name,
+  // the IP it resolved to. A browser sends an IP as the Host only for that very address, so DNS
+  // rebinding cannot reach it.
+  const addressed = (header: string | undefined) => {
+    const bound = boundAt();
+    return [...names, ...(bound === undefined ? [] : [urlHost(bound)])].some(
+      (name) => header === `${name}:${portNow()}`,
+    );
+  };
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const realRoot = yield* fs.realPath(root);
@@ -423,11 +438,19 @@ export const listen = (
 ) =>
   Effect.gen(function* () {
     let bound = port;
+    let boundAt: string | undefined;
     const host = yield* reportHost;
     // The Share button's routes, when this process can share (see `ShareSource`): on loopback
     // with Cloud's callback, elsewhere (a tailnet address) with its pairing code.
     const share = yield* makeShareRoutes(root);
-    const app = yield* makeReportApp(root, () => bound, secret, share, host);
+    const app = yield* makeReportApp(
+      root,
+      () => bound,
+      secret,
+      share,
+      host,
+      () => boundAt,
+    );
     // Requests that arrive before the handler is attached are held.
     const holding = holdingServer();
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host });
@@ -451,6 +474,17 @@ export const listen = (
         reason: 'report_host',
         message: `SCREW_BUGS_REPORT_HOST "${host}" is not one address of this machine; give one.`,
       });
+    // A name (other than localhost) that resolved to loopback, as many Linux systems map the
+    // machine's own name to 127.0.1.1: its links would not open on another device.
+    if (!isIpLiteral(host) && host !== 'localhost' && isLoopbackAddress(address.value))
+      return yield* new Failure({
+        code: ExitCode.Usage,
+        reason: 'report_host',
+        message:
+          `SCREW_BUGS_REPORT_HOST "${host}" resolves to ${address.value}, a loopback address ` +
+          'other devices cannot reach; give the tailnet IP or the full MagicDNS name instead.',
+      });
+    boundAt = address.value;
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);
     yield* Effect.sync(() => {

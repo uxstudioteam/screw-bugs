@@ -112,9 +112,11 @@ All code must:
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
   starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
-  `SCREW_BUGS_REPORT_HOST` (127.0.0.1 by default; one address, never every interface, so reports
-  open from another device on the tailnet; its links then use that address), checks the Host
-  header (only that address, plus 127.0.0.1 and localhost when it is loopback) and serves only
+  `SCREW_BUGS_REPORT_HOST` (127.0.0.1 by default; one address or a name such as the machine's
+  MagicDNS name, which binds the one address it resolves to, never every interface, so reports
+  open from another device on the tailnet; its links then use exactly that value; a name other
+  than localhost that resolves to loopback is refused), checks the Host header (only that value
+  and the address it bound, plus 127.0.0.1 and localhost when it is loopback) and serves only
   report files inside `.screw-bugs/runs`, plus the Share button's routes (below).
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
