@@ -30,6 +30,15 @@ export const FRAME_SLACK = 4;
 export const LAST_FRAME_MS = 1_000;
 /** How long ffmpeg gets to end after it was asked to stop, before it is killed. */
 const FFMPEG_KILL_AFTER = '2 seconds';
+/**
+ * How many frames may wait for ffmpeg (seconds of video at `VIDEO_FPS`, some MB of JPEG). While
+ * it is that far behind, new frames are dropped and the video holds the last one it has.
+ */
+export const BACKLOG_FRAMES = 10 * VIDEO_FPS;
+/** How long ffmpeg may take, after the first frame, to open the video it writes. */
+export const READY_TIMEOUT_MS = 3_000;
+/** How often whether it has is looked at. */
+const READY_POLL = '50 millis';
 
 export interface FrameSize {
   readonly width: number;
@@ -242,7 +251,17 @@ export interface Recorder {
    * tab is closed, so no frame comes after. Only the first call ends it; later ones say the same.
    */
   readonly finish: Effect.Effect<string | undefined>;
+  /**
+   * Waits, after the first frame (or once there is none), until ffmpeg has opened the video it
+   * writes, for at most `READY_TIMEOUT_MS`; fails when ffmpeg has ended instead.
+   */
+  readonly ready: Effect.Effect<void, Error>;
+  /** Why the video stopped being recorded before `finish`, once ffmpeg ended early. */
+  readonly stopped: Effect.Effect<string | undefined>;
 }
+
+const ffmpegEnded = (code: number | string) =>
+  typeof code === 'number' ? `ffmpeg ended with code ${code}` : `ffmpeg failed: ${code}`;
 
 /**
  * Records `page`'s video into `file` (a `.webm`) with the ffmpeg at `ffmpeg`, at `size` (see
@@ -260,7 +279,11 @@ export const startRecorder = (
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
     const partial = `${options.file}.part`;
     const gate = frameGate(options.size);
-    const queue = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+    // Bounded, so an ffmpeg that stops reading never makes frames pile up in memory.
+    const queue = yield* Queue.make<Uint8Array, Cause.Done>({
+      capacity: BACKLOG_FRAMES,
+      strategy: 'dropping',
+    });
     const first = yield* Deferred.make<number>();
     const handle = yield* spawner.spawn(
       ChildProcess.make(options.ffmpeg, [...ffmpegArgs(options.size, partial)], {
@@ -272,10 +295,18 @@ export const startRecorder = (
     );
     // Once ffmpeg has ended, frames are no longer queued for it.
     const exited = yield* Deferred.make<number | string>();
+    let endedWith: number | string | undefined;
     yield* handle.exitCode.pipe(
       Effect.map(Number),
       Effect.catch((error) => Effect.succeed(error.message)),
-      Effect.tap((code) => Deferred.succeed(exited, code)),
+      Effect.tap((code) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            endedWith = code;
+          }),
+          Deferred.succeed(exited, code),
+        ),
+      ),
       Effect.andThen(Queue.shutdown(queue)),
       Effect.forkScoped,
     );
@@ -294,7 +325,8 @@ export const startRecorder = (
       if (ended) return;
       const ms = gate.admit(jpegSize(data), timestamp);
       if (ms === undefined) return;
-      Queue.offerUnsafe(queue, matroskaFrame(ms, data));
+      // Not on the video when ffmpeg is gone or too far behind.
+      if (!Queue.offerUnsafe(queue, matroskaFrame(ms, data))) return;
       last = { jpeg: data, paintedAt: timestamp, came: clock.currentTimeMillisUnsafe() };
       Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
     };
@@ -328,7 +360,7 @@ export const startRecorder = (
         }
         if (code !== 0) {
           yield* fs.remove(partial).pipe(Effect.ignore);
-          return `The video could not be saved: ffmpeg ${typeof code === 'number' ? `ended with code ${code}` : `failed: ${code}`}.`;
+          return `The video could not be saved: ${ffmpegEnded(code)}.`;
         }
         return yield* fs.rename(partial, options.file).pipe(
           Effect.as(undefined),
@@ -346,6 +378,22 @@ export const startRecorder = (
           (release) => Clock.currentTimeMillis.pipe(Effect.map(release)),
         ),
       finish,
+      ready: Effect.gen(function* () {
+        yield* Effect.raceFirst(Deferred.await(first), Deferred.await(exited)).pipe(
+          Effect.timeoutOption(READY_TIMEOUT_MS),
+        );
+        yield* Effect.gen(function* () {
+          while (endedWith === undefined && !(yield* fs.exists(partial)))
+            yield* Effect.sleep(READY_POLL);
+        }).pipe(Effect.ignore, Effect.timeoutOption(READY_TIMEOUT_MS));
+        if (endedWith !== undefined)
+          return yield* Effect.fail(new Error(`${ffmpegEnded(endedWith)}.`));
+      }),
+      stopped: Effect.sync(() =>
+        ended || endedWith === undefined
+          ? undefined
+          : `the video stopped being recorded (${ffmpegEnded(endedWith)}).`,
+      ),
     } satisfies Recorder;
   });
 

@@ -1,6 +1,6 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Fiber, FileSystem, Path, Sink, Stream } from 'effect';
+import { Deferred, Effect, Fiber, FileSystem, Path, Sink, Stream } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
@@ -10,6 +10,7 @@ import {
   newSession,
 } from '../src/browser-playwright/page.js';
 import {
+  BACKLOG_FRAMES,
   ffmpegArgs,
   fits,
   frameGate,
@@ -212,77 +213,101 @@ describe('the Matroska stream', () => {
  * A tab whose screencast is driven by the test (`send`), and an ffmpeg that keeps what it is
  * given (`written`) and writes its output file when its input ends.
  */
-const recorderRig = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-recorder-' });
-  let onFrame: ((frame: { data: Uint8Array; timestamp: number }) => void) | undefined;
-  const page = {
-    screencast: {
-      start: async (options: { onFrame: typeof onFrame }) => {
-        onFrame = options.onFrame;
-        return { dispose: async () => undefined };
+const recorderRig = (
+  ffmpeg: {
+    /** Ends at once with this code, reading nothing. */
+    readonly failsWith?: number;
+    /** Reads nothing until this is done. */
+    readonly reads?: Effect.Effect<void>;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-recorder-' });
+    let onFrame: ((frame: { data: Uint8Array; timestamp: number }) => void) | undefined;
+    const page = {
+      screencast: {
+        start: async (options: { onFrame: typeof onFrame }) => {
+          onFrame = options.onFrame;
+          return { dispose: async () => undefined };
+        },
       },
-    },
-  } as unknown as Page;
-  const written: Array<Uint8Array> = [];
-  const spawner = ChildProcessSpawner.make((command) =>
-    Effect.gen(function* () {
-      if (command._tag !== 'StandardCommand') return yield* Effect.die('a plain command');
-      const input = command.options.stdin as Stream.Stream<Uint8Array>;
-      const output = String(command.args.at(-1));
-      const done = yield* input.pipe(
-        Stream.runForEach((chunk) => Effect.sync(() => written.push(chunk))),
-        Effect.andThen(fs.writeFileString(output, 'webm')),
-        Effect.orDie,
-        Effect.forkScoped,
-      );
-      return ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Fiber.join(done).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
-        isRunning: Effect.succeed(true),
-        kill: () => Effect.void,
-        stdin: Sink.drain,
-        stdout: Stream.empty,
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-        unref: Effect.succeed(Effect.void),
-      });
-    }),
-  );
-  const file = path.join(dir, 'session-1.webm');
-  const recorder = yield* startRecorder(page, {
-    ffmpeg: 'ffmpeg',
-    file,
-    size: { width: 402, height: 680 },
-  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-  /** Frames on the video, as their cluster's time and the JPEG's tag. */
-  const frames = () =>
-    written
-      .filter((chunk) => chunk[0] === 0x1f && chunk[1] === 0x43)
-      .map((chunk) => {
-        const ms = chunk.subarray(7, 5 + 2 + (chunk[6]! & 0x0f));
-        const time = ms.reduce((n, b) => n * 256 + b, 0);
-        return [time, chunk[chunk.length - jpeg(1, 1).length + 6]!] as const;
-      });
-  return {
-    recorder,
-    send: (tag: number, timestamp: number, width = 401, height = 680) =>
-      onFrame!({ data: jpeg(width, height, tag), timestamp }),
-    frames,
-    file,
-    fs,
-  };
-});
+    } as unknown as Page;
+    const written: Array<Uint8Array> = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== 'StandardCommand') return yield* Effect.die('a plain command');
+        const input = command.options.stdin as Stream.Stream<Uint8Array>;
+        const output = String(command.args.at(-1));
+        if (ffmpeg.failsWith !== undefined)
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(ffmpeg.failsWith)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        const done = yield* (ffmpeg.reads ?? Effect.void).pipe(
+          Effect.andThen(
+            Stream.runForEach(input, (chunk) => Effect.sync(() => written.push(chunk))),
+          ),
+          Effect.andThen(fs.writeFileString(output, 'webm')),
+          Effect.orDie,
+          Effect.forkScoped,
+        );
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Fiber.join(done).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const file = path.join(dir, 'session-1.webm');
+    const recorder = yield* startRecorder(page, {
+      ffmpeg: 'ffmpeg',
+      file,
+      size: { width: 402, height: 680 },
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    /** Frames on the video, as their cluster's time and the JPEG's tag. */
+    const frames = () =>
+      written
+        .filter((chunk) => chunk[0] === 0x1f && chunk[1] === 0x43)
+        .map((chunk) => {
+          const ms = chunk.subarray(7, 5 + 2 + (chunk[6]! & 0x0f));
+          const time = ms.reduce((n, b) => n * 256 + b, 0);
+          return [time, chunk[chunk.length - jpeg(1, 1).length + 6]!] as const;
+        });
+    return {
+      recorder,
+      send: (tag: number, timestamp: number, width = 401, height = 680) =>
+        onFrame!({ data: jpeg(width, height, tag), timestamp }),
+      frames,
+      file,
+      fs,
+    };
+  });
 
 describe('recording a session', () => {
   it.effect(
     'keeps frames a screenshot disturbed off the video, holds the last one and saves it',
     () =>
       Effect.gen(function* () {
-        const rig = yield* recorderRig;
+        const rig = yield* recorderRig();
         yield* TestClock.setTime(10_000);
         rig.send(1, 10_000);
         expect(yield* rig.recorder.firstFrame).toBe(10_000);
@@ -319,10 +344,44 @@ describe('recording a session', () => {
 
   it.effect('says there is no video when the tab never showed a frame', () =>
     Effect.gen(function* () {
-      const rig = yield* recorderRig;
+      const rig = yield* recorderRig();
       expect(yield* rig.recorder.finish).toContain('never showed a frame');
       expect(yield* rig.fs.exists(rig.file)).toBe(false);
       expect(yield* rig.fs.exists(`${rig.file}.part`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('fails to be ready, and says the recording stopped, when ffmpeg ends at once', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig({ failsWith: 1 });
+      yield* Effect.yieldNow;
+      // A frame that ffmpeg can no longer take is not the video's first.
+      rig.send(1, 1_000);
+      const error = yield* rig.recorder.ready.pipe(Effect.flip);
+      expect(error.message).toBe('ffmpeg ended with code 1.');
+      expect(yield* rig.recorder.stopped).toBe(
+        'the video stopped being recorded (ffmpeg ended with code 1).',
+      );
+      expect(yield* rig.recorder.finish).toContain('never showed a frame');
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('drops frames while ffmpeg is too far behind, instead of keeping them all', () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const rig = yield* recorderRig({ reads: Deferred.await(reading) });
+      yield* TestClock.setTime(1_000);
+      // The header waits too, so this many frames fit.
+      const fit = BACKLOG_FRAMES - 1;
+      for (let n = 0; n < fit + 20; n++) rig.send(n % 200, 1_000 + n * 40);
+      yield* Deferred.succeed(reading, undefined);
+      expect(yield* rig.recorder.finish).toBeUndefined();
+      const frames = rig.frames();
+      // Those that fit, then the last of them again; the 20 after were dropped.
+      expect(frames).toHaveLength(fit + 1);
+      expect(frames.at(-2)).toEqual([(fit - 1) * 40, (fit - 1) % 200]);
+      expect(frames.at(-1)![1]).toBe((fit - 1) % 200);
+      expect(yield* rig.recorder.stopped).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
