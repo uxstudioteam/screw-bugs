@@ -50,7 +50,10 @@ export const SHARE_PAGE_SCRIPT = `(() => {
     const tick = async () => {
       try {
         const res = await fetch(location.href, { redirect: 'manual', cache: 'no-store' });
-        if (res.type === 'opaqueredirect' || res.status !== 200 || !(await res.text()).includes('data-phase="pairing"')) return location.reload();
+        if (res.type === 'opaqueredirect' || res.status !== 200) return location.reload();
+        // The page's own phase, read from its body (the text also holds this script).
+        const next = new DOMParser().parseFromString(await res.text(), 'text/html').body;
+        if (next.dataset.phase !== 'pairing') return location.reload();
       } catch (e) {}
       setTimeout(tick, Number(b.wait) * 1000);
     };

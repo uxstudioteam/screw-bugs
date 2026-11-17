@@ -700,7 +700,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
             `href="${cloud.origin}/share/new\\?request=${'R'.repeat(43)}"\\s+target="_blank"`,
           ),
         );
-        expect(waiting).toContain('data-phase="pairing"');
+        expect(waiting).toMatch(/<body[^>]*\sdata-phase="pairing"/);
         expect(waiting).toContain('http-equiv="refresh"');
         // Its one script, allowed by its hash; never in a frame.
         const csp = codePage.headers['content-security-policy'] ?? '';
@@ -712,6 +712,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         expect(challengeOf(cloud.pairing.claims[0]!)).toBe(cloud.pairing.challenge);
         expect(cloud.received).toEqual([]);
         cloud.pairing.approved = true;
+        // The script moves on once the body's own phase is no longer the code's.
+        while (cloud.received.length === 0) yield* tick;
+        expect(yield* (yield* get(progress)).text).not.toMatch(/<body[^>]*\sdata-phase=/);
         const page = yield* settleClaims(get, progress);
         expect(page.status).toBe(303);
         expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
