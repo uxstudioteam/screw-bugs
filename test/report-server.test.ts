@@ -294,7 +294,10 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         'fd7a:115c:a1e0::1',
       );
       expect(yield* ok({ SCREW_BUGS_REPORT_HOST: 'LocalHost' })).toBe('localhost');
-      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: 'a b' })).toBe('report_host');
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '  ' })).toBe('127.0.0.1');
+      for (const odd of ['a b', '127.0.0.1/x', '127.0.0.1?x', '127.0.0.1#x', 'u@127.0.0.1']) {
+        expect(yield* ok({ SCREW_BUGS_REPORT_HOST: odd })).toBe('report_host');
+      }
       expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '100.64.0.7:80' })).toBe('report_host');
       for (const every of ['0.0.0.0', '::', '[::]', '0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
         expect(yield* ok({ SCREW_BUGS_REPORT_HOST: every })).toBe('report_host');

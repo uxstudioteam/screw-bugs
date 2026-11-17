@@ -67,7 +67,8 @@ export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
   Config.withDefault(REPORT_HOST),
   Effect.orDie,
   Effect.flatMap((value) => {
-    const host = canonicalHost(unbracketed(value.trim()));
+    const trimmed = value.trim();
+    const host = trimmed === '' ? REPORT_HOST : canonicalHost(unbracketed(trimmed));
     return host === undefined || isUnspecified(host)
       ? Effect.fail(
           new Failure({
@@ -88,7 +89,8 @@ export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
  * the address bound all use this one spelling, so a browser's Host header matches it.
  */
 export const canonicalHost = (host: string): string | undefined => {
-  if (host === '') return undefined;
+  // Only a host: nothing a URL would read as a path, query, fragment, user or port.
+  if (host === '' || /[/?#@\\\s]/.test(host)) return undefined;
   try {
     const url = new URL(`http://${urlHost(host)}/`);
     if (url.port !== '' || url.username !== '' || url.password !== '') return undefined;
