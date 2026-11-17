@@ -57,6 +57,7 @@ import {
   formatTime,
   formatTimecode,
   fragmentSeconds,
+  idleStretches,
   reportHeading,
   runMs,
   severityLabel,
@@ -90,7 +91,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * (a case with no video to play stops the player, which says so in the video's place); a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
  * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
- * follows the playhead. A timecode seeks the player there, playing on only when it was playing.
+ * follows the playhead. With "Skip inactive" on (as the walkthrough's, and remembered with it), it
+ * jumps over the stretches where nothing happened (`idleStretches`) while it plays; a stretch that
+ * runs past the end of the case being looped starts the case again instead. A timecode seeks the player there, playing on only when it was playing.
  * The status filters hide cards (a hidden current case hands over to the
  * first shown). Screenshots open in a modal viewer that steps through the case's shots (arrow
  * keys, Esc, focus back where it was). A screenshot that cannot load says so in its figure, as
@@ -106,7 +109,9 @@ addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
   const cards=[...d.querySelectorAll('.case[data-i]')],segs=[...d.querySelectorAll('.seg[data-case]')];
-  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),dlg=d.getElementById('viewer');
+  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
+  const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
+  let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=true,lock=0,lastT=0,P=null,sr=0;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
@@ -145,6 +150,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     broken:paintNow,fine:paintNow,
     tick:t=>{
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
+      if(skip&&!P.v.paused){const gap=idle.find(x=>x.s===s&&t>=x.a&&t<x.b-0.05);if(gap){let to=gap.b;if(loop&&timed(cur)&&cur.dataset.s===s){const x=span(cur);if(t<x[1]&&to>=x[1]-0.03)to=x[0]}lastT=to;P.v.currentTime=to;return}}
       if(loop){if(timed(cur)&&cur.dataset.s===s){const x=span(cur);if(!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}}}
       else{const c=caseAt(s,t);if(c&&c!==cur)setCurrent(c,false,true)}
       lastT=t;
@@ -158,6 +164,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     },
   });
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
+  if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   const filter=f=>{
     d.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.filter===f)));
     cards.forEach(c=>{c.hidden=!(f==='all'||c.dataset.status===f)});
@@ -246,6 +253,8 @@ const reportStyles = /* css */ `
    height but the player, which shrinks to what is left; its window then fits that space, at the
    recording's shape (\`--win-h\` and \`--win-w\` are what the window adds around the screen).
    \`--win-cap\` is the widest the window may be; \`--player-cap\` the tallest the player may be. */
+/* Over the case segments, an inactive stretch dims the segment under it. */
+.rp-sticky .idle { background: color-mix(in srgb, var(--bg) 55%, transparent); pointer-events: none; }
 .rp-sticky { --stuck: calc(var(--bar) + 20px); --fit-gap: 20px; --win-cap: 100cqw; position: sticky; top: var(--stuck); display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--rp-top, 0px), var(--stuck)) - var(--fit-gap)); container-type: inline-size; }
 .rp-sticky > * { flex: none; }
 .rp-sticky > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
@@ -803,6 +812,7 @@ const playerBlock = (
   const firstSpan = firstCase ? spans.get(firstCase.entry.id) : undefined;
   const first = playable.find((p) => p.number === firstSpan?.session) ?? playable[0];
   const problems = (bundle.ledger.sessions ?? []).filter((s) => s.videoProblem || !s.video);
+  const idle = idleStretches(bundle);
   const notes =
     problems.length > 0
       ? html`<ul class="video-notes">
@@ -842,19 +852,37 @@ const playerBlock = (
       progress: false,
       label: 'Seek in the recording; each segment is a case',
       marks: (session, length) =>
-        views.flatMap((view) => {
-          const span = spans.get(view.entry.id);
-          if (span === undefined || span.session !== session) return [];
-          return [
-            html`<span
-              class="seg s-${view.entry.status}"
-              data-case="${view.entry.id}"
-              title="${`${view.entry.title} (${statusLabel[view.entry.status]})`}"
-              style="${`left:${share(span.startMs, length)};width:calc(${share(span.endMs - span.startMs, length)} - 2px)`}"
-            ></span>`,
-          ];
-        }),
-      toggles: toggleButton('rp-loop', html`Loop<span class="wide"> case</span>`, true),
+        views
+          .flatMap((view) => {
+            const span = spans.get(view.entry.id);
+            if (span === undefined || span.session !== session) return [];
+            return [
+              html`<span
+                class="seg s-${view.entry.status}"
+                data-case="${view.entry.id}"
+                title="${`${view.entry.title} (${statusLabel[view.entry.status]})`}"
+                style="${`left:${share(span.startMs, length)};width:calc(${share(span.endMs - span.startMs, length)} - 2px)`}"
+              ></span>`,
+            ];
+          })
+          .concat(
+            idle
+              .filter((g) => g.session === session)
+              .map(
+                (g) =>
+                  html`<span
+                    class="idle"
+                    data-a="${fragmentSeconds(g.fromMs)}"
+                    data-b="${fragmentSeconds(g.toMs)}"
+                    style="${`left:${share(g.fromMs, length)};width:${share(g.toMs - g.fromMs, length)}`}"
+                  ></span>`,
+              ),
+          ),
+      toggles: html`${toggleButton('rp-loop', html`Loop<span class="wide"> case</span>`, true)}${
+        idle.length > 0
+          ? toggleButton('rp-skip', html`Skip<span class="wide"> inactive</span>`, true)
+          : ''
+      }`,
     })}
     <div class="nowplaying" id="rp-now" aria-live="polite">
       <span class="np-st">${firstEntry ? statusIcon(firstEntry.status) : ''}</span>

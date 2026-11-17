@@ -223,8 +223,9 @@ All code must:
   `report.html` when it exists, otherwise `report-interrupted.html`.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
   video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
-  still on the session (`Session.still`, `stillStretches`). The walkthrough's "Skip inactive"
-  (on by default, remembered in the browser) jumps over those stretches (`idleStretches`), except
+  still on the session (`Session.still`, `stillStretches`). "Skip inactive" in the walkthrough and
+  the report (on by default, one setting remembered in the browser for both; the report's starts
+  a looped case again where a stretch runs past its end) jumps over those stretches (`idleStretches`), except
   around each recorded action, and for older runs without it over the stretches where no step ran.
   Measuring never changes the video, a status or what the run did; when it fails there is no
   `still`.

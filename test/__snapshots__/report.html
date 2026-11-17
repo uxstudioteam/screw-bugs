@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-dm4DucdYYnuvRopS98NS2zdZyl4erzLurdlV7ybhNQg=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-Vx/wO00gy2nuOVOWwbvOltmHwjHmlFIE8j+khEGpVsY=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -360,6 +360,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
    height but the player, which shrinks to what is left; its window then fits that space, at the
    recording's shape (`--win-h` and `--win-w` are what the window adds around the screen).
    `--win-cap` is the widest the window may be; `--player-cap` the tallest the player may be. */
+/* Over the case segments, an inactive stretch dims the segment under it. */
+.rp-sticky .idle { background: color-mix(in srgb, var(--bg) 55%, transparent); pointer-events: none; }
 .rp-sticky { --stuck: calc(var(--bar) + 20px); --fit-gap: 20px; --win-cap: 100cqw; position: sticky; top: var(--stuck); display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--rp-top, 0px), var(--stuck)) - var(--fit-gap)); container-type: inline-size; }
 .rp-sticky > * { flex: none; }
 .rp-sticky > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
@@ -661,7 +663,9 @@ addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
   const cards=[...d.querySelectorAll('.case[data-i]')],segs=[...d.querySelectorAll('.seg[data-case]')];
-  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),dlg=d.getElementById('viewer');
+  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
+  const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
+  let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=true,lock=0,lastT=0,P=null,sr=0;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
@@ -700,6 +704,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     broken:paintNow,fine:paintNow,
     tick:t=>{
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
+      if(skip&&!P.v.paused){const gap=idle.find(x=>x.s===s&&t>=x.a&&t<x.b-0.05);if(gap){let to=gap.b;if(loop&&timed(cur)&&cur.dataset.s===s){const x=span(cur);if(t<x[1]&&to>=x[1]-0.03)to=x[0]}lastT=to;P.v.currentTime=to;return}}
       if(loop){if(timed(cur)&&cur.dataset.s===s){const x=span(cur);if(!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}}}
       else{const c=caseAt(s,t);if(c&&c!==cur)setCurrent(c,false,true)}
       lastT=t;
@@ -713,6 +718,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     },
   });
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
+  if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   const filter=f=>{
     d.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.filter===f)));
     cards.forEach(c=>{c.hidden=!(f==='all'||c.dataset.status===f)});

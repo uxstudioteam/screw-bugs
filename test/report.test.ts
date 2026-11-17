@@ -26,7 +26,9 @@ import {
   formatTime,
   formatTimecode,
   fragmentSeconds,
+  idleStretches,
 } from '../src/report/view.js';
+import { WALKTHROUGH_SCRIPT } from '../src/report/walkthrough.js';
 import { menuBarStyles } from '../src/report/menu-bar.js';
 import { styles } from '../src/report/styles.js';
 import {
@@ -894,6 +896,27 @@ describe('investigation report', () => {
     expect(page).toMatch(/id="rp-loop"\s+aria-pressed="true"/);
     // The case playing now is announced.
     expect(page).toMatch(/class="nowplaying" id="rp-now" aria-live="polite"/);
+  });
+
+  it('offers "Skip inactive", as the walkthrough does, and marks what it skips', () => {
+    const idle = idleStretches(written);
+    expect(idle.length).toBeGreaterThan(0);
+    // On by default, beside "Loop case"; remembered with the walkthrough's switch.
+    expect(page).toMatch(/id="rp-skip"\s+aria-pressed="true"/);
+    expect(REPORT_SCRIPT).toContain("const sk='screw-bugs-skip'");
+    expect(WALKTHROUGH_SCRIPT).toContain("const sk='screw-bugs-skip'");
+    // Each stretch is marked on its session's track, over the case segments.
+    const g = idle[0]!;
+    expect(page).toMatch(
+      new RegExp(
+        `class="idle"\\s+data-a="${fragmentSeconds(g.fromMs)}"\\s+data-b="${fragmentSeconds(g.toMs)}"`,
+      ),
+    );
+    // A stretch past the end of the case being looped starts the case again instead.
+    expect(REPORT_SCRIPT).toContain('if(t<x[1]&&to>=x[1]-0.03)to=x[0]');
+    // A run where nothing stood idle has no switch.
+    const busy = renderHtmlReport(reportBundleOf(job, { ...ledger, sessions: [] }));
+    expect(busy).not.toContain('id="rp-skip"');
   });
 
   it('puts what was not tested next to the counts, and never says all passed then', () => {
