@@ -361,6 +361,74 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'report: a looped case never skips past its own end',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 4500),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        // Nothing ran from 0.4 s to 3.6 s, so 0.7 s to 3.3 s is skipped, past the first case's end.
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            {
+              ...caseIn('a', 'First', 1),
+              endMs: 2000,
+              steps: [{ index: 0, startMs: 100, endMs: 400 }],
+            },
+            {
+              ...caseIn('b', 'Second', 1),
+              startMs: 2000,
+              endMs: 4000,
+              steps: [{ index: 0, startMs: 3600, endMs: 3900 }],
+            },
+          ],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          await page.locator('#rp-controls .play').click();
+          // Each skip restarts the case; nothing past its end ever plays.
+          let latest = 0;
+          const end = performance.now() + 2000;
+          while (performance.now() < end) {
+            latest = Math.max(
+              latest,
+              await page.evaluate<number>(`document.getElementById('rp-video').currentTime`),
+            );
+            await page.waitForTimeout(20);
+          }
+          const title = await page.evaluate<string>(
+            `document.querySelector('#rp-now .np-title').textContent`,
+          );
+          const paused = await page.evaluate<boolean>(`document.getElementById('rp-video').paused`);
+          return { errors, latest, title, paused };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.paused).toBe(false);
+        expect(result.latest).toBeLessThan(2);
+        expect(result.title).toBe('First');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'offers "Show full prompt" only while the prompt does not fit, measured as the page resizes',
     () =>
       Effect.gen(function* () {
