@@ -992,6 +992,14 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
 - From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
   the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
+- **On another device.** The report server listens on 127.0.0.1, so by default its links open only
+  on this machine. To open reports from your phone or another computer on your network or
+  tailnet, set `SCREW_BUGS_REPORT_HOST` to an address of this machine that it can reach, such as
+  its Tailscale IP (`tailscale ip -4`), in the MCP server's environment (or the shell that runs
+  the commands); links then use that address. It never listens on every interface, and it answers
+  only requests addressed to that exact address (not a host name such as your MagicDNS name). The
+  Share button shows only on 127.0.0.1, because screw-bugs Cloud sends its upload ticket back to
+  this machine's loopback address only.
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP

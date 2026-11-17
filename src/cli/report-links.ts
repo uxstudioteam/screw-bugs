@@ -6,10 +6,11 @@ import {
   fileUrl,
   folderOf,
   listen,
-  REPORT_HOST,
+  reportHost,
   serveEnabled,
   servesSameRoot,
   stablePortOf,
+  urlHost,
 } from './report-server.js';
 
 /**
@@ -151,7 +152,7 @@ export class ReportLinks extends Context.Service<
           if (Option.isNone(folder.secret)) return undefined;
           const secret = folder.secret.value;
           const port = options.preferredPort ?? stablePortOf(folder.rootId);
-          const base = `http://${REPORT_HOST}:${port}`;
+          const base = `http://${urlHost(yield* reportHost)}:${port}`;
           const answers = servesSameRoot(port, folder.rootId, secret);
           if (yield* answers) return base;
           yield* launcher.launch(root);

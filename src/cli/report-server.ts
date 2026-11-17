@@ -34,7 +34,8 @@ import { Failure } from './failure.js';
 
 /**
  * A local HTTP server for reports, for browsers that cannot open `file://` (the ones built into
- * coding tools). It binds 127.0.0.1 only and serves the runs folder read-only: only files with
+ * coding tools). It binds one address, 127.0.0.1 unless `SCREW_BUGS_REPORT_HOST` says another
+ * (see `reportHost`), and serves the runs folder read-only: only files with
  * the extensions a report uses, never a directory listing, a dotfile, or anything outside the
  * folder (also through symlinks). Range requests (206, 416) come from `HttpStaticServer`, so
  * videos seek and play. In a process that can share (see `ShareSource`), it also answers the
@@ -43,6 +44,39 @@ import { Failure } from './failure.js';
  */
 
 export const REPORT_HOST = '127.0.0.1';
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/** Whether `host` (as `reportHost` gives it) is this machine's loopback. */
+export const isLoopback = (host: string) => LOOPBACK.has(host);
+
+/** A host as it goes in a URL: an IPv6 address in brackets. */
+export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
+
+/**
+ * `SCREW_BUGS_REPORT_HOST`: the one address the report server listens on, and the host in its
+ * links. 127.0.0.1 unless set; set it to this machine's tailnet IP to open reports from another
+ * device. Never every interface: `0.0.0.0` or `::` is a `Failure` (an empty value is unset). The Share
+ * button's routes are served only on a loopback host, the only callback Cloud takes.
+ */
+export const reportHost = Config.String('SCREW_BUGS_REPORT_HOST').pipe(
+  Config.map((value) => value.trim().replace(/^\[(.*)\]$/, '$1')),
+  Config.withDefault(REPORT_HOST),
+  Effect.orDie,
+  Effect.flatMap((host) =>
+    host === '' || host === '0.0.0.0' || host === '::'
+      ? Effect.fail(
+          new Failure({
+            code: ExitCode.Usage,
+            reason: 'report_host',
+            message:
+              `SCREW_BUGS_REPORT_HOST is "${host}"; give one address of this machine, such ` +
+              'as its tailnet IP, or leave it unset for 127.0.0.1.',
+          }),
+        )
+      : Effect.succeed(host),
+  ),
+);
 
 /**
  * Without `--port`, a project's report server takes a port from this range, the same one every
@@ -212,17 +246,22 @@ const requestSegments = (url: string): ReadonlyArray<string> | undefined => {
 };
 
 /**
- * The request handler for `root`, answering only requests addressed to `port` on this machine by
- * name (a Host check, so a web page cannot reach it through DNS rebinding). `port` may be a
- * function, read per request, so the handler can be made before the server knows its port.
+ * The request handler for `root`, answering only requests addressed to `port` on `host` (and, for
+ * a loopback host, on 127.0.0.1 or localhost) by name: a Host check, so a web page cannot reach it
+ * through DNS rebinding. `port` may be a function, read per request, so the handler can be made
+ * before the server knows its port.
  */
 export const makeReportApp = Effect.fnUntraced(function* (
   root: string,
   port: number | (() => number),
   secret?: Uint8Array,
   share?: ShareRoutes,
+  host: string = REPORT_HOST,
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
+  const names = isLoopback(host) ? [urlHost(host), REPORT_HOST, 'localhost'] : [urlHost(host)];
+  const addressed = (header: string | undefined) =>
+    names.some((name) => header === `${name}:${portNow()}`);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const realRoot = yield* fs.realPath(root);
@@ -264,7 +303,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const host = request.headers['host'];
-    if (host !== `${REPORT_HOST}:${portNow()}` && host !== `localhost:${portNow()}`) {
+    if (!addressed(host)) {
       return HttpServerResponse.text('Forbidden', { status: 403 });
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -359,12 +398,14 @@ export const listen = (
 ) =>
   Effect.gen(function* () {
     let bound = port;
-    // The Share button's routes, when this process can share (see `ShareSource`).
-    const share = yield* makeShareRoutes(root);
-    const app = yield* makeReportApp(root, () => bound, secret, share);
+    const host = yield* reportHost;
+    // The Share button's routes, when this process can share (see `ShareSource`), and only on
+    // loopback: Cloud sends its ticket to a loopback callback only.
+    const share = isLoopback(host) ? yield* makeShareRoutes(root) : undefined;
+    const app = yield* makeReportApp(root, () => bound, secret, share, host);
     // Requests that arrive before the handler is attached are held.
     const holding = holdingServer();
-    const server = yield* NodeHttpServer.make(() => holding.server, { port, host: REPORT_HOST });
+    const server = yield* NodeHttpServer.make(() => holding.server, { port, host });
     // Runs before the server's own close (finalizers run in reverse): when the handler never got
     // attached, held requests would keep that close waiting for good.
     let released = false;
@@ -380,7 +421,7 @@ export const listen = (
       released = true;
       holding.release();
     });
-    return `http://${REPORT_HOST}:${bound}`;
+    return `http://${urlHost(host)}:${bound}`;
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
 /** How long to wait for whatever holds a port to answer the identity challenge. */
@@ -395,8 +436,9 @@ export const IDENTITY_TIMEOUT = Duration.seconds(2);
 export const servesSameRoot = (port: number, rootId: string, secret: Uint8Array) =>
   Effect.gen(function* () {
     const nonce = yield* randomHex(32);
+    const host = yield* reportHost;
     const answer = yield* HttpClient.get(
-      `http://${REPORT_HOST}:${port}${IDENTITY_PATH}?nonce=${nonce}`,
+      `http://${urlHost(host)}:${port}${IDENTITY_PATH}?nonce=${nonce}`,
     ).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
@@ -449,7 +491,7 @@ export const serveOnPreferredPort = (
   options: {
     readonly fallback?: Effect.Effect<
       string,
-      HttpServerError.ServeError,
+      HttpServerError.ServeError | Failure,
       Scope.Scope | FileSystem.FileSystem | Path.Path
     >;
     readonly probe?: Effect.Effect<boolean>;
@@ -469,7 +511,8 @@ export const serveOnPreferredPort = (
         ? Effect.succeed(false)
         : servesSameRoot(preferred, folder.rootId, secret));
     if (yield* probe) {
-      return { base: `http://${REPORT_HOST}:${preferred}`, on: 'reused' } satisfies Served;
+      const host = yield* reportHost;
+      return { base: `http://${urlHost(host)}:${preferred}`, on: 'reused' } satisfies Served;
     }
     for (let retry = 0; retry < BIND_RETRIES; retry++) {
       const again = yield* bind;
@@ -506,15 +549,23 @@ export const startReportServer = (
     );
   }).pipe(
     Effect.catchTag('ServeError', (error) =>
-      Effect.fail(
-        new Failure({
-          code: ExitCode.Usage,
-          reason: 'serve_failed',
-          message:
-            `Could not serve reports on ${REPORT_HOST}:${options.port ?? 0}` +
-            (options.port ? ' (is the port in use? Try another --port, or leave it out)' : '') +
-            `: ${String(error.cause)}`,
-        }),
+      reportHost.pipe(
+        Effect.flatMap((host) =>
+          Effect.fail(
+            new Failure({
+              code: ExitCode.Usage,
+              reason: 'serve_failed',
+              message:
+                `Could not serve reports on ${urlHost(host)}:${options.port ?? 0}` +
+                (options.port
+                  ? ' (is the port in use? Try another --port, or leave it out)'
+                  : host === REPORT_HOST
+                    ? ''
+                    : ' (check SCREW_BUGS_REPORT_HOST)') +
+                `: ${String(error.cause)}`,
+            }),
+          ),
+        ),
       ),
     ),
     Effect.catchTag('PlatformError', (error) =>
