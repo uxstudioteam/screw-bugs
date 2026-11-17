@@ -3,7 +3,6 @@ import { NodeHttpServer } from '@effect/platform-node';
 import { createServer } from 'node:http';
 import {
   Clock,
-  Config,
   Context,
   DateTime,
   Deferred,
@@ -31,7 +30,7 @@ import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
-import { isLoopback, urlHost } from './report-server.js';
+import { boundAddress, hostSetting, isLoopback, urlHost } from './report-server.js';
 
 /*
  * Signing in to a test account: a headless browser at the app, which a person drives from a web
@@ -57,13 +56,12 @@ export const SIGN_IN_ICON_TIMEOUT = Duration.seconds(3);
 const INPUT_BYTES_MAX = 256 * 1024;
 
 /**
- * `SCREW_BUGS_SIGN_IN_HOST`: the address the sign-in server listens on, and the host in its link.
- * 127.0.0.1 unless set; set it to this machine's tailnet IP or name to sign in from another device.
+ * `SCREW_BUGS_SIGN_IN_HOST`: where the sign-in server listens, and the host in its link.
+ * 127.0.0.1 unless set; set it to this machine's MagicDNS name or tailnet IP to sign in from
+ * another device. Read as `SCREW_BUGS_REPORT_HOST` is (`hostSetting`): never every interface.
  */
-export const signInHost = Config.String('SCREW_BUGS_SIGN_IN_HOST').pipe(
-  Config.map((value) => value.trim()),
-  Config.withDefault('127.0.0.1'),
-  Effect.orDie,
+export const signInHost = Effect.suspend(() =>
+  hostSetting('SCREW_BUGS_SIGN_IN_HOST', 'sign_in_host'),
 );
 
 /** How a sign-in ended. */
@@ -331,14 +329,6 @@ export class SignIns extends Context.Service<
       const open = (request: SignInRequest) =>
         Effect.gen(function* () {
           const host = yield* signInHost;
-          if (host === '' || host === '0.0.0.0' || host === '::')
-            return yield* new Failure({
-              code: ExitCode.Usage,
-              reason: 'sign_in_host',
-              message:
-                `SCREW_BUGS_SIGN_IN_HOST is "${host}"; give one address of this machine, such ` +
-                'as 127.0.0.1 or its tailnet IP, never every interface.',
-            });
           const own = yield* Scope.fork(scope);
           const opened = yield* Effect.gen(function* () {
             const live = yield* browser.signIn(request.url).pipe(
@@ -417,7 +407,15 @@ export class SignIns extends Context.Service<
               ),
             );
             if ('port' in server.address) port = server.address.port;
+            const bound = yield* boundAddress(
+              server.address,
+              host,
+              'SCREW_BUGS_SIGN_IN_HOST',
+              'sign_in_host',
+            );
+            // The host it was set to, and the address that is (a name's IP): both can be opened.
             hosts.add(`${urlHost(host)}:${port}`);
+            hosts.add(`${urlHost(bound)}:${port}`);
             if (isLoopback(host))
               for (const name of ['127.0.0.1', 'localhost', '[::1]']) hosts.add(`${name}:${port}`);
             yield* server.serve(app).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
