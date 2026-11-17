@@ -1,6 +1,7 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Fiber } from 'effect';
+import { Effect, Fiber, FileSystem, Path, Sink, Stream } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
 import {
@@ -8,71 +9,320 @@ import {
   firstFrameAt,
   newSession,
 } from '../src/browser-playwright/page.js';
+import {
+  ffmpegArgs,
+  fits,
+  frameGate,
+  jpegSize,
+  LAST_FRAME_MS,
+  lastFrameTime,
+  matroskaFrame,
+  matroskaHeader,
+  startRecorder,
+  videoRecording,
+  vint,
+} from '../src/browser-playwright/recorder.js';
 
-/**
- * A Playwright browser that cannot record, as when its ffmpeg is gone: a context asked to record
- * fails, one that is not would open. It counts the contexts asked for.
- */
-const browserThatCannotRecord = () => {
-  const asked: Array<{ readonly recorded: boolean }> = [];
+/** The start of a JPEG of `width` x `height`: its start-of-image and baseline frame header. */
+// oxfmt-ignore
+const jpeg = (width: number, height: number, tag = 0) =>
+  Uint8Array.from([
+    // Start of image, then an APP0 segment (holding `tag`) to be skipped.
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, tag, 0x00,
+    // The frame header: its length, precision, height, width and one component.
+    0xff, 0xc0, 0x00, 0x0b, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+    // End of image.
+    0xff, 0xd9,
+  ]);
+
+/** A tab with its context, for a browser whose `newContext` gives it. */
+const fakeTab = () => {
+  const calls: Array<string> = [];
+  const page = {
+    on: () => page,
+    evaluate: async () => undefined,
+    screencast: { start: async () => ({ dispose: async () => undefined }) },
+  };
+  const context = {
+    newPage: async () => page,
+    close: async () => void calls.push('close context'),
+    pages: () => [page],
+  };
   const browser = {
     newContext: async (options: { readonly recordVideo?: unknown }) => {
-      asked.push({ recorded: options.recordVideo !== undefined });
-      if (options.recordVideo !== undefined)
-        throw new Error("Executable doesn't exist at /cache/ffmpeg-1013/ffmpeg-linux");
-      throw new Error('An unrecorded context must not be asked for.');
+      calls.push(
+        `new context${options.recordVideo === undefined ? '' : ' recorded by Playwright'}`,
+      );
+      return context;
     },
     on: () => browser,
   };
-  return { browser: browser as unknown as PlaywrightBrowser, asked };
+  return { browser: browser as unknown as PlaywrightBrowser, page: page as unknown as Page, calls };
 };
 
 describe('a session that cannot be recorded', () => {
-  it.effect('fails, and never runs unrecorded instead', () =>
+  it.effect('fails when ffmpeg cannot start, and never runs unrecorded instead', () =>
     Effect.gen(function* () {
-      const { browser, asked } = browserThatCannotRecord();
-      const error = yield* Effect.scoped(
-        newSession(browser, 'desktop', {
-          dir: '/runs/1/video',
-          path: '/runs/1/video/session-1.webm',
-        }),
-      ).pipe(Effect.flip);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-novideo-' });
+      const { browser, calls } = fakeTab();
+      const video = yield* videoRecording({
+        dir: path.join(dir, 'video'),
+        path: path.join(dir, 'video', 'session-1.webm'),
+        ffmpeg: path.join(dir, 'ffmpeg-1013', 'ffmpeg-linux'),
+      });
+      const error = yield* Effect.scoped(newSession(browser, 'desktop', video)).pipe(Effect.flip);
       expect(error._tag).toBe('PageActionFailed');
       expect(error.message).toContain('could not be recorded as video');
       expect(error.message).toContain('npx screw-bugs doctor');
-      expect(error.message).toContain('ffmpeg-linux');
-      // Only the recorded context was asked for: no second, unrecorded try.
-      expect(asked).toEqual([{ recorded: true }]);
-    }).pipe(Effect.provide(NodeServices.layer)),
+      // One context, not recorded by Playwright, and closed: no second, unrecorded try.
+      expect(calls).toEqual(['new context', 'close context']);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
 describe("the video's first frame", () => {
-  it.effect('lets go of its listener when no frame comes, even while a repaint is stuck', () =>
+  it.effect('gives up when no frame comes, even while a repaint is stuck', () =>
     Effect.gen(function* () {
       const calls: Array<string> = [];
       // A tab that never sends a frame, and whose first repaint never answers.
       const page = {
-        screencast: {
-          start: async () => {
-            calls.push('start');
-            return { dispose: async () => void calls.push('dispose') };
-          },
-        },
         evaluate: (expression: string) => {
           calls.push(`evaluate ${expression}`);
           return new Promise(() => undefined);
         },
       } as unknown as Page;
-      const fiber = yield* Effect.forkChild(firstFrameAt(page));
+      const fiber = yield* Effect.forkChild(firstFrameAt(page, Effect.never));
       yield* TestClock.adjust(FIRST_FRAME_TIMEOUT_MS);
       expect(yield* Fiber.join(fiber)).toBeUndefined();
-      expect(calls[0]).toBe('start');
-      expect(calls.at(-1)).toBe('dispose');
       // Only one repaint was asked for, and only of a blank tab.
-      expect(calls.filter((c) => c.startsWith('evaluate'))).toEqual([
+      expect(calls).toEqual([
         "evaluate location.href === 'about:blank' && (document.documentElement.style.backgroundColor = '#fefefe')",
       ]);
     }),
+  );
+});
+
+describe('reading a frame', () => {
+  it('reads a JPEG’s size from its frame header, past other segments', () => {
+    expect(jpegSize(jpeg(401, 680))).toEqual({ width: 401, height: 680 });
+    expect(jpegSize(jpeg(1206, 2043))).toEqual({ width: 1206, height: 2043 });
+    expect(jpegSize(Uint8Array.from([0xff, 0xd8, 0xff, 0xda, 0, 2]))).toBeUndefined();
+    expect(jpegSize(Uint8Array.from([0x89, 0x50]))).toBeUndefined();
+    expect(jpegSize(jpeg(401, 680).subarray(0, 12))).toBeUndefined();
+  });
+
+  it('keeps frames the size of the video or a little smaller, never larger', () => {
+    const video = { width: 402, height: 680 };
+    expect(fits({ width: 402, height: 680 }, video)).toBe(true);
+    expect(fits({ width: 401, height: 680 }, video)).toBe(true);
+    expect(fits({ width: 1206, height: 2043 }, video)).toBe(false);
+    expect(fits({ width: 403, height: 680 }, video)).toBe(false);
+    expect(fits({ width: 200, height: 340 }, video)).toBe(false);
+  });
+});
+
+describe('which frames go on the video', () => {
+  const size = { width: 401, height: 680 };
+
+  it('times frames from the first kept one, and only ever forward', () => {
+    const gate = frameGate({ width: 402, height: 680 });
+    expect(gate.admit(size, 10_000.4)).toBe(0);
+    expect(gate.first()).toBe(10_000.4);
+    expect(gate.admit(size, 10_040.4)).toBe(40);
+    // Older, or in the same ms: not on the video.
+    expect(gate.admit(size, 10_020)).toBeUndefined();
+    expect(gate.admit(size, 10_040.6)).toBeUndefined();
+    expect(gate.admit(size, 10_080)).toBe(80);
+    expect(gate.at(11_000.4)).toBe(1_000);
+  });
+
+  it('leaves out an oversized or unreadable frame', () => {
+    const gate = frameGate({ width: 402, height: 680 });
+    expect(gate.admit({ width: 1206, height: 2043 }, 1_000)).toBeUndefined();
+    expect(gate.admit(undefined, 1_010)).toBeUndefined();
+    // The video starts at the first frame it keeps.
+    expect(gate.admit(size, 1_020)).toBe(0);
+    expect(gate.first()).toBe(1_020);
+  });
+
+  it('leaves out frames painted while a screenshot was taken, even ones that come after it', () => {
+    const gate = frameGate({ width: 402, height: 680 });
+    expect(gate.admit(size, 1_000)).toBe(0);
+    const taken = gate.hold(1_100);
+    // Painted during the screenshot, while it is being taken.
+    expect(gate.admit(size, 1_150)).toBeUndefined();
+    taken(1_230);
+    // Painted during it, but only come now (as Chromium sends them).
+    expect(gate.admit(size, 1_160)).toBeUndefined();
+    expect(gate.admit(size, 1_230)).toBeUndefined();
+    // Painted after it, or before it.
+    expect(gate.admit(size, 1_240)).toBe(240);
+    const next = gate.hold(2_000);
+    next(2_100);
+    expect(gate.admit(size, 1_990)).toBe(990);
+  });
+
+  it('ends the video on its last frame, shown at least a second, as Playwright does', () => {
+    expect(lastFrameTime(5_000, 200)).toBe(5_000 + LAST_FRAME_MS);
+    expect(lastFrameTime(5_000, 4_000)).toBe(9_000);
+  });
+});
+
+describe('the Matroska stream', () => {
+  const bytes = (text: string) => Uint8Array.from(text.match(/../g)!, (b) => parseInt(b, 16));
+
+  it('sizes elements as EBML does', () => {
+    expect(vint(0)).toEqual(bytes('80'));
+    expect(vint(126)).toEqual(bytes('fe'));
+    expect(vint(127)).toEqual(bytes('407f'));
+    expect(vint(30_000)).toEqual(bytes('207530'));
+  });
+
+  it('starts with an EBML header and an MJPEG track, and puts each frame in a cluster', () => {
+    const header = matroskaHeader();
+    expect(header.subarray(0, 4)).toEqual(bytes('1a45dfa3'));
+    expect(new TextDecoder().decode(header)).toContain('V_MJPEG');
+    const frame = jpeg(401, 680);
+    const cluster = matroskaFrame(1_234, frame);
+    // Cluster, its size, its time (1234 ms), then a key frame block of track 1.
+    expect(cluster.subarray(0, 4)).toEqual(bytes('1f43b675'));
+    expect(cluster.subarray(5, 9)).toEqual(bytes('e78204d2'));
+    expect(cluster.subarray(9, 15)).toEqual(
+      bytes(`a3${(0x80 | (frame.length + 4)).toString(16)}81000080`),
+    );
+    expect(cluster.subarray(15)).toEqual(frame);
+    expect(cluster[4]).toBe(0x80 | (cluster.length - 5));
+  });
+
+  it('asks ffmpeg for what Playwright does: 25 fps VP9 WebM, padded to the video', () => {
+    const args = ffmpegArgs({ width: 402, height: 680 }, '/v/session-1.webm.part').join(' ');
+    expect(args).toContain('-f matroska');
+    expect(args).toContain('-i pipe:0');
+    expect(args).toContain('-r 25');
+    expect(args).toContain('-c:v libvpx-vp9');
+    expect(args).toContain('-vf pad=402:680:0:0:gray,crop=402:680:0:0');
+    expect(args.endsWith('-f webm /v/session-1.webm.part')).toBe(true);
+  });
+});
+
+/**
+ * A tab whose screencast is driven by the test (`send`), and an ffmpeg that keeps what it is
+ * given (`written`) and writes its output file when its input ends.
+ */
+const recorderRig = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-recorder-' });
+  let onFrame: ((frame: { data: Uint8Array; timestamp: number }) => void) | undefined;
+  const page = {
+    screencast: {
+      start: async (options: { onFrame: typeof onFrame }) => {
+        onFrame = options.onFrame;
+        return { dispose: async () => undefined };
+      },
+    },
+  } as unknown as Page;
+  const written: Array<Uint8Array> = [];
+  const spawner = ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      if (command._tag !== 'StandardCommand') return yield* Effect.die('a plain command');
+      const input = command.options.stdin as Stream.Stream<Uint8Array>;
+      const output = String(command.args.at(-1));
+      const done = yield* input.pipe(
+        Stream.runForEach((chunk) => Effect.sync(() => written.push(chunk))),
+        Effect.andThen(fs.writeFileString(output, 'webm')),
+        Effect.orDie,
+        Effect.forkScoped,
+      );
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Fiber.join(done).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+        isRunning: Effect.succeed(true),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    }),
+  );
+  const file = path.join(dir, 'session-1.webm');
+  const recorder = yield* startRecorder(page, {
+    ffmpeg: 'ffmpeg',
+    file,
+    size: { width: 402, height: 680 },
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  /** Frames on the video, as their cluster's time and the JPEG's tag. */
+  const frames = () =>
+    written
+      .filter((chunk) => chunk[0] === 0x1f && chunk[1] === 0x43)
+      .map((chunk) => {
+        const ms = chunk.subarray(7, 5 + 2 + (chunk[6]! & 0x0f));
+        const time = ms.reduce((n, b) => n * 256 + b, 0);
+        return [time, chunk[chunk.length - jpeg(1, 1).length + 6]!] as const;
+      });
+  return {
+    recorder,
+    send: (tag: number, timestamp: number, width = 401, height = 680) =>
+      onFrame!({ data: jpeg(width, height, tag), timestamp }),
+    frames,
+    file,
+    fs,
+  };
+});
+
+describe('recording a session', () => {
+  it.effect(
+    'keeps frames a screenshot disturbed off the video, holds the last one and saves it',
+    () =>
+      Effect.gen(function* () {
+        const rig = yield* recorderRig;
+        yield* TestClock.setTime(10_000);
+        rig.send(1, 10_000);
+        expect(yield* rig.recorder.firstFrame).toBe(10_000);
+        rig.send(2, 10_040);
+        yield* TestClock.setTime(10_100);
+        yield* rig.recorder.hold(
+          Effect.gen(function* () {
+            // A full-size frame and a crisper one, painted while the screenshot is taken.
+            rig.send(3, 10_120, 1206, 2043);
+            yield* TestClock.setTime(10_200);
+          }),
+        );
+        // Painted during the screenshot, come after it.
+        rig.send(4, 10_150);
+        rig.send(5, 10_210);
+        yield* TestClock.setTime(13_000);
+        expect(yield* rig.recorder.finish).toBeUndefined();
+        // Only frames painted outside the screenshot, the last again when the session ended
+        // (as long after it came as the session went on).
+        expect(rig.frames()).toEqual([
+          [0, 1],
+          [40, 2],
+          [210, 5],
+          [210 + (13_000 - 10_200), 5],
+        ]);
+        expect(yield* rig.fs.readFileString(rig.file)).toBe('webm');
+        expect(yield* rig.fs.exists(`${rig.file}.part`)).toBe(false);
+        // Ended once: asked again, it says the same and writes nothing.
+        rig.send(6, 13_100);
+        expect(yield* rig.recorder.finish).toBeUndefined();
+        expect(rig.frames()).toHaveLength(4);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('says there is no video when the tab never showed a frame', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig;
+      expect(yield* rig.recorder.finish).toContain('never showed a frame');
+      expect(yield* rig.fs.exists(rig.file)).toBe(false);
+      expect(yield* rig.fs.exists(`${rig.file}.part`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

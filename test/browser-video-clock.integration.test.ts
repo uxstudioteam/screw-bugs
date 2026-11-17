@@ -3,7 +3,7 @@ import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Path } from 'effect';
 import { newSession } from '../src/browser-playwright/page.js';
 import { found, useFixtureSite } from './browser-fixture.js';
-import { launched, servedPage } from './browser-input.js';
+import { launched, recording, servedPage } from './browser-input.js';
 
 /**
  * Whether the video shows the page red at each of `seconds`, read back by the browser itself
@@ -67,7 +67,7 @@ describe.skipIf(!found)('the video clock in a real browser', () => {
         );
         const pressedAt = yield* Effect.scoped(
           Effect.gen(function* () {
-            const session = yield* newSession(browser, 'desktop', { dir, path: file });
+            const session = yield* newSession(browser, 'desktop', yield* recording(dir, file));
             yield* session.page.goto(url);
             yield* Effect.sleep('800 millis');
             yield* session.page.click({ role: 'button', name: 'Go' });

@@ -1,0 +1,374 @@
+import { type Cause, Clock, Deferred, Effect, Exit, FileSystem, Queue, Stream } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import type { Page } from 'playwright-core';
+
+/**
+ * A session's video, recorded by screw-bugs itself rather than by Playwright's `recordVideo`:
+ * the tab's screencast frames (JPEG, from `page.screencast`) go to Playwright's ffmpeg as
+ * Matroska on its stdin, which writes VP9 WebM at a constant frame rate, as Playwright's own
+ * recorder does (same container, encoder settings, frame times and last frame).
+ *
+ * Two frames are left out, so the video only ever shows the page as it renders on its own:
+ *
+ * - A frame that does not fit the video's size (`fits`). Chromium sends frames at the page's CSS
+ *   size whatever size is asked for, except around a device-pixel capture on an emulated phone,
+ *   where one may come at full device size (3x); Playwright's recorder crops it into the video,
+ *   which shows the page's top left corner magnified for one frame.
+ * - A frame painted while a screenshot is taken (`hold`). Every device-pixel capture (the step
+ *   screenshots) changes how the page renders for a moment: on a phone, text comes out crisper
+ *   and darker, then pale again, a flicker at every step. Such a frame is painted during the
+ *   capture and often only arrives after it, so frames are judged by when they were painted.
+ *
+ * The video then holds the last frame it kept, as for any frame the browser does not send.
+ */
+
+/** Playwright's recorder's frame rate: frames are repeated or dropped to it. */
+export const VIDEO_FPS = 25;
+/** How much smaller than the video a frame may be (Chromium rounds the screencast's size). */
+export const FRAME_SLACK = 4;
+/** How long the video shows its last frame at least, after it came (as in Playwright). */
+export const LAST_FRAME_MS = 1_000;
+/** How long ffmpeg gets to end after it was asked to stop, before it is killed. */
+const FFMPEG_KILL_AFTER = '2 seconds';
+
+export interface FrameSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A JPEG's size, from its first start-of-frame segment; undefined when it has none. */
+export const jpegSize = (bytes: Uint8Array): FrameSize | undefined => {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
+  const u16 = (at: number) => (bytes[at]! << 8) | bytes[at + 1]!;
+  let at = 2;
+  while (at + 3 < bytes.length) {
+    if (bytes[at] !== 0xff) return undefined;
+    const marker = bytes[at + 1]!;
+    // Fill bytes before a marker.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    // Markers without a length.
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      at += 2;
+      continue;
+    }
+    // Start of frame (baseline, progressive and the rest), not DHT, JPG or DAC.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
+      return at + 8 < bytes.length ? { height: u16(at + 5), width: u16(at + 7) } : undefined;
+    // Start of scan or end of image: no frame header came first.
+    if (marker === 0xda || marker === 0xd9) return undefined;
+    at += 2 + u16(at + 2);
+  }
+  return undefined;
+};
+
+/** Whether a frame of `frame`'s size shows the page whole in a video of `video`'s. */
+export const fits = (frame: FrameSize, video: FrameSize): boolean =>
+  frame.width <= video.width &&
+  frame.height <= video.height &&
+  frame.width >= video.width - FRAME_SLACK &&
+  frame.height >= video.height - FRAME_SLACK;
+
+/**
+ * Which frames go on the video, and where: a frame's time on the video is its paint time (epoch
+ * ms) after the first kept frame's, so the video starts at its first frame, as Playwright's does.
+ */
+export const frameGate = (video: FrameSize) => {
+  /** Screenshots being taken (`end` undefined) or taken, by when, in epoch ms. */
+  let holds: Array<{ readonly start: number; end: number | undefined }> = [];
+  let first: number | undefined;
+  let lastMs: number | undefined;
+  const held = (timestamp: number) =>
+    holds.some((h) => timestamp >= h.start && (h.end === undefined || timestamp <= h.end));
+  return {
+    /** A screenshot starts being taken `at`; call the result when it was taken. */
+    hold: (at: number) => {
+      const window = { start: at, end: undefined as number | undefined };
+      holds.push(window);
+      return (end: number) => {
+        window.end = Math.max(end, at);
+      };
+    },
+    /**
+     * The frame's time on the video in ms when it is kept, else undefined: when it does not fit
+     * (`size` undefined is a frame that could not be read), was painted while a screenshot was
+     * taken, or does not come after the last kept frame (the video's frames only go forward).
+     */
+    admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
+      if (size === undefined || !fits(size, video) || held(timestamp)) return undefined;
+      const ms = Math.round(timestamp - (first ?? timestamp));
+      if (lastMs !== undefined && ms <= lastMs) return undefined;
+      first ??= timestamp;
+      lastMs = ms;
+      // A screenshot taken before this frame was painted cannot hold back any later frame.
+      holds = holds.filter((h) => h.end === undefined || h.end >= timestamp);
+      return ms;
+    },
+    /** When the first kept frame was painted, in epoch ms. */
+    first: () => first,
+    /** The time on the video of a frame painted at `timestamp`. */
+    at: (timestamp: number) => Math.round(timestamp - (first ?? timestamp)),
+  };
+};
+export type FrameGate = ReturnType<typeof frameGate>;
+
+/**
+ * When the video's last frame goes again, to end it: as Playwright does, at least `LAST_FRAME_MS`
+ * after it was painted, or as long after as the session went on without a new one.
+ */
+export const lastFrameTime = (paintedAt: number, sinceItCameMs: number): number =>
+  paintedAt + Math.max(sinceItCameMs, LAST_FRAME_MS);
+
+// Matroska (EBML) as Playwright's recorder writes it: one MJPEG track whose frames each come in
+// a cluster of their own with its time in ms.
+const hex = (text: string) => Uint8Array.from(text.match(/../g)!, (b) => Number.parseInt(b, 16));
+const concat = (parts: ReadonlyArray<Uint8Array>) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+};
+/** EBML's variable-length size. */
+export const vint = (value: number): Uint8Array => {
+  let length = 1;
+  while (value >= 2 ** (7 * length) - 1) length++;
+  const out = new Uint8Array(length);
+  let v = value;
+  for (let i = length - 1; i >= 0; i--) {
+    out[i] = v & 0xff;
+    v = Math.floor(v / 256);
+  }
+  out[0]! |= 1 << (8 - length);
+  return out;
+};
+const uint = (value: number): Uint8Array => {
+  const bytes: Array<number> = [];
+  for (let v = value; v > 0; v = Math.floor(v / 256)) bytes.unshift(v & 0xff);
+  return Uint8Array.from(bytes.length === 0 ? [0] : bytes);
+};
+const text = (value: string) => new TextEncoder().encode(value);
+const element = (id: string, payload: Uint8Array) =>
+  concat([hex(id), vint(payload.length), payload]);
+
+/** The stream's start: its EBML header, a segment of unknown size, its info and its track. */
+export const matroskaHeader = (): Uint8Array =>
+  concat([
+    element(
+      '1A45DFA3',
+      concat([
+        element('4286', uint(1)),
+        element('42F7', uint(1)),
+        element('42F2', uint(4)),
+        element('42F3', uint(8)),
+        element('4282', text('matroska')),
+        element('4287', uint(4)),
+        element('4285', uint(2)),
+      ]),
+    ),
+    hex('18538067'),
+    Uint8Array.from([1, 255, 255, 255, 255, 255, 255, 255]),
+    // Times in ms.
+    element(
+      '1549A966',
+      concat([
+        element('2AD7B1', uint(1_000_000)),
+        element('4D80', text('screw-bugs')),
+        element('5741', text('screw-bugs')),
+      ]),
+    ),
+    element(
+      '1654AE6B',
+      element(
+        'AE',
+        concat([
+          element('D7', uint(1)),
+          element('73C5', uint(1)),
+          element('83', uint(1)),
+          element('9C', uint(0)),
+          element('86', text('V_MJPEG')),
+          // Required, but each JPEG gives its own size; 1x1 as Playwright, which found that a
+          // larger one can make ffmpeg read a short progressive JPEG as an interlaced field.
+          element('E0', concat([element('B0', uint(1)), element('BA', uint(1))])),
+        ]),
+      ),
+    ),
+  ]);
+
+/** One frame: a cluster at `ms` holding it as a key frame of track 1. */
+export const matroskaFrame = (ms: number, jpeg: Uint8Array): Uint8Array => {
+  const block = concat([hex('A3'), vint(4 + jpeg.length), vint(1), Uint8Array.from([0, 0, 0x80])]);
+  const timestamp = element('E7', uint(ms));
+  return concat([
+    hex('1F43B675'),
+    vint(timestamp.length + block.length + jpeg.length),
+    timestamp,
+    block,
+    jpeg,
+  ]);
+};
+
+/** Playwright's ffmpeg arguments for its recorder, writing WebM to `file`. */
+export const ffmpegArgs = (size: FrameSize, file: string): ReadonlyArray<string> => {
+  const { width: w, height: h } = size;
+  const pixelRateScale = Math.max(1, (w * h * VIDEO_FPS) / (800 * 450 * 25));
+  const threads = Math.min(8, Math.ceil(pixelRateScale / 4));
+  return [
+    '-loglevel error -nostdin',
+    '-f matroska -fpsprobesize 0 -probesize 32 -analyzeduration 0 -i pipe:0',
+    `-y -an -r ${VIDEO_FPS}`,
+    '-c:v libvpx-vp9 -qmin 0 -qmax 50 -crf 8 -deadline realtime -cpu-used 8 -lag-in-frames 0',
+    `-b:v ${Math.round(pixelRateScale * 1000)}k -threads ${threads}`,
+    `-tile-columns ${Math.ceil(Math.log2(threads))} -row-mt 1`,
+    // A frame a little smaller than the video (see `FRAME_SLACK`) is padded, as Playwright does.
+    `-vf pad=${w}:${h}:0:0:gray,crop=${w}:${h}:0:0`,
+    '-f webm',
+  ]
+    .flatMap((options) => options.split(' '))
+    .concat(file);
+};
+
+export interface Recorder {
+  /** When the first frame on the video was painted, in epoch ms; waits for it. */
+  readonly firstFrame: Effect.Effect<number>;
+  /** Runs `effect` (a screenshot) keeping the frames painted meanwhile off the video. */
+  readonly hold: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /**
+   * Ends the video and saves it at its path: why it could not be, else undefined. Call once the
+   * tab is closed, so no frame comes after. Only the first call ends it; later ones say the same.
+   */
+  readonly finish: Effect.Effect<string | undefined>;
+}
+
+/**
+ * Records `page`'s video into `file` (a `.webm`) with the ffmpeg at `ffmpeg`, at `size` (see
+ * `videoSize`). Written to a file beside it first and moved there by `finish`, so a run whose
+ * process dies leaves no half-written video where a video is looked for. Fails when ffmpeg or
+ * the screencast cannot start; with the scope, ffmpeg and the screencast are stopped.
+ */
+export const startRecorder = (
+  page: Page,
+  options: { readonly ffmpeg: string; readonly file: string; readonly size: FrameSize },
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
+    const partial = `${options.file}.part`;
+    const gate = frameGate(options.size);
+    const queue = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+    const first = yield* Deferred.make<number>();
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(options.ffmpeg, [...ffmpegArgs(options.size, partial)], {
+        stdin: Stream.fromQueue(queue),
+        stdout: 'ignore',
+        stderr: 'ignore',
+        forceKillAfter: FFMPEG_KILL_AFTER,
+      }),
+    );
+    // Once ffmpeg has ended, frames are no longer queued for it.
+    const exited = yield* Deferred.make<number | string>();
+    yield* handle.exitCode.pipe(
+      Effect.map(Number),
+      Effect.catch((error) => Effect.succeed(error.message)),
+      Effect.tap((code) => Deferred.succeed(exited, code)),
+      Effect.andThen(Queue.shutdown(queue)),
+      Effect.forkScoped,
+    );
+    Queue.offerUnsafe(queue, matroskaHeader());
+
+    let ended = false;
+    let last: { readonly jpeg: Uint8Array; readonly paintedAt: number; came: number } | undefined;
+    // Boundary: Playwright hands frames to a callback. It only queues them.
+    const onFrame = ({
+      data,
+      timestamp,
+    }: {
+      readonly data: Uint8Array;
+      readonly timestamp: number;
+    }) => {
+      if (ended) return;
+      const ms = gate.admit(jpegSize(data), timestamp);
+      if (ms === undefined) return;
+      Queue.offerUnsafe(queue, matroskaFrame(ms, data));
+      last = { jpeg: data, paintedAt: timestamp, came: clock.currentTimeMillisUnsafe() };
+      Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
+    };
+    yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => page.screencast.start({ size: options.size, onFrame }),
+        catch: (error) =>
+          new Error(`the screencast did not start: ${String(error).split('\n')[0]}`),
+      }),
+      (listening) =>
+        Effect.tryPromise(() => listening.dispose()).pipe(
+          Effect.timeoutOption('2 seconds'),
+          Effect.ignore,
+        ),
+    );
+
+    const finish = yield* Effect.cached(
+      Effect.gen(function* () {
+        ended = true;
+        const now = yield* Clock.currentTimeMillis;
+        if (last !== undefined)
+          Queue.offerUnsafe(
+            queue,
+            matroskaFrame(gate.at(lastFrameTime(last.paintedAt, now - last.came)), last.jpeg),
+          );
+        yield* Queue.end(queue);
+        const code = yield* Deferred.await(exited);
+        if (last === undefined) {
+          yield* fs.remove(partial).pipe(Effect.ignore);
+          return 'The tab never showed a frame, so there is no video.';
+        }
+        if (code !== 0) {
+          yield* fs.remove(partial).pipe(Effect.ignore);
+          return `The video could not be saved: ffmpeg ${typeof code === 'number' ? `ended with code ${code}` : `failed: ${code}`}.`;
+        }
+        return yield* fs.rename(partial, options.file).pipe(
+          Effect.as(undefined),
+          Effect.catch((error) => Effect.succeed(`The video could not be saved: ${error.message}`)),
+        );
+      }),
+    );
+
+    return {
+      firstFrame: Deferred.await(first),
+      hold: (effect) =>
+        Effect.acquireUseRelease(
+          Clock.currentTimeMillis.pipe(Effect.map(gate.hold)),
+          () => effect,
+          (release) => Clock.currentTimeMillis.pipe(Effect.map(release)),
+        ),
+      finish,
+    } satisfies Recorder;
+  });
+
+/**
+ * How a session with a video at `path` (in the folder `dir`, made when missing) is recorded with
+ * the ffmpeg at `ffmpeg`, on the platform this runs on.
+ */
+export const videoRecording = (video: {
+  readonly dir: string;
+  readonly path: string;
+  readonly ffmpeg: string;
+}) =>
+  Effect.gen(function* () {
+    const platform = yield* Effect.context<
+      FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
+    >();
+    return {
+      path: video.path,
+      record: (page: Page, size: FrameSize) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(video.dir, { recursive: true });
+          return yield* startRecorder(page, { ffmpeg: video.ffmpeg, file: video.path, size });
+        }).pipe(Effect.provideContext(platform)),
+    };
+  });

@@ -1,7 +1,9 @@
 import { expect } from '@effect/vitest';
 import { Effect } from 'effect';
 import { type Browser as Chromium, chromium } from 'playwright-core';
+import { findFfmpeg } from '../src/browser-playwright/launch.js';
 import { newSession, widgetAtOrigin } from '../src/browser-playwright/page.js';
+import { videoRecording } from '../src/browser-playwright/recorder.js';
 import { type ActionTrace, type PageActionFailed } from '../src/core/index.js';
 import { type Point } from '../src/schema/index.js';
 import { fixtureUrl, pages } from './browser-fixture.js';
@@ -47,6 +49,10 @@ export const GOT = `<script>(() => {
   const intersection = new IntersectionObserver((entries) => { for (const e of entries) seen.intersection.push([name(e.target), e.isIntersecting]) });
   for (const e of document.querySelectorAll('*')) { resize.observe(e); intersection.observe(e) }
 })()</script>`;
+
+/** A session's video at `path` in `dir`, recorded with Playwright's ffmpeg (which must be there). */
+export const recording = (dir: string, path: string) =>
+  findFfmpeg.pipe(Effect.flatMap((ffmpeg) => videoRecording({ dir, path, ffmpeg: ffmpeg.path! })));
 
 /** A real browser: the installed Chrome, else Playwright's own. Boundary: Playwright promises. */
 export const launched = Effect.acquireRelease(
