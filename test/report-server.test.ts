@@ -289,7 +289,14 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(yield* ok({})).toBe('127.0.0.1');
       expect(yield* ok({ SCREW_BUGS_REPORT_HOST: ' 100.64.0.7 ' })).toBe('100.64.0.7');
       expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '[fd7a::1]' })).toBe('fd7a::1');
-      for (const every of ['0.0.0.0', '::', '[::]']) {
+      // As a browser writes it, so links and the Host check agree.
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: 'FD7A:115c:a1e0:0:0:0:0:1' })).toBe(
+        'fd7a:115c:a1e0::1',
+      );
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: 'LocalHost' })).toBe('localhost');
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: 'a b' })).toBe('report_host');
+      expect(yield* ok({ SCREW_BUGS_REPORT_HOST: '100.64.0.7:80' })).toBe('report_host');
+      for (const every of ['0.0.0.0', '::', '[::]', '0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0']) {
         expect(yield* ok({ SCREW_BUGS_REPORT_HOST: every })).toBe('report_host');
       }
     }),
@@ -339,6 +346,24 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         }),
       );
       expect(loopbackName.status).toBe(403);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('links an IPv6 address as browsers write it, and answers them', () =>
+    Effect.gen(function* () {
+      const free = yield* NodeHttpServer.make(createServer, { port: 0, host: '::1' }).pipe(
+        Effect.scoped,
+        Effect.option,
+      );
+      if (Option.isNone(free)) return; // No IPv6 loopback here.
+      const { runs } = yield* project;
+      const env = { SCREW_BUGS_REPORT_HOST: '0:0:0:0:0:0:0:1' };
+      const base = yield* listen(runs, 0).pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      );
+      expect(base).toMatch(/^http:\/\/\[::1\]:\d+$/);
+      const client = yield* HttpClient.HttpClient;
+      expect((yield* client.get(`${base}/job-1/report.html`)).status).toBe(200);
     }).pipe(Effect.scoped),
   );
 
