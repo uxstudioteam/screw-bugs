@@ -27,8 +27,9 @@ All code must:
   `NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
-  `src/browser-playwright/input.ts`) are plain browser code, and so is the live view's script
-  (`SIGN_IN_SCRIPT` in `src/report/sign-in.ts`), which runs in the person's own browser.
+  `src/browser-playwright/input.ts`) are plain browser code, and so are the live view's script
+  (`SIGN_IN_SCRIPT` in `src/report/sign-in.ts`) and the share pages' (`SHARE_PAGE_SCRIPT` in
+  `src/report/share-page.ts`), which run in the person's own browser.
 
 ## Module boundaries
 
@@ -136,7 +137,8 @@ All code must:
   it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin
   or none goes ahead; one without it (browsers send it only to trustworthy origins, so not to an
   `http:` tailnet address) only shows "Share this run on Screw Bugs Cloud?", whose form posts the
-  start, taken only with this server's own `Origin` (the only POST the server takes). The share
+  start, taken only with this server's own `Origin` (one of the two POSTs the server takes; the
+  other is the upload page's WebP screenshots, below). The share
   pages (`renderSharePage`, in the reports' look) send `frame-ancestors 'none'`; their one script, allowed by its
   hash, keeps the theme, copies the pairing code and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
   localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
@@ -147,6 +149,15 @@ All code must:
   it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
   (`scrubBundle`). No agent, MCP or CLI path shares; `share` stays unimplemented.
+  Up to `UPLOAD_CONCURRENCY` files go up at a time. The upload's page (`renderSharePage` with
+  `follow`, the same script) follows the upload live and shows the file going up. Before the share
+  starts on Cloud, that page re-encodes the PNG screenshots the ledger describes as WebP at their
+  own size (at most `WEBP_MAX_SIDE` on a side) and hands them back (POST, `image/webp`, with this
+  server's own `Origin` and no other `Sec-Fetch-Site` than same-origin, only while the share
+  prepares); the server takes one only when it is a whole WebP of the
+  screenshot's exact size and smaller, and the share holds it as `<name>.webp` (`renameFiles`).
+  The upload never depends on the page: whatever it has not handed back by `ENCODE_FIRST_WAIT`,
+  `ENCODE_IDLE` or `ENCODE_WINDOW` goes up as the original PNG, also with the tab closed.
 - Wherever a reply gives the report, the run's `walkthrough.html` follows on its own line the
   same way (its URL, else its path), when the run has one, and the reply's sentence names it as
   where to watch the run (`submit_findings`: `…; the report now shows them, and walkthrough.html

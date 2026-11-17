@@ -194,3 +194,129 @@ export const scrubBundle = (bundle: ReportBundle): ReportBundle => {
   // Only strings change, so the result keeps the bundle's shape.
   return scrubStrings(typed) as ReportBundle;
 };
+
+/*
+ * Smaller screenshots for a share: the person's browser re-encodes PNG screenshots as WebP at
+ * their own size (see `src/cli/share.ts`), and the share holds the WebP in its place, under the
+ * same path with `.webp`. Only screenshots the ledger describes (`shots`) and annotated copies
+ * change: older runs without `shots` name their screenshots by `.png` endings the report reads.
+ */
+
+/** The screenshots of `bundle` a share may hold as WebP instead: its PNGs, of `shareFiles`. */
+export const encodableFiles = (bundle: ReportBundle): ReadonlySet<string> => {
+  const paths = new Set<string>();
+  for (const entry of bundle.ledger.cases)
+    for (const shot of entry.shots ?? []) paths.add(shot.path);
+  for (const path of Object.values(bundle.annotated ?? {})) paths.add(path);
+  return new Set([...paths].filter((path) => shareable(path) && /\.png$/i.test(path)));
+};
+
+/** Where the WebP of the screenshot at `path` goes: the same path, ending `.webp`. */
+export const webpPath = (path: string): string => path.replace(/\.png$/i, '.webp');
+
+/**
+ * `bundle` with its file paths changed as `renames` says (old path to new), wherever the bundle
+ * names them: each case's evidence, their names and shots, and the annotated copies.
+ */
+export const renameFiles = (
+  bundle: ReportBundle,
+  renames: ReadonlyMap<string, string>,
+): ReportBundle => {
+  if (renames.size === 0) return bundle;
+  const to = (path: string) => renames.get(path) ?? path;
+  return {
+    ...bundle,
+    ledger: {
+      ...bundle.ledger,
+      cases: bundle.ledger.cases.map((entry) => ({
+        ...entry,
+        evidence: entry.evidence.map(to),
+        ...(entry.evidenceNames === undefined
+          ? {}
+          : {
+              evidenceNames: Object.fromEntries(
+                Object.entries(entry.evidenceNames).map(([path, name]) => [to(path), name]),
+              ),
+            }),
+        ...(entry.shots === undefined
+          ? {}
+          : { shots: entry.shots.map((shot) => ({ ...shot, path: to(shot.path) })) }),
+      })),
+    },
+    ...(bundle.annotated === undefined
+      ? {}
+      : {
+          annotated: Object.fromEntries(
+            Object.entries(bundle.annotated).map(([id, path]) => [id, to(path)]),
+          ),
+        }),
+  };
+};
+
+/** An image's size in pixels. */
+export interface PixelSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+const ascii = (bytes: Uint8Array, at: number, text: string) =>
+  [...text].every((char, i) => bytes[at + i] === char.charCodeAt(0));
+
+const u32be = (bytes: Uint8Array, at: number) =>
+  ((bytes[at]! << 24) | (bytes[at + 1]! << 16) | (bytes[at + 2]! << 8) | bytes[at + 3]!) >>> 0;
+
+const u32le = (bytes: Uint8Array, at: number) =>
+  (bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16) | (bytes[at + 3]! << 24)) >>> 0;
+
+/**
+ * The most pixels a WebP image has on a side. A browser asked to encode a taller screenshot (a
+ * long full-page one) gives a cut-down image, so such screenshots are never offered.
+ */
+export const WEBP_MAX_SIDE = 16383;
+
+/** How many bytes of a PNG `pngSize` reads: the signature and the IHDR chunk's size fields. */
+export const PNG_HEADER_BYTES = 24;
+
+/** The size of the PNG whose first bytes are `bytes`, or undefined for anything else. */
+export const pngSize = (bytes: Uint8Array): PixelSize | undefined => {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length < PNG_HEADER_BYTES || !signature.every((byte, i) => bytes[i] === byte))
+    return undefined;
+  if (!ascii(bytes, 12, 'IHDR')) return undefined;
+  const width = u32be(bytes, 16);
+  const height = u32be(bytes, 20);
+  return width > 0 && height > 0 ? { width, height } : undefined;
+};
+
+/**
+ * The size of the WebP file `bytes`, or undefined unless it is one whole: a RIFF `WEBP` container
+ * whose length is the file's, holding a lossy (`VP8 `), lossless (`VP8L`) or extended (`VP8X`)
+ * image.
+ */
+export const webpSize = (bytes: Uint8Array): PixelSize | undefined => {
+  if (bytes.length < 30 || !ascii(bytes, 0, 'RIFF') || !ascii(bytes, 8, 'WEBP')) return undefined;
+  if (u32le(bytes, 4) + 8 !== bytes.length) return undefined;
+  const size = (width: number, height: number) =>
+    width > 0 && height > 0 ? { width, height } : undefined;
+  if (ascii(bytes, 12, 'VP8 ')) {
+    // A key frame's start code, then 14 bits each of width and height (2 bits of scale above).
+    if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return undefined;
+    return size(
+      (bytes[26]! | (bytes[27]! << 8)) & 0x3fff,
+      (bytes[28]! | (bytes[29]! << 8)) & 0x3fff,
+    );
+  }
+  if (ascii(bytes, 12, 'VP8L')) {
+    // A signature byte, then 14 bits each of width - 1 and height - 1.
+    if (bytes[20] !== 0x2f) return undefined;
+    const bits = u32le(bytes, 21);
+    return size((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+  }
+  if (ascii(bytes, 12, 'VP8X')) {
+    // 24 bits each of canvas width - 1 and height - 1.
+    const width = (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16)) + 1;
+    const height = (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16)) + 1;
+    return size(width, height);
+  }
+  return undefined;
+};
