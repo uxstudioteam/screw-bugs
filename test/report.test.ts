@@ -913,7 +913,7 @@ describe('investigation report', () => {
       ),
     );
     // A stretch past the end of the case being looped starts the case again instead.
-    expect(REPORT_SCRIPT).toContain('if(t<x[1]&&to>=x[1]-0.03)to=x[0]');
+    expect(REPORT_SCRIPT).toContain('if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0]');
     // A run where nothing stood idle has no switch.
     const busy = renderHtmlReport(reportBundleOf(job, { ...ledger, sessions: [] }));
     expect(busy).not.toContain('id="rp-skip"');
