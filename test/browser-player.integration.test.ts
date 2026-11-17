@@ -410,16 +410,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           await page.locator('#rp-controls .play').click();
-          // The case loops; nothing past its end ever plays.
-          let latest = 0;
-          const end = performance.now() + 2000;
-          while (performance.now() < end) {
-            latest = Math.max(
-              latest,
-              await page.evaluate<number>(`document.getElementById('rp-video').currentTime`),
-            );
-            await page.waitForTimeout(20);
-          }
+          // The case loops: it reaches its end, then starts again, never skipping to 3.7 s.
+          const time = `document.getElementById('rp-video').currentTime`;
+          await until<number>(page, time, (t) => t >= 1.8);
+          const looped = await until<number>(page, time, (t) => t < 1 || t > 3);
           const title = await page.evaluate<string>(
             `document.querySelector('#rp-now .np-title').textContent`,
           );
@@ -437,15 +431,12 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             };
             requestAnimationFrame(look);
           })`);
-          await page.waitForTimeout(150);
-          const after = await page.evaluate<number>(
-            `document.getElementById('rp-video').currentTime`,
-          );
-          return { errors, latest, title, paused, before, after };
+          const after = await until<number>(page, time, (t) => t < 1 || t > 3);
+          return { errors, looped, title, paused, before, after };
         });
         expect(result.errors).toEqual([]);
         expect(result.paused).toBe(false);
-        expect(result.latest).toBeLessThan(2);
+        expect(result.looped).toBeLessThan(1);
         expect(result.title).toBe('First');
         expect(result.before).toBeLessThan(1.97);
         expect(result.after).toBeLessThan(1);
