@@ -24,7 +24,14 @@ import {
   HttpServerResponse,
 } from 'effect/http';
 import { Engine, scrubBundle, shareable, shareFiles } from '../core/index.js';
-import { base64, hex, SHARE_START_PATH, sha256 } from '../report/index.js';
+import {
+  base64,
+  hex,
+  renderSharePage,
+  SHARE_START_PATH,
+  sha256,
+  sharePageCsp,
+} from '../report/index.js';
 import {
   CompletedShare,
   CreatedShare,
@@ -165,22 +172,13 @@ interface Pending {
 /** Why a share failed, in one sentence for the person who clicked Share. */
 class ShareFailed extends Data.TaggedError('ShareFailed')<{ readonly message: string }> {}
 
-const escapeHtml = (text: string) =>
-  text.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
-  );
-
 /**
- * The pages these routes answer with: no script, nothing loaded, inline styles only, never in a
- * frame (a page that shows a pairing code must not be shown inside another site's page). A page
- * with a form may post it to this server, then follow its redirect to `cloud` (`formTo`).
+ * A page of these routes (`renderSharePage`: the reports' look, one card), `text` plain text. A
+ * status of 400 or more shows as a failure. With `code`, `refresh` is how often it checks whether
+ * the code was used. A page with a form sends its origin as its referrer, so its post carries this
+ * server's `Origin` (`no-referrer` would make it `null`), and may follow the post's redirect to
+ * `form.cloud`. No page is ever shown in a frame.
  */
-const pageCsp = (formTo?: string) =>
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; " +
-  (formTo === undefined ? "form-action 'none'" : `form-action 'self' ${formTo}`);
-
-/** A small page of its own (`text` is plain text), reloading itself every `refresh` seconds. */
 export const sharePage = (
   title: string,
   text: string,
@@ -188,58 +186,51 @@ export const sharePage = (
     readonly status?: number;
     readonly refresh?: number;
     readonly back?: string | undefined;
-    /** A pairing code to show large, under the text. */
+    /** A pairing code to show large, with a Copy button. */
     readonly code?: string;
-    /** A link to open in a new tab, under the text. */
+    /** A link to open in a new tab, as the main button. */
     readonly link?: { readonly href: string; readonly text: string };
-    /**
-     * A button that posts to `action` on this server, which may then redirect to `cloud`. The page
-     * then sends its origin as its referrer, so the post carries this server's `Origin`.
-     */
+    /** A button that posts to `action` on this server, which may then redirect to `cloud`. */
     readonly form?: {
       readonly action: string;
       readonly label: string;
       readonly cloud: string;
     };
   } = {},
-) =>
-  HttpServerResponse.text(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-      `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-      (options.refresh === undefined
-        ? ''
-        : `<meta http-equiv="refresh" content="${options.refresh}">`) +
-      `<title>${escapeHtml(title)}</title><style>` +
-      'body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:15vh auto;padding:0 16px;' +
-      'color:#1d211c;background:#fff}h1{font-size:20px}a{color:inherit}' +
-      '.code{font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.08em;margin:24px 0}' +
-      '@media (prefers-color-scheme: dark){body{color:#eceeec;background:#111210}}' +
-      `</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>` +
-      (options.code === undefined ? '' : `<p class="code">${escapeHtml(options.code)}</p>`) +
-      (options.link === undefined
-        ? ''
-        : `<p><a href="${escapeHtml(options.link.href)}" target="_blank" rel="noopener noreferrer">` +
-          `${escapeHtml(options.link.text)}</a></p>`) +
-      (options.form === undefined
-        ? ''
-        : `<form method="post" action="${escapeHtml(options.form.action)}">` +
-          `<button type="submit">${escapeHtml(options.form.label)}</button></form>`) +
-      (options.back === undefined
-        ? ''
-        : `<p><a href="${escapeHtml(options.back)}">Back to the report</a></p>`) +
-      '</body></html>',
+) => {
+  const status = options.status ?? 200;
+  return HttpServerResponse.text(
+    renderSharePage({
+      title,
+      text,
+      failed: status >= 400,
+      ...(options.code === undefined
+        ? options.refresh === undefined
+          ? {}
+          : { refresh: options.refresh }
+        : {
+            code: options.code,
+            ...(options.refresh === undefined ? {} : { wait: options.refresh }),
+          }),
+      ...(options.link === undefined ? {} : { link: options.link }),
+      ...(options.form === undefined
+        ? {}
+        : { form: { action: options.form.action, label: options.form.label } }),
+      ...(options.back === undefined ? {} : { back: options.back }),
+    }),
     {
-      status: options.status ?? 200,
+      status,
       contentType: 'text/html; charset=utf-8',
       headers: {
-        'content-security-policy': pageCsp(options.form?.cloud),
+        'content-security-policy': sharePageCsp(options.form?.cloud),
         'cache-control': 'no-store',
-        // `no-referrer` would make a form's post send `Origin: null`.
         'referrer-policy': options.form === undefined ? 'no-referrer' : 'same-origin',
         'x-frame-options': 'DENY',
+        'x-content-type-options': 'nosniff',
       },
     },
   );
+};
 
 const redirect = (location: string) =>
   HttpServerResponse.redirect(location, {

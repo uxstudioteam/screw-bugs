@@ -14,7 +14,8 @@ All notable changes to screw-bugs are listed here. The format follows
   One address, never every interface. The Share button works there too, after asking "Share this
   run?": as `stripe login` does, the report shows a pairing code, you type it on screwbugs.dev, and
   the report server fetches the upload ticket from Cloud (on 127.0.0.1 it still uses Cloud's
-  callback, with no code).
+  callback, with no code). The Share pages now look like the reports (their menu bar, theme and
+  type), and the pairing code has a Copy button.
 
 - A `hover` step: `{ "action": "hover", "target": … }` moves the pointer over an element (frames
   included), so the page's own `:hover` styles and `mouseover`/`mouseenter` handlers run, for
