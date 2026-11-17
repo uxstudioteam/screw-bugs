@@ -51,6 +51,7 @@ import {
   offered,
   own,
   PNG,
+  riffWebp,
   settle,
   settleClaims,
   settleTicking,
@@ -58,6 +59,9 @@ import {
   tick,
   TICKET,
   VIDEO,
+  vp8,
+  vp8l,
+  vp8x,
   withShots,
 } from './share-fixture.js';
 
@@ -544,7 +548,7 @@ describe('smaller screenshots', () => {
     });
     expect(pngSize(PNG)).toBeUndefined();
     for (const kind of ['VP8 ', 'VP8L', 'VP8X'] as const)
-      expect(webpSize(fakeWebp(1280, 4130, 40, kind))).toEqual({
+      expect(webpSize(fakeWebp(1280, 4130, 60, kind))).toEqual({
         width: 1280,
         height: 4130,
       });
@@ -552,6 +556,53 @@ describe('smaller screenshots', () => {
     expect(webpSize(fakeWebp(4, 3, 40).subarray(0, 39))).toBeUndefined();
     expect(webpSize(Uint8Array.from([...fakeWebp(4, 3, 40), 0]))).toBeUndefined();
     expect(webpSize(fakePng(4, 3, 40))).toBeUndefined();
+    expect(fakeWebp(4, 3, 60).length).toBe(60);
+    // A header with no image, an image with no data, and chunks that do not fill the file.
+    expect(webpSize(riffWebp([['VP8X', vp8x(4, 3)]]))).toBeUndefined();
+    expect(webpSize(riffWebp([['VP8L', vp8l(4, 3, 5)]]))).toBeUndefined();
+    expect(webpSize(riffWebp([['VP8 ', vp8(4, 3, 10)]]))).toBeUndefined();
+    const cut = riffWebp([['VP8L', vp8l(4, 3, 12)]]);
+    cut[16] = 200;
+    expect(webpSize(cut)).toBeUndefined();
+    expect(
+      webpSize(Uint8Array.from([...cut.subarray(0, 4), 30, 0, 0, 0, ...cut.subarray(8)])),
+    ).toBeUndefined();
+    // A canvas of another size than its image, an animation, and two images.
+    expect(
+      webpSize(
+        riffWebp([
+          ['VP8X', vp8x(8, 6)],
+          ['VP8L', vp8l(4, 3)],
+        ]),
+      ),
+    ).toBeUndefined();
+    expect(
+      webpSize(
+        riffWebp([
+          ['VP8X', vp8x(4, 3, 0x02)],
+          ['VP8L', vp8l(4, 3)],
+        ]),
+      ),
+    ).toBeUndefined();
+    expect(
+      webpSize(
+        riffWebp([
+          ['VP8L', vp8l(4, 3)],
+          ['VP8L', vp8l(4, 3)],
+        ]),
+      ),
+    ).toBeUndefined();
+    // Other chunks around one image are fine, padded to an even length.
+    expect(
+      webpSize(
+        riffWebp([
+          ['VP8X', vp8x(4, 3, 0x10)],
+          ['ALPH', new Uint8Array(3)],
+          ['VP8 ', vp8(4, 3)],
+          ['EXIF', new Uint8Array(1)],
+        ]),
+      ),
+    ).toEqual({ width: 4, height: 3 });
   });
 
   it('offers only screenshots the ledger describes, and renames them everywhere', () => {

@@ -389,33 +389,71 @@ export const fakePng = (width: number, height: number, length: number) => {
   return bytes;
 };
 
-/** A WebP container of `width` × `height` of the given kind, `length` bytes long in all. */
+/** A RIFF `WEBP` file of `chunks` (kind and data), each padded to an even length. */
+export const riffWebp = (chunks: ReadonlyArray<readonly [string, Uint8Array]>) => {
+  const parts: Array<number> = [];
+  const text = (value: string) => parts.push(...new TextEncoder().encode(value));
+  const u32 = (value: number) =>
+    parts.push(value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >>> 24) & 0xff);
+  for (const [kind, data] of chunks) {
+    text(kind);
+    u32(data.length);
+    parts.push(...data);
+    if (data.length % 2 === 1) parts.push(0);
+  }
+  const body = parts.splice(0);
+  text('RIFF');
+  u32(body.length + 4);
+  text('WEBP');
+  return Uint8Array.from([...parts, ...body]);
+};
+
+/** The data of a VP8L (lossless) image chunk of `width` × `height`, `length` bytes long. */
+export const vp8l = (width: number, height: number, length = 12) => {
+  const data = new Uint8Array(length);
+  data[0] = 0x2f;
+  new DataView(data.buffer).setUint32(1, (width - 1) | ((height - 1) << 14), true);
+  return data;
+};
+
+/** The data of a VP8 (lossy) key frame chunk of `width` × `height`, `length` bytes long. */
+export const vp8 = (width: number, height: number, length = 16) => {
+  const data = new Uint8Array(length);
+  data.set([0x9d, 0x01, 0x2a], 3);
+  new DataView(data.buffer).setUint16(6, width, true);
+  new DataView(data.buffer).setUint16(8, height, true);
+  return data;
+};
+
+/** The data of a VP8X (extended) header chunk with a canvas of `width` × `height`. */
+export const vp8x = (width: number, height: number, flags = 0) =>
+  Uint8Array.from([
+    flags,
+    0,
+    0,
+    0,
+    (width - 1) & 0xff,
+    ((width - 1) >> 8) & 0xff,
+    (width - 1) >> 16,
+    (height - 1) & 0xff,
+    ((height - 1) >> 8) & 0xff,
+    (height - 1) >> 16,
+  ]);
+
+/** A whole WebP of `width` × `height` of the given kind, `length` (even) bytes long in all. */
 export const fakeWebp = (
   width: number,
   height: number,
   length = 40,
   kind: 'VP8 ' | 'VP8L' | 'VP8X' = 'VP8L',
 ) => {
-  const bytes = new Uint8Array(length);
-  const view = new DataView(bytes.buffer);
-  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at);
-  text(0, 'RIFF');
-  view.setUint32(4, length - 8, true);
-  text(8, 'WEBP');
-  text(12, kind);
-  view.setUint32(16, length - 20, true);
-  if (kind === 'VP8L') {
-    bytes[20] = 0x2f;
-    view.setUint32(21, (width - 1) | ((height - 1) << 14), true);
-  } else if (kind === 'VP8 ') {
-    bytes.set([0x9d, 0x01, 0x2a], 23);
-    view.setUint16(26, width, true);
-    view.setUint16(28, height, true);
-  } else {
-    bytes.set([(width - 1) & 0xff, ((width - 1) >> 8) & 0xff, (width - 1) >> 16], 24);
-    bytes.set([(height - 1) & 0xff, ((height - 1) >> 8) & 0xff, (height - 1) >> 16], 27);
-  }
-  return bytes;
+  if (kind === 'VP8X')
+    return riffWebp([
+      ['VP8X', vp8x(width, height)],
+      ['VP8L', vp8l(width, height, length - 12 - 18 - 8)],
+    ]);
+  const data = length - 12 - 8;
+  return riffWebp([[kind, kind === 'VP8L' ? vp8l(width, height, data) : vp8(width, height, data)]]);
 };
 
 /** A run whose case took `count` screenshots, `evidence/01/0<n>-shot.png`. */

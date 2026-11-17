@@ -288,35 +288,59 @@ export const pngSize = (bytes: Uint8Array): PixelSize | undefined => {
   return width > 0 && height > 0 ? { width, height } : undefined;
 };
 
-/**
- * The size of the WebP file `bytes`, or undefined unless it is one whole: a RIFF `WEBP` container
- * whose length is the file's, holding a lossy (`VP8 `), lossless (`VP8L`) or extended (`VP8X`)
- * image.
- */
-export const webpSize = (bytes: Uint8Array): PixelSize | undefined => {
-  if (bytes.length < 30 || !ascii(bytes, 0, 'RIFF') || !ascii(bytes, 8, 'WEBP')) return undefined;
-  if (u32le(bytes, 4) + 8 !== bytes.length) return undefined;
-  const size = (width: number, height: number) =>
-    width > 0 && height > 0 ? { width, height } : undefined;
-  if (ascii(bytes, 12, 'VP8 ')) {
-    // A key frame's start code, then 14 bits each of width and height (2 bits of scale above).
-    if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return undefined;
-    return size(
-      (bytes[26]! | (bytes[27]! << 8)) & 0x3fff,
-      (bytes[28]! | (bytes[29]! << 8)) & 0x3fff,
-    );
+/** The size a VP8 (lossy) or VP8L (lossless) image chunk's `data` says, or undefined. */
+const imageSize = (kind: string, data: Uint8Array): PixelSize | undefined => {
+  if (kind === 'VP8 ') {
+    // A frame tag that says key frame, its start code, then 14 bits each of width and height
+    // (2 bits of scale above), and image data after them.
+    if (data.length <= 10 || (data[0]! & 1) !== 0) return undefined;
+    if (data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) return undefined;
+    const width = (data[6]! | (data[7]! << 8)) & 0x3fff;
+    const height = (data[8]! | (data[9]! << 8)) & 0x3fff;
+    return width > 0 && height > 0 ? { width, height } : undefined;
   }
-  if (ascii(bytes, 12, 'VP8L')) {
-    // A signature byte, then 14 bits each of width - 1 and height - 1.
-    if (bytes[20] !== 0x2f) return undefined;
-    const bits = u32le(bytes, 21);
-    return size((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
-  }
-  if (ascii(bytes, 12, 'VP8X')) {
-    // 24 bits each of canvas width - 1 and height - 1.
-    const width = (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16)) + 1;
-    const height = (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16)) + 1;
-    return size(width, height);
+  if (kind === 'VP8L') {
+    // A signature byte, then 14 bits each of width - 1 and height - 1, and image data after them.
+    if (data.length <= 5 || data[0] !== 0x2f) return undefined;
+    const bits = u32le(data, 1);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
   }
   return undefined;
+};
+
+/**
+ * The size of the WebP file `bytes`, or undefined unless it is one whole still image: a RIFF
+ * `WEBP` container whose length is the file's, made of chunks that fill it exactly (each padded
+ * to an even length), holding one lossy (`VP8 `) or lossless (`VP8L`) image with data in it,
+ * first or after an extended header (`VP8X`, not animated) whose canvas is the image's size.
+ * It does not decode the image, so a file can still be broken inside its image data.
+ */
+export const webpSize = (bytes: Uint8Array): PixelSize | undefined => {
+  if (bytes.length < 20 || !ascii(bytes, 0, 'RIFF') || !ascii(bytes, 8, 'WEBP')) return undefined;
+  if (u32le(bytes, 4) + 8 !== bytes.length) return undefined;
+  const chunks: Array<{ readonly kind: string; readonly data: Uint8Array }> = [];
+  let at = 12;
+  while (at < bytes.length) {
+    if (at + 8 > bytes.length) return undefined;
+    const kind = String.fromCharCode(...bytes.subarray(at, at + 4));
+    const size = u32le(bytes, at + 4);
+    const end = at + 8 + size;
+    if (end > bytes.length) return undefined;
+    chunks.push({ kind, data: bytes.subarray(at + 8, end) });
+    at = end + (size % 2);
+  }
+  if (at !== bytes.length) return undefined;
+  const images = chunks.filter((chunk) => chunk.kind === 'VP8 ' || chunk.kind === 'VP8L');
+  if (images.length !== 1) return undefined;
+  const image = images[0]!;
+  const size = imageSize(image.kind, image.data);
+  if (size === undefined) return undefined;
+  const first = chunks[0]!;
+  if (first === image) return size;
+  if (first.kind !== 'VP8X' || first.data.length < 10) return undefined;
+  // Not animated (an animation has frames in ANMF chunks, not one image).
+  if ((first.data[0]! & 0x02) !== 0) return undefined;
+  const width = (first.data[4]! | (first.data[5]! << 8) | (first.data[6]! << 16)) + 1;
+  const height = (first.data[7]! | (first.data[8]! << 8) | (first.data[9]! << 16)) + 1;
+  return width === size.width && height === size.height ? size : undefined;
 };
