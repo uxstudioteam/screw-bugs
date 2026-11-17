@@ -24,14 +24,16 @@ import {
   HttpServerResponse,
 } from 'effect/http';
 import { Engine, scrubBundle, shareable, shareFiles } from '../core/index.js';
-import { hex, SHARE_START_PATH } from '../report/index.js';
+import { base64, hex, SHARE_START_PATH, sha256 } from '../report/index.js';
 import {
   CompletedShare,
   CreatedShare,
   JobId,
   type ReportBundle,
   ShareCallback,
+  ShareClaimed,
   ShareErrorReply,
+  ShareRequestCreated,
   ShareState,
 } from '../schema/index.js';
 
@@ -46,6 +48,13 @@ import {
  *             starts the upload in the background and sends the browser to `progress`
  *   progress  a page that reloads itself while the files upload, then sends the browser to the
  *             share's page on Cloud, or says what went wrong
+ *
+ * That is for a report opened on this machine (127.0.0.1, localhost), the only callback Cloud
+ * takes. A report opened from another device (`http://pop-os:<port>`, over a tailnet) can only use
+ * the pairing hand-off instead (see `ShareRequestCreated`): start asks Cloud for a share request
+ * with the SHA-256 of a secret it keeps and sends the browser to `progress`, which shows the pairing
+ * code and a link to Cloud's confirm page; in the background the server claims the request with
+ * the secret until Cloud gives the ticket, and uploads as above.
  *
  * The upload is the run's report bundle with secrets taken out (`scrubBundle`) and the screenshots
  * and videos it links to (`shareFiles`). The ticket only ever goes to the Cloud origin this
@@ -96,6 +105,28 @@ export const FILE_UPLOAD_TIMEOUT = Duration.minutes(15);
 /** How long a whole upload may take: Cloud refuses files once an upload is an hour old. */
 export const UPLOAD_DEADLINE = Duration.hours(1);
 
+/** How often the page with the pairing code reloads itself, to move on once it was typed. */
+export const PAIRING_REFRESH_S = 2;
+
+/** The longest and shortest wait between claims of a share request, whatever Cloud asks. */
+const CLAIM_INTERVAL_S = { min: 1, max: 10 } as const;
+
+/** Whether the browser reached this server on this machine, the only callback Cloud takes. */
+export const onThisMachine = (base: string): boolean => {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname);
+  } catch {
+    return false;
+  }
+};
+
+/** base64url without padding, as Cloud's tokens and the request's challenge are written. */
+export const base64url = (bytes: Uint8Array) =>
+  base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** The challenge of a share request's `secret`, as PKCE's S256: base64url(SHA-256(ASCII)). */
+export const challengeOf = (secret: string) => base64url(sha256(new TextEncoder().encode(secret)));
+
 /** How often the progress page reloads itself while files upload, in seconds. */
 export const PROGRESS_REFRESH_S = 1;
 
@@ -120,6 +151,7 @@ export class ShareSource extends Context.Service<
 
 type Phase =
   | { readonly _tag: 'waiting' }
+  | { readonly _tag: 'pairing'; readonly code: string; readonly confirmUrl: string }
   | { readonly _tag: 'uploading'; readonly done: number; readonly total: number }
   | { readonly _tag: 'done'; readonly resultUrl: string }
   | { readonly _tag: 'failed'; readonly message: string };
@@ -151,6 +183,10 @@ export const sharePage = (
     readonly status?: number;
     readonly refresh?: number;
     readonly back?: string | undefined;
+    /** A pairing code to show large, under the text. */
+    readonly code?: string;
+    /** A link to open in a new tab, under the text. */
+    readonly link?: { readonly href: string; readonly text: string };
   } = {},
 ) =>
   HttpServerResponse.text(
@@ -162,8 +198,14 @@ export const sharePage = (
       `<title>${escapeHtml(title)}</title><style>` +
       'body{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:15vh auto;padding:0 16px;' +
       'color:#1d211c;background:#fff}h1{font-size:20px}a{color:inherit}' +
+      '.code{font:600 32px/1.2 ui-monospace,monospace;letter-spacing:.08em;margin:24px 0}' +
       '@media (prefers-color-scheme: dark){body{color:#eceeec;background:#111210}}' +
       `</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>` +
+      (options.code === undefined ? '' : `<p class="code">${escapeHtml(options.code)}</p>`) +
+      (options.link === undefined
+        ? ''
+        : `<p><a href="${escapeHtml(options.link.href)}" target="_blank" rel="noopener noreferrer">` +
+          `${escapeHtml(options.link.text)}</a></p>`) +
       (options.back === undefined
         ? ''
         : `<p><a href="${escapeHtml(options.back)}">Back to the report</a></p>`) +
@@ -478,12 +520,28 @@ export const makeShareRoutes = (root: string) =>
             'A run can be shared once it has ended. Try again when it has.',
             { status: 409, back: back(jobId.value) },
           );
-        const state = hex(
-          yield* SecureRandom.SecureRandom.use((random) => random.randomBytes(32)).pipe(
+        const random = (bytes: number) =>
+          SecureRandom.SecureRandom.use((random) => random.randomBytes(bytes)).pipe(
             Effect.provide(SecureRandom.layerWebCrypto),
-          ),
-        );
+          );
+        const state = hex(yield* random(32));
+        const pairing = onThisMachine(base)
+          ? undefined
+          : yield* requestPairing(base64url(yield* random(32)));
+        if (pairing !== undefined && pairing._tag === 'refused')
+          return sharePage('Share not started', pairing.message, {
+            status: 502,
+            back: back(jobId.value),
+          });
         const now = yield* Clock.currentTimeMillis;
+        const phase: Phase =
+          pairing === undefined
+            ? { _tag: 'waiting' }
+            : {
+                _tag: 'pairing',
+                code: pairing.request.code,
+                confirmUrl: pairing.request.confirmUrl,
+              };
         yield* Ref.update(shares, (map) => {
           const running = (entry: Pending) => entry.phase._tag === 'uploading';
           const kept = [...map].filter(
@@ -493,13 +551,157 @@ export const makeShareRoutes = (root: string) =>
           return new Map([
             ...kept.filter(([, entry]) => running(entry)),
             ...others.slice(-(SHARES_KEPT - 2)),
-            [state, { jobId: jobId.value, created: now, phase: { _tag: 'waiting' } }],
+            [state, { jobId: jobId.value, created: now, phase }],
           ]);
         });
+        if (pairing !== undefined) {
+          yield* claim(state, jobId.value, pairing.secret, pairing.request).pipe(
+            Effect.provide(NodeHttpClient.layerNodeHttp),
+            Effect.forkIn(scope),
+          );
+          return redirect(`${SHARE_PATHS.progress}?state=${state}`);
+        }
         const target = new URL('/share/new', cloud);
         target.searchParams.set('callback', `${base}${SHARE_PATHS.callback}`);
         target.searchParams.set('state', state);
         return redirect(target.href);
+      });
+
+    /**
+     * A share request on Cloud for the pairing hand-off, made with the challenge of `secret`; or
+     * the sentence for the person when Cloud cannot make one.
+     */
+    const requestPairing = (secret: string) =>
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const response = yield* client
+          .execute(
+            HttpClientRequest.post(`${cloud}/api/share-requests`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({ challenge: challengeOf(secret) }),
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new ShareFailed({
+                  message: `Could not reach Screw Bugs Cloud at ${cloud}: ${String(error)}.`,
+                }),
+            ),
+            Effect.flatMap((response) =>
+              response.status === 404 || response.status === 405
+                ? Effect.fail(
+                    new ShareFailed({
+                      message: `Screw Bugs Cloud at ${cloud} cannot take a share from a report opened on another device yet. Open the report on this computer (127.0.0.1) to share it.`,
+                    }),
+                  )
+                : answer(response, ShareRequestCreated),
+            ),
+            Effect.timeoutOrElse({
+              duration: CLOUD_ANSWER_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new ShareFailed({ message: `Screw Bugs Cloud at ${cloud} did not answer.` }),
+                ),
+            }),
+          );
+        if (!onOrigin(response.confirmUrl, cloud))
+          return yield* new ShareFailed({
+            message: 'Screw Bugs Cloud gave a confirm page somewhere else; nothing was shared.',
+          });
+        return { _tag: 'requested' as const, secret, request: response };
+      }).pipe(
+        Effect.catchTag('ShareFailed', (error) =>
+          Effect.succeed({ _tag: 'refused' as const, message: error.message }),
+        ),
+        Effect.provide(NodeHttpClient.layerNodeHttp),
+      );
+
+    /**
+     * Claims the share request `request` with `secret` every `interval` seconds while its entry
+     * `state` waits for the person to type the code, then uploads with the ticket Cloud gives.
+     * Stops when the entry is gone (dropped for newer shares) or no longer pairing, and fails the
+     * share on Cloud's refusal (a 4xx: expired, cancelled, a limit). An unreachable Cloud or a
+     * 5xx is tried again, until the share has waited `SHARE_WAIT_MS`.
+     */
+    const claim = (state: string, jobId: JobId, secret: string, request: ShareRequestCreated) =>
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const interval = Number.isFinite(request.interval)
+          ? Math.min(Math.max(request.interval, CLAIM_INTERVAL_S.min), CLAIM_INTERVAL_S.max)
+          : CLAIM_INTERVAL_S.min;
+        const url = `${cloud}/api/share-requests/${request.id}/claim`;
+        const fail = (message: string) => set(state, { _tag: 'failed', message });
+        while (true) {
+          yield* Effect.sleep(Duration.seconds(interval));
+          const entry = (yield* Ref.get(shares)).get(state);
+          if (entry === undefined || entry.phase._tag !== 'pairing') return;
+          if ((yield* Clock.currentTimeMillis) - entry.created >= SHARE_WAIT_MS)
+            return yield* fail(
+              'The code was not typed on Screw Bugs Cloud in time. Click Share in the report again.',
+            );
+          const response = yield* client
+            .execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ secret })))
+            .pipe(
+              Effect.timeoutOrElse({
+                duration: CLOUD_ANSWER_TIMEOUT,
+                orElse: () => Effect.succeed(undefined),
+              }),
+              Effect.orElseSucceed(() => undefined),
+            );
+          if (response === undefined || response.status === 202 || response.status >= 500) continue;
+          const claimed = yield* answer(response, ShareClaimed).pipe(Effect.option);
+          // A refusal's sentence, read again: `answer` failed with it.
+          if (Option.isNone(claimed))
+            return yield* answer(response, ShareClaimed).pipe(
+              Effect.flatMap(() =>
+                fail('Screw Bugs Cloud gave an answer this version cannot read.'),
+              ),
+              Effect.catchTag('ShareFailed', (error) => fail(error.message)),
+            );
+          if (originOf(claimed.value.api) !== cloud)
+            return yield* fail(
+              `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
+            );
+          const started = yield* beginUpload(state, jobId, claimed.value.ticket);
+          if (!started)
+            return yield* fail(
+              'Another share was uploading, and this server uploads one at a time. Click Share in the report again once it is done.',
+            );
+          return;
+        }
+      });
+
+    /**
+     * Starts uploading the run `jobId` with `ticket` in the background, as the share `state`;
+     * false when another upload is running (one at a time).
+     */
+    const beginUpload = (state: string, jobId: JobId, ticket: string) =>
+      Effect.gen(function* () {
+        const free = yield* Ref.modify(uploading, (busy) => [!busy, true] as const);
+        if (!free) return false;
+        yield* set(state, { _tag: 'uploading', done: 0, total: 0 });
+        yield* uploadShare({
+          root,
+          jobId,
+          ticket,
+          cloud,
+          progress: (done, total) => set(state, { _tag: 'uploading', done, total }),
+        }).pipe(
+          Effect.matchEffect({
+            onSuccess: (completed) => set(state, { _tag: 'done', resultUrl: completed.resultUrl }),
+            onFailure: (error) =>
+              set(state, {
+                _tag: 'failed',
+                message: error instanceof ShareFailed ? error.message : 'The upload failed.',
+              }),
+          }),
+          Effect.ensuring(Ref.set(uploading, false)),
+          Effect.provideService(ShareSource, source.value),
+          Effect.provide(NodeHttpClient.layerNodeHttp),
+          Effect.provide(services),
+          Effect.forkIn(scope),
+        );
+        return true;
       });
 
     const callback = (query: URLSearchParams) =>
@@ -528,35 +730,13 @@ export const makeShareRoutes = (root: string) =>
             `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
             { status: 400, back: back(entry.jobId) },
           );
-        const free = yield* Ref.modify(uploading, (busy) => [!busy, true] as const);
-        if (!free)
+        const started = yield* beginUpload(state, entry.jobId, ticket);
+        if (!started)
           return sharePage(
             'Another share is uploading',
             'This server uploads one share at a time. Reload this page once the other one is done.',
             { status: 409, back: back(entry.jobId) },
           );
-        yield* set(state, { _tag: 'uploading', done: 0, total: 0 });
-        yield* uploadShare({
-          root,
-          jobId: entry.jobId,
-          ticket,
-          cloud,
-          progress: (done, total) => set(state, { _tag: 'uploading', done, total }),
-        }).pipe(
-          Effect.matchEffect({
-            onSuccess: (completed) => set(state, { _tag: 'done', resultUrl: completed.resultUrl }),
-            onFailure: (error) =>
-              set(state, {
-                _tag: 'failed',
-                message: error instanceof ShareFailed ? error.message : 'The upload failed.',
-              }),
-          }),
-          Effect.ensuring(Ref.set(uploading, false)),
-          Effect.provideService(ShareSource, source.value),
-          Effect.provide(NodeHttpClient.layerNodeHttp),
-          Effect.provide(services),
-          Effect.forkIn(scope),
-        );
         return redirect(`${SHARE_PATHS.progress}?state=${state}`);
       });
 
@@ -568,6 +748,17 @@ export const makeShareRoutes = (root: string) =>
           return sharePage('No such share', 'There is no share in progress here.', { status: 404 });
         const phase = entry.phase;
         switch (phase._tag) {
+          case 'pairing':
+            return sharePage(
+              'Type this code on Screw Bugs Cloud',
+              'Open Screw Bugs Cloud, sign in, and type this code to share the report. This page moves on by itself once you confirm there.',
+              {
+                code: phase.code,
+                link: { href: phase.confirmUrl, text: 'Open Screw Bugs Cloud' },
+                refresh: PAIRING_REFRESH_S,
+                back: back(entry.jobId),
+              },
+            );
           case 'uploading':
             return sharePage(
               'Sharing on Screw Bugs Cloud',

@@ -424,9 +424,9 @@ export const listen = (
   Effect.gen(function* () {
     let bound = port;
     const host = yield* reportHost;
-    // The Share button's routes, when this process can share (see `ShareSource`), and only on
-    // loopback: Cloud sends its ticket to a loopback callback only.
-    const share = isLoopback(host) ? yield* makeShareRoutes(root) : undefined;
+    // The Share button's routes, when this process can share (see `ShareSource`): on loopback
+    // with Cloud's callback, elsewhere (a tailnet address) with its pairing code.
+    const share = yield* makeShareRoutes(root);
     const app = yield* makeReportApp(root, () => bound, secret, share, host);
     // Requests that arrive before the handler is attached are held.
     const holding = holdingServer();

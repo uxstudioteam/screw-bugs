@@ -59,3 +59,34 @@ export type CompletedShare = typeof CompletedShare.Type;
 /** Every error reply of Cloud: a stable code and one sentence for people. */
 export const ShareErrorReply = Schema.Struct({ error: Schema.String, message: Schema.String });
 export type ShareErrorReply = typeof ShareErrorReply.Type;
+
+/*
+ * The hand-off for a report opened from another device (`http://pop-os:<port>`, over a tailnet),
+ * where Cloud cannot send the browser back to a loopback callback. As `stripe login` does: the
+ * local server asks Cloud for a share request with the SHA-256 of a secret it keeps
+ * (`POST /api/share-requests`), shows the person the request's pairing code and sends them to
+ * `confirmUrl`, where they type the code and confirm; meanwhile it claims the request with the
+ * secret (`POST /api/share-requests/<id>/claim`) every `interval` seconds until Cloud gives the
+ * ticket, then uploads as above. Only the server that will receive the ticket shows the code, so
+ * a link someone else made cannot get a ticket into the person's account.
+ */
+
+/** Cloud's reply to a new share request. */
+export const ShareRequestCreated = Schema.Struct({
+  id: ShareTicket,
+  /** The pairing code the person types on Cloud, such as `K7QM-4MDX`. */
+  code: Schema.String.check(
+    Schema.makeFilter((text: string) =>
+      /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) ? undefined : 'Must look like ABCD-EFGH',
+    ),
+  ),
+  confirmUrl: Schema.String,
+  /** Seconds to wait between claims. */
+  interval: Schema.Number,
+  expiresAt: Schema.String,
+});
+export type ShareRequestCreated = typeof ShareRequestCreated.Type;
+
+/** Cloud's reply to a claim once the person confirmed: the ticket, and where to upload. */
+export const ShareClaimed = Schema.Struct({ ticket: ShareTicket, api: Schema.String });
+export type ShareClaimed = typeof ShareClaimed.Type;
