@@ -639,31 +639,38 @@ export const makeShareRoutes = (root: string) =>
             return yield* fail(
               'The code was not typed on Screw Bugs Cloud in time. Click Share in the report again.',
             );
-          const response = yield* client
+          // One claim, its answer read whole within `CLOUD_ANSWER_TIMEOUT`: the ticket, Cloud's
+          // refusal, or nothing yet (pending, unreachable, a 5xx, too slow), to try again.
+          const outcome = yield* client
             .execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ secret })))
             .pipe(
+              Effect.flatMap((response) =>
+                response.status === 202 || response.status >= 500
+                  ? Effect.succeed(undefined)
+                  : answer(response, ShareClaimed),
+              ),
+              Effect.map((claimed) =>
+                claimed === undefined
+                  ? undefined
+                  : { _tag: 'claimed' as const, ticket: claimed.ticket, api: claimed.api },
+              ),
+              Effect.catchTag('ShareFailed', (error) =>
+                Effect.succeed({ _tag: 'refused' as const, message: error.message }),
+              ),
+              Effect.orElseSucceed(() => undefined),
               Effect.timeoutOrElse({
                 duration: CLOUD_ANSWER_TIMEOUT,
                 orElse: () => Effect.succeed(undefined),
               }),
-              Effect.orElseSucceed(() => undefined),
             );
-          if (response === undefined || response.status === 202 || response.status >= 500) continue;
-          const claimed = yield* answer(response, ShareClaimed).pipe(Effect.option);
-          // A refusal's sentence, read again: `answer` failed with it.
-          if (Option.isNone(claimed))
-            return yield* answer(response, ShareClaimed).pipe(
-              Effect.flatMap(() =>
-                fail('Screw Bugs Cloud gave an answer this version cannot read.'),
-              ),
-              Effect.catchTag('ShareFailed', (error) => fail(error.message)),
-            );
-          if (originOf(claimed.value.api) !== cloud)
+          if (outcome === undefined) continue;
+          if (outcome._tag === 'refused') return yield* fail(outcome.message);
+          if (originOf(outcome.api) !== cloud)
             return yield* fail(
               `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
             );
-          const started = yield* beginUpload(state, jobId, claimed.value.ticket);
-          if (!started)
+          const started = yield* beginUpload(state, 'pairing', outcome.ticket);
+          if (started === 'busy')
             return yield* fail(
               'Another share was uploading, and this server uploads one at a time. Click Share in the report again once it is done.',
             );
@@ -672,14 +679,31 @@ export const makeShareRoutes = (root: string) =>
       });
 
     /**
-     * Starts uploading the run `jobId` with `ticket` in the background, as the share `state`;
-     * false when another upload is running (one at a time).
+     * Starts uploading the share `state` with `ticket` in the background, only while it is still
+     * remembered, in phase `from` and not too old (checked and moved to uploading in one step, so
+     * a share dropped meanwhile never uploads unseen): `gone` when it is not; `busy` when another
+     * upload is running (one at a time).
      */
-    const beginUpload = (state: string, jobId: JobId, ticket: string) =>
+    const beginUpload = (state: string, from: 'waiting' | 'pairing', ticket: string) =>
       Effect.gen(function* () {
         const free = yield* Ref.modify(uploading, (busy) => [!busy, true] as const);
-        if (!free) return false;
-        yield* set(state, { _tag: 'uploading', done: 0, total: 0 });
+        if (!free) return 'busy' as const;
+        const now = yield* Clock.currentTimeMillis;
+        const jobId = yield* Ref.modify(shares, (map) => {
+          const entry = map.get(state);
+          if (
+            entry === undefined ||
+            entry.phase._tag !== from ||
+            now - entry.created >= SHARE_WAIT_MS
+          )
+            return [undefined, map] as const;
+          const phase: Phase = { _tag: 'uploading', done: 0, total: 0 };
+          return [entry.jobId, new Map(map).set(state, { ...entry, phase })] as const;
+        });
+        if (jobId === undefined) {
+          yield* Ref.set(uploading, false);
+          return 'gone' as const;
+        }
         yield* uploadShare({
           root,
           jobId,
@@ -701,7 +725,7 @@ export const makeShareRoutes = (root: string) =>
           Effect.provide(services),
           Effect.forkIn(scope),
         );
-        return true;
+        return 'started' as const;
       });
 
     const callback = (query: URLSearchParams) =>
@@ -730,8 +754,14 @@ export const makeShareRoutes = (root: string) =>
             `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
             { status: 400, back: back(entry.jobId) },
           );
-        const started = yield* beginUpload(state, entry.jobId, ticket);
-        if (!started)
+        const started = yield* beginUpload(state, 'waiting', ticket);
+        if (started === 'gone')
+          return sharePage(
+            'Share not started',
+            'This share was not started here, was already used, or waited too long. Click Share in the report again.',
+            { status: 410 },
+          );
+        if (started === 'busy')
           return sharePage(
             'Another share is uploading',
             'This server uploads one share at a time. Reload this page once the other one is done.',

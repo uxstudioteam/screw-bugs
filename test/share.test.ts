@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Option, Path } from 'effect';
+import { ConfigProvider, Deferred, Effect, FileSystem, Layer, Option, Path, Stream } from 'effect';
 import {
   HttpClient,
   HttpClientRequest,
@@ -27,6 +27,7 @@ import {
   onThisMachine,
   originOf,
   SHARE_PATHS,
+  SHARES_KEPT,
   ShareSource,
 } from '../src/cli/share.js';
 import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
@@ -212,7 +213,16 @@ interface Received {
  * in order.
  */
 const fakeCloud = (
-  mode: 'ok' | 'refuse' | 'elsewhere' | 'stall' | 'hold' | 'old' | 'expire' = 'ok',
+  mode:
+    | 'ok'
+    | 'refuse'
+    | 'elsewhere'
+    | 'stall'
+    | 'hold'
+    | 'old'
+    | 'expire'
+    | 'slow-claim'
+    | 'hold-claim' = 'ok',
 ) =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
@@ -221,7 +231,7 @@ const fakeCloud = (
     const stalled = yield* Deferred.make<void>();
     // The pairing hand-off: the challenge it was asked with, every claim's secret, and whether
     // the person typed the code yet.
-    const pairing = { challenge: '', claims: [] as Array<string>, approved: false };
+    const pairing = { challenge: '', claims: [] as Array<string>, approved: false, held: 0 };
     const REQUEST = 'R'.repeat(43);
     yield* server.serve(
       Effect.gen(function* () {
@@ -257,6 +267,23 @@ const fakeCloud = (
             );
           if (!pairing.approved)
             return HttpServerResponse.jsonUnsafe({ status: 'pending' }, { status: 202 });
+          // The first claim that gets the ticket: its body never comes (`slow-claim`), or it waits
+          // for `release` (`hold-claim`).
+          const first = pairing.claims.length === pairing.held + 1 && pairing.held === 0;
+          if (mode === 'slow-claim' && first) {
+            pairing.held++;
+            return HttpServerResponse.stream(
+              Stream.concat(Stream.make(new TextEncoder().encode('{"tick')), Stream.never),
+              {
+                status: 200,
+                contentType: 'application/json',
+              },
+            );
+          }
+          if (mode === 'hold-claim') {
+            pairing.held++;
+            yield* Deferred.await(stalled);
+          }
           return HttpServerResponse.jsonUnsafe({ ticket: TICKET, api: origin });
         }
         if (request.method === 'PUT') {
@@ -680,6 +707,42 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const page = yield* settleClaims(get, location(started));
       expect(page.status).toBe(502);
       expect(yield* page.text).toContain('This code expired.');
+      expect(cloud.received).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('from another device, claims again when an answer stops halfway', () =>
+    Effect.gen(function* () {
+      const away = yield* awayFromThisMachine;
+      if (away === undefined) return;
+      const cloud = yield* fakeCloud('slow-claim');
+      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const progress = location(yield* get(`${SHARE_PATHS.start}?run=${job.jobId}`));
+      cloud.pairing.approved = true;
+      while (cloud.pairing.held === 0) yield* tick;
+      yield* TestClock.adjust(CLOUD_ANSWER_TIMEOUT);
+      const page = yield* settleClaims(get, progress);
+      expect(location(page)).toBe(`${cloud.origin}/shares/abc`);
+      expect(cloud.pairing.claims.length).toBeGreaterThan(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('from another device, never uploads a share it dropped while it claimed', () =>
+    Effect.gen(function* () {
+      const away = yield* awayFromThisMachine;
+      if (away === undefined) return;
+      const cloud = yield* fakeCloud('hold-claim');
+      const { get } = yield* sharing(cloud.origin, bundle, undefined, away);
+      const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
+      const progress = location(yield* get(start));
+      cloud.pairing.approved = true;
+      while (cloud.pairing.held === 0) yield* tick;
+      // Newer shares push it out while Cloud holds its ticket; they themselves stay pending.
+      cloud.pairing.approved = false;
+      for (let i = 0; i < SHARES_KEPT; i++) yield* get(start);
+      expect((yield* get(progress)).status).toBe(404);
+      yield* cloud.release;
+      for (let i = 0; i < 5; i++) yield* tick;
       expect(cloud.received).toEqual([]);
     }).pipe(Effect.scoped),
   );
