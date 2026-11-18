@@ -1173,8 +1173,8 @@ export const makeShareRoutes = (root: string) =>
         switch (phase._tag) {
           case 'pairing':
             return sharePage(
-              'Type this code on Screw Bugs Cloud',
-              'Open Screw Bugs Cloud, sign in, and type this code to share the report. This page moves on by itself once you confirm there.',
+              'Enter this code on Screw Bugs Cloud',
+              'Open Screw Bugs Cloud (that copies this code), sign in, and paste the code there to share the report. This page moves on by itself once you confirm there.',
               {
                 code: phase.code,
                 link: { href: phase.confirmUrl, text: 'Open Screw Bugs Cloud' },
