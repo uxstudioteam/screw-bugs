@@ -69,7 +69,7 @@ export const videoFixPrompt = (jobId: string) =>
     'Check, in this order:',
     "1. Does the video file exist, and is it more than a few KB? If it is missing or empty, run `npx screw-bugs doctor`, fix what it reports (Playwright's ffmpeg records the video), then run the job again.",
     '2. Can this browser play WebM (VP8)? Safari on iPhone and iPad often cannot. If so, tell me which browser to open it in.',
-    `3. Was the page opened as a file, or from a server that does not serve the video? Run \`npx screw-bugs report ${jobId}\` and give me the report URL it prints; that server serves the video. It listens on 127.0.0.1 only, so if I am on another device, tell me how to reach it.`,
+    `3. Was the page opened as a file, or from a server that does not serve the video? Run \`npx screw-bugs report ${jobId}\` and give me the report URL it prints; that server serves the video. It listens on 127.0.0.1, or on this machine's tailnet name when Tailscale runs, so if I am on another device and the URL does not open there, tell me how to reach it.`,
     '',
     'Do not change or delete anything in the run folder.',
   ].join('\n');

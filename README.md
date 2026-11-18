@@ -720,7 +720,8 @@ flow itself, or what a visitor sees. The saved accounts are listed in
 agent can pick the one whose `about` fits what it tests, such as a user on a trial or a paying one.
 
 When the account has no saved session for the job URL's origin, nothing starts. Over MCP, the
-reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`); open it, sign in as that
+reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`, or this machine's tailnet
+name in place of `127.0.0.1` when Tailscale is running); open it, sign in as that
 user (OAuth redirects and codes by email or an app work; passkeys and security keys do not, since
 they need your own device), press **Save sign-in**, then
 have your agent start the job again. `start_run` also takes an optional `waitSeconds` (0–600,
@@ -962,7 +963,7 @@ leaves the report as it is. The report links it near the top when it exists.
 
 ```sh
 screw-bugs walkthrough <job-id>                # (re)write it (not the report) and print its URL
-screw-bugs walkthrough <job-id> --serve        # serve it at a http://127.0.0.1 URL, as report --serve
+screw-bugs walkthrough <job-id> --serve        # serve it at a local or tailnet URL, as report --serve
 ```
 
 With `--json`, `walkthrough` prints `{ "ok": true, "path": "...", "reportPath": "...", "reportUrl":
@@ -1059,7 +1060,9 @@ This check cannot stop a process from taking the port after it, such as one that
 moment between another screw-bugs process stopping and this one trying the port again. Links given
 out then reach that process until screw-bugs serves on the port again.
 
-Both listen on 127.0.0.1 only, answer only requests addressed to `127.0.0.1` or `localhost`, and
+Both listen on one address: 127.0.0.1, or this machine's tailnet name when Tailscale is running
+(see On another device, above). They answer only requests addressed to that host or its address (and, on
+127.0.0.1, `localhost`), and
 serve only the project's run folders, read-only: reports, screenshots, videos and JSON files. They
 never list folders or serve dotfiles, anything outside `.screw-bugs/runs` or symlinks out of it.
 Videos are served with HTTP range requests, so they play and seek (unlike `python3 -m

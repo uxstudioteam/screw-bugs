@@ -57,9 +57,9 @@ const INPUT_BYTES_MAX = 256 * 1024;
 
 /**
  * `SCREW_BUGS_SIGN_IN_HOST`: where the sign-in server listens, and the host in its link. When
- * unset, `SCREW_BUGS_REPORT_HOST`'s value (so one variable puts both on the tailnet), else
- * 127.0.0.1; set it to this machine's MagicDNS name, tailnet IP or `tailnet` to sign in from
- * another device. Read as `SCREW_BUGS_REPORT_HOST` is (`hostSetting`): never every interface.
+ * unset, `SCREW_BUGS_REPORT_HOST`'s value (so one variable covers both); with both unset, this
+ * machine's tailnet host when Tailscale runs (not in CI), else 127.0.0.1. Set it to `127.0.0.1` to
+ * keep sign-ins on this machine, or to a MagicDNS name, tailnet IP or `tailnet`. Read as `SCREW_BUGS_REPORT_HOST` is (`hostSetting`): never every interface.
  */
 export const signInHostOf = Effect.suspend(() =>
   hostSettingOf('SCREW_BUGS_SIGN_IN_HOST', 'sign_in_host', 'SCREW_BUGS_REPORT_HOST'),

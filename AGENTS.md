@@ -108,7 +108,7 @@ All code must:
   `screw-bugs run` opens nothing: it exits with `SignInNeeded` (9) and gives the `npx screw-bugs
   accounts sign-in <label> --url <url> [--about <about>]` command (`--json`: `command`).
 - Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's
-  `http://127.0.0.1:<port>/…` URL on the MCP server's report server in place of its path, on its
+  `http://<host>:<port>/…` URL (127.0.0.1, or the tailnet host, below) on the MCP server's report server in place of its path, on its
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
