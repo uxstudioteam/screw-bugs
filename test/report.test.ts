@@ -893,7 +893,7 @@ describe('investigation report', () => {
     expect(page).toMatch(/class="scrub"\s+role="slider"\s+tabindex="0"/);
     expect(page).toMatch(/class="seg s-failed"\s+data-case="taken"/);
     expect(page).toMatch(/data-rate="0.5"\s+aria-pressed="false"/);
-    expect(page).toMatch(/id="rp-loop"\s+aria-pressed="true"/);
+    expect(page).toMatch(/id="rp-loop"\s+aria-pressed="false"/);
     // The case playing now is announced.
     expect(page).toMatch(/class="nowplaying" id="rp-now" aria-live="polite"/);
   });

@@ -77,7 +77,7 @@ import { renderWalkthrough } from './walkthrough.js';
  * The report: one page, one player. At the top, the run in a line and what was asked; then the
  * player on one side and, on the other, the evaluation and one card per case. Scrolling the cases
  * drives the player: the case at the reading line is the current one, and the player plays it (in
- * a loop, unless the reader turns that off). Statuses come from the ledger, except that the agent's
+ * a loop only when the reader turns "Loop case" on; it is off at first). Statuses come from the ledger, except that the agent's
  * write-up may mark a case failed (`judgedCase`), which the card labels as the agent's verdict
  * beside the code's result; the write-up fills its own slots and is labelled as its own.
  */
@@ -87,11 +87,11 @@ import { renderWalkthrough } from './walkthrough.js';
  * player (see `PLAYER_JS`): the player's column learns where its top is (`--rp-top`) as the page
  * scrolls, resizes or its heading changes, so the player, its controls and the case playing now
  * fit on screen together wherever they are; the case at the reading line (30% down the view under the sticky top
- * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it and loops it
+ * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it (looping it with "Loop case" on)
  * (a case with no video to play stops the player, which says so in the video's place); a click
  * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
- * with scroll detection held off for 700 ms meanwhile); with "Loop case" off the current case
- * follows the playhead. With "Skip inactive" on (as the walkthrough's, and remembered with it), it
+ * with scroll detection held off for 700 ms meanwhile); with "Loop case" off (as it starts) the
+ * current case follows the playhead. With "Skip inactive" on (as the walkthrough's, and remembered with it), it
  * jumps over the stretches where nothing happened (`idleStretches`) while it plays; a stretch that
  * runs past the end of the case being looped starts the case again instead. A timecode seeks the player there, playing on only when it was playing.
  * The status filters hide cards (a hidden current case hands over to the
@@ -112,7 +112,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=true,lock=0,lastT=0,P=null,sr=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,lastT=0,P=null,sr=0;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -879,7 +879,7 @@ const playerBlock = (
                   ></span>`,
               ),
           ),
-      toggles: html`${toggleButton('rp-loop', html`Loop<span class="wide"> case</span>`, true)}${
+      toggles: html`${toggleButton('rp-loop', html`Loop<span class="wide"> case</span>`, false)}${
         idle.length > 0
           ? toggleButton('rp-skip', html`Skip<span class="wide"> inactive</span>`, true)
           : ''
@@ -894,7 +894,7 @@ const playerBlock = (
       <span class="np-title">${firstEntry?.title ?? ''}</span>
       <span class="chip np-chip"
         >${loopIcon}<span
-          >${firstSpan ? `Looping ${formatClock(firstSpan.startMs)}–${formatClock(firstSpan.endMs)}` : ''}</span
+          >${firstSpan ? `Playing ${formatClock(firstSpan.startMs)}–${formatClock(firstSpan.endMs)}` : ''}</span
         ></span
       >
     </div>
