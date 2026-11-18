@@ -113,7 +113,9 @@ All code must:
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
   starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
-  `SCREW_BUGS_REPORT_HOST` (127.0.0.1 by default; one address or a name such as the machine's
+  `SCREW_BUGS_REPORT_HOST` (unset: the machine's tailnet host when Tailscale is running, as for
+  `tailnet` below but silent, never in CI (`CI=true`), else 127.0.0.1; `127.0.0.1` turns the
+  tailnet off; one address or a name such as the machine's
   MagicDNS name, which binds the one address it resolves to, never every interface, so reports
   open from another device on the tailnet; its links then use exactly that value; a name other
   than localhost that resolves to loopback is refused; `tailnet`, in any case, is the machine's
@@ -221,7 +223,7 @@ All code must:
 - Each sign-in has its own server (`src/cli/sign-in.ts`) on a free port, bound to
   `SCREW_BUGS_SIGN_IN_HOST` (when unset or empty, `SCREW_BUGS_REPORT_HOST`'s value, so one
   variable covers both; read as `SCREW_BUGS_REPORT_HOST` is, `hostSetting` and
-  `boundAddress`: 127.0.0.1 by default, `tailnet` included; one address or name, never every interface, never a name
+  `boundAddress`: unset, the tailnet when Tailscale runs, else 127.0.0.1; `tailnet` included; one address or name, never every interface, never a name
   that resolves to loopback), so a person can sign in from another device on their tailnet. It
   answers only under a 256-bit token, only to its own Host (the value set, or the address bound), posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
   `no-store`, `no-referrer`, `nosniff`, `DENY` and its script allowed by hash; every route answers
@@ -411,10 +413,10 @@ All code must:
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
   check, the tailnet check) never fails doctor or changes its exit code.
 - Doctor's `tailnet` check (`checkTailnet`) comes only when Tailscale is running or a host setting
-  is `tailnet`. With both host settings unset and Tailscale running, it is a warning naming the
-  MagicDNS name and saying to set `SCREW_BUGS_REPORT_HOST=tailnet` only if the user wants that
-  (ask first), with no command. screw-bugs never serves on the tailnet by itself: everyone on it
-  could open the reports and the sign-in live view, so that is the person's choice.
+  is `tailnet`, and not for a host set otherwise. With both host settings unset and Tailscale
+  running (not in CI), it passes, saying reports and sign-ins are served at the MagicDNS name for
+  every device on the tailnet and that `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this
+  machine. Set to `tailnet` with Tailscale not running, it is a warning (`tailscale up`).
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running

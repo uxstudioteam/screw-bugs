@@ -2,10 +2,11 @@ import { Console, Context, Duration, Effect, Layer, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 /**
- * Tailscale, for the host settings' `tailnet` value (`SCREW_BUGS_REPORT_HOST=tailnet`): this
+ * Tailscale, for the host settings (`SCREW_BUGS_REPORT_HOST`) when unset or `tailnet`: this
  * machine's MagicDNS name (its tailnet IPv4 when MagicDNS is off), read from `tailscale status
- * --json` once per process. screw-bugs never serves on the tailnet unless a person set that value:
- * doctor only says Tailscale is running (see `checkTailnet`).
+ * --json` once per process. Unset, reports and sign-ins go there whenever Tailscale is running
+ * (not in CI); `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this machine, and doctor says so
+ * (see `checkTailnet`).
  */
 
 /** The value of a host setting that means "this machine's name on the tailnet". */

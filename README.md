@@ -739,11 +739,12 @@ you can sign in meanwhile. From the CLI, `screw-bugs run` exits with code 9
 npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "On a 14-day trial"
 ```
 
-- **On another device.** The live view listens on 127.0.0.1, so by default it opens only on this
-  machine (in your coding tool's browser, for example). To sign in from your phone or another
-  computer on your network or tailnet, set `SCREW_BUGS_REPORT_HOST` (below; the live view follows
-  it), or `SCREW_BUGS_SIGN_IN_HOST` for the live view alone: `tailnet`, this machine's full
-  MagicDNS name or its Tailscale IP (`tailscale ip -4`). The link
+- **On another device.** When Tailscale is running, the live view listens at this machine's
+  MagicDNS name, so you can sign in from your phone or another computer on your tailnet; without
+  it, on 127.0.0.1, so it opens only on this machine (in your coding tool's browser, for example).
+  It follows `SCREW_BUGS_REPORT_HOST` (below; `127.0.0.1` keeps it on this machine), or set
+  `SCREW_BUGS_SIGN_IN_HOST` for the live view alone: `tailnet`, this machine's full MagicDNS name
+  or its Tailscale IP (`tailscale ip -4`). The link
   then uses what you set, and with a name the IP it resolves to works too. It never listens on
   every interface. The link holds a random token and works only while that
   sign-in is open; it closes when you save or cancel, after 15 minutes without use, or when the
@@ -994,18 +995,18 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
 - From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
   the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
-- **On another device.** The report server listens on 127.0.0.1, so by default its links open only
-  on this machine. To open reports from your phone or another computer on your network or
-  tailnet, set `SCREW_BUGS_REPORT_HOST` in the MCP server's environment (or the shell that runs
-  the commands) to `tailnet`, this machine's full MagicDNS name (`pop-os.tail1234.ts.net`, from
-  `tailscale status --self`) or its Tailscale IP (`tailscale ip -4`). `tailnet` asks Tailscale for
-  the MagicDNS name once when screw-bugs starts, so you never type it; when Tailscale is not
-  running, reports stay on 127.0.0.1 (one line on stderr says so) until screw-bugs restarts. The
-  sign-in live view follows this setting unless `SCREW_BUGS_SIGN_IN_HOST` is set. To set it once
-  for every agent and terminal on a Linux desktop, put the line `SCREW_BUGS_REPORT_HOST=tailnet` in
-  `~/.config/environment.d/screw-bugs.conf` and log out and back in. `doctor` mentions it (a
-  warning) when Tailscale is running and nothing is set; screw-bugs never turns it on by itself,
-  since everyone on your tailnet could then open your reports. Links then use what you set. The
+- **On another device.** When Tailscale is running, the report server listens at this machine's
+  MagicDNS name (asked from Tailscale when screw-bugs starts), so its links open on your phone or
+  another computer on your tailnet, and on every other device on it. Without Tailscale (and always
+  in CI, `CI=true`) it listens on 127.0.0.1, so links open only on this machine. `doctor` says
+  which. To keep reports and sign-ins on this machine with Tailscale running, set
+  `SCREW_BUGS_REPORT_HOST=127.0.0.1` in the MCP server's environment (or the shell that runs the
+  commands); on a Linux desktop, for every agent and terminal, put that line in
+  `~/.config/environment.d/screw-bugs.conf` and log out and back in. You can also set it to
+  `tailnet` (the MagicDNS name; when Tailscale is not running, reports stay on 127.0.0.1 and one
+  line on stderr says so, until screw-bugs restarts), this machine's full MagicDNS name
+  (`pop-os.tail1234.ts.net`, from `tailscale status --self`) or its Tailscale IP (`tailscale ip
+  -4`). The sign-in live view follows this setting unless `SCREW_BUGS_SIGN_IN_HOST` is set. Links then use what you set. The
   server listens only on the one address that resolves to, never on every interface, and answers
   requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
   the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each

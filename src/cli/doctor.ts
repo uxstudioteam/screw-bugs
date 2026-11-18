@@ -13,6 +13,7 @@ import type { DoctorCheck, DoctorReport } from '../schema/index.js';
 import { type BuildInfo, describeBuild, RunningBuild } from './build-info.js';
 import { isAtLeast, minimumNode } from './node-version.js';
 import { PackageInfo } from './package-info.js';
+import { isCi } from './environment.js';
 import { TAILNET, Tailnet, type TailnetStatus } from './tailnet.js';
 
 /** Room for a few runs' screenshots, traces and videos. */
@@ -119,12 +120,13 @@ const SIGN_IN_VARIABLE = 'SCREW_BUGS_SIGN_IN_HOST';
 
 /**
  * Tailscale and the host settings, a warning at most; none when Tailscale is not running and no
- * setting is `tailnet`. Doctor never turns the tailnet on: serving reports and the sign-in live
- * view there is the person's choice, since everyone on their tailnet could open them.
+ * setting is `tailnet`, or when a host is set otherwise. With nothing set and Tailscale running,
+ * reports and sign-ins are on the tailnet by default: it passes, saying so and how to turn it off.
  */
 export const checkTailnet = (
   status: TailnetStatus,
   settings: HostSettings,
+  ci = false,
 ): DoctorCheck | undefined => {
   const isTailnet = (value: string) => value.toLowerCase() === TAILNET;
   const tailnetVariable = isTailnet(settings.report)
@@ -152,22 +154,14 @@ export const checkTailnet = (
             why: 'Reports and sign-ins open from your other devices only while Tailscale runs.',
           },
         };
-  if (!status.running || settings.report !== '' || settings.signIn !== '') return undefined;
+  if (ci || !status.running || settings.report !== '' || settings.signIn !== '') return undefined;
   return {
     id: 'tailnet',
-    ok: false,
-    severity: 'warning',
+    ok: true,
     detail:
-      `Tailscale is running (${status.host}), but reports and sign-ins are served on ` +
-      "127.0.0.1 only, so the user's other devices cannot open them.",
-    fix: {
-      action:
-        `Only if the user wants that (ask first: everyone on their tailnet could open them), set ` +
-        `${REPORT_VARIABLE}=${TAILNET} in the environment their coding agent starts with, such as ` +
-        `a line \`${REPORT_VARIABLE}=${TAILNET}\` in ~/.config/environment.d/screw-bugs.conf on ` +
-        'Linux (then log out and in), then restart the MCP server.',
-      why: "It serves reports and the sign-in live view at this machine's MagicDNS name.",
-    },
+      `Tailscale is running, so reports and sign-ins are served at ${status.host} on the ` +
+      'tailnet, for every device on it; to keep them on this machine only, set ' +
+      `${REPORT_VARIABLE}=127.0.0.1.`,
   };
 };
 
@@ -184,7 +178,7 @@ export const tailnetCheck: Effect.Effect<DoctorCheck | undefined> = Effect.gen(f
   const status = yield* tailnet.status;
   const report = yield* readSetting(REPORT_VARIABLE);
   const signIn = yield* readSetting(SIGN_IN_VARIABLE);
-  return checkTailnet(status, { report, signIn });
+  return checkTailnet(status, { report, signIn }, yield* isCi);
 });
 
 const formatGb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
