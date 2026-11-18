@@ -1,0 +1,243 @@
+import { describe, expect, it } from '@effect/vitest';
+import { ConfigProvider, Effect, Layer, PlatformError, Sink, Stream } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
+import { checkTailnet, tailnetCheck } from '../src/cli/doctor.js';
+import { reportHost } from '../src/cli/report-server.js';
+import { signInHost, signInHostOf } from '../src/cli/sign-in.js';
+import {
+  lookupTailnet,
+  Tailnet,
+  TailnetLive,
+  tailnetStatusOf,
+  type TailnetStatus,
+} from '../src/cli/tailnet.js';
+
+const RUNNING = {
+  BackendState: 'Running',
+  Self: {
+    DNSName: 'Pop-OS.tail4433c7.ts.net.',
+    TailscaleIPs: ['100.97.114.24', 'fd7a:115c:a1e0::7c01:72d3'],
+  },
+  CurrentTailnet: { MagicDNSEnabled: true },
+};
+
+/** A spawner whose commands print `outputs[command]`; a command not there is not installed. */
+const fakeSpawner = (outputs: Record<string, string>, calls: Array<string> = []) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      if (command._tag !== 'StandardCommand') return yield* Effect.die('a plain command');
+      calls.push(command.command);
+      const out = outputs[command.command];
+      if (out === undefined)
+        return yield* Effect.fail(
+          PlatformError.systemError({
+            _tag: 'NotFound',
+            module: 'ChildProcess',
+            method: 'spawn',
+            description: `${command.command} not found`,
+          }),
+        );
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(out)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    }),
+  );
+
+const withSpawner = (outputs: Record<string, string>, calls?: Array<string>) =>
+  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fakeSpawner(outputs, calls));
+
+const withEnv = (env: Record<string, string>) =>
+  Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })));
+
+const withTailnet = (status: TailnetStatus) =>
+  Effect.provideService(Tailnet, {
+    status: Effect.succeed(status),
+    host: Effect.succeed(status.running ? status.host : undefined),
+  });
+
+describe('tailnetStatusOf', () => {
+  it('gives the MagicDNS name, without its trailing dot and in lowercase', () => {
+    expect(tailnetStatusOf(RUNNING)).toEqual({
+      running: true,
+      host: 'pop-os.tail4433c7.ts.net',
+    });
+  });
+
+  it('gives the tailnet IPv4 when MagicDNS is off or there is no name', () => {
+    const ip = { running: true, host: '100.97.114.24' };
+    expect(tailnetStatusOf({ ...RUNNING, CurrentTailnet: { MagicDNSEnabled: false } })).toEqual(ip);
+    expect(tailnetStatusOf({ ...RUNNING, Self: { ...RUNNING.Self, DNSName: '' } })).toEqual(ip);
+    expect(
+      tailnetStatusOf({
+        BackendState: 'Running',
+        Self: { TailscaleIPs: ['fd7a::1', '100.64.0.7'] },
+      }),
+    ).toEqual({ running: true, host: '100.64.0.7' });
+  });
+
+  it('is not running unless Tailscale says Running, or without a name or IPv4', () => {
+    expect(tailnetStatusOf({ ...RUNNING, BackendState: 'Stopped' })).toEqual({
+      running: false,
+      why: 'Tailscale is stopped',
+    });
+    expect(tailnetStatusOf({ BackendState: 'NeedsLogin', Self: null })).toMatchObject({
+      running: false,
+    });
+    expect(
+      tailnetStatusOf({ BackendState: 'Running', Self: { TailscaleIPs: ['fd7a::1'] } }),
+    ).toMatchObject({ running: false });
+  });
+});
+
+describe('lookupTailnet', () => {
+  it.effect('reads `tailscale status --json`', () =>
+    Effect.gen(function* () {
+      const found = yield* lookupTailnet.pipe(
+        withSpawner({ tailscale: JSON.stringify({ ...RUNNING, Peer: { x: {} }, Version: '1' }) }),
+      );
+      expect(found).toEqual({ running: true, host: 'pop-os.tail4433c7.ts.net' });
+    }),
+  );
+
+  it.effect("falls back to the macOS app's CLI, and is not running without either", () =>
+    Effect.gen(function* () {
+      const mac = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
+      expect(yield* lookupTailnet.pipe(withSpawner({ [mac]: JSON.stringify(RUNNING) }))).toEqual({
+        running: true,
+        host: 'pop-os.tail4433c7.ts.net',
+      });
+      expect(yield* lookupTailnet.pipe(withSpawner({}))).toEqual({
+        running: false,
+        why: 'Tailscale is not installed or did not answer',
+      });
+    }),
+  );
+
+  it.effect('is not running when the status cannot be read', () =>
+    Effect.gen(function* () {
+      const found = yield* lookupTailnet.pipe(withSpawner({ tailscale: 'not json' }));
+      expect(found).toMatchObject({ running: false });
+    }),
+  );
+
+  it.effect('TailnetLive asks Tailscale once per process, on first need', () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
+      const layer = TailnetLive.pipe(
+        Layer.provide(
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            fakeSpawner({ tailscale: JSON.stringify(RUNNING) }, calls),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        expect(calls).toEqual([]);
+        expect(yield* reportHost).toBe('pop-os.tail4433c7.ts.net');
+        expect(yield* signInHost).toBe('pop-os.tail4433c7.ts.net');
+        expect(yield* reportHost).toBe('pop-os.tail4433c7.ts.net');
+        expect(calls).toEqual(['tailscale']);
+      }).pipe(Effect.provide(layer), withEnv({ SCREW_BUGS_REPORT_HOST: 'tailnet' }));
+    }),
+  );
+});
+
+describe('host settings', () => {
+  it.effect('read `tailnet` (any case) as the tailnet host, or 127.0.0.1 without one', () =>
+    Effect.gen(function* () {
+      const running = withTailnet({ running: true, host: 'pop-os.tail4433c7.ts.net' });
+      expect(
+        yield* reportHost.pipe(running, withEnv({ SCREW_BUGS_REPORT_HOST: ' TailNet ' })),
+      ).toBe('pop-os.tail4433c7.ts.net');
+      expect(
+        yield* reportHost.pipe(
+          withTailnet({ running: false, why: 'Tailscale is stopped' }),
+          withEnv({ SCREW_BUGS_REPORT_HOST: 'tailnet' }),
+        ),
+      ).toBe('127.0.0.1');
+      // Without the lookup (no `TailnetLive`), there is no tailnet.
+      expect(yield* reportHost.pipe(withEnv({ SCREW_BUGS_REPORT_HOST: 'tailnet' }))).toBe(
+        '127.0.0.1',
+      );
+      // Unset, it never asks Tailscale.
+      expect(yield* reportHost.pipe(running, withEnv({}))).toBe('127.0.0.1');
+    }),
+  );
+
+  it.effect('the sign-in host follows SCREW_BUGS_REPORT_HOST when unset or empty', () =>
+    Effect.gen(function* () {
+      const read = (env: Record<string, string>) => signInHostOf.pipe(withEnv(env));
+      expect(yield* read({ SCREW_BUGS_REPORT_HOST: '100.64.0.7' })).toEqual({
+        host: '100.64.0.7',
+        variable: 'SCREW_BUGS_REPORT_HOST',
+      });
+      expect(
+        yield* read({ SCREW_BUGS_REPORT_HOST: '100.64.0.7', SCREW_BUGS_SIGN_IN_HOST: ' ' }),
+      ).toEqual({ host: '100.64.0.7', variable: 'SCREW_BUGS_REPORT_HOST' });
+      expect(
+        yield* read({ SCREW_BUGS_REPORT_HOST: '100.64.0.7', SCREW_BUGS_SIGN_IN_HOST: 'localhost' }),
+      ).toEqual({ host: 'localhost', variable: 'SCREW_BUGS_SIGN_IN_HOST' });
+      expect(yield* read({})).toEqual({ host: '127.0.0.1', variable: 'SCREW_BUGS_REPORT_HOST' });
+      // A bad report host it follows fails as the sign-in host's, naming the variable read.
+      const failure = yield* read({ SCREW_BUGS_REPORT_HOST: '0.0.0.0' }).pipe(Effect.flip);
+      expect(failure.reason).toBe('sign_in_host');
+      expect(failure.message).toContain('SCREW_BUGS_REPORT_HOST is "0.0.0.0"');
+    }),
+  );
+});
+
+describe('checkTailnet', () => {
+  const running: TailnetStatus = { running: true, host: 'pop-os.tail4433c7.ts.net' };
+  const stopped: TailnetStatus = { running: false, why: 'Tailscale is stopped' };
+  const unset = { report: '', signIn: '' };
+
+  it('says nothing when Tailscale is not running and nothing asks for it', () => {
+    expect(checkTailnet(stopped, unset)).toBeUndefined();
+    expect(checkTailnet(stopped, { report: '100.64.0.7', signIn: '' })).toBeUndefined();
+  });
+
+  it('suggests the tailnet as a warning, asking the user first, and never turns it on', () => {
+    const check = checkTailnet(running, unset);
+    expect(check).toMatchObject({ id: 'tailnet', ok: false, severity: 'warning' });
+    expect(check?.detail).toContain('pop-os.tail4433c7.ts.net');
+    expect(check?.fix?.action).toContain('SCREW_BUGS_REPORT_HOST=tailnet');
+    expect(check?.fix?.action).toContain('ask first');
+    expect(check?.fix?.command).toBeUndefined();
+  });
+
+  it('says nothing when a host is set otherwise', () => {
+    expect(checkTailnet(running, { report: 'pop-os', signIn: '' })).toBeUndefined();
+    expect(checkTailnet(running, { report: '', signIn: '100.97.114.24' })).toBeUndefined();
+  });
+
+  it('passes when set to tailnet and running, warns when Tailscale is not', () => {
+    expect(checkTailnet(running, { report: 'tailnet', signIn: '' })).toMatchObject({
+      id: 'tailnet',
+      ok: true,
+    });
+    expect(checkTailnet(stopped, { report: '', signIn: 'TAILNET' })).toMatchObject({
+      id: 'tailnet',
+      ok: false,
+      severity: 'warning',
+      fix: { command: 'tailscale up' },
+    });
+  });
+
+  it.effect('reads the process lookup and environment', () =>
+    Effect.gen(function* () {
+      const check = yield* tailnetCheck.pipe(withTailnet(running), withEnv({}));
+      expect(check).toMatchObject({ id: 'tailnet', severity: 'warning' });
+      expect(yield* tailnetCheck.pipe(withEnv({}))).toBeUndefined();
+    }),
+  );
+});

@@ -741,8 +741,9 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 
 - **On another device.** The live view listens on 127.0.0.1, so by default it opens only on this
   machine (in your coding tool's browser, for example). To sign in from your phone or another
-  computer on your network or tailnet, set `SCREW_BUGS_SIGN_IN_HOST` as `SCREW_BUGS_REPORT_HOST`
-  (below): this machine's full MagicDNS name or its Tailscale IP (`tailscale ip -4`). The link
+  computer on your network or tailnet, set `SCREW_BUGS_REPORT_HOST` (below; the live view follows
+  it), or `SCREW_BUGS_SIGN_IN_HOST` for the live view alone: `tailnet`, this machine's full
+  MagicDNS name or its Tailscale IP (`tailscale ip -4`). The link
   then uses what you set, and with a name the IP it resolves to works too. It never listens on
   every interface. The link holds a random token and works only while that
   sign-in is open; it closes when you save or cancel, after 15 minutes without use, or when the
@@ -762,24 +763,24 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 
 ## CLI
 
-| Command                                        | What it does                                   |
-| ---------------------------------------------- | ---------------------------------------------- |
-| `doctor`                                       | Check Node, browser, video, disk and updates   |
-| `run [--spec job.json] [--url <url>]`          | Run cases and wait; exit 1 unless all passed   |
-| `status <job-id>`                              | State and case results of a run                |
-| `answer <job-id> <question-id>`                | Answer a question a waiting run asked          |
-| `mcp`                                          | Serve the MCP server over stdio                |
-| `setup [--agent <name>] [--no-downloads]`      | Set up this project in one command (above)     |
-| `init`                                         | Write `screw-bugs.json` for this project       |
-| `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts       |
-| `report <job-id> [--format markdown]`          | Write the report, or print a PR summary        |
-| `report <job-id> --serve [--port N]`           | Serve the report at a `http://127.0.0.1` URL   |
-| `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough   |
-| `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run     |
-| `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up     |
-| `share <job-id>`                               | Share a report through Screw Bugs Cloud        |
-| `runs`                                         | List recent runs                               |
-| `analytics`                                    | Show whether analytics are on (off by default) |
+| Command                                        | What it does                                            |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| `doctor`                                       | Check Node, browser, video, disk, Tailscale and updates |
+| `run [--spec job.json] [--url <url>]`          | Run cases and wait; exit 1 unless all passed            |
+| `status <job-id>`                              | State and case results of a run                         |
+| `answer <job-id> <question-id>`                | Answer a question a waiting run asked                   |
+| `mcp`                                          | Serve the MCP server over stdio                         |
+| `setup [--agent <name>] [--no-downloads]`      | Set up this project in one command (above)              |
+| `init`                                         | Write `screw-bugs.json` for this project                |
+| `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts                |
+| `report <job-id> [--format markdown]`          | Write the report, or print a PR summary                 |
+| `report <job-id> --serve [--port N]`           | Serve the report at a `http://127.0.0.1` URL            |
+| `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough            |
+| `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run              |
+| `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
+| `share <job-id>`                               | Share a report through Screw Bugs Cloud                 |
+| `runs`                                         | List recent runs                                        |
+| `analytics`                                    | Show whether analytics are on (off by default)          |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.
@@ -996,8 +997,15 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
 - **On another device.** The report server listens on 127.0.0.1, so by default its links open only
   on this machine. To open reports from your phone or another computer on your network or
   tailnet, set `SCREW_BUGS_REPORT_HOST` in the MCP server's environment (or the shell that runs
-  the commands) to this machine's full MagicDNS name (`pop-os.tail1234.ts.net`, from `tailscale
-  status --self`) or its Tailscale IP (`tailscale ip -4`). Links then use what you set. The
+  the commands) to `tailnet`, this machine's full MagicDNS name (`pop-os.tail1234.ts.net`, from
+  `tailscale status --self`) or its Tailscale IP (`tailscale ip -4`). `tailnet` asks Tailscale for
+  the MagicDNS name once when screw-bugs starts, so you never type it; when Tailscale is not
+  running, reports stay on 127.0.0.1 (one line on stderr says so) until screw-bugs restarts. The
+  sign-in live view follows this setting unless `SCREW_BUGS_SIGN_IN_HOST` is set. To set it once
+  for every agent and terminal on a Linux desktop, put the line `SCREW_BUGS_REPORT_HOST=tailnet` in
+  `~/.config/environment.d/screw-bugs.conf` and log out and back in. `doctor` mentions it (a
+  warning) when Tailscale is running and nothing is set; screw-bugs never turns it on by itself,
+  since everyone on your tailnet could then open your reports. Links then use what you set. The
   server listens only on the one address that resolves to, never on every interface, and answers
   requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
   the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each

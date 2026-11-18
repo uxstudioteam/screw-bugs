@@ -30,13 +30,13 @@ import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
-import { boundAddress, hostSetting, isLoopback, urlHost } from './report-server.js';
+import { boundAddress, hostSettingOf, isLoopback, urlHost } from './report-server.js';
 
 /*
  * Signing in to a test account: a headless browser at the app, which a person drives from a web
  * page (the live view, `renderSignInPage`) in whatever browser reaches this machine: the one built
  * into their coding tool, or a phone on their tailnet. Each sign-in gets a server of its own on a
- * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (127.0.0.1 unless set), answering only under a
+ * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (else `SCREW_BUGS_REPORT_HOST`, else 127.0.0.1), answering only under a
  * random token and only to its own Host; it ends when the person saves or cancels, after
  * `SIGN_IN_IDLE` without a request, or with the process. Only the session is kept: the cookies
  * the browser sends to the app and its origin's storage, in the account book. Nothing typed is
@@ -56,13 +56,17 @@ export const SIGN_IN_ICON_TIMEOUT = Duration.seconds(3);
 const INPUT_BYTES_MAX = 256 * 1024;
 
 /**
- * `SCREW_BUGS_SIGN_IN_HOST`: where the sign-in server listens, and the host in its link.
- * 127.0.0.1 unless set; set it to this machine's MagicDNS name or tailnet IP to sign in from
+ * `SCREW_BUGS_SIGN_IN_HOST`: where the sign-in server listens, and the host in its link. When
+ * unset, `SCREW_BUGS_REPORT_HOST`'s value (so one variable puts both on the tailnet), else
+ * 127.0.0.1; set it to this machine's MagicDNS name, tailnet IP or `tailnet` to sign in from
  * another device. Read as `SCREW_BUGS_REPORT_HOST` is (`hostSetting`): never every interface.
  */
-export const signInHost = Effect.suspend(() =>
-  hostSetting('SCREW_BUGS_SIGN_IN_HOST', 'sign_in_host'),
+export const signInHostOf = Effect.suspend(() =>
+  hostSettingOf('SCREW_BUGS_SIGN_IN_HOST', 'sign_in_host', 'SCREW_BUGS_REPORT_HOST'),
 );
+
+/** The host of `signInHostOf` alone. */
+export const signInHost = signInHostOf.pipe(Effect.map(({ host }) => host));
 
 /** How a sign-in ended. */
 export type SignInOutcome = 'saved' | 'cancelled' | 'idle';
@@ -328,7 +332,7 @@ export class SignIns extends Context.Service<
 
       const open = (request: SignInRequest) =>
         Effect.gen(function* () {
-          const host = yield* signInHost;
+          const { host, variable } = yield* signInHostOf;
           const own = yield* Scope.fork(scope);
           const opened = yield* Effect.gen(function* () {
             const live = yield* browser.signIn(request.url).pipe(
@@ -401,18 +405,13 @@ export class SignIns extends Context.Service<
                     code: ExitCode.Usage,
                     reason: 'sign_in_serve',
                     message:
-                      `Could not serve the sign-in page on ${host} (check SCREW_BUGS_SIGN_IN_HOST): ` +
+                      `Could not serve the sign-in page on ${host} (check ${variable}): ` +
                       String(error.cause),
                   }),
               ),
             );
             if ('port' in server.address) port = server.address.port;
-            const bound = yield* boundAddress(
-              server.address,
-              host,
-              'SCREW_BUGS_SIGN_IN_HOST',
-              'sign_in_host',
-            );
+            const bound = yield* boundAddress(server.address, host, variable, 'sign_in_host');
             // The host it was set to, and the address that is (a name's IP): both can be opened.
             hosts.add(`${urlHost(host)}:${port}`);
             hosts.add(`${urlHost(bound)}:${port}`);
