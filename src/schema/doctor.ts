@@ -6,6 +6,7 @@ export const DoctorCheckId = Schema.Literals([
   'browser',
   'video',
   'disk',
+  'tailnet',
   'update',
 ]);
 export type DoctorCheckId = typeof DoctorCheckId.Type;

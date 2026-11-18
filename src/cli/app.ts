@@ -15,6 +15,7 @@ import { ReportServer } from './report-server.js';
 import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
 import { SignIns } from './sign-in.js';
+import { TailnetLive } from './tailnet.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
@@ -76,6 +77,9 @@ export const appLayer = (projectRoot: string) => {
   return Setup.layer(projectRoot).pipe(
     Layer.provide(PlaywrightDownloads.layer),
     Layer.provideMerge(operations),
+    // Under everything, and given to the program too: every link and server of the process uses
+    // the one lookup of Tailscale (`SCREW_BUGS_REPORT_HOST=tailnet`).
+    Layer.provideMerge(TailnetLive),
   );
 };
 
@@ -103,7 +107,11 @@ const engineLayer = (projectRoot: string) =>
  * folder is `projectRoot`.
  */
 export const detachedShareLayer = (projectRoot: string) =>
-  ShareSource.layer.pipe(Layer.provide(engineLayer(projectRoot)), Layer.provide(PackageInfo.layer));
+  ShareSource.layer.pipe(
+    Layer.provide(engineLayer(projectRoot)),
+    Layer.provide(PackageInfo.layer),
+    Layer.merge(TailnetLive),
+  );
 
 /**
  * Before a command: the line about a newer version (when one is known and due), and, when a check

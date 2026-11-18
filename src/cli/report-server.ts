@@ -33,6 +33,7 @@ import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { makeShareRoutes, type ShareRoutes, ShareSource } from './share.js';
 import { Failure } from './failure.js';
+import { TAILNET, Tailnet } from './tailnet.js';
 
 /**
  * A local HTTP server for reports, for browsers that cannot open `file://` (the ones built into
@@ -60,9 +61,10 @@ export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : hos
 
 /**
  * `SCREW_BUGS_REPORT_HOST`: where the report server listens, and the host in its links. 127.0.0.1
- * unless set; set it to this machine's MagicDNS name or tailnet IP to open reports from another
- * device (a name binds the one address it resolves to). Never every interface: `0.0.0.0` or `::`
- * is a `Failure` (an empty value is unset).
+ * unless set; set it to this machine's MagicDNS name or tailnet IP, or to `tailnet` (the name
+ * Tailscale gives, see `Tailnet`), to open reports from another device (a name binds the one
+ * address it resolves to). Never every interface: `0.0.0.0` or `::` is a `Failure` (an empty
+ * value is unset).
  */
 export const reportHost = Effect.suspend(() =>
   hostSetting('SCREW_BUGS_REPORT_HOST', 'report_host'),
@@ -70,29 +72,46 @@ export const reportHost = Effect.suspend(() =>
 
 /**
  * A server's host setting (`SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_SIGN_IN_HOST`): one address or
- * name of this machine, canonical (`canonicalHost`); 127.0.0.1 when unset or empty. Every
- * spelling of every interface (`0.0.0.0`, `0`, `::`, …) is a `Failure` with `reason`.
+ * name of this machine, canonical (`canonicalHost`); 127.0.0.1 when unset or empty. When
+ * `variable` is unset or empty, `follows` (another variable) is read in its place. `tailnet` (any
+ * case) is this machine's host on the tailnet, or 127.0.0.1 when Tailscale is not running (see
+ * `Tailnet`). Every spelling of every interface (`0.0.0.0`, `0`, `::`, …) is a `Failure` with
+ * `reason`.
  */
-export const hostSetting = (variable: string, reason: string) =>
-  Config.String(variable).pipe(
-    Config.withDefault(REPORT_HOST),
-    Effect.orDie,
-    Effect.flatMap((value) => {
-      const trimmed = value.trim();
-      const host = trimmed === '' ? REPORT_HOST : canonicalHost(unbracketed(trimmed));
-      return host === undefined || isUnspecified(host)
-        ? Effect.fail(
-            new Failure({
-              code: ExitCode.Usage,
-              reason,
-              message:
-                `${variable} is "${value}"; give one address or name of this machine, ` +
-                'such as its MagicDNS name or tailnet IP, or leave it unset for 127.0.0.1.',
-            }),
-          )
-        : Effect.succeed(host);
-    }),
-  );
+export const hostSetting = (variable: string, reason: string, follows?: string) =>
+  hostSettingOf(variable, reason, follows).pipe(Effect.map(({ host }) => host));
+
+/** `hostSetting`, with the variable it was read from (`variable`, or `follows` in its place). */
+export const hostSettingOf = (variable: string, reason: string, follows?: string) =>
+  Effect.gen(function* () {
+    const read = (name: string) =>
+      Config.String(name).pipe(
+        Config.withDefault(''),
+        Effect.orDie,
+        Effect.map((v) => v.trim()),
+      );
+    let from = variable;
+    let value = yield* read(variable);
+    if (value === '' && follows !== undefined) {
+      from = follows;
+      value = yield* read(follows);
+    }
+    if (value === '') return { host: REPORT_HOST, variable: from };
+    if (value.toLowerCase() === TAILNET) {
+      const tailnet = yield* Tailnet;
+      return { host: (yield* tailnet.host) ?? REPORT_HOST, variable: from };
+    }
+    const host = canonicalHost(unbracketed(value));
+    if (host === undefined || isUnspecified(host))
+      return yield* new Failure({
+        code: ExitCode.Usage,
+        reason,
+        message:
+          `${from} is "${value}"; give one address or name of this machine, ` +
+          `such as its MagicDNS name or tailnet IP, or "${TAILNET}", or leave it unset for 127.0.0.1.`,
+      });
+    return { host, variable: from };
+  });
 
 /**
  * The address a server set to `host` (from `variable`) listens on, as a URL writes it without

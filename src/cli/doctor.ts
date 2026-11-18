@@ -1,6 +1,6 @@
 // Boundary: Effect's FileSystem has no statfs, so free disk space is read with node:fs.
 import { statfs } from 'node:fs/promises';
-import { Effect, type FileSystem, Option, type Path } from 'effect';
+import { Config, Effect, type FileSystem, Option, type Path } from 'effect';
 import {
   type FfmpegLookup,
   ffmpegProblem,
@@ -13,6 +13,7 @@ import type { DoctorCheck, DoctorReport } from '../schema/index.js';
 import { type BuildInfo, describeBuild, RunningBuild } from './build-info.js';
 import { isAtLeast, minimumNode } from './node-version.js';
 import { PackageInfo } from './package-info.js';
+import { TAILNET, Tailnet, type TailnetStatus } from './tailnet.js';
 
 /** Room for a few runs' screenshots, traces and videos. */
 export const MIN_FREE_BYTES = 1024 ** 3;
@@ -107,6 +108,85 @@ export const checkDisk = (path: string, freeBytes: number | undefined): DoctorCh
       };
 };
 
+/** The host settings as set, trimmed; empty when unset. */
+export interface HostSettings {
+  readonly report: string;
+  readonly signIn: string;
+}
+
+const REPORT_VARIABLE = 'SCREW_BUGS_REPORT_HOST';
+const SIGN_IN_VARIABLE = 'SCREW_BUGS_SIGN_IN_HOST';
+
+/**
+ * Tailscale and the host settings, a warning at most; none when Tailscale is not running and no
+ * setting is `tailnet`. Doctor never turns the tailnet on: serving reports and the sign-in live
+ * view there is the person's choice, since everyone on their tailnet could open them.
+ */
+export const checkTailnet = (
+  status: TailnetStatus,
+  settings: HostSettings,
+): DoctorCheck | undefined => {
+  const isTailnet = (value: string) => value.toLowerCase() === TAILNET;
+  const tailnetVariable = isTailnet(settings.report)
+    ? REPORT_VARIABLE
+    : isTailnet(settings.signIn)
+      ? SIGN_IN_VARIABLE
+      : undefined;
+  if (tailnetVariable !== undefined)
+    return status.running
+      ? {
+          id: 'tailnet',
+          ok: true,
+          detail: `${tailnetVariable} is ${TAILNET}: served at ${status.host} on the tailnet`,
+        }
+      : {
+          id: 'tailnet',
+          ok: false,
+          severity: 'warning',
+          detail:
+            `${tailnetVariable} is ${TAILNET}, but ${status.why} (when screw-bugs started), ` +
+            'so its pages are served on 127.0.0.1 only.',
+          fix: {
+            action: 'Start Tailscale with the command, then restart the MCP server.',
+            command: 'tailscale up',
+            why: 'Reports and sign-ins open from your other devices only while Tailscale runs.',
+          },
+        };
+  if (!status.running || settings.report !== '' || settings.signIn !== '') return undefined;
+  return {
+    id: 'tailnet',
+    ok: false,
+    severity: 'warning',
+    detail:
+      `Tailscale is running (${status.host}), but reports and sign-ins are served on ` +
+      "127.0.0.1 only, so the user's other devices cannot open them.",
+    fix: {
+      action:
+        `Only if the user wants that (ask first: everyone on their tailnet could open them), set ` +
+        `${REPORT_VARIABLE}=${TAILNET} in the environment their coding agent starts with, such as ` +
+        `a line \`${REPORT_VARIABLE}=${TAILNET}\` in ~/.config/environment.d/screw-bugs.conf on ` +
+        'Linux (then log out and in), then restart the MCP server.',
+      why: "It serves reports and the sign-in live view at this machine's MagicDNS name.",
+    },
+  };
+};
+
+const readSetting = (name: string) =>
+  Config.String(name).pipe(
+    Config.withDefault(''),
+    Effect.orDie,
+    Effect.map((v) => v.trim()),
+  );
+
+/** `checkTailnet` for this process: its tailnet lookup and environment. */
+export const tailnetCheck: Effect.Effect<DoctorCheck | undefined> = Effect.gen(function* () {
+  const tailnet = yield* Tailnet;
+  const status = yield* tailnet.status;
+  const report = yield* readSetting(REPORT_VARIABLE);
+  const signIn = yield* readSetting(SIGN_IN_VARIABLE);
+  return checkTailnet(status, { report, signIn });
+});
+
 const formatGb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** The statfs boundary: the only Node file system call left (see the import). */
@@ -121,8 +201,9 @@ const passes = (check: DoctorCheck) => check.ok || check.severity === 'warning';
 
 /**
  * Checks the machine without changing it: nothing is installed or downloaded. `lookupFfmpeg` is
- * replaceable so tests need not depend on this machine's Playwright cache. `update` is the check
- * for a newer or stale screw-bugs (see `UpdateCheck`), last when given; a warning at most.
+ * replaceable so tests need not depend on this machine's Playwright cache. `tailnet` (see
+ * `checkTailnet`) comes when there is something to say about Tailscale. `update` is the check for
+ * a newer or stale screw-bugs (see `UpdateCheck`), last when given; a warning at most.
  */
 export const runDoctor = (
   projectRoot: string,
@@ -135,12 +216,13 @@ export const runDoctor = (
     // What this process loaded when it started (an MCP server may run an older build than is on
     // disk now); without the service, the version alone.
     const running = yield* Effect.serviceOption(RunningBuild);
-    const [found, ffmpeg, free, updateCheck] = yield* Effect.all(
+    const [found, ffmpeg, free, updateCheck, tailnet] = yield* Effect.all(
       [
         browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
         lookupFfmpeg,
         freeBytes(projectRoot),
         update ?? Effect.succeed(undefined),
+        tailnetCheck,
       ],
       { concurrency: 'unbounded' },
     );
@@ -157,6 +239,7 @@ export const runDoctor = (
       checkBrowser(found, installCommand),
       checkVideo(ffmpeg, ffmpegCommand),
       checkDisk(projectRoot, free),
+      ...(tailnet ? [tailnet] : []),
       ...(updateCheck ? [updateCheck] : []),
     ];
     return { ok: checks.every(passes), checks };
