@@ -6,8 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-11-18
+
 ### Added
 
+- `screw-bugs schema <job|findings>` prints the JSON Schema of the file a caller writes (a job for
+  `run --spec`, or the write-up for `findings`) on one line, with the decoder's own rules in it, so
+  an agent on the CLI can write a job file without the MCP server. `run --help` and
+  `findings --help` point to it.
 - The report's player has "Skip inactive" too, beside "Loop case": on by default, it jumps over
   the stretches where nothing happened, marked on the scrubber over the case segments. It shares
   its setting with the walkthrough's switch. Where a stretch runs past the end of the case being
@@ -49,6 +55,14 @@ All notable changes to screw-bugs are listed here. The format follows
   is running case 2 of 3 (reply-maya), step 4 (click): 0 passed, 1 failed, 0 blocked, 1 not
   verified; follow it as it runs in live.html (the URL below).` `ledger.json` keeps it as
   `progress`, saved with the heartbeat and each case's end.
+
+### Changed
+
+- Sharing a run is faster: files go up four at a time instead of one after another, and before
+  the share starts the progress page re-encodes the run's PNG screenshots as WebP in your browser
+  (about 4.5 times smaller). The server keeps a copy only when it is one whole still WebP of the
+  screenshot's exact size and smaller; otherwise, or when the page is closed or slow, the PNG goes
+  up. The progress page now follows the upload live and shows the screenshot going up.
 
 ### Fixed
 
@@ -261,7 +275,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.4...v0.1.5
