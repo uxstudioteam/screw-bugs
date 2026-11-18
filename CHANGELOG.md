@@ -6,18 +6,19 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- `SCREW_BUGS_REPORT_HOST=tailnet` serves reports and sign-ins at this machine's MagicDNS name,
-  asked from Tailscale when screw-bugs starts, so you no longer type the name. When Tailscale is
-  not running they stay on 127.0.0.1, with one line saying so.
-- `doctor` says when Tailscale is running but reports open only on this machine, and how to open
-  them from your other devices. It never turns that on by itself.
-
 ### Changed
 
-- `SCREW_BUGS_SIGN_IN_HOST`, when unset, follows `SCREW_BUGS_REPORT_HOST`, so one variable puts
-  both reports and sign-ins on your tailnet.
+- When Tailscale is running, reports and sign-ins are served at this machine's MagicDNS name, so
+  their links open on your other devices on the tailnet (and on every device on it). Set
+  `SCREW_BUGS_REPORT_HOST=127.0.0.1` to keep them on this machine. Without Tailscale, and in CI,
+  they stay on 127.0.0.1. `doctor` says which.
+- `SCREW_BUGS_SIGN_IN_HOST`, when unset, follows `SCREW_BUGS_REPORT_HOST`, so one variable covers
+  both reports and sign-ins.
+
+### Added
+
+- `SCREW_BUGS_REPORT_HOST=tailnet` asks for the tailnet explicitly: it is the MagicDNS name, and
+  when Tailscale is not running one line says reports stay on 127.0.0.1.
 
 ## [0.1.9] - 2026-11-18
 

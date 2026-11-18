@@ -33,6 +33,7 @@ import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { makeShareRoutes, type ShareRoutes, ShareSource } from './share.js';
 import { Failure } from './failure.js';
+import { isCi } from './environment.js';
 import { TAILNET, Tailnet } from './tailnet.js';
 
 /**
@@ -60,11 +61,11 @@ const unbracketed = (host: string) => host.replace(/^\[(.*)\]$/, '$1');
 export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
 
 /**
- * `SCREW_BUGS_REPORT_HOST`: where the report server listens, and the host in its links. 127.0.0.1
- * unless set; set it to this machine's MagicDNS name or tailnet IP, or to `tailnet` (the name
- * Tailscale gives, see `Tailnet`), to open reports from another device (a name binds the one
- * address it resolves to). Never every interface: `0.0.0.0` or `::` is a `Failure` (an empty
- * value is unset).
+ * `SCREW_BUGS_REPORT_HOST`: where the report server listens, and the host in its links. Unset,
+ * this machine's name on the tailnet when Tailscale is running (see `Tailnet`; never in CI), else
+ * 127.0.0.1; `127.0.0.1` keeps reports on this machine. A MagicDNS name, tailnet IP or `tailnet`
+ * opens reports from another device (a name binds the one address it resolves to). Never every
+ * interface: `0.0.0.0` or `::` is a `Failure` (an empty value is unset).
  */
 export const reportHost = Effect.suspend(() =>
   hostSetting('SCREW_BUGS_REPORT_HOST', 'report_host'),
@@ -72,10 +73,10 @@ export const reportHost = Effect.suspend(() =>
 
 /**
  * A server's host setting (`SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_SIGN_IN_HOST`): one address or
- * name of this machine, canonical (`canonicalHost`); 127.0.0.1 when unset or empty. When
- * `variable` is unset or empty, `follows` (another variable) is read in its place. `tailnet` (any
- * case) is this machine's host on the tailnet, or 127.0.0.1 when Tailscale is not running (see
- * `Tailnet`). Every spelling of every interface (`0.0.0.0`, `0`, `::`, …) is a `Failure` with
+ * name of this machine, canonical (`canonicalHost`). When `variable` is unset or empty,
+ * `follows` (another variable) is read in its place. Unset or empty, and `tailnet` (any case), are
+ * this machine's host on the tailnet, or 127.0.0.1 when Tailscale is not running (see `Tailnet`;
+ * only `tailnet` says so on stderr); unset is 127.0.0.1 in CI. Every spelling of every interface (`0.0.0.0`, `0`, `::`, …) is a `Failure` with
  * `reason`.
  */
 export const hostSetting = (variable: string, reason: string, follows?: string) =>
@@ -96,7 +97,12 @@ export const hostSettingOf = (variable: string, reason: string, follows?: string
       from = follows;
       value = yield* read(follows);
     }
-    if (value === '') return { host: REPORT_HOST, variable: from };
+    // Unset: on the tailnet when Tailscale is running (never in CI), else 127.0.0.1, silently.
+    if (value === '') {
+      if (yield* isCi) return { host: REPORT_HOST, variable: from };
+      const status = yield* (yield* Tailnet).status;
+      return { host: status.running ? status.host : REPORT_HOST, variable: from };
+    }
     if (value.toLowerCase() === TAILNET) {
       const tailnet = yield* Tailnet;
       return { host: (yield* tailnet.host) ?? REPORT_HOST, variable: from };
@@ -108,7 +114,7 @@ export const hostSettingOf = (variable: string, reason: string, follows?: string
         reason,
         message:
           `${from} is "${value}"; give one address or name of this machine, ` +
-          `such as its MagicDNS name or tailnet IP, or "${TAILNET}", or leave it unset for 127.0.0.1.`,
+          `such as its MagicDNS name or tailnet IP, or "${TAILNET}", or 127.0.0.1 for this machine only.`,
       });
     return { host, variable: from };
   });

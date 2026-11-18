@@ -169,8 +169,20 @@ describe('host settings', () => {
       expect(yield* reportHost.pipe(withEnv({ SCREW_BUGS_REPORT_HOST: 'tailnet' }))).toBe(
         '127.0.0.1',
       );
-      // Unset, it never asks Tailscale.
-      expect(yield* reportHost.pipe(running, withEnv({}))).toBe('127.0.0.1');
+      // Unset, the tailnet too when Tailscale is running, but never in CI.
+      expect(yield* reportHost.pipe(running, withEnv({}))).toBe('pop-os.tail4433c7.ts.net');
+      expect(yield* signInHost.pipe(running, withEnv({}))).toBe('pop-os.tail4433c7.ts.net');
+      expect(yield* reportHost.pipe(running, withEnv({ CI: 'true' }))).toBe('127.0.0.1');
+      expect(
+        yield* reportHost.pipe(
+          withTailnet({ running: false, why: 'Tailscale is stopped' }),
+          withEnv({}),
+        ),
+      ).toBe('127.0.0.1');
+      // 127.0.0.1 turns it off, for both.
+      const off = withEnv({ SCREW_BUGS_REPORT_HOST: '127.0.0.1' });
+      expect(yield* reportHost.pipe(running, off)).toBe('127.0.0.1');
+      expect(yield* signInHost.pipe(running, off)).toBe('127.0.0.1');
     }),
   );
 
@@ -206,13 +218,13 @@ describe('checkTailnet', () => {
     expect(checkTailnet(stopped, { report: '100.64.0.7', signIn: '' })).toBeUndefined();
   });
 
-  it('suggests the tailnet as a warning, asking the user first, and never turns it on', () => {
+  it('says the tailnet is on by default, and how to turn it off', () => {
     const check = checkTailnet(running, unset);
-    expect(check).toMatchObject({ id: 'tailnet', ok: false, severity: 'warning' });
+    expect(check).toMatchObject({ id: 'tailnet', ok: true });
     expect(check?.detail).toContain('pop-os.tail4433c7.ts.net');
-    expect(check?.fix?.action).toContain('SCREW_BUGS_REPORT_HOST=tailnet');
-    expect(check?.fix?.action).toContain('ask first');
-    expect(check?.fix?.command).toBeUndefined();
+    expect(check?.detail).toContain('SCREW_BUGS_REPORT_HOST=127.0.0.1');
+    // Not in CI, where it stays on 127.0.0.1.
+    expect(checkTailnet(running, unset, true)).toBeUndefined();
   });
 
   it('says nothing when a host is set otherwise', () => {
@@ -236,7 +248,7 @@ describe('checkTailnet', () => {
   it.effect('reads the process lookup and environment', () =>
     Effect.gen(function* () {
       const check = yield* tailnetCheck.pipe(withTailnet(running), withEnv({}));
-      expect(check).toMatchObject({ id: 'tailnet', severity: 'warning' });
+      expect(check).toMatchObject({ id: 'tailnet', ok: true });
       expect(yield* tailnetCheck.pipe(withEnv({}))).toBeUndefined();
     }),
   );
