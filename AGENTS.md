@@ -413,10 +413,10 @@ All code must:
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
   check, the tailnet check) never fails doctor or changes its exit code.
 - Doctor's `tailnet` check (`checkTailnet`) comes only when Tailscale is running or a host setting
-  is `tailnet`, and not for a host set otherwise. With both host settings unset and Tailscale
-  running (not in CI), it passes, saying reports and sign-ins are served at the MagicDNS name for
-  every device on the tailnet and that `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this
-  machine. Set to `tailnet` with Tailscale not running, it is a warning (`tailscale up`).
+  is `tailnet`, and not for a report host set otherwise. With `SCREW_BUGS_REPORT_HOST` unset and
+  Tailscale running (not in CI), it passes, saying reports (and sign-ins, unless their host is set)
+  are served at the MagicDNS name for every device on the tailnet and that
+  `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this machine. Set to `tailnet` with Tailscale not running, it is a warning (`tailscale up`).
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running

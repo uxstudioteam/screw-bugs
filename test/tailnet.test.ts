@@ -229,7 +229,10 @@ describe('checkTailnet', () => {
 
   it('says nothing when a host is set otherwise', () => {
     expect(checkTailnet(running, { report: 'pop-os', signIn: '' })).toBeUndefined();
-    expect(checkTailnet(running, { report: '', signIn: '100.97.114.24' })).toBeUndefined();
+    // The reports still go to the tailnet when only the sign-in host is set otherwise.
+    const reports = checkTailnet(running, { report: '', signIn: '127.0.0.1' });
+    expect(reports).toMatchObject({ id: 'tailnet', ok: true });
+    expect(reports?.detail).toContain('so reports are served at pop-os.tail4433c7.ts.net');
   });
 
   it('passes when set to tailnet and running, warns when Tailscale is not', () => {

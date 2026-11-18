@@ -36,7 +36,7 @@ import { boundAddress, hostSettingOf, isLoopback, urlHost } from './report-serve
  * Signing in to a test account: a headless browser at the app, which a person drives from a web
  * page (the live view, `renderSignInPage`) in whatever browser reaches this machine: the one built
  * into their coding tool, or a phone on their tailnet. Each sign-in gets a server of its own on a
- * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (else `SCREW_BUGS_REPORT_HOST`, else 127.0.0.1), answering only under a
+ * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (else `SCREW_BUGS_REPORT_HOST`'s host, see `hostSetting`), answering only under a
  * random token and only to its own Host; it ends when the person saves or cancels, after
  * `SIGN_IN_IDLE` without a request, or with the process. Only the session is kept: the cookies
  * the browser sends to the app and its origin's storage, in the account book. Nothing typed is

@@ -357,7 +357,8 @@ const portFlag = Flag.Int('port').pipe(
 );
 
 /**
- * Serves the run folders on 127.0.0.1 or `SCREW_BUGS_REPORT_HOST` (the project's port, see
+ * Serves the run folders on the report host (`reportHost`: the tailnet, 127.0.0.1 or
+ * `SCREW_BUGS_REPORT_HOST`'s; the project's port, see
  * `startReportServer`) and prints the URL of `path`, a page in a run folder; runs until Ctrl+C,
  * unless another screw-bugs process already serves them. `report --serve` and `walkthrough --serve` share it.
  */
@@ -414,7 +415,7 @@ const report = Command.make(
     ),
     serve: Flag.Boolean('serve').pipe(
       Flag.withDescription(
-        'Serve the run folders on 127.0.0.1 (or SCREW_BUGS_REPORT_HOST, such as tailnet) and print the report URL, for browsers that cannot open files (such as those built into coding tools); runs until Ctrl+C',
+        "Serve the run folders (on this machine's tailnet name when Tailscale runs, else 127.0.0.1; SCREW_BUGS_REPORT_HOST sets it) and print the report URL, for browsers that cannot open files (such as those built into coding tools); runs until Ctrl+C",
       ),
       Flag.withDefault(false),
     ),
@@ -462,7 +463,7 @@ const walkthrough = Command.make(
     jobId: Argument.String('job-id'),
     serve: Flag.Boolean('serve').pipe(
       Flag.withDescription(
-        'Serve the run folders on 127.0.0.1 (or SCREW_BUGS_REPORT_HOST, such as tailnet) and print the walkthrough URL, as report --serve does; runs until Ctrl+C',
+        "Serve the run folders (on this machine's tailnet name when Tailscale runs, else 127.0.0.1; SCREW_BUGS_REPORT_HOST sets it) and print the walkthrough URL, as report --serve does; runs until Ctrl+C",
       ),
       Flag.withDefault(false),
     ),
