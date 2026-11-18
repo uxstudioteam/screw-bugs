@@ -38,8 +38,8 @@ import { TAILNET, Tailnet } from './tailnet.js';
 
 /**
  * A local HTTP server for reports, for browsers that cannot open `file://` (the ones built into
- * coding tools). It binds one address, 127.0.0.1 unless `SCREW_BUGS_REPORT_HOST` says another
- * (see `reportHost`), and serves the runs folder read-only: only files with
+ * coding tools). It binds one address: `SCREW_BUGS_REPORT_HOST`'s, or unset this machine's on
+ * the tailnet when Tailscale runs, else 127.0.0.1 (see `reportHost`), and serves the runs folder read-only: only files with
  * the extensions a report uses, never a directory listing, a dotfile, or anything outside the
  * folder (also through symlinks). Range requests (206, 416) come from `HttpStaticServer`, so
  * videos seek and play. In a process that can share (see `ShareSource`), it also answers the

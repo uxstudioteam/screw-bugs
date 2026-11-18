@@ -120,7 +120,7 @@ const SIGN_IN_VARIABLE = 'SCREW_BUGS_SIGN_IN_HOST';
 
 /**
  * Tailscale and the host settings, a warning at most; none when Tailscale is not running and no
- * setting is `tailnet`, or when a host is set otherwise. With nothing set and Tailscale running,
+ * setting is `tailnet`, or when the report host is set otherwise. With nothing set and Tailscale running,
  * reports and sign-ins are on the tailnet by default: it passes, saying so and how to turn it off.
  */
 export const checkTailnet = (
@@ -154,14 +154,15 @@ export const checkTailnet = (
             why: 'Reports and sign-ins open from your other devices only while Tailscale runs.',
           },
         };
-  if (ci || !status.running || settings.report !== '' || settings.signIn !== '') return undefined;
+  // Unset, the report host is the tailnet; the sign-in host follows it unless set otherwise.
+  if (ci || !status.running || settings.report !== '') return undefined;
+  const what = settings.signIn === '' ? 'reports and sign-ins are' : 'reports are';
   return {
     id: 'tailnet',
     ok: true,
     detail:
-      `Tailscale is running, so reports and sign-ins are served at ${status.host} on the ` +
-      'tailnet, for every device on it; to keep them on this machine only, set ' +
-      `${REPORT_VARIABLE}=127.0.0.1.`,
+      `Tailscale is running, so ${what} served at ${status.host} on the tailnet, for every ` +
+      `device on it; to keep them on this machine only, set ${REPORT_VARIABLE}=127.0.0.1.`,
   };
 };
 

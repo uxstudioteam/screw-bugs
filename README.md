@@ -775,7 +775,7 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 | `init`                                         | Write `screw-bugs.json` for this project                |
 | `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts                |
 | `report <job-id> [--format markdown]`          | Write the report, or print a PR summary                 |
-| `report <job-id> --serve [--port N]`           | Serve the report at a `http://127.0.0.1` URL            |
+| `report <job-id> --serve [--port N]`           | Serve the report at a local or tailnet URL              |
 | `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough            |
 | `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run              |
 | `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
