@@ -10,7 +10,8 @@ import { styles } from './styles.js';
  *
  * Their one script (`SHARE_PAGE_SCRIPT`, allowed by its hash) keeps the theme the reports keep,
  * copies the pairing code (`navigator.clipboard`, which an `http:` tailnet address does not have,
- * else a selected text area), and moves the page on: a page with `data-refresh` reloads after that
+ * else a selected text area; also when the person opens Cloud's confirm page from the page, so
+ * they only paste it there; never in that link, where anyone's link could carry a code), and moves the page on: a page with `data-refresh` reloads after that
  * many seconds; the pairing code's page (`data-phase="pairing"`) asks for itself again every
  * `data-wait` seconds and reloads only once it is no longer the code (so a copy or a selection is
  * not lost every few seconds). Without the script, a meta refresh does both.
@@ -37,24 +38,38 @@ export const SHARE_PAGE_SCRIPT = `(() => {
   const t = d.querySelector('.menubar .theme'); if (t) { themeCycle(t, K); t.hidden = false; }
   const c = d.getElementById('copy');
   if (c) {
-    const label = c.querySelector('.copy-label'), was = label.textContent;
+    const label = c.querySelector('.copy-label'), was = label.textContent, code = c.dataset.code;
     let timer;
     c.hidden = false;
-    c.addEventListener('click', async () => {
-      const code = c.dataset.code;
-      let ok = false;
-      try { await navigator.clipboard.writeText(code); ok = true; } catch (e) {}
-      if (!ok) {
-        const a = d.createElement('textarea');
-        a.value = code; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
-        d.body.append(a); a.select();
-        try { ok = d.execCommand('copy'); } catch (e) {}
-        a.remove();
-      }
+    const said = (ok) => {
       label.textContent = ok ? 'Copied' : 'Select the code to copy it';
       c.classList.toggle('copied', ok);
       clearTimeout(timer);
       timer = setTimeout(() => { label.textContent = was; c.classList.remove('copied'); }, 2000);
+    };
+    // A selected text area, copied at once: the only way on an http: tailnet address, which has
+    // no navigator.clipboard, and one that needs nothing after the click (such as the focus a
+    // newly opened tab takes away).
+    const selected = () => {
+      const a = d.createElement('textarea');
+      a.value = code; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
+      d.body.append(a); a.select();
+      let ok = false;
+      try { ok = d.execCommand('copy'); } catch (e) {}
+      a.remove();
+      return ok;
+    };
+    c.addEventListener('click', async () => {
+      let ok = false;
+      try { await navigator.clipboard.writeText(code); ok = true; } catch (e) {}
+      said(ok || selected());
+    });
+    // Opening Cloud copies the code too, so it only needs pasting there. The link opens as it
+    // would anyway (a new tab); the copy never holds it up, and a copy that fails says nothing.
+    const o = d.getElementById('open');
+    if (o) o.addEventListener('click', () => {
+      if (selected()) return said(true);
+      try { navigator.clipboard.writeText(code).then(() => said(true), () => {}); } catch (e) {}
     });
   }
   const b = d.body.dataset;
@@ -323,6 +338,7 @@ export const renderSharePage = (page: SharePage): string => {
                     page.link === undefined
                       ? ''
                       : html`<a
+                          ${page.code === undefined ? '' : new Markup('id="open"')}
                           class="pill primary"
                           href="${page.link.href}"
                           target="_blank"

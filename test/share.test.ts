@@ -404,6 +404,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
             `href="${cloud.origin}/share/new\\?request=${'R'.repeat(43)}"\\s+target="_blank"`,
           ),
         );
+        // Opening Cloud copies the code (the script, by the link's id); the link never carries it.
+        expect(waiting).toMatch(/<a\s+id="open"\s+class="pill primary"/);
+        expect(waiting).not.toMatch(/href="[^"]*K7QM/);
         expect(waiting).toMatch(/<body[^>]*\sdata-phase="pairing"/);
         expect(waiting).toContain('http-equiv="refresh"');
         // Its one script, allowed by its hash; never in a frame.
