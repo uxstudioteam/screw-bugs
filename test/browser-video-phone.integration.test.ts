@@ -11,8 +11,8 @@ import { found, useFixtureSite } from './browser-fixture.js';
 import { launchedFor, recording, servedPage } from './browser-input.js';
 
 /**
- * Every frame of the video at `file` from `fromS` seconds on, in grey, at full size; `input` tells
- * ffmpeg what else the file is.
+ * The video at `file` from `fromS` seconds on, `VIDEO_FPS` frames a second, in grey, at full
+ * size; `input` tells ffmpeg what else the file is.
  */
 const framesOf = (file: string, fromS: number, input: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
@@ -29,7 +29,8 @@ const framesOf = (file: string, fromS: number, input: ReadonlyArray<string> = []
           ...input,
           '-i',
           file,
-          ...`-ss ${fromS} -pix_fmt gray -f image2`.split(' '),
+          // Sampled at the most frames a second it has: it has a frame only where the page changed.
+          ...`-ss ${fromS} -r ${VIDEO_FPS} -pix_fmt gray -f image2`.split(' '),
           path.join(dir, 'f%05d.png'),
         ],
         { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' },
@@ -62,7 +63,7 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
       launch: 'mobile',
       scale: deviceScale('mobile'),
     },
-    { browser: 'one rendering at 1x, where screenshots are held', launch: 'desktop', scale: 1 },
+    { browser: 'one rendering at 1x', launch: 'desktop', scale: 1 },
   ] as const)(
     'in $browser: records at that scale, and never shows what a step screenshot does to the page',
     ({ launch, scale }) =>
@@ -123,11 +124,23 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
           const [shot] = yield* framesOf(path.join(dir, 'page.jpg'), 0, asJpeg);
           expect(shot!.width).toBe(viewport.width * 3);
           expect(changed(shot!, frames[0]!)).toBeLessThan(shot!.width * 4);
+          // Its last row is the page's, not padding.
+          const row = (image: GrayImage, y: number) =>
+            ({
+              width: image.width,
+              height: 1,
+              pixels: image.pixels.subarray(y * image.width, (y + 1) * image.width),
+            }) as GrayImage;
+          const lastRow = frames[0]!.height - 1;
+          expect(changed(row(shot!, lastRow), row(frames[0]!, lastRow))).toBeLessThan(
+            shot!.width / 20,
+          );
         }
         for (const frame of frames) {
           expect([frame.width, frame.height]).toEqual([size.width, size.height]);
-          // Once the page has settled it never changes on the video.
-          expect(changed(frames[0]!, frame)).toBe(0);
+          // Once the page has settled it never changes on the video, but for a few pixels of the
+          // codec's (a flicker re-renders all its text: thousands).
+          expect(changed(frames[0]!, frame)).toBeLessThan((frame.width * frame.height) / 10_000);
         }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,

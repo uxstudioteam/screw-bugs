@@ -18,6 +18,7 @@ import {
   ffmpegArgs,
   fits,
   frameGate,
+  framePacer,
   jpegSize,
   LAST_FRAME_MS,
   lastFrameTime,
@@ -118,10 +119,10 @@ describe("the video's resolution", () => {
     expect(launchArgs('desktop')).toEqual([]);
   });
 
-  it('is the viewport at that scale, never scaled down, each side rounded up to even', () => {
-    expect(videoSize({ width: 402, height: 681 }, 3)).toEqual({ width: 1206, height: 2044 });
+  it('is the viewport at that scale, never scaled, each side rounded down to even', () => {
+    expect(videoSize({ width: 402, height: 681 }, 3)).toEqual({ width: 1206, height: 2042 });
     expect(videoSize({ width: 1280, height: 800 }, 1)).toEqual({ width: 1280, height: 800 });
-    expect(videoSize({ width: 2560, height: 1441 }, 1)).toEqual({ width: 2560, height: 1442 });
+    expect(videoSize({ width: 2560, height: 1441 }, 1)).toEqual({ width: 2560, height: 1440 });
   });
 });
 
@@ -134,12 +135,13 @@ describe('reading a frame', () => {
     expect(jpegSize(jpeg(401, 680).subarray(0, 12))).toBeUndefined();
   });
 
-  it('keeps frames the size of the video or a little smaller, never larger', () => {
+  it('keeps frames the size of the video, a little smaller, or a pixel larger (an odd row)', () => {
     const video = { width: 402, height: 680 };
     expect(fits({ width: 402, height: 680 }, video)).toBe(true);
     expect(fits({ width: 401, height: 680 }, video)).toBe(true);
+    expect(fits({ width: 402, height: 681 }, video)).toBe(true);
     expect(fits({ width: 1206, height: 2043 }, video)).toBe(false);
-    expect(fits({ width: 403, height: 680 }, video)).toBe(false);
+    expect(fits({ width: 404, height: 680 }, video)).toBe(false);
     expect(fits({ width: 200, height: 340 }, video)).toBe(false);
   });
 });
@@ -168,16 +170,6 @@ describe('which frames go on the video', () => {
     expect(gate.first()).toBe(1_020);
   });
 
-  it('leaves out a frame smaller than one it kept, whose missing row would flash', () => {
-    const gate = frameGate({ width: 1206, height: 2044 });
-    // Until the browser sends its full size, a slightly smaller frame is all there is.
-    expect(gate.admit({ width: 1206, height: 2042 }, 1_000)).toBe(0);
-    expect(gate.admit({ width: 1206, height: 2043 }, 1_040)).toBe(40);
-    expect(gate.admit({ width: 1206, height: 2042 }, 1_080)).toBeUndefined();
-    expect(gate.admit({ width: 1205, height: 2043 }, 1_090)).toBeUndefined();
-    expect(gate.admit({ width: 1206, height: 2043 }, 1_120)).toBe(120);
-  });
-
   it('leaves out frames painted while a screenshot was taken, even ones that come after it', () => {
     const gate = frameGate({ width: 402, height: 680 });
     expect(gate.admit(size, 1_000)).toBe(0);
@@ -198,6 +190,44 @@ describe('which frames go on the video', () => {
   it('ends the video on its last frame, shown at least a second, as Playwright does', () => {
     expect(lastFrameTime(5_000, 200)).toBe(5_000 + LAST_FRAME_MS);
     expect(lastFrameTime(5_000, 4_000)).toBe(9_000);
+  });
+});
+
+describe('how often the video gets a frame', () => {
+  it('writes a frame at once in a new slot of 40 ms, and only one a slot', () => {
+    const pacer = framePacer<string>();
+    expect(pacer.add('a', 0)).toEqual([{ frame: 'a', ms: 0 }]);
+    expect(pacer.add('b', 50)).toEqual([{ frame: 'b', ms: 50 }]);
+    // Two more in that slot: the newest waits for the next one.
+    expect(pacer.add('c', 60)).toEqual([]);
+    expect(pacer.add('d', 70)).toEqual([]);
+    expect(pacer.add('e', 90)).toEqual([]);
+    // A frame past that slot: the waiting one goes first, at the start of its slot.
+    expect(pacer.add('f', 130)).toEqual([
+      { frame: 'e', ms: 90 },
+      { frame: 'f', ms: 130 },
+    ]);
+    expect(pacer.flush()).toEqual([]);
+  });
+
+  it('never loses the page’s last state, even when nothing comes after it', () => {
+    const pacer = framePacer<string>();
+    // The first frame goes at once, so ffmpeg opens the video.
+    expect(pacer.add('a', 0)).toEqual([{ frame: 'a', ms: 0 }]);
+    expect(pacer.add('b', 10)).toEqual([]);
+    expect(pacer.flush()).toEqual([{ frame: 'b', ms: 40 }]);
+    expect(pacer.flush()).toEqual([]);
+  });
+
+  it('at most 25 frames a second, however fast the page changes', () => {
+    const pacer = framePacer<number>();
+    const written = Array.from({ length: 600 }, (_, n) => pacer.add(n, n * (1000 / 60))).flat();
+    written.push(...pacer.flush());
+    expect(written.length).toBeLessThanOrEqual(10 * 25 + 1);
+    expect(written.length).toBeGreaterThanOrEqual(10 * 25 - 1);
+    expect(written.at(-1)!.frame).toBe(599);
+    for (let n = 1; n < written.length; n++)
+      expect(written[n]!.ms).toBeGreaterThan(written[n - 1]!.ms);
   });
 });
 
@@ -227,13 +257,16 @@ describe('the Matroska stream', () => {
     expect(cluster[4]).toBe(0x80 | (cluster.length - 5));
   });
 
-  it('asks ffmpeg for what Playwright does: 25 fps VP9 WebM, padded to the video', () => {
+  it('asks ffmpeg for VP9 WebM as Playwright does, but only the frames it is given', () => {
     const args = ffmpegArgs({ width: 402, height: 680 }, '/v/session-1.webm.part').join(' ');
     expect(args).toContain('-f matroska');
     expect(args).toContain('-i pipe:0');
-    expect(args).toContain('-r 25');
+    expect(args).toContain('-fps_mode passthrough');
+    expect(args).not.toContain('-r ');
+    expect(args).toContain('-crf 30');
     expect(args).toContain('-c:v libvpx-vp9');
-    expect(args).toContain('-vf pad=402:680:0:0:gray,crop=402:680:0:0');
+    // Cropped first: padding an odd-height 4:2:0 frame greys its last row.
+    expect(args).toContain("-vf crop='min(iw,402)':'min(ih,680)':0:0,pad=402:680:0:0:gray");
     expect(args.endsWith('-f webm /v/session-1.webm.part')).toBe(true);
   });
 });

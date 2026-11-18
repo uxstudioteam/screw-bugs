@@ -136,15 +136,15 @@ export const launchArgs = (device: Device): ReadonlyArray<string> => {
 
 /**
  * The size of a session's video: the viewport at the scale the browser renders at (`launchArgs`),
- * the size of the screencast's frames, so a video is never scaled. Each side is rounded up to an
- * even number, as video needs, and the frame padded: the screencast shrinks a frame larger than
- * the size it is asked for (an iPhone 17's 1206x2043 to 1205x2042 for 1206x2042), resampling it.
+ * the size of the screencast's frames, so a video is never scaled. Each side is rounded down to
+ * an even number, as video needs: an odd last row or column of the page (an iPhone 17's 2043rd
+ * row at 3x) is left out (see `ffmpegArgs`).
  */
 export const videoSize = (
   viewport: { readonly width: number; readonly height: number },
   scale: number,
 ) => {
-  const even = (n: number) => Math.max(2, Math.ceil((n * scale) / 2) * 2);
+  const even = (n: number) => Math.max(2, Math.floor((n * scale) / 2) * 2);
   return { width: even(viewport.width), height: even(viewport.height) };
 };
 
@@ -3091,12 +3091,10 @@ export const newSession = (
         watch,
         input,
         drawn,
-        // Only a capture at a finer scale than the browser renders at disturbs the screencast.
-        // A run's browser renders at its device's scale (`launchArgs`), so its captures send the
-        // page as it is, and holding would only drop frames of what it does meanwhile.
-        recorder !== undefined && deviceScale(device) > renderScale
-          ? recorder.hold
-          : (effect) => effect,
+        // Only a capture in device pixels disturbs the screencast, also in a browser rendering at
+        // that scale: one at 1x (a desktop's) sends the page as it is, and holding would only
+        // drop frames of what it does meanwhile.
+        recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
       ),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
