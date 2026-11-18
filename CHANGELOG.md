@@ -53,12 +53,17 @@ All notable changes to screw-bugs are listed here. The format follows
 ### Fixed
 
 - Videos of runs on a phone (`--device mobile`) are recorded at the phone's full resolution
-  (1179x1976 for the iPhone 17, not 393x658), so text is as sharp as in the screenshots. They no
+  (1206x2042 for the iPhone 17, not 402x680), so text is as sharp as in the screenshots. They no
   longer flicker at every step (text turning crisp and dark for a moment as the step's screenshot
   was taken) and no longer show a single frame of the page's top left corner magnified 3x.
   screw-bugs now records the video itself from the browser's screencast, through the same ffmpeg,
-  and a phone run's browser renders at the phone's scale. Desktop videos, the timing and "Skip
-  inactive" are unchanged.
+  and a phone run's browser renders at the phone's scale. The timing and "Skip inactive" are
+  unchanged.
+
+- Session videos are smaller and take less CPU to record: they keep only the frames where the
+  page changed (at most 25 a second, as before), instead of encoding 25 a second also while it
+  stands still, at a quality that looks the same for text. A phone video at full resolution is
+  smaller per second than the old 402x680 one.
 
 - `SCREW_BUGS_SIGN_IN_HOST` is read as `SCREW_BUGS_REPORT_HOST` is: spellings of every interface
   such as `0` or `::0` are refused (they listened on every interface), values are written as a

@@ -8,14 +8,12 @@ import type { Page } from 'playwright-core';
  * Matroska on its stdin, which writes VP9 WebM at a constant frame rate, as Playwright's own
  * recorder does (same container, encoder settings, frame times and last frame).
  *
- * Three frames are left out, so the video only ever shows the page as it renders on its own:
+ * Two frames are left out, so the video only ever shows the page as it renders on its own:
  *
  * - A frame that does not fit the video's size (`fits`). Chromium sends frames at the browser's
  *   own scale whatever size is asked for, except around a device-pixel capture on an emulated
  *   phone in a browser at 1x, where one may come at full device size (3x); Playwright's recorder
  *   crops it into the video, which shows the page's top left corner magnified for one frame.
- * - A frame smaller than one already kept. Now and then Chromium sends one a pixel short (a phone
- *   at 3x: 1206x2042 among 1206x2043), whose missing row would flash as padding.
  * - A frame painted while a screenshot is taken (`hold`). Every device-pixel capture (the step
  *   screenshots) changes how the page renders for a moment: on a phone, text comes out crisper
  *   and darker, then pale again, a flicker at every step. Such a frame is painted during the
@@ -24,9 +22,16 @@ import type { Page } from 'playwright-core';
  * The video then holds the last frame it kept, as for any frame the browser does not send.
  */
 
-/** Playwright's recorder's frame rate: frames are repeated or dropped to it. */
+/**
+ * The most frames a second the video has (Playwright's recorder's rate). Unlike Playwright's, it
+ * has only the frames the page changed in (the screencast sends one only then), so a still page
+ * costs next to nothing to encode and store (`framePacer`).
+ */
 export const VIDEO_FPS = 25;
-/** How much smaller than the video a frame may be (Chromium rounds the screencast's size). */
+/**
+ * How much smaller than the video a frame may be (Chromium rounds the screencast's size). One a
+ * pixel larger is the page's odd last row or column, which the video leaves out (`videoSize`).
+ */
 export const FRAME_SLACK = 4;
 /** How long the video shows its last frame at least, after it came (as in Playwright). */
 export const LAST_FRAME_MS = 1_000;
@@ -77,8 +82,8 @@ export const jpegSize = (bytes: Uint8Array): FrameSize | undefined => {
 
 /** Whether a frame of `frame`'s size shows the page whole in a video of `video`'s. */
 export const fits = (frame: FrameSize, video: FrameSize): boolean =>
-  frame.width <= video.width &&
-  frame.height <= video.height &&
+  frame.width <= video.width + 1 &&
+  frame.height <= video.height + 1 &&
   frame.width >= video.width - FRAME_SLACK &&
   frame.height >= video.height - FRAME_SLACK;
 
@@ -91,10 +96,6 @@ export const frameGate = (video: FrameSize) => {
   let holds: Array<{ readonly start: number; end: number | undefined }> = [];
   let first: number | undefined;
   let lastMs: number | undefined;
-  /** The largest frame kept so far: the size the browser sends once it settles. */
-  let largest: FrameSize | undefined;
-  const short = (size: FrameSize) =>
-    largest !== undefined && (size.width < largest.width || size.height < largest.height);
   const held = (timestamp: number) =>
     holds.some((h) => timestamp >= h.start && (h.end === undefined || timestamp <= h.end));
   return {
@@ -108,21 +109,15 @@ export const frameGate = (video: FrameSize) => {
     },
     /**
      * The frame's time on the video in ms when it is kept, else undefined: when it does not fit
-     * (`size` undefined is a frame that could not be read), is smaller than a frame kept before,
-     * was painted while a screenshot was taken, or does not come after the last kept frame (the
-     * video's frames only go forward).
+     * (`size` undefined is a frame that could not be read), was painted while a screenshot was
+     * taken, or does not come after the last kept frame (the video's frames only go forward).
      */
     admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
-      if (size === undefined || !fits(size, video) || short(size) || held(timestamp))
-        return undefined;
+      if (size === undefined || !fits(size, video) || held(timestamp)) return undefined;
       const ms = Math.round(timestamp - (first ?? timestamp));
       if (lastMs !== undefined && ms <= lastMs) return undefined;
       first ??= timestamp;
       lastMs = ms;
-      largest = {
-        width: Math.max(size.width, largest?.width ?? 0),
-        height: Math.max(size.height, largest?.height ?? 0),
-      };
       // A screenshot taken before this frame was painted cannot hold back any later frame.
       holds = holds.filter((h) => h.end === undefined || h.end >= timestamp);
       return ms;
@@ -141,6 +136,40 @@ export type FrameGate = ReturnType<typeof frameGate>;
  */
 export const lastFrameTime = (paintedAt: number, sinceItCameMs: number): number =>
   paintedAt + Math.max(sinceItCameMs, LAST_FRAME_MS);
+
+/**
+ * At most one frame for each `1000 / VIDEO_FPS` ms of the video, never losing the page's latest
+ * state: the first frame in a slot after the last written one is written at once; a later one in
+ * that slot waits, replacing the one waiting, and is written at the start of the next slot when a
+ * frame comes after that slot, or at the end (`flush`). `ms` (time on the video) only grows.
+ */
+export const framePacer = <F>() => {
+  const slotMs = 1000 / VIDEO_FPS;
+  let lastSlot: number | undefined;
+  let waiting: { readonly frame: F; readonly ms: number } | undefined;
+  /** The waiting frame, at the earliest time in the slot after the last written one. */
+  const takeWaiting = () => {
+    const next = lastSlot! + 1;
+    const out = { frame: waiting!.frame, ms: Math.max(waiting!.ms, Math.ceil(next * slotMs)) };
+    lastSlot = next;
+    waiting = undefined;
+    return out;
+  };
+  return {
+    /** What to write now, in order, for a frame at `ms` on the video. */
+    add: (frame: F, ms: number): Array<{ readonly frame: F; readonly ms: number }> => {
+      const slot = Math.floor(ms / slotMs);
+      const out = waiting !== undefined && slot > lastSlot! + 1 ? [takeWaiting()] : [];
+      if (waiting === undefined && (lastSlot === undefined || slot > lastSlot)) {
+        out.push({ frame, ms });
+        lastSlot = slot;
+      } else waiting = { frame, ms };
+      return out;
+    },
+    /** The frame still waiting, if one is, to write before the video ends. */
+    flush: () => (waiting === undefined ? [] : [takeWaiting()]),
+  };
+};
 
 // Matroska (EBML) as Playwright's recorder writes it: one MJPEG track whose frames each come in
 // a cluster of their own with its time in ms.
@@ -241,12 +270,17 @@ export const ffmpegArgs = (size: FrameSize, file: string): ReadonlyArray<string>
   return [
     '-loglevel error -nostdin',
     '-f matroska -fpsprobesize 0 -probesize 32 -analyzeduration 0 -i pipe:0',
-    `-y -an -r ${VIDEO_FPS}`,
-    '-c:v libvpx-vp9 -qmin 0 -qmax 50 -crf 8 -deadline realtime -cpu-used 8 -lag-in-frames 0',
+    // Each frame at its own time, none repeated: `framePacer` keeps to `VIDEO_FPS` at most.
+    '-y -an -fps_mode passthrough',
+    // Playwright's settings but the quality: crf 30, not 8, which is near lossless and twice as
+    // big, with text that looks the same.
+    '-c:v libvpx-vp9 -qmin 0 -qmax 50 -crf 30 -deadline realtime -cpu-used 8 -lag-in-frames 0',
     `-b:v ${Math.round(pixelRateScale * 1000)}k -threads ${threads}`,
     `-tile-columns ${Math.ceil(Math.log2(threads))} -row-mt 1`,
-    // A frame a little smaller than the video (see `FRAME_SLACK`) is padded, as Playwright does.
-    `-vf pad=${w}:${h}:0:0:gray,crop=${w}:${h}:0:0`,
+    // A frame a little smaller than the video (see `FRAME_SLACK`) is padded, as Playwright does;
+    // one a pixel larger loses its odd row or column first. Cropped before it is padded: `pad` cuts
+    // an odd-height 4:2:0 frame (the JPEG's) to even and pads it back, greying its last row.
+    `-vf crop='min(iw,${w})':'min(ih,${h})':0:0,pad=${w}:${h}:0:0:gray`,
     '-f webm',
   ]
     .flatMap((options) => options.split(' '))
@@ -326,6 +360,8 @@ export const startRecorder = (
     Queue.offerUnsafe(queue, matroskaHeader());
 
     let ended = false;
+    const pacer = framePacer<Uint8Array>();
+    /** The latest frame on the video (written, or waiting in `pacer`). */
     let last: { readonly jpeg: Uint8Array; readonly paintedAt: number; came: number } | undefined;
     // Boundary: Playwright hands frames to a callback. It only queues them.
     const onFrame = ({
@@ -338,14 +374,24 @@ export const startRecorder = (
       if (ended) return;
       const ms = gate.admit(jpegSize(data), timestamp);
       if (ms === undefined) return;
+      const now = pacer.add(data, ms);
       // Not on the video when ffmpeg is gone or too far behind.
-      if (!Queue.offerUnsafe(queue, matroskaFrame(ms, data))) return;
+      for (const frame of now)
+        if (!Queue.offerUnsafe(queue, matroskaFrame(frame.ms, frame.frame)) && frame.frame === data)
+          return;
       last = { jpeg: data, paintedAt: timestamp, came: clock.currentTimeMillisUnsafe() };
-      Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
+      if (now.length > 0) Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
     };
     yield* Effect.acquireRelease(
       Effect.tryPromise({
-        try: () => page.screencast.start({ size: options.size, onFrame }),
+        // Two pixels more than the video, so the page's odd last row or column comes as it is:
+        // the screencast shrinks, resampling, a frame not smaller than the size it is asked for
+        // (1206x2043 for 1206x2043, as for 1206x2042; not for 1206x2044).
+        try: () =>
+          page.screencast.start({
+            size: { width: options.size.width + 2, height: options.size.height + 2 },
+            onFrame,
+          }),
         catch: (error) =>
           new Error(`the screencast did not start: ${String(error).split('\n')[0]}`),
       }),
@@ -365,10 +411,11 @@ export const startRecorder = (
             gate.at(lastFrameTime(last.paintedAt, now - last.came)),
             last.jpeg,
           );
-          // The frame that gives the video its length waits for room, unlike the others; the
-          // session's close bounds how long (`CLOSE_TIMEOUT_MS`).
-          while (endedWith === undefined && !Queue.offerUnsafe(queue, end))
-            yield* Effect.sleep(READY_POLL);
+          // The page's last state and the frame that gives the video its length wait for room,
+          // unlike the others; the session's close bounds how long (`CLOSE_TIMEOUT_MS`).
+          for (const frame of [...pacer.flush().map((f) => matroskaFrame(f.ms, f.frame)), end])
+            while (endedWith === undefined && !Queue.offerUnsafe(queue, frame))
+              yield* Effect.sleep(READY_POLL);
         }
         yield* Queue.end(queue);
         const code = yield* Deferred.await(exited);
