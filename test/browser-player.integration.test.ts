@@ -291,7 +291,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           controls: true,
           title: 'Session one',
         });
-        expect(result.again.chip).toMatch(/^Looping /);
+        expect(result.again.chip).toMatch(/^Playing /);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
@@ -409,6 +409,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          // "Loop case" starts off; turn it on.
+          await page.locator('#rp-loop').click();
           await page.locator('#rp-controls .play').click();
           // The case loops: it reaches its end, then starts again, never skipping to 3.7 s.
           const time = `document.getElementById('rp-video').currentTime`;

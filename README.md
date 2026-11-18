@@ -856,8 +856,8 @@ with the highlights drawn over it (a checkbox hides them) and the element the st
 arrow keys step through the case's screenshots. "Steps and details" opens the case's steps with
 their timecodes and the agent's write-up of it. Then what to test next, and the run's details
 (what it checks, target, times, video, version, raw files). Scrolling the cases drives the player:
-the case at the reading line plays, in a loop unless "Loop case" is off, when the cases follow the
-video instead. Code lays out the page and decides every status, except that the agent's write-up
+the case at the reading line plays and the cases follow the video; with "Loop case" on (it starts
+off) the case plays in a loop instead. Code lays out the page and decides every status, except that the agent's write-up
 may mark a case failed (its card then says so, as the agent's verdict, beside the code's result);
 the write-up fills fixed slots and is labelled as its own.
 
