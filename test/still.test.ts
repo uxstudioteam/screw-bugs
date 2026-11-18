@@ -8,6 +8,7 @@ import {
   STILL_MIN_MS,
   STILL_PIXELS,
   stillStretches,
+  stillWithin,
 } from '../src/core/index.js';
 
 // Boundary: zlib has no Effect service; the PNGs here are built and read as ffmpeg's would be.
@@ -147,6 +148,19 @@ describe('stillStretches', () => {
     ]);
     expect(stillStretches([blank, changed, blank, changed], 250)).toEqual([]);
     expect(stillStretches([], 250)).toEqual([]);
+  });
+
+  it('cuts stretches at the end of the video, leaving out what is too short then', () => {
+    const stretches = [
+      { fromMs: 0, toMs: 4_000 },
+      { fromMs: 8_000, toMs: 12_500 },
+      { fromMs: 9_500, toMs: 12_000 },
+    ];
+    expect(stillWithin(stretches, 9_001)).toEqual([
+      { fromMs: 0, toMs: 4_000 },
+      { fromMs: 8_000, toMs: 9_001 },
+    ]);
+    expect(stillWithin(stretches, 20_000)).toEqual(stretches);
   });
 
   it('ends a still stretch at a change too slow to show between two frames, such as a fade', () => {

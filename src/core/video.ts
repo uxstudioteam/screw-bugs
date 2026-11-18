@@ -237,3 +237,16 @@ export const stillStretches = (
   if (frames.length > 0) add(start * frameMs, frames.length * frameMs);
   return stretches;
 };
+
+/**
+ * `stretches` cut at the end of a video `videoMs` long, leaving out those no longer
+ * `STILL_MIN_MS` long. Read back at a constant rate, a video with a frame only where the page
+ * changed can run on past its end: ffmpeg shows its last frame as long as the gap before it.
+ */
+export const stillWithin = (
+  stretches: ReadonlyArray<StillStretch>,
+  videoMs: number,
+): ReadonlyArray<StillStretch> =>
+  stretches
+    .map((s) => ({ fromMs: s.fromMs, toMs: Math.min(s.toMs, videoMs) }))
+    .filter((s) => s.toMs - s.fromMs >= STILL_MIN_MS);

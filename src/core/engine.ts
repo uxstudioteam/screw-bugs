@@ -54,7 +54,7 @@ import {
   type UploadSource,
 } from './services.js';
 import { runCase } from './steps.js';
-import { VIDEO_HEAD_BYTES, videoProblemOf, webmDurationMs } from './video.js';
+import { stillWithin, VIDEO_HEAD_BYTES, videoProblemOf, webmDurationMs } from './video.js';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -546,7 +546,11 @@ export class Engine extends Context.Service<
               if (!measure || !saved) return ended;
               // Where the video stands still, for the walkthrough's "Skip inactive".
               measuring = ended;
-              const still = yield* browser.stillVideo(storage.filePath(jobId, video));
+              const measured = yield* browser.stillVideo(storage.filePath(jobId, video));
+              const still =
+                measured === undefined || videoDurationMs === undefined
+                  ? measured
+                  : stillWithin(measured, videoDurationMs);
               measuring = undefined;
               return still === undefined ? ended : { number, fields: { ...ended.fields, still } };
             });
