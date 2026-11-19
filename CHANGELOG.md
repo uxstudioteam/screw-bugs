@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-11-19
+
 ### Changed
 
 - When Tailscale is running, reports and sign-ins are served at this machine's MagicDNS name, so
@@ -317,7 +319,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.6...v0.1.7
