@@ -51,6 +51,18 @@ const bundle = await rolldown({
           }
           return `${root}${file.slice(2)}`;
         }
+        // The package's own code may import only effect (its one dependency); effect's own
+        // imports are effect's business.
+        const bare = !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
+        if (
+          bare &&
+          importer?.startsWith(`${root}src/`) &&
+          id !== 'effect' &&
+          !id.startsWith('effect/')
+        ) {
+          problems.push(`${importer} imports "${id}", but @screw-bugs/core depends only on effect`);
+          return { id, external: true };
+        }
         if (isBuiltin(id)) {
           problems.push(`${importer ?? '?'} imports the Node builtin "${id}"`);
           return { id, external: true };
