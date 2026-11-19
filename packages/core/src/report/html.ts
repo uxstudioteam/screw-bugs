@@ -1037,7 +1037,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
       <body>
         ${scriptTag}
         <div class="${`rp device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined)}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false)}
           <header class="rp-head">
             <h1>${reportHeading(bundle)}</h1>
             <ul class="meta" aria-label="Run">

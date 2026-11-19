@@ -89,6 +89,12 @@ export type AssetBaseUrl = typeof AssetBaseUrl.Type;
 export interface RenderOptions {
   /** Load the run's files from here instead of by relative path (see `AssetBaseUrl`). */
   readonly assetBaseUrl?: AssetBaseUrl | undefined;
+  /**
+   * Whether the menu bar has the Share button (default true), which puts a run on screw-bugs Cloud
+   * through the local report server. A host whose pages are already on Cloud (Cloud itself) passes
+   * false, so the pages carry no button and no link to a share route at all.
+   */
+  readonly share?: boolean | undefined;
 }
 
 /** Where a page's links to the run's files point, and the origin its policy lets them load from. */

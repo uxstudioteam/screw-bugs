@@ -162,6 +162,16 @@ describe('the Share button', () => {
       expect(page).toMatch(/class="share-btn"[^>]*\shidden/);
     }
   });
+
+  it('is left out of pages a host renders with share: false, as Cloud does', () => {
+    for (const page of [
+      renderHtmlReport(bundle, { share: false }),
+      renderWalkthrough(bundle, { share: false }),
+    ]) {
+      expect(page).not.toContain('class="share-btn"');
+      expect(page).not.toContain(SHARE_PATHS.start);
+    }
+  });
 });
 
 layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing a run', (it) => {
