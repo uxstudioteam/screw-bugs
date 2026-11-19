@@ -3,7 +3,7 @@ import { TOOL_PREFIX, type Session, type ToolCall } from './claude.ts';
 
 /*
  * The parts of a run folder's JSON files the harness reads. e2e runs plain .ts on Node and cannot
- * import src at runtime, so these mirror `CaseLedger` and `JobRecord` in src/schema.
+ * import src at runtime, so these mirror `CaseLedger` and `JobRecord` in packages/core/src/schema.
  */
 
 export const CaseStatus = Schema.Literals(['passed', 'failed', 'blocked', 'not_verified']);
@@ -86,7 +86,7 @@ export interface RunOnDisk {
   readonly hasFindings: boolean;
 }
 
-/** Files in a run folder (`runFiles` and `videoFile(1)` in src/schema; e2e runs plain .ts). */
+/** Files in a run folder (`runFiles` and `videoFile(1)` in packages/core/src/schema; e2e runs plain .ts). */
 export const REPORT_FILE = 'report.html';
 export const VIDEO_FILE = 'video/session-1.webm';
 export const FINDINGS_FILE = 'findings.json';

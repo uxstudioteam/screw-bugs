@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { type Page, type Route } from 'playwright-core';
 import { renderSignInPage } from '../src/report/index.js';
-import { RIVE_RUNTIME } from '../src/report/sign-in.js';
+import { RIVE_RUNTIME } from '../packages/core/src/report/sign-in.js';
 import { found } from './browser-fixture.js';
 import { launched } from './browser-input.js';
 import { withoutGoogleFonts } from './web-fonts.js';

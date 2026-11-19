@@ -32,7 +32,7 @@ jobs:
       - run: pnpm check
       - run: pnpm build
 
-  # Installs the packed package into an empty folder, the way users get it from npm, then runs
+  # Installs the packed packages into an empty folder, the way users get them from npm, then runs
   # doctor. A fresh runner has no Playwright ffmpeg, so doctor must first fail on exactly that
   # (exit code 4); then the job runs the fix command doctor gave, and doctor must pass.
   doctor:
@@ -55,14 +55,18 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Both packages: screw-bugs depends on @screw-bugs/core at exactly its own version, which
+      # npm does not have yet for an unreleased commit.
       - name: Pack
-        run: pnpm pack --pack-destination "$RUNNER_TEMP/pkg"
+        run: |
+          pnpm --filter @screw-bugs/core pack --pack-destination "$RUNNER_TEMP/pkg"
+          pnpm pack --pack-destination "$RUNNER_TEMP/pkg"
       - name: Clean install
         working-directory: ${{ runner.temp }}
         run: |
           mkdir app && cd app
           npm init -y > /dev/null
-          npm install --no-audit --no-fund ../pkg/screw-bugs-*.tgz
+          npm install --no-audit --no-fund ../pkg/screw-bugs-core-*.tgz ../pkg/screw-bugs-[0-9]*.tgz
       - name: npx screw-bugs doctor fails without ffmpeg
         working-directory: ${{ runner.temp }}/app
         run: |

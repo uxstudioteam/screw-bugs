@@ -14,10 +14,10 @@ import {
   BUG_GIF_ON_LIGHT,
   BUG_LIME,
   bugStill,
-} from '../src/report/bug.js';
-import { REPORT_CSP, REPORT_SCRIPT } from '../src/report/html.js';
+} from '../packages/core/src/report/bug.js';
+import { REPORT_CSP, REPORT_SCRIPT } from '../packages/core/src/report/html.js';
 import { renderHtmlReport, renderPrSummary, renderWalkthrough } from '../src/report/index.js';
-import { base64, sha256 } from '../src/report/sha256.js';
+import { base64, sha256 } from '../packages/core/src/report/sha256.js';
 import {
   CROP_NARROW,
   CROP_WIDE,
@@ -27,10 +27,10 @@ import {
   formatTimecode,
   fragmentSeconds,
   idleStretches,
-} from '../src/report/view.js';
-import { WALKTHROUGH_SCRIPT } from '../src/report/walkthrough.js';
-import { menuBarStyles } from '../src/report/menu-bar.js';
-import { styles } from '../src/report/styles.js';
+} from '../packages/core/src/report/view.js';
+import { WALKTHROUGH_SCRIPT } from '../packages/core/src/report/walkthrough.js';
+import { menuBarStyles } from '../packages/core/src/report/menu-bar.js';
+import { styles } from '../packages/core/src/report/styles.js';
 import {
   type Box,
   type Candidate,

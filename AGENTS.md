@@ -28,15 +28,28 @@ All code must:
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
   `src/browser-playwright/input.ts`) are plain browser code, and so are the live view's script
-  (`SIGN_IN_SCRIPT` in `src/report/sign-in.ts`) and the share pages' (`SHARE_PAGE_SCRIPT` in
-  `src/report/share-page.ts`), which run in the person's own browser.
+  (`SIGN_IN_SCRIPT` in `packages/core/src/report/sign-in.ts`) and the share pages'
+  (`SHARE_PAGE_SCRIPT` in `packages/core/src/report/share-page.ts`), which run in the person's own
+  browser.
 
 ## Module boundaries
 
-- `src/schema`, `src/core` and `src/report` stay pure: no Node built-ins, Playwright, Node platform
-  layers or MCP SDK.
+- The modules `schema`, `core` and `report` are the package `@screw-bugs/core`
+  (`packages/core/src/<module>`), which screw-bugs Cloud (a Cloudflare Workers app) depends on.
+  They stay pure: `effect` is the package's only dependency, and they use no Node built-ins or
+  globals, Playwright, Node platform layers or MCP SDK, only the Web APIs Workers have. `screw-bugs`'
+  own `src/schema`, `src/core` and `src/report` only re-export `@screw-bugs/core/<module>`, so
+  `screw-bugs/<module>` and the module boundaries below keep working.
 - Modules import each other only through `../<module>/index.js`, and only the ones they may depend
-  on. `pnpm lint` enforces both (`.oxlintrc.json`).
+  on. `pnpm lint` enforces both (`.oxlintrc.json`). `pnpm check` also runs `@screw-bugs/core`'s
+  `check:workers` (`packages/core/scripts/check-workers.ts`): it bundles every entry for a Workers
+  target, failing on any Node builtin or other package, and renders a report in a context with
+  only Workers' globals.
+- `@screw-bugs/core`'s version is always screw-bugs' (both are released together, see
+  `RELEASING.md`). screw-bugs depends on it as `workspace:*`, which `pnpm pack` and `pnpm publish`
+  turn into that exact version, so publish both packages with pnpm, never `npm publish` from the
+  folder. Typecheck and tests run its source (the `@screw-bugs/source` export condition and
+  `vitest.config.ts`'s aliases), so they need no build of it first.
 
 ## MCP contract
 
@@ -137,7 +150,7 @@ All code must:
   The Node server holds requests that arrive before its handler is attached, and hands them over.
 - The Share button (both pages; shown only when the page came over `http:`, as from a report
   server) puts a run on
-  screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `src/schema/share.ts`),
+  screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `packages/core/src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
   it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin
   or none goes ahead; one without it (browsers send it only to trustworthy origins, so not to an
@@ -427,8 +440,9 @@ All code must:
 - No workflow runs automatically; a person starts every one. CI is started by hand only, because
   it is expensive.
 - Don't push or open PRs unless asked.
-- Releases go to npm only through `.github/workflows/release.yml`, started by hand on a version
-  tag (see `RELEASING.md`), never on push or tag. Never publish, bump the version, tag or start
+- Releases (`@screw-bugs/core`, then `screw-bugs`, at one version) go to npm only through
+  `.github/workflows/release.yml`, started by hand on a version tag (see `RELEASING.md`), never
+  on push or tag. Never publish, bump the version, tag or start
   that workflow unless asked.
 - `.github/workflows/next.yml` runs when someone moves the git tag `next` to a commit (only
   repository admins may: the "next tag" ruleset), or by hand on `main`. Its first step after the
@@ -436,14 +450,16 @@ All code must:
   Never add a trigger that runs it on its own (a push to a branch, a schedule), and never weaken
   that check. It runs `pnpm check`, packs a prerelease `<major>.<minor>.<patch+1>-next.<run
   number>.g<short commit>` (never committed or tagged), smoke-tests that tarball and publishes it
-  to npm under the dist-tag `next` (environment `npm-next`, trusted publishing). It never touches
-  `latest`; stable releases are unchanged. Don't change it to publish anything else, and never
-  move the `next` tag or start it unless asked.
+  to npm under the dist-tag `next` (environment `npm-next`, trusted publishing), with
+  `@screw-bugs/core` at the same version first (screw-bugs depends on exactly that version). It
+  never touches `latest`; stable releases are unchanged. Don't change it to publish anything else,
+  and never move the `next` tag or start it unless asked.
 - Ask before adding a dependency.
 
 ## Commands
 
-- `pnpm check`: format check, lint (with the module-boundary rules), typecheck and tests.
-- `pnpm build`: compile to `dist/`.
+- `pnpm check`: format check, lint (with the module-boundary rules), typecheck (both packages)
+  and tests, then `@screw-bugs/core`'s Workers check.
+- `pnpm build`: compile `@screw-bugs/core` to `packages/core/dist/`, then screw-bugs to `dist/`.
 - `pnpm e2e`: local only. It drives the real `claude` CLI on the developer's Claude subscription,
   so run it only when asked. Never in CI.

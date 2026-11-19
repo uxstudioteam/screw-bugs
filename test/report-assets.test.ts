@@ -9,7 +9,7 @@ import {
   WALKTHROUGH_CSP,
   walkthroughCsp,
 } from '../src/report/index.js';
-import { videoFixPrompt } from '../src/report/player.js';
+import { videoFixPrompt } from '../packages/core/src/report/player.js';
 import {
   type CaseLedger,
   type JobRecord,

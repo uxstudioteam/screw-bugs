@@ -1,7 +1,8 @@
 name: Next
 
 # Publishes a prerelease of screw-bugs to npm under the dist-tag `next`, so anyone can run a newer
-# build than the stable release with `npx -y screw-bugs@next mcp`. Like every workflow here, a
+# build than the stable release with `npx -y screw-bugs@next mcp`, and @screw-bugs/core at the
+# same version first (screw-bugs depends on exactly that version). Like every workflow here, a
 # person starts it: by moving the git tag `next` to a commit on main (only repository admins may,
 # by the "next tag" ruleset), or by hand on main. It only ever publishes a commit that is on main.
 #
@@ -103,24 +104,37 @@ jobs:
             echo "::error::package.json's version is $base; next builds need a plain x.y.z (no prerelease or build metadata) to count from."
             exit 1
           fi
+          core_base=$(node -p "require('./packages/core/package.json').version")
+          if [ "$core_base" != "$base" ]; then
+            echo "::error::packages/core/package.json is at $core_base, not $base: @screw-bugs/core is released at screw-bugs' version."
+            exit 1
+          fi
           IFS=. read -r major minor patch <<< "$base"
           # The `g` keeps a hash of only digits a valid semver identifier (no leading zeros).
           version="$major.$minor.$((patch + 1))-next.$GITHUB_RUN_NUMBER.g$SHORT"
-          # Changes package.json only: no commit, no tag.
+          # Changes the two package.json files only: no commit, no tag.
           npm version "$version" --no-git-tag-version
+          (cd packages/core && npm version "$version" --no-git-tag-version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Next version: $version"
-      # prepack builds from a clean dist/ and stamps dist/build-info.json with this commit.
+      # prepack builds from a clean dist/ and stamps dist/build-info.json with this commit. pnpm,
+      # not npm, packs: it turns screw-bugs' `workspace:*` dependency into this exact version of
+      # @screw-bugs/core.
       - name: Pack
         id: pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # npm pack does not create the destination folder.
           mkdir -p "$RUNNER_TEMP/pkg"
-          npm pack --pack-destination "$RUNNER_TEMP/pkg"
-          tarball=$(ls "$RUNNER_TEMP"/pkg/screw-bugs-*.tgz)
+          pnpm --filter @screw-bugs/core pack --pack-destination "$RUNNER_TEMP/pkg"
+          pnpm pack --pack-destination "$RUNNER_TEMP/pkg"
+          core_tarball="$RUNNER_TEMP/pkg/screw-bugs-core-$VERSION.tgz"
+          tarball="$RUNNER_TEMP/pkg/screw-bugs-$VERSION.tgz"
+          ls "$core_tarball" "$tarball"
+          echo "core_tarball=$core_tarball" >> "$GITHUB_OUTPUT"
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
-      # Installs the exact tarball that will be published into an empty folder, the way users get
-      # it, and runs it. `--version` must print the new version. doctor's exit code is not
+      # Installs the exact tarballs that will be published into an empty folder, the way users get
+      # them, and runs screw-bugs. `--version` must print the new version. doctor's exit code is not
       # asserted: it is 4 when something unrelated to this build is missing on the runner (a
       # browser, disk space), which says nothing about the package. What must hold is that it
       # runs, prints its report as JSON, and that the report's `version` check names this version
@@ -131,11 +145,12 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          CORE_TARBALL: ${{ steps.pack.outputs.core_tarball }}
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
           mkdir smoke && cd smoke
           npm init -y > /dev/null
-          npm install --no-audit --no-fund "$TARBALL"
+          npm install --no-audit --no-fund "$CORE_TARBALL" "$TARBALL"
           bin=./node_modules/.bin/screw-bugs
           printed=$("$bin" --version)
           echo "$printed"
@@ -168,14 +183,23 @@ jobs:
       # one is private, so `next` builds have none.
       # main may have moved during the checks; check again, as late as possible. (The ruleset on
       # main forbids force-pushes and deletion, so a commit on main stays on main.)
+      # @screw-bugs/core first, as screw-bugs depends on it. A re-run of a run that published core
+      # but not screw-bugs (same run number, so same version) skips core.
       - name: Publish to npm as next
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          CORE_TARBALL: ${{ steps.pack.outputs.core_tarball }}
+          VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ steps.commit.outputs.commit }}
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           if [ -z "$COMMIT" ] || ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
             echo "::error::Commit $COMMIT is no longer on main, so it is not published."
             exit 1
+          fi
+          if [ "$(npm view "@screw-bugs/core@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "@screw-bugs/core@$VERSION is on npm already."
+          else
+            npm publish "$CORE_TARBALL" --tag next --access public
           fi
           npm publish "$TARBALL" --tag next --access public

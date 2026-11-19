@@ -461,7 +461,7 @@ export const captureState = (options: {
     const alt = altOf(el, tag, role);
     return { label, name, text, alt, testId: testId === null ? undefined : String(testId) };
   };
-  // The keys of `candidateKeys` in src/schema; the two must make the same strings.
+  // The keys of `candidateKeys` in @screw-bugs/core's schema; the two must make the same strings.
   const matchText = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
   const keysOf = (c: {
     role?: string | undefined;

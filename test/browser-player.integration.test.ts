@@ -4,7 +4,7 @@ import { Effect, FileSystem, Path } from 'effect';
 import { type Page } from 'playwright-core';
 import { type CaseLedger, type JobRecord, reportBundleOf } from '../src/schema/index.js';
 import { renderHtmlReport, renderWalkthrough } from '../src/report/index.js';
-import { idleStretches } from '../src/report/view.js';
+import { idleStretches } from '../packages/core/src/report/view.js';
 import { tempRoot } from './fakes.js';
 import { found } from './browser-fixture.js';
 import { launched, recorded } from './browser-input.js';

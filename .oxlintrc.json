@@ -8,10 +8,10 @@
     "es2024": true,
     "node": true
   },
-  "ignorePatterns": ["dist/**", "e2e-results/**"],
+  "ignorePatterns": ["dist/**", "packages/*/dist/**", "e2e-results/**"],
   "overrides": [
     {
-      "files": ["src/schema/**"],
+      "files": ["packages/core/src/schema/**"],
       "rules": {
         "import/no-nodejs-modules": "error",
         "no-restricted-imports": [
@@ -34,6 +34,10 @@
               {
                 "group": ["../*", "../*/*"],
                 "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              },
+              {
+                "regex": "^(?:[^.e]|e(?:$|[^f])|ef(?:$|[^f])|eff(?:$|[^e])|effe(?:$|[^c])|effec(?:$|[^t])|effect[^/])",
+                "message": "@screw-bugs/core depends only on effect (it must run on Cloudflare Workers): no other package. Put this in screw-bugs' cli, browser-playwright or store-local."
               }
             ]
           }
@@ -41,7 +45,7 @@
       }
     },
     {
-      "files": ["src/core/**"],
+      "files": ["packages/core/src/core/**"],
       "rules": {
         "import/no-nodejs-modules": "error",
         "no-restricted-imports": [
@@ -64,6 +68,10 @@
               {
                 "group": ["../*", "../*/*", "!../schema/index.js"],
                 "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              },
+              {
+                "regex": "^(?:[^.e]|e(?:$|[^f])|ef(?:$|[^f])|eff(?:$|[^e])|effe(?:$|[^c])|effec(?:$|[^t])|effect[^/])",
+                "message": "@screw-bugs/core depends only on effect (it must run on Cloudflare Workers): no other package. Put this in screw-bugs' cli, browser-playwright or store-local."
               }
             ]
           }
@@ -71,7 +79,7 @@
       }
     },
     {
-      "files": ["src/report/**"],
+      "files": ["packages/core/src/report/**"],
       "rules": {
         "import/no-nodejs-modules": "error",
         "no-restricted-imports": [
@@ -94,6 +102,10 @@
               {
                 "group": ["../*", "../*/*", "!../schema/index.js", "!../core/index.js"],
                 "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              },
+              {
+                "regex": "^(?:[^.e]|e(?:$|[^f])|ef(?:$|[^f])|eff(?:$|[^e])|effe(?:$|[^c])|effec(?:$|[^t])|effect[^/])",
+                "message": "@screw-bugs/core depends only on effect (it must run on Cloudflare Workers): no other package. Put this in screw-bugs' cli, browser-playwright or store-local."
               }
             ]
           }
