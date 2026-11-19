@@ -1101,9 +1101,16 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   return page.value;
 };
 
-/** The report module's renderer, for the engine to write a run's report. */
-export const ReportRendererHtml = Layer.succeed(ReportRenderer, {
-  html: (bundle) => renderHtmlReport(bundle),
-  walkthrough: (bundle) => renderWalkthrough(bundle),
-  live: (page) => renderLivePage(page),
-});
+/**
+ * The report module's renderer with these options for the report and the walkthrough, for an
+ * engine on a host (Cloud: `{ assetBaseUrl, share: false }`, see `RenderOptions`).
+ */
+export const reportRendererHtml = (options: RenderOptions) =>
+  Layer.succeed(ReportRenderer, {
+    html: (bundle) => renderHtmlReport(bundle, options),
+    walkthrough: (bundle) => renderWalkthrough(bundle, options),
+    live: (page) => renderLivePage(page),
+  });
+
+/** The report module's renderer, for the engine to write a run's report: the local pages. */
+export const ReportRendererHtml = reportRendererHtml({});

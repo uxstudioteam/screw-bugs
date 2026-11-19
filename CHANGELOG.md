@@ -25,8 +25,9 @@ All notable changes to screw-bugs are listed here. The format follows
   report renderer). It depends only on `effect` and runs on Cloudflare Workers. screw-bugs depends
   on it at the same version and re-exports it, so `screw-bugs/schema`, `screw-bugs/core` and
   `screw-bugs/report` work as before.
-- `renderHtmlReport` and `renderWalkthrough` take `share: false` to leave the Share button out, for
-  pages that are already on screw-bugs Cloud. Local reports keep it.
+- `renderHtmlReport`, `renderWalkthrough` and the new engine layer `reportRendererHtml(options)` take
+  `share: false` to leave the Share button out, for pages that are already on screw-bugs Cloud.
+  Local reports keep it.
 - `SCREW_BUGS_REPORT_HOST=tailnet` asks for the tailnet explicitly: it is the MagicDNS name, and
   when Tailscale is not running one line says reports stay on 127.0.0.1.
 
