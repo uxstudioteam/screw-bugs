@@ -24,10 +24,11 @@ export const RIVE_JS_SRI =
   'sha384-KKLeoe6TCJ0x8AYfmSeeOfpT6u1rpxnG6clu8dKuLNqMImJV40kWrCVhTU7lmcNg';
 
 /**
- * The animation the page plays (the bug kicks a lock open when the person starts), on screw-bugs'
- * CDN, which allows any page to fetch it. The page is the same without it when it cannot load.
+ * The animation the explainer plays (the bug kicks a lock open, on a loop of its own that nothing on
+ * the page drives), on screw-bugs' CDN, which allows any page to fetch it. The page is the same
+ * without it when it cannot load.
  */
-export const SIGN_IN_ANIMATION = 'https://static.screwbugs.dev/animations/auth-required.riv';
+export const SIGN_IN_ANIMATION = 'https://static.screwbugs.dev/animations/auth-required-loop.riv';
 
 /**
  * The script of the live view, with no values of its own (they are data attributes), so its
@@ -37,10 +38,6 @@ export const SIGN_IN_ANIMATION = 'https://static.screwbugs.dev/animations/auth-r
 export const SIGN_IN_SCRIPT = /* js */ `(() => {
   'use strict';
   const RIVE = '${RIVE_RUNTIME}', RIVE_JS_SRI = '${RIVE_JS_SRI}', ANIMATION = '${SIGN_IN_ANIMATION}';
-  // The animation's state while the bug waits by the lock (its \`kick\` trigger works only then),
-  // and how long after the kick the bug has run off, when the browser shows (at most
-  // \`KICK_WAIT_MAX\` after the person started, however long the bug took to reach the lock).
-  const WAITING = 'Wait (idle)', KICK_MS = 2300, KICK_WAIT_MAX = 6000;
   const base = location.pathname.replace(/\\/+$/, '');
   const $ = (id) => document.getElementById(id);
   const img = $('screen'), stage = $('stage'), kb = $('keys'), addr = $('addr'), note = $('note');
@@ -254,14 +251,14 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   ${THEME_BUTTON_JS}
   themeCycle(document.querySelector('.menubar .theme'));
 
-  // The animation: the bug waits by a lock, and kicks it open when the person starts. It plays
-  // with Rive's runtime from its CDN (taken only with the hash it was published with) and the file
+  // The animation: the bug kicks a lock open, on a loop of its own, while the explainer shows; the
+  // person never waits for it. It plays with Rive's runtime from its CDN (taken only with the hash it was published with) and the file
   // from screw-bugs' CDN. Without either, or where the person prefers less motion, the page is the
   // same without it.
   const art = $('art');
   // \`instance\` from when it is made, \`rive\` once its file loaded; \`stopped\` once the art is gone
   // for good (it failed, or the person started), so nothing that loads later plays.
-  let instance, rive, observer, stopped = false, waiting = false, onWaiting;
+  let instance, rive, observer, stopped = false;
   const noArt = () => {
     stopped = true;
     if (art) art.hidden = true;
@@ -281,8 +278,6 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
       if (stopped) return;
       try {
         const R = window.rive;
-        // The runtime is pinned, so the state changes it still gives are what this relies on.
-        R.Rive.suppressDeprecationWarnings = ['state-change-events'];
         R.RuntimeLoader.setWasmUrl(RIVE + 'rive.wasm');
         R.RuntimeLoader.setWasmFallbackUrl(RIVE + 'rive_fallback.wasm');
         const canvas = art.querySelector('canvas');
@@ -291,8 +286,6 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
           canvas,
           autoplay: true,
           stateMachine: 'Main',
-          // Binds the file's view model, whose \`kick\` trigger starts the kick.
-          autoBind: true,
           layout: new R.Layout({ fit: R.Fit.Contain, alignment: R.Alignment.Center }),
           onLoad: () => {
             if (stopped) return;
@@ -300,13 +293,6 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
             rive = r;
           },
           onLoadError: noArt,
-          onStateChange: (e) => {
-            for (const name of [].concat(e.data || [])) {
-              if (name === WAITING) waiting = true;
-              else if (name === 'Arrive' || name === 'Kick') waiting = false;
-            }
-            if (waiting && onWaiting) onWaiting();
-          },
         });
         instance = r;
         observer = new ResizeObserver(() => rive && rive.resizeDrawingSurfaceToCanvas());
@@ -317,30 +303,9 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     };
     document.head.appendChild(runtime);
   } else noArt();
-  /** Plays the kick (once the bug waits by the lock), resolving when the bug has run off. */
-  const kick = () =>
-    new Promise((done) => {
-      if (!rive) return done();
-      const cap = setTimeout(done, KICK_WAIT_MAX);
-      onWaiting = () => {
-        onWaiting = undefined;
-        try {
-          rive.viewModelInstance.trigger('kick').trigger();
-        } catch {
-          clearTimeout(cap);
-          return done();
-        }
-        setTimeout(() => {
-          clearTimeout(cap);
-          done();
-        }, KICK_MS);
-      };
-      if (waiting) onWaiting();
-    });
-
   // The explainer comes first; the browser shows (and its frames start) once the person starts.
-  // Start shows a spinner and takes no more clicks from the click until the browser shows; a
-  // failed check gives it back.
+  // Start shows a spinner and takes no more clicks while it checks that the sign-in is still
+  // open; the browser shows as soon as it is, and a failed check gives Start back.
   const start = $('start'), startError = $('start-error');
   let starting = false;
   const busy = (on) => {
@@ -367,7 +332,6 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
       startError.textContent = 'Could not reach screw-bugs. Check that your coding agent is still running, then try again.';
       return;
     }
-    await kick();
     noArt();
     if (over) return;
     document.body.classList.remove('intro');
@@ -448,7 +412,7 @@ body:not(.intro) .intro-only { display: none; }
 .card > :nth-child(5) { animation-delay: 240ms; }
 @keyframes card-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
 @keyframes card-part-in { from { opacity: 0; transform: translateY(8px); } }
-/* The bug kicks the lock in place of a still: where the person prefers less motion, none. */
+/* The bug kicks the lock on a loop, in place of a still: where the person prefers less motion, none. */
 @media (prefers-reduced-motion: reduce) { .art { display: none; } }
 
 /* The live view: the browser, its controls and Save. */
