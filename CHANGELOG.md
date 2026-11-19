@@ -14,6 +14,9 @@ All notable changes to screw-bugs are listed here. The format follows
   they stay on 127.0.0.1. `doctor` says which.
 - `SCREW_BUGS_SIGN_IN_HOST`, when unset, follows `SCREW_BUGS_REPORT_HOST`, so one variable covers
   both reports and sign-ins.
+- The sign-in live view shows the browser as soon as you press Start, instead of first waiting
+  up to 6 seconds for the bug to kick the lock. The animation, now shorter, plays on a loop by
+  itself while the explainer shows.
 
 ### Added
 
