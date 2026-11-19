@@ -149,7 +149,7 @@ All code must:
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
 - The Share button (both pages; shown only when the page came over `http:`, as from a report
-  server) puts a run on
+  server; left out of pages rendered with `share: false`, as Cloud renders its hosted ones) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `packages/core/src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
   it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin

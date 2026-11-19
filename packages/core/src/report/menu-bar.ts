@@ -125,19 +125,21 @@ const yearApart = (date: string) => {
  * The reports' bar (the report's and the walkthrough's): when the run started in the middle, in UTC
  * and saying so until the page's script puts it in the reader's own time (see `PLAYER_JS`); on the
  * right the other page of the run (`other`, when there is one), the project's GitHub, the theme
- * button and the Share button (see `shareButton`). The theme button and Share wait for the script.
+ * button and, unless `share` is false (`RenderOptions.share`), the Share button (see
+ * `shareButton`). The theme button and Share wait for the script.
  */
 export const topBar = (
   startedAt: string,
   jobId: string,
   other: { readonly href: string; readonly name: string; readonly icon: IconName } | undefined,
+  share: boolean,
 ) =>
   menuBar({
     className: 'with-mid solid',
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
-    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${shareButton(jobId)}`,
+    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${share ? shareButton(jobId) : ''}`,
   });
 
 /**

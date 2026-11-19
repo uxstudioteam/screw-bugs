@@ -165,9 +165,11 @@ const render = run(
       cases: [{ id: 'home', status: 'passed', evidence: [] }],
     };
     const bundle = schema.reportBundleOf(job, ledger, {}, '0.0.0-workers-check');
+    // As Cloud renders them: its pages are already shared, so no Share button.
+    const options = { share: false };
     return {
-      html: report.renderHtmlReport(bundle),
-      walkthrough: report.renderWalkthrough(bundle),
+      html: report.renderHtmlReport(bundle, options),
+      walkthrough: report.renderWalkthrough(bundle, options),
       summary: report.renderPrSummary(bundle),
       keys: Object.fromEntries(Object.entries(screwBugsCore).map(([k, v]) => [k, Object.keys(v).length])),
     };
@@ -178,6 +180,8 @@ const render = run(
 if (!render.html.includes('home page loads')) fail('the report does not show the case');
 if (!/^<!doctype html>/i.test(render.walkthrough.trimStart()))
   fail('the walkthrough is not a page');
+if (/class="share-btn"/.test(render.html + render.walkthrough))
+  fail('a page rendered with share: false still has the Share button');
 if (!render.summary.includes('1 passed')) fail('the PR summary does not count the case');
 for (const [entry, count] of Object.entries(render.keys as Record<string, number>)) {
   if (count === 0) fail(`the entry "${entry}" exports nothing`);
