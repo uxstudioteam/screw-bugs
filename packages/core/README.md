@@ -22,8 +22,9 @@ npm i @screw-bugs/core
 
 A host whose pages are already on screw-bugs Cloud renders them with `{ share: false }`
 (`renderHtmlReport(bundle, { assetBaseUrl, share: false })`, and the same for
-`renderWalkthrough`), which leaves out the Share button: it puts a run on Cloud through the local
-report server, so it has no use there.
+`renderWalkthrough`; for the engine, the layer `reportRendererHtml({ assetBaseUrl, share: false })`
+in place of `ReportRendererHtml`), which leaves out the Share button: it puts a run on Cloud
+through the local report server, so it has no use there.
 
 Its version is always the screw-bugs version it was released with. A renderer reads every bundle of
 its minor line (see `RELEASING.md` in the repository).

@@ -11,6 +11,7 @@ import {
   scrubBundle,
   scrubText,
   scrubUrl,
+  ReportRenderer,
   shareable,
   shareFiles,
   typesSecret,
@@ -33,6 +34,8 @@ import {
   renderHtmlReport,
   renderSharePage,
   renderWalkthrough,
+  reportRendererHtml,
+  ReportRendererHtml,
   SHARE_PAGE_SCRIPT,
   sharePageCsp,
 } from '../src/report/index.js';
@@ -172,6 +175,23 @@ describe('the Share button', () => {
       expect(page).not.toContain(SHARE_PATHS.start);
     }
   });
+
+  it.effect(
+    'is left out by the engine renderer made with share: false, kept by the local one',
+    () =>
+      Effect.gen(function* () {
+        const pages = (renderer: ReportRenderer['Service']) => [
+          renderer.html(bundle),
+          renderer.walkthrough(bundle),
+        ];
+        const hosted = yield* ReportRenderer.pipe(
+          Effect.provide(reportRendererHtml({ share: false })),
+        );
+        const local = yield* ReportRenderer.pipe(Effect.provide(ReportRendererHtml));
+        for (const page of pages(hosted)) expect(page).not.toContain('class="share-btn"');
+        for (const page of pages(local)) expect(page).toContain('class="share-btn"');
+      }),
+  );
 });
 
 layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing a run', (it) => {
