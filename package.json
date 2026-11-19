@@ -44,19 +44,21 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node dist/cli/stamp-build.js",
-    "typecheck": "tsc -p tsconfig.json",
+    "build": "pnpm --filter @screw-bugs/core build && tsc -p tsconfig.build.json && node dist/cli/stamp-build.js",
+    "typecheck": "pnpm --filter @screw-bugs/core typecheck && tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "check:workers": "pnpm --filter @screw-bugs/core check:workers",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm check:workers",
     "e2e": "tsc -p e2e && node e2e/run.ts",
     "prepack": "node -e \"process.getBuiltinModule('fs').rmSync('dist',{recursive:true,force:true})\" && pnpm build"
   },
   "dependencies": {
     "@effect/platform-node": "^4.1.0",
     "@modelcontextprotocol/server": "2.4.0",
+    "@screw-bugs/core": "workspace:*",
     "effect": "^4.1.0",
     "playwright-core": "1.64.1"
   },

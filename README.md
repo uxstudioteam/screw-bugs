@@ -1213,5 +1213,8 @@ It uses your Claude subscription: a full run is three Sonnet sessions, about a m
 roughly 70k input tokens (mostly cached) and a few thousand output tokens. It is never run in CI.
 
 `src/` holds one folder per module, each published as a sub-path (`screw-bugs/core`,
-`screw-bugs/schema`, ...). `schema`, `core` and `report` must not import Node, Playwright or other
-modules' internals; `pnpm lint` enforces this.
+`screw-bugs/schema`, ...). `schema`, `core` and `report` are their own package,
+[`@screw-bugs/core`](packages/core/README.md) (`packages/core`), which screw-bugs re-exports: it
+depends only on `effect` and runs on Cloudflare Workers, so it must not import Node, Playwright,
+any other package or other modules' internals. `pnpm lint` enforces this, and `pnpm check:workers`
+bundles it for Workers and renders a report with only Workers' globals.

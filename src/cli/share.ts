@@ -60,7 +60,7 @@ import {
 
 /*
  * The Share button's local side: routes of the report server that put a run on screw-bugs Cloud,
- * following Cloud's upload protocol (see `src/schema/share.ts`). Only a person can share: it
+ * following Cloud's upload protocol (see `packages/core/src/schema/share.ts`). Only a person can share: it
  * takes a click in a report this server served, and a confirmation on Cloud.
  *
  *   start     the report's Share button: remembers a random `state` for the run, and sends the

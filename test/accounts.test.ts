@@ -26,7 +26,11 @@ import {
 import { JobSpec, type SignInInput } from '../src/schema/index.js';
 import { AccountBookLocal } from '../src/store-local/index.js';
 import { ReportRendererHtml, renderSignInPage } from '../src/report/index.js';
-import { RIVE_JS_SRI, RIVE_RUNTIME, SIGN_IN_ANIMATION } from '../src/report/sign-in.js';
+import {
+  RIVE_JS_SRI,
+  RIVE_RUNTIME,
+  SIGN_IN_ANIMATION,
+} from '../packages/core/src/report/sign-in.js';
 import { browserWith, NotifierSilent, storageAt, tempRoot } from './fakes.js';
 
 const NOW = Date.parse('2026-11-11T12:00:00.000Z');

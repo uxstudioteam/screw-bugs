@@ -1,14 +1,3 @@
-export * from './accounts.js';
-export * from './engine.js';
-export * from './errors.js';
-export * from './evidence.js';
-export * from './labels.js';
-export * from './css.js';
-export * from './marks.js';
-export * from './services.js';
-export * from './steps.js';
-export * from './liveness.js';
-export * from './video.js';
-export * from './uploads.js';
-export * from './viewport.js';
-export * from './share.js';
+// screw-bugs' `core` module lives in @screw-bugs/core, the platform-free package that screw-bugs
+// Cloud shares; this keeps `screw-bugs/core` and the module boundaries working.
+export * from '@screw-bugs/core/core';

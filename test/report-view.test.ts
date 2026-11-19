@@ -1,11 +1,11 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, FileSystem, Schema } from 'effect';
-import { ICONS, type IconName, LUCIDE_SOURCE } from '../src/report/icons.js';
-import { REPORT_SCRIPT } from '../src/report/html.js';
+import { ICONS, type IconName, LUCIDE_SOURCE } from '../packages/core/src/report/icons.js';
+import { REPORT_SCRIPT } from '../packages/core/src/report/html.js';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
-import { REPO_URL } from '../src/report/markup.js';
-import { PLAYER_JS, recordingShape } from '../src/report/player.js';
+import { REPO_URL } from '../packages/core/src/report/markup.js';
+import { PLAYER_JS, recordingShape } from '../packages/core/src/report/player.js';
 import {
   cardShots,
   caseShots,
@@ -25,7 +25,7 @@ import {
   reportHeading,
   urlAt,
   urlTimeline,
-} from '../src/report/view.js';
+} from '../packages/core/src/report/view.js';
 import {
   type CaseLedger,
   type Findings,
@@ -351,9 +351,9 @@ describe('icons', () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const names = new Set<string>();
-      for (const file of yield* fs.readDirectory('src/report')) {
+      for (const file of yield* fs.readDirectory('packages/core/src/report')) {
         if (!file.endsWith('.ts')) continue;
-        const text = yield* fs.readFileString(`src/report/${file}`);
+        const text = yield* fs.readFileString(`packages/core/src/report/${file}`);
         for (const [, name] of text.matchAll(/\bicon\(\s*'([a-z-]+)'/g)) names.add(name!);
       }
       expect(names.size).toBeGreaterThan(10);
@@ -373,7 +373,7 @@ describe('icons', () => {
   it("carries Lucide's version, source and license notices", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const text = yield* fs.readFileString('src/report/icons.ts');
+      const text = yield* fs.readFileString('packages/core/src/report/icons.ts');
       expect(LUCIDE_SOURCE).toBe('lucide-static@1.70.0');
       for (const notice of [
         'https://unpkg.com/lucide-static@1.70.0/icons/',

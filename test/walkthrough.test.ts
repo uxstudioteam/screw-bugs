@@ -1,9 +1,13 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Struct } from 'effect';
 import { renderHtmlReport, renderWalkthrough, WALKTHROUGH_SCRIPT } from '../src/report/index.js';
-import { actionLabel, stepAction, WALKTHROUGH_CSP } from '../src/report/walkthrough.js';
-import { menuBarStyles } from '../src/report/menu-bar.js';
-import { sha256, base64 } from '../src/report/sha256.js';
+import {
+  actionLabel,
+  stepAction,
+  WALKTHROUGH_CSP,
+} from '../packages/core/src/report/walkthrough.js';
+import { menuBarStyles } from '../packages/core/src/report/menu-bar.js';
+import { sha256, base64 } from '../packages/core/src/report/sha256.js';
 import { TARGET_UNPLACED } from '../src/core/index.js';
 import {
   type CaseLedger,

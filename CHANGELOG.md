@@ -20,6 +20,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- `@screw-bugs/core`, a new package with the platform-free part of screw-bugs (`schema`, `core` and
+  `report`: the job and report bundle schemas, the run engine and its service interfaces, and the
+  report renderer). It depends only on `effect` and runs on Cloudflare Workers. screw-bugs depends
+  on it at the same version and re-exports it, so `screw-bugs/schema`, `screw-bugs/core` and
+  `screw-bugs/report` work as before.
 - `SCREW_BUGS_REPORT_HOST=tailnet` asks for the tailnet explicitly: it is the MagicDNS name, and
   when Tailscale is not running one line says reports stay on 127.0.0.1.
 

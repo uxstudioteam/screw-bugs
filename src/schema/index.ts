@@ -1,9 +1,3 @@
-export * from './accounts.js';
-export * from './config.js';
-export * from './doctor.js';
-export * from './evidence.js';
-export * from './findings.js';
-export * from './job.js';
-export * from './ledger.js';
-export * from './status.js';
-export * from './share.js';
+// screw-bugs' `schema` module lives in @screw-bugs/core, the platform-free package that screw-bugs
+// Cloud shares; this keeps `screw-bugs/schema` and the module boundaries working.
+export * from '@screw-bugs/core/schema';

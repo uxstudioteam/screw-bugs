@@ -1,0 +1,69 @@
+{
+  "name": "@screw-bugs/core",
+  "version": "0.1.9",
+  "description": "The platform-free part of screw-bugs: its schemas, run engine and report renderer. Depends only on effect.",
+  "keywords": [
+    "browser",
+    "e2e",
+    "qa",
+    "report",
+    "testing"
+  ],
+  "homepage": "https://github.com/uxstudioteam/screw-bugs#readme",
+  "bugs": {
+    "url": "https://github.com/uxstudioteam/screw-bugs/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/uxstudioteam/screw-bugs.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@screw-bugs/source": "./src/core/index.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./schema": {
+      "@screw-bugs/source": "./src/schema/index.ts",
+      "default": "./dist/schema/index.js"
+    },
+    "./core": {
+      "@screw-bugs/source": "./src/core/index.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./report": {
+      "@screw-bugs/source": "./src/report/index.ts",
+      "default": "./dist/report/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/core/index.js",
+      "./schema": "./dist/schema/index.js",
+      "./core": "./dist/core/index.js",
+      "./report": "./dist/report/index.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:workers": "node scripts/check-workers.ts",
+    "prepack": "node -e \"process.getBuiltinModule('fs').rmSync('dist',{recursive:true,force:true})\" && pnpm build"
+  },
+  "dependencies": {
+    "effect": "^4.1.0"
+  },
+  "devDependencies": {
+    "rolldown": "1.2.15",
+    "typescript": "7.0.2"
+  }
+}
