@@ -342,7 +342,14 @@ All code must:
   differently for a moment (a flicker), also in a browser at the device's scale; the video holds
   its last kept frame meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
-  recorded. A session starts only once ffmpeg has opened the video (`Recorder.ready`); an ffmpeg
+  recorded. The screencast is started again whenever the tab loads a document (`domcontentloaded`
+  and `load`, one restart after another), as Chrome's headless mode on macOS (158) may send no
+  frame of a document loaded after it started, which left the video on the page before; and after
+  each held screenshot, since a page that paints nothing after it would leave the frame before it
+  on the video. A started screencast sends the page as it is, stamped with when it started, which
+  can be before the last frame kept: frames go on the video in the order they came, one stamped at
+  or before the last kept a millisecond after it. A restart that fails twice on a tab still open
+  ends the session as ffmpeg ending does (`Recorder.stopped`), never leaving it unrecorded. A session starts only once ffmpeg has opened the video (`Recorder.ready`); an ffmpeg
   that ends during the session ends it as a crashed browser does (`crashed`), and one that falls
   behind gets no more frames (at most `BACKLOG_FRAMES` wait) until it catches up.
   Before the screencast starts, the session's window contents are made the viewport's size in CSS
