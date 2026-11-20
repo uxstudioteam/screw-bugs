@@ -6,6 +6,25 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-11-20
+
+### Changed
+
+- The report is redesigned. The player keeps its size, on one side (on a phone, pinned at the top
+  with the header). On the other side come the run's title, its length and counts and the verdict,
+  then the issues, numbered and most severe first, each with its evidence side by side (zoomed in
+  on its marks; a single screenshot takes the issue's whole width), then the tests, then three
+  closed folds: "What I didn't check", "What to test next" and "Run details". Screenshots open in a
+  viewer card over the dimmed page.
+
+### Added
+
+- Findings can mark only a part of an element with a highlight's `region` (fractions of its box,
+  such as one line of text inside a picture).
+- A fix's `evidence` (at most 4 marks, on screenshots of any case of the run) shows the fix side by
+  side in its issue, such as a preview next to the page it should match.
+- A `notTested` area can name the `caseId` that should have covered it but did not finish.
+
 ## [0.1.10] - 2026-11-19
 
 ### Changed
@@ -319,7 +338,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.7...v0.1.8
