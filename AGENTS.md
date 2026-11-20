@@ -194,7 +194,7 @@ All code must:
   the case did not do what its `success` says, even if the checks passed; never inferred from
   `didnt`). That verdict then wins everywhere results are shown (`judgedLedger`): the report (the
   card shows failed, labelled as the agent's verdict with its reason and the code's result beside
-  it, such as "Checks passed"; the counts and filters), the walkthrough, the PR summary, the
+  it, such as "Checks passed"; the counts), the walkthrough, the PR summary, the
   `submit_findings` reply, `run_status` (its counts sentence, `… N failed (M by the agent's
   review) …`, and its case order), and the CLI's `run`, `status`, `findings`, `report` and `runs`
   (`--json`: `cases` with each `status` as shown, the code's `checkStatus` and `agentFailed`).
@@ -251,6 +251,14 @@ All code must:
   the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
+- `report.html` (`renderHtmlReport`) is the player, large, on one side (on a phone, pinned at the
+  top with the header) and on the other the run's title, its length and counts, the verdict, then
+  Issues (every fix of the findings, most severe first, numbered, and every failed case no fix
+  names), then Tests (every case's card), then three folds, each closed: "What I didn't check"
+  (every blocked or not verified case with its reason, and every `notTested` area, linked to its
+  `caseId`), What to test next, and Run details (also what was asked, the device and browser, and
+  whose is which: code's statuses, the agent's write-up). Nothing that went wrong lives only in a
+  case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
   video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
   still on the session (`Session.still`, `stillStretches`), cut at the video's end
@@ -340,7 +348,14 @@ All code must:
   (copies with the highlights drawn in, for pull requests, named for the `findings.json` they were
   drawn for; copies for older findings are never shown). Only code draws boxes; agents name
   elements, and a highlight gets a box only when its element provably is the only match, also on
-  a page with more elements than the sidecar saved. Step boxes (the report's dashed boxes, the
+  a page with more elements than the sidecar saved. A mark's `region` (fractions of its
+  element's box, 0 to 1) marks only a part of the element code found, clipped to its box
+  (`PlacedMark.part`); never coordinates on the screenshot. A fix's `evidence` is marks on
+  screenshots of any case of the run, placed with the case highlights on that screenshot (a mark
+  that is both is kept once, with the fixes it shows, `PlacedMark.fixes`), so wherever a
+  screenshot is shown, every mark on it is: the report shows each fix's evidence side by side in
+  its issue, each zoomed in on that fix's marks (one crop at the image's own shape), and never
+  leaves out the case's own highlights there. Step boxes (the report's dashed boxes, the
   walkthrough's box, cursor and action overlay) are exempt: they mark the element the step itself
   acted on, measured as it ran (the cursor: from the input event the browser dispatched for it),
   so nothing is matched; none is drawn where it was not measured or seen.

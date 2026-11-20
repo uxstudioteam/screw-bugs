@@ -217,9 +217,10 @@ export class Engine extends Context.Service<
       const marksOf = (job: JobRecord, ledger: CaseLedger, findings: Findings) =>
         Effect.gen(function* () {
           const shots = shotsOf(ledger);
-          const used = new Set(
-            findings.cases.flatMap((c) => (c.highlights ?? []).map((h) => h.shot)),
-          );
+          const used = new Set([
+            ...findings.cases.flatMap((c) => (c.highlights ?? []).map((h) => h.shot)),
+            ...findings.fixes.flatMap((f) => (f.evidence ?? []).map((e) => e.shot)),
+          ]);
           const withPages = new Map<
             string,
             { shot: Shot; page: ShotPage | undefined; unplaced: string | undefined }
@@ -739,7 +740,9 @@ export class Engine extends Context.Service<
           for (const [id, placed] of Object.entries(marks)) {
             const shot = shots.get(id);
             const boxed = placed.flatMap((m, i) =>
-              m.box === undefined ? [] : [{ box: m.box, color: m.mark, label: String(i + 1) }],
+              m.box === undefined
+                ? []
+                : [{ box: m.part ?? m.box, color: m.mark, label: String(i + 1) }],
             );
             if (shot === undefined || boxed.length === 0) continue;
             const page = yield* pageOf(jobId, shot);

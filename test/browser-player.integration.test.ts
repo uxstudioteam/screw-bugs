@@ -458,11 +458,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           state: 'finished',
           cases: [caseIn('c1', 'Session one', 1)],
         };
-        const asked = 'Sign up with a new account, confirm the email, then log in and out again.';
-        const file = path.join(dir, 'report.html');
+        const asked =
+          'Sign up with a new account, confirm the email from the inbox, then log in, change the password and log out again.';
+        // The walkthrough shows what was asked; the report keeps it in Run details, whole.
+        const file = path.join(dir, 'walkthrough.html');
         yield* fs.writeFileString(
           file,
-          renderHtmlReport(
+          renderWalkthrough(
             reportBundleOf(job([{ id: 'c1', title: 'Session one' }], asked), ledger),
           ),
         );

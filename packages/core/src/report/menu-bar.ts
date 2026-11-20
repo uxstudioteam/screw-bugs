@@ -133,9 +133,11 @@ export const topBar = (
   jobId: string,
   other: { readonly href: string; readonly name: string; readonly icon: IconName } | undefined,
   share: boolean,
+  /** `lean` (the report's): GitHub by its mark alone; on a phone the brand, the date and Share. */
+  variant?: 'lean',
 ) =>
   menuBar({
-    className: 'with-mid solid',
+    className: `with-mid solid${variant ? ` ${variant}` : ''}`,
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
@@ -153,7 +155,7 @@ export const menuBarStyles = /* css */ `
 .menubar { --l-text: #303030; --l-muted: #636363; --l-icon: #000000; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .menubar { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; } }
 :root[data-theme="dark"] .menubar { --l-text: #eceeec; --l-muted: #afb5ad; --l-icon: #eceeec; }
-.menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 13px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
+.menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 12px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
 .capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .menubar .brand { grid-column: 1; justify-self: start; gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; color: inherit; text-decoration: none; }
 .menubar .mid { grid-column: 2; min-width: 0; padding: 0 16px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; white-space: nowrap; }
@@ -168,7 +170,7 @@ export const menuBarStyles = /* css */ `
 .menubar .theme:hover { background: color-mix(in srgb, var(--l-text) 8%, transparent); }
 .menubar .theme .t-light, .menubar .theme .t-dark, :root[data-theme="light"] .menubar .theme .t-system, :root[data-theme="dark"] .menubar .theme .t-system { display: none; }
 :root[data-theme="light"] .menubar .theme .t-light, :root[data-theme="dark"] .menubar .theme .t-dark { display: block; }
-.menubar .share-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 32px; padding: 0 16px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 14px/20px var(--sans); letter-spacing: -0.02em; text-decoration: none; white-space: nowrap; }
+.menubar .share-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 32px; padding: 0 16px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: 500 16px/20px var(--sans); letter-spacing: -0.02em; text-decoration: none; white-space: nowrap; }
 .menubar .share-btn:hover { filter: brightness(.95); }
 /* Three capsules on a phone: the brand by its bug alone, the date without its year, Share by its
    icon (each still named for screen readers). */
@@ -190,5 +192,20 @@ export const menuBarStyles = /* css */ `
 @media (min-width: 640px) { .menubar .from-640 { display: inline; } .menubar .share-btn { padding: 0 20px; } }
 @media (min-width: 768px) { .menubar { height: 72px; padding: 0 32px; } .menubar .ends { gap: 12px; } .menubar .share-btn { padding: 0 28px; } }
 @media (min-width: 1280px) { .menubar .from-1280 { display: inline; } }
+/* The report's lean bar: the project's GitHub by its mark alone; on a phone the brand's name, the
+   date and Share with its word, and none of the links or the theme button. */
+.menubar.lean .gh .words { display: none; }
+@media (max-width: 639px) {
+  .menubar.lean .brand-name, .menubar.lean .share-word { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .menubar.lean .brand { padding: 0 12px 0 4px; gap: 6px; }
+  .menubar.lean .page, .menubar.lean .gh, .menubar.lean .theme { display: none !important; }
+  .menubar.lean .share-btn { width: auto; height: 28px; padding: 0 14px; gap: 6px; font-size: 16px; }
+  .menubar.lean .ends { padding: 4px; }
+}
+/* Narrower than the phone design, the brand by its bug alone, so the date and Share keep room. */
+@media (max-width: 379px) {
+  .menubar.lean .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean .brand { padding: 0 4px; }
+}
 @media print { .menubar .theme, .menubar .share-btn { display: none; } }
 `;

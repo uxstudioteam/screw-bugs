@@ -382,12 +382,15 @@ export const notTestedCount = (bundle: ReportBundle): string | undefined => {
   return n === 0 ? undefined : `${n} ${n === 1 ? 'area' : 'areas'} not tested`;
 };
 
-const severityRank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
+const severityRanks: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
+
+/** Where a severity sorts: high first. */
+export const severityRank = (severity: Severity): number => severityRanks[severity];
 
 /** The agent's fixes, most severe first; the agent's own order within a severity. */
 export const fixesOf = (bundle: ReportBundle) =>
   (bundle.findings?.fixes ?? []).toSorted(
-    (a, b) => severityRank[a.severity] - severityRank[b.severity],
+    (a, b) => severityRanks[a.severity] - severityRanks[b.severity],
   );
 
 export const severityLabel: Record<Severity, string> = {
@@ -516,6 +519,11 @@ export const cropAround = (
  */
 export const CROP_WIDE: CropOptions = { frame: 560, maxZoom: 2.5, readable: 12, minShape: 1.6 };
 export const CROP_NARROW: CropOptions = { frame: 250, maxZoom: 6, readable: 16, minShape: 1.2 };
+/**
+ * How far a fix's evidence zooms in, shown two side by side: closer than a card's, so that a part
+ * of an element the agent marked (often a line of text inside a picture) can be read.
+ */
+export const CROP_EVIDENCE: CropOptions = { frame: 250, maxZoom: 6, readable: 28, minShape: 1.2 };
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -881,10 +889,11 @@ export const caseShots = (view: CaseView): ReadonlyArray<CaseShot> => {
 };
 
 /**
- * What a case's card shows of its screenshots: for a case that did not pass, the page when it
- * stopped (`Actual`), beside an `Expected` one where the agent marked one so; for one that passed,
- * up to two the agent marked (it saw something there), else up to two small ones. `more` counts
- * the rest, which the screenshot viewer steps through.
+ * A case's screenshots for an issue that has no evidence of its own (a fix without `evidence`, or
+ * a failed case no fix names): for a case that did not pass, the page when it stopped (`Actual`),
+ * beside an `Expected` one where the agent marked one so; for one that passed, up to two the agent
+ * marked (it saw something there), else up to two small ones. `more` counts the rest, which the
+ * screenshot viewer steps through. (A case's own card shows them as a pile, `shotStack`.)
  */
 export const cardShots = (
   shots: ReadonlyArray<CaseShot>,

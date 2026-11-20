@@ -462,8 +462,11 @@ const SubmitFindingsInput = Schema.Struct({
       'Your write-up, from run_status: a one-sentence headline, fixes (most important first, by ' +
       'case ID), per case what you did, what worked and what did not, highlights (an element on ' +
       'one of its screenshot IDs, named like a step target, red for a problem, green for as ' +
-      'expected) and key moments (its timecodes), what you did not test and why (notTested: ' +
-      'what and why; a passing run covers only what its cases did), and next tests. Short ' +
+      'expected; region marks only a part of it, such as text in a picture) and key moments (its ' +
+      'timecodes), per fix its evidence (marks on screenshots of any case, shown side by side ' +
+      'under the fix: give every mismatch both sides), what you did not test and why (notTested: ' +
+      'what and why, and the caseId of a case that did not finish and left it untested; a ' +
+      'passing run covers only what its cases did), and next tests. Short ' +
       'texts and capped lists; see the field limits. Use only IDs and timecodes ' +
       "from run_status. The run's checks decide statuses; you can only mark a case failed (its " +
       'failed: what is wrong), whenever your own evidence (a database, logs, the screenshots) ' +

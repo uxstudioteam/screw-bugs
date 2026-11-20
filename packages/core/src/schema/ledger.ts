@@ -125,6 +125,13 @@ export const PlacedMark = Schema.Struct({
    * `1 more match outside this screenshot was ignored`.
    */
   ignored: Schema.optionalKey(Schema.String),
+  /** The part of `box` the agent marked (its `region`), clipped to `box`, in image pixels. */
+  part: Schema.optionalKey(Box),
+  /**
+   * The fixes this mark is evidence for, as indexes into the findings' `fixes`; none for a mark
+   * that is only one of its case's highlights.
+   */
+  fixes: Schema.optionalKey(Schema.Array(Schema.Int)),
 });
 export type PlacedMark = typeof PlacedMark.Type;
 

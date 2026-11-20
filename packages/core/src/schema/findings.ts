@@ -21,18 +21,28 @@ export type Severity = typeof Severity.Type;
 export const MarkColor = Schema.Literals(['red', 'green']);
 export type MarkColor = typeof MarkColor.Type;
 
-export const Fix = Schema.Struct({
-  title: Line(120, 'What to fix, such as "Sign-in error appears far from the form".'),
-  severity: Severity,
-  caseIds: Schema.Array(Schema.NonEmptyString)
-    .check(
-      Schema.isMinLength(1, { message: 'Name at least one case' }),
-      Schema.isMaxLength(10, { message: 'Use at most 10 cases' }),
-    )
-    .annotate({ description: 'IDs of the cases that show it, from run_status.' }),
-  why: Line(240, 'Why it matters to a user.'),
+/** A share of an element's box, 0 to 1. */
+const Fraction = Schema.Finite.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(1),
+);
+
+/**
+ * A part of the named element, as fractions of its box (x and width of its width, y and height of
+ * its height), such as one line of text inside a picture. Code clips it to the element's box; the
+ * agent still never gives coordinates on the screenshot.
+ */
+export const Region = Schema.Struct({
+  x: Fraction,
+  y: Fraction,
+  width: Fraction,
+  height: Fraction,
+}).annotate({
+  description:
+    'Only a part of the element, as fractions of its box (0 to 1), such as {"x": 0.4, "y": 0.6, ' +
+    '"width": 0.3, "height": 0.2} for text inside a picture. Leave out to mark the whole element.',
 });
-export type Fix = typeof Fix.Type;
+export type Region = typeof Region.Type;
 
 /**
  * An element to mark on a screenshot, named like a step's target. screw-bugs finds it in the page
@@ -45,8 +55,44 @@ export const Highlight = Schema.Struct({
   target: Target,
   mark: MarkColor.annotate({ description: 'red = the problem; green = correct or as expected.' }),
   note: Schema.optionalKey(Line(120, 'What the mark shows.')),
+  region: Schema.optionalKey(Region),
 });
 export type Highlight = typeof Highlight.Type;
+
+/** A mark that shows a fix: like a highlight, but on a screenshot of any case of the run. */
+export const FixEvidence = Schema.Struct({
+  shot: Schema.NonEmptyString.annotate({
+    description: 'Screenshot ID of any case of the run from run_status, such as 04-08.',
+  }),
+  target: Target,
+  mark: MarkColor.annotate({ description: 'red = the problem; green = correct or as expected.' }),
+  note: Schema.optionalKey(Line(60, 'What this screenshot shows, such as "Preview: …you needed".')),
+  region: Schema.optionalKey(Region),
+});
+export type FixEvidence = typeof FixEvidence.Type;
+
+export const Fix = Schema.Struct({
+  title: Line(120, 'What to fix, such as "Sign-in error appears far from the form".'),
+  severity: Severity,
+  caseIds: Schema.Array(Schema.NonEmptyString)
+    .check(
+      Schema.isMinLength(1, { message: 'Name at least one case' }),
+      Schema.isMaxLength(10, { message: 'Use at most 10 cases' }),
+    )
+    .annotate({ description: 'IDs of the cases that show it, from run_status.' }),
+  why: Line(240, 'Why it matters to a user.'),
+  evidence: Schema.optionalKey(
+    Schema.Array(FixEvidence)
+      .check(Schema.isMaxLength(4, { message: 'Use at most 4 marks of evidence per fix' }))
+      .annotate({
+        description:
+          'The marks that show it, on screenshots of any case, in the order to compare them ' +
+          '(such as the preview, then the page it should match): the report shows them side by ' +
+          'side under the fix. At most 4.',
+      }),
+  ),
+});
+export type Fix = typeof Fix.Type;
 
 export const KeyMoment = Schema.Struct({
   ms: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
@@ -100,6 +146,11 @@ export type CaseFindings = typeof CaseFindings.Type;
 export const NotTested = Schema.Struct({
   what: Line(100, 'An area, flow or claim no case covered, such as "Exporting a portfolio".'),
   why: Line(160, 'Why it was not tested, such as "It needs a paid account".'),
+  caseId: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description: 'The case that should have covered it but did not finish, when one did.',
+    }),
+  ),
 });
 export type NotTested = typeof NotTested.Type;
 

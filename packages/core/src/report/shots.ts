@@ -6,6 +6,7 @@ import {
   type CaseShot,
   type CaseView,
   CROP_NARROW as NARROW,
+  CROP_EVIDENCE as EVIDENCE,
   CROP_WIDE as WIDE,
   cropAround,
   type ShotView,
@@ -32,20 +33,26 @@ export interface Overlay {
   /** Where its element's text and images are inside it, when known: a crop keeps them in. */
   readonly content?: Box | undefined;
   readonly label: string;
+  /**
+   * The whole element, when `box` is only the part of it the agent marked (its `region`): drawn
+   * dashed and thin, so the part reads as inside the element code found.
+   */
+  readonly outline?: Box | undefined;
 }
 
 /*
  * Sizes of what is drawn over a frame, in CSS pixels, for a frame `f` CSS pixels wide: the same
  * as the styles work out with container units (`.mk`, `.mk-n`), so labels are placed where they
- * will be. Lines and labels get thinner and smaller on narrow frames, down to a readable least.
+ * will be. Lines get thinner on narrow frames, down to a readable least; labels are the 12 px of
+ * the type scale.
  */
 const clamp = (least: number, value: number, most: number) =>
   Math.min(most, Math.max(least, value));
 /** How far a box's line and its rings reach outside the element: gap, line, outer rings. */
 const reach = (f: number) => clamp(1, 0.0025 * f, 2) + clamp(1.5, 0.004 * f, 3) + 2;
 /** A label: bold text with its padding and ring. */
-const labelSize = (text: string, f: number) => {
-  const font = clamp(10, 0.02 * f, 12);
+const labelSize = (text: string, _f: number) => {
+  const font = 12;
   return { width: text.length * 0.62 * font + font + 3, height: font * 1.4 + 5 };
 };
 /** How far a label sits from the outer ring of its box. */
@@ -106,16 +113,25 @@ const overlays = (
   );
   return items.map((item, i) => {
     const { spot, shift } = places[i]!;
+    const outline = item.outline === undefined ? undefined : clipBox(item.outline, frame);
     // A shift is in image pixels; labels have a CSS size, so it goes back to CSS pixels.
-    return html`<span
-      class="${`mk mk-${item.kind}${edgeSides(item.box, frame, size.width, size.height)}`}"
-      style="${boxStyle(boxes[i]!, frame)}"
-      ><span
-        class="mk-n at-${spot}"
-        ${shift > 0 ? html` style="${`margin-left:${Math.round(shift / scale)}px`}"` : ''}
-        >${item.label}</span
-      ></span
-    >`;
+    return html`${
+        outline !== undefined && outline.width > 0 && outline.height > 0
+          ? html`<span
+              class="${`mk-el mk-${item.kind}`}"
+              style="${boxStyle(outline, frame)}"
+              aria-hidden="true"
+            ></span>`
+          : ''
+      }<span
+        class="${`mk mk-${item.kind}${edgeSides(item.box, frame, size.width, size.height)}`}"
+        style="${boxStyle(boxes[i]!, frame)}"
+        ><span
+          class="mk-n at-${spot}"
+          ${shift > 0 ? html` style="${`margin-left:${Math.round(shift / scale)}px`}"` : ''}
+          >${item.label}</span
+        ></span
+      >`;
   });
 };
 
@@ -148,44 +164,57 @@ const sameCrop = (a: Box | undefined, b: Box | undefined) =>
 
 /**
  * The frames a screenshot is shown in: zoomed in on its boxes (whole when it has none, they take
- * most of it, or `whole` is asked for), with the boxes drawn over the untouched image, linking to
- * `link`. One frame, or one for wide and one for narrow figures when their crops differ.
+ * most of it, or `whole` is asked for), with the boxes drawn over the untouched image. A frame that
+ * opens the viewer is a button (the page's script opens it), never a link: a screenshot never opens
+ * in a tab. One frame, or one for wide and one for narrow figures when their crops differ.
  */
 export const framesOf = (options: {
   readonly src: string;
   /** The image's path in the run folder, as the page says it when the image cannot load. */
   readonly file: string;
-  readonly link: string;
-  /** Opens the image itself in a new tab, not a place in the report. */
-  readonly external: boolean;
+  /** `viewer`: a button that opens the report's viewer; `none`: the image alone (in the viewer). */
+  readonly opens: 'viewer' | 'none';
   readonly size: { readonly width: number; readonly height: number } | undefined;
   readonly items: ReadonlyArray<Overlay>;
   readonly elements: ReadonlyArray<Box>;
   readonly alt: (zoomed: boolean) => string;
   /** Show the whole image, never a crop. */
   readonly whole?: boolean;
-  /** More attributes for each frame's link, such as what the page's script opens with it. */
+  /** More attributes for each frame, such as what the page's script opens with it. */
   readonly attrs?: Markup;
+  /**
+   * Zoom in on these items only (the rest are still drawn where the crop shows them), in one
+   * frame at the image's own shape, so frames shown side by side line up.
+   */
+  readonly focus?: ReadonlyArray<Overlay>;
 }) => {
-  const { src, link, external, size, items, elements, alt } = options;
-  const boxes = items.map((item) => ({ ...item.box, content: item.content }));
+  const { src, size, elements, alt, focus } = options;
+  const tag = new Markup(options.opens === 'viewer' ? 'button' : 'span');
+  const boxes = (focus ?? options.items).map((item) => ({ ...item.box, content: item.content }));
   const [wide, narrow] =
     size && options.whole !== true
-      ? [WIDE, NARROW].map((crop) => cropAround(size.width, size.height, boxes, crop))
+      ? focus !== undefined
+        ? [cropAround(size.width, size.height, boxes, EVIDENCE)].map(
+            (crop) => crop && inShape(crop, size),
+          )
+        : [WIDE, NARROW].map((crop) => cropAround(size.width, size.height, boxes, crop))
       : [undefined, undefined];
-  const variants = sameCrop(wide, narrow)
-    ? [{ crop: wide, variant: '', min: options.whole ? WIDE.frame : NARROW.frame }]
-    : [
-        { crop: wide, variant: ' v-wide', min: WIDE.frame },
-        { crop: narrow, variant: ' v-narrow', min: NARROW.frame },
-      ];
+  // Items the crop leaves wholly out are not drawn at its edge.
+  const shows = (crop: Box | undefined) => (item: Overlay) =>
+    crop === undefined || clipBox(item.box, crop).width * clipBox(item.box, crop).height > 0;
+  const variants =
+    sameCrop(wide, narrow) || focus !== undefined
+      ? [{ crop: wide, variant: '', min: options.whole ? WIDE.frame : NARROW.frame }]
+      : [
+          { crop: wide, variant: ' v-wide', min: WIDE.frame },
+          { crop: narrow, variant: ' v-narrow', min: NARROW.frame },
+        ];
   const frames = variants.map(({ crop, variant, min }) => {
     const frame =
       crop ?? (size ? { x: 0, y: 0, width: size.width, height: size.height } : undefined);
-    return html`<a
+    return html`<${tag}
+      ${options.opens === 'viewer' ? new Markup('type="button"') : ''}
       class="${`frame${crop ? ' zoom' : ''}${variant}`}"
-      href="${link}"
-      ${external ? html` target="_blank" rel="noopener"` : ''}
       ${frame ? html` style="${`aspect-ratio:${frame.width} / ${frame.height}`}"` : ''}
       ${options.attrs ?? ''}
       >${unloadedShot(options.file)}<img
@@ -193,16 +222,37 @@ export const framesOf = (options: {
         alt="${alt(crop !== undefined)}"
         loading="lazy"
         ${crop && size ? html` style="${zoomedStyle(crop, size.width)}"` : ''}
-      />${size && frame ? overlays(items, frame, size, min, elements) : ''}</a
+      />${size && frame ? overlays(options.items.filter(shows(crop)), frame, size, min, elements) : ''}</${tag}
     >`;
   });
   /** The note that a frame is zoomed in, for each frame that is. */
   const zoomed = variants
     .filter(({ crop }) => crop !== undefined)
     .map(
-      ({ variant }) => html` <span class="${`zoomed${variant}`}">(zoomed in; opens whole)</span>`,
+      ({ variant }) =>
+        html` <span class="${`zoomed${variant}`}">(zoomed in; opens whole in the viewer)</span>`,
     );
   return { frames, zoomed };
+};
+
+/**
+ * `crop` grown to the image's own shape around its middle, inside the image, so that crops of the
+ * screenshots of one run are all one shape. As it was when the image is too small for that.
+ */
+const inShape = (crop: Box, size: { readonly width: number; readonly height: number }): Box => {
+  const shape = size.width / size.height;
+  const [w, h] =
+    crop.width / crop.height < shape
+      ? [Math.min(size.width, crop.height * shape), crop.height]
+      : [crop.width, Math.min(size.height, crop.width / shape)];
+  const at = (start: number, from: number, to: number, of: number) =>
+    Math.round(Math.min(Math.max(0, start + from / 2 - to / 2), of - to));
+  return {
+    x: at(crop.x, crop.width, w, size.width),
+    y: at(crop.y, crop.height, h, size.height),
+    width: Math.round(w),
+    height: Math.round(h),
+  };
 };
 
 /** What is drawn over a screenshot, and what is said instead where nothing could be drawn. */
@@ -223,9 +273,10 @@ const shotMarks = (shot: ShotView) => {
   const items: ReadonlyArray<Overlay> = [
     ...drawn.map(({ mark, n }) => ({
       kind: mark.mark,
-      box: mark.box!,
-      content: mark.content,
+      box: mark.part ?? mark.box!,
+      content: mark.part === undefined ? mark.content : undefined,
       label: String(n),
+      outline: mark.part === undefined ? undefined : mark.box,
     })),
     ...(targetBox
       ? [
@@ -247,7 +298,7 @@ const markLegend = (mark: PlacedMark, n: number) =>
     <span
       ><strong>${markWord[mark.mark]}</strong>${mark.note ? html`: ${mark.note}` : ''}
       <span class="note"
-        >(${mark.target}${
+        >(${mark.part ? 'part of ' : ''}${mark.target}${
           mark.box
             ? mark.ignored
               ? `; ${mark.ignored}`
@@ -299,8 +350,7 @@ export const cardShot = (
   const { frames } = framesOf({
     src: href,
     file,
-    link: href,
-    external: true,
+    opens: 'viewer',
     size: marks.size,
     items: large ? marks.items : [],
     elements: shot.shot.elements,
@@ -333,8 +383,7 @@ export const viewerShot = (shot: CaseShot, time: Markup | string, assets: Assets
   const { frames } = framesOf({
     src: href,
     file,
-    link: href,
-    external: true,
+    opens: 'none',
     size: marks.size,
     items: marks.items,
     elements: shot.shot.elements,
@@ -363,6 +412,59 @@ export const viewerShot = (shot: CaseShot, time: Markup | string, assets: Assets
         <a class="file" href="${href}" target="_blank" rel="noopener">${file}</a>
       </span>
       ${legendOf(marks)}
+    </figcaption>
+  </figure>`;
+};
+
+/**
+ * A screenshot shown as a fix's evidence: zoomed in on the marks that are evidence for fix `fix`
+ * (the whole image when none could be drawn), with every other mark the agent gave it drawn too,
+ * numbered as in the viewer. It opens the viewer at `n`, its place among the issue's shots. Its
+ * caption is the fix's note on it, else the mark's, else what the mark means, and its case.
+ */
+export const evidenceShot = (options: {
+  readonly shot: CaseShot;
+  readonly fix: number;
+  readonly n: number;
+  readonly caseTitle: string;
+  /** The agent's note on this screenshot in the fix's evidence, if it gave one. */
+  readonly note: string | undefined;
+  /** When the screenshot was taken, as a timecode that plays the video from there. */
+  readonly time?: Markup | string | undefined;
+  readonly assets: Assets;
+}) => {
+  const { shot, fix, n, caseTitle, assets } = options;
+  const file = safeRelative(shot.shot.path);
+  const own = shot.shot.marks.filter((m) => m.fixes?.includes(fix));
+  const red = own.some((m) => m.mark === 'red');
+  const caption =
+    options.note ?? own.find((m) => m.note !== undefined)?.note ?? markWord[red ? 'red' : 'green'];
+  if (file === undefined)
+    return html`<figure class="shot ev missing">${caption}: ${shot.shot.path} (not shown)</figure>`;
+  const href = assets.url(file);
+  const marks = shotMarks(shot.shot);
+  const items = marks.items.filter((item) => item.kind !== 'step');
+  const focus = marks.drawn.flatMap(({ mark }, i) =>
+    mark.fixes?.includes(fix) ? [items[i]!] : [],
+  );
+  const { frames } = framesOf({
+    src: href,
+    file,
+    opens: 'viewer',
+    size: marks.size,
+    items,
+    focus,
+    elements: shot.shot.elements,
+    alt: (zoom) =>
+      `Screenshot of case ${caseTitle}: ${caption}${zoom ? ', zoomed in on its marks' : ''}`,
+    attrs: html` data-shot="${String(n)}"`,
+  });
+  return html`<figure class="${`shot ev${red ? ' ev-red' : ''}`}">
+    ${frames}
+    <figcaption>
+      ${options.time ? html`<span class="ev-time">${options.time}</span>` : ''}<span class="ev-cap"
+        >${caption}</span
+      ><span class="ev-case">${caseTitle}</span>
     </figcaption>
   </figure>`;
 };
