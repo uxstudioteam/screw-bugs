@@ -226,7 +226,8 @@ const reportStyles = /* css */ `
 .alert { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); color: var(--text); overflow-wrap: anywhere; }
 .alert strong { color: var(--fail-text); }
 
-.rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 548px); gap: 32px; align-items: start; padding: 28px 32px 0; }
+/* The player gets the room: the side column is as narrow as the old report's (430px), so the video is as large on a desktop as it was there. */
+.rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 42px; align-items: start; padding: 28px 32px 0; }
 .rp-left { align-self: stretch; }
 /* The player, its controls and the case playing now fit on screen together wherever they are: a
    column no taller than the view below its top (\`--rp-top\`, set by the page's script as it
@@ -285,6 +286,9 @@ const reportStyles = /* css */ `
 .ev .ev-cap { font: 600 12px/16px var(--sans); color: var(--ink); overflow-wrap: anywhere; }
 .ev .ev-case { margin-top: 4px; font-style: italic; overflow-wrap: anywhere; }
 .ev-grid .thumb.large { width: auto; }
+/* A lone evidence screenshot takes the card's width, so its marked text stays readable; two stay
+   side by side, to be compared. */
+.ev-grid:not(.two) { grid-template-columns: minmax(0, 1fr); }
 /* What I didn't check, in its fold: the cases that could not finish, then the areas not tested. */
 .skip { padding: 0 0 12px; margin: 0 0 12px; border-bottom: 1px solid var(--subtle); }
 .skip-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; }
@@ -532,11 +536,6 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp .toggle .knob { width: 30px; height: 18px; }
   .rp .toggle .knob::after { width: 12px; height: 12px; }
   .rp .toggle[aria-pressed="true"] .knob::after { left: 15px; }
-}
-/* On a phone a lone evidence screenshot takes the card's width, so its marked text stays
-   readable; two stay side by side, to be compared. */
-@media (max-width: 640px) {
-  .ev-grid:not(.two) { grid-template-columns: minmax(0, 1fr); }
 }
 /* Narrower than the phone design, the controls wrap rather than run off the screen. */
 @media (max-width: 379px) {
