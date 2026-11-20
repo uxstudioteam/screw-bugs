@@ -380,7 +380,12 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
           `<iframe style="${away ? 'margin-left: 200px; ' : ''}width: 150px; height: 150px; border: 0" srcdoc="<p style='margin: 0'>FORBIDDEN</p>"></iframe></div>`;
         const watch = (on: On) =>
           on.session.page.watchText('FORBIDDEN', { frames: [] }, 400, { timeoutMs: 2_000 });
-        /** Moves the phone's visual viewport 150 along, by a wheel, as a person's swipe would. */
+        /**
+         * Moves the phone's visual viewport at least 150 along, by a wheel, as a person's swipe
+         * would: Chromium's headless shell moves it the wheel's 300 over the zoom (150), Chrome's
+         * headless mode the whole 300, as far as it goes (249, to the layout's edge). The frame
+         * shows from either.
+         */
         const panned = (on: On) =>
           Effect.gen(function* () {
             yield* Effect.tryPromise(async () => {
@@ -392,10 +397,13 @@ describe.skipIf(!found)('phones and walkthroughs in a real browser', () => {
               '[visualViewport.scale, visualViewport.offsetLeft, scrollX]',
             );
             // The visual viewport moved in the layout, which itself did not.
-            expect(at).toEqual([2, 150, 0]);
+            expect(at[0]).toBe(2);
+            expect(at[1]).toBeGreaterThanOrEqual(150);
+            expect(at[1]).toBeLessThanOrEqual(249);
+            expect(at[2]).toBe(0);
           });
 
-        // On a phone zoomed in twice and moved 150 along, the frame shows: never absent.
+        // On a phone zoomed in twice and moved along, the frame shows: never absent.
         const zoomed = yield* sessionOn(page(2, false), true, browser, 'mobile');
         yield* panned(zoomed);
         const seen = yield* watch(zoomed);

@@ -40,7 +40,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   const RIVE = '${RIVE_RUNTIME}', RIVE_JS_SRI = '${RIVE_JS_SRI}', ANIMATION = '${SIGN_IN_ANIMATION}';
   const base = location.pathname.replace(/\\/+$/, '');
   const $ = (id) => document.getElementById(id);
-  const img = $('screen'), stage = $('stage'), kb = $('keys'), addr = $('addr'), note = $('note');
+  const screen = $('screen'), stage = $('stage'), kb = $('keys'), addr = $('addr'), note = $('note');
   let seq = 0, fw = 1280, fh = 800, over = false, saving = false;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,8 +97,24 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
         if (r.status === 410) return end('This sign-in has ended. You can close this tab.');
         if (r.status === 200) {
           const f = await r.json();
-          seq = f.seq; fw = f.width; fh = f.height;
-          img.src = 'data:image/jpeg;base64,' + f.jpeg;
+          seq = f.seq;
+          // The frame shows the window's contents, the viewport in their top left corner; a
+          // window wider than the viewport (macOS keeps one at least 500 wide) shows more, which
+          // is left out. Drawn at the frame's own resolution.
+          const c = f.contents || { width: f.width, height: f.height };
+          const pic = new Image();
+          pic.src = 'data:image/jpeg;base64,' + f.jpeg;
+          try {
+            await pic.decode();
+          } catch {
+            continue;
+          }
+          fw = Math.min(f.width, c.width); fh = Math.min(f.height, c.height);
+          const sw = Math.max(1, Math.round((pic.naturalWidth * fw) / Math.max(1, c.width)));
+          const sh = Math.max(1, Math.round((pic.naturalHeight * fh) / Math.max(1, c.height)));
+          if (screen.width !== sw) screen.width = sw;
+          if (screen.height !== sh) screen.height = sh;
+          screen.getContext('2d').drawImage(pic, 0, 0, sw, sh, 0, 0, sw, sh);
           addr.textContent = f.url;
         } else if (r.status !== 204) await sleep(1000);
       } catch {
@@ -117,7 +133,7 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   addEventListener('resize', resize);
 
   const at = (e) => {
-    const r = img.getBoundingClientRect();
+    const r = screen.getBoundingClientRect();
     return {
       x: Math.round(((e.clientX - r.left) * fw) / Math.max(1, r.width)),
       y: Math.round(((e.clientY - r.top) * fh) / Math.max(1, r.height)),
@@ -125,27 +141,27 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
   };
   const button = (b) => (b === 1 ? 'middle' : b === 2 ? 'right' : 'left');
   let touch;
-  img.addEventListener('contextmenu', (e) => e.preventDefault());
-  img.addEventListener('pointerdown', (e) => {
+  screen.addEventListener('contextmenu', (e) => e.preventDefault());
+  screen.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     kb.focus({ preventScroll: true });
-    img.setPointerCapture(e.pointerId);
+    screen.setPointerCapture(e.pointerId);
     const p = at(e);
     if (e.pointerType === 'mouse') send({ type: 'mouse', kind: 'down', ...p, button: button(e.button), clickCount: Math.min(3, Math.max(1, e.detail || 1)) });
     else touch = { x: e.clientX, y: e.clientY, moved: false };
   });
-  img.addEventListener('pointermove', (e) => {
+  screen.addEventListener('pointermove', (e) => {
     const p = at(e);
     if (e.pointerType === 'mouse') return send({ type: 'mouse', kind: 'move', ...p });
     if (!touch) return;
     const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
     if (!touch.moved && Math.hypot(dx, dy) < 8) return;
     touch.moved = true;
-    const scale = fw / Math.max(1, img.getBoundingClientRect().width);
+    const scale = fw / Math.max(1, screen.getBoundingClientRect().width);
     send({ type: 'wheel', ...p, dx: Math.round(-dx * scale), dy: Math.round(-dy * scale) });
     touch.x = e.clientX; touch.y = e.clientY;
   });
-  img.addEventListener('pointerup', (e) => {
+  screen.addEventListener('pointerup', (e) => {
     const p = at(e);
     if (e.pointerType === 'mouse') return send({ type: 'mouse', kind: 'up', ...p, button: button(e.button), clickCount: Math.min(3, Math.max(1, e.detail || 1)) });
     if (touch && !touch.moved) {
@@ -155,8 +171,8 @@ export const SIGN_IN_SCRIPT = /* js */ `(() => {
     }
     touch = undefined;
   });
-  img.addEventListener('pointercancel', () => { touch = undefined; });
-  img.addEventListener('wheel', (e) => {
+  screen.addEventListener('pointercancel', () => { touch = undefined; });
+  screen.addEventListener('wheel', (e) => {
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? fh : 1;
     send({ type: 'wheel', ...at(e), dx: Math.round(e.deltaX * unit), dy: Math.round(e.deltaY * unit) });
@@ -537,7 +553,13 @@ export const renderSignInPage = (account: {
         <span id="addr"></span>
       </div>
       <div id="stage" class="live">
-        <img id="screen" alt="The browser screw-bugs signs in with" draggable="false" />
+        <canvas
+          id="screen"
+          width="0"
+          height="0"
+          role="img"
+          aria-label="The browser screw-bugs signs in with"
+        ></canvas>
         <textarea
           id="keys"
           aria-label="Keyboard input"

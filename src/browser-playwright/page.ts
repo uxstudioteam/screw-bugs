@@ -117,6 +117,11 @@ export const deviceLabel = (device: Device): string =>
 const contextOptions = (device: Device) =>
   device === 'mobile' ? devices[MOBILE_DEVICE]! : { viewport: { width: 1280, height: 800 } };
 
+/** `device`'s viewport, in CSS pixels. */
+export const deviceViewport = (
+  device: Device,
+): { readonly width: number; readonly height: number } => contextOptions(device).viewport;
+
 /** The device pixels per CSS pixel `device` is shown at (3 on the phone). */
 export const deviceScale = (device: Device): number => {
   const options = contextOptions(device);

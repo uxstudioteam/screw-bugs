@@ -435,8 +435,9 @@ export class Browser extends Context.Service<
     /** Whether sessions can be recorded; looked up without downloading or launching anything. */
     readonly videoSupport: Effect.Effect<VideoSupport>;
     /**
-     * Records a blank desktop page for a moment in a session opened as a run's are, saves the
-     * video in a temporary folder (removed after) and reads it back. Launches a browser.
+     * Records a blank page for a moment on a desktop, then on a phone, each in a session opened
+     * as a run's are, saves the videos in a temporary folder (removed after) and reads them back.
+     * Launches a browser for each.
      */
     readonly checkRecording: Effect.Effect<RecordingCheck>;
     /**
@@ -480,6 +481,12 @@ export interface SignInFrame {
   /** The viewport the frame shows, in CSS pixels. */
   readonly width: number;
   readonly height: number;
+  /**
+   * What the JPEG shows, in CSS pixels: the browser window's contents, with the viewport in their
+   * top left corner. Larger than the viewport where the window is (macOS keeps a headless one at
+   * least 500 wide), so a viewer shows only that corner.
+   */
+  readonly contents: { readonly width: number; readonly height: number };
   /** The address of the tab it shows. */
   readonly url: string;
 }

@@ -230,10 +230,10 @@ describe.skipIf(!found)('recording input in a real browser', () => {
       Effect.gen(function* () {
         // Handlers that hold the page for 1.5 s.
         const hold = `const t = Date.now(); while (Date.now() - t < 1500);`;
-        const { got, traces, called } = yield* unchanged(
+        const { got, traces, called, enabledAt } = yield* unchanged(
           `<button style="width: 120px; height: 40px" disabled id="b" onclick="${hold}">Slow</button>` +
             `<label>Name <input id="n" oninput="${hold}"></label>` +
-            `<script>setTimeout(() => { b.disabled = false }, 400);` +
+            `<script>setTimeout(() => { b.disabled = false; window.enabledAt = Date.now() }, 400);` +
             `addEventListener('keydown', () => { ${hold} })</script>`,
           (on) =>
             Effect.gen(function* () {
@@ -243,7 +243,8 @@ describe.skipIf(!found)('recording input in a real browser', () => {
               const fill = yield* on.session.page.fill({ label: 'Name' }, 'Ada');
               called.press = yield* Clock.currentTimeMillis;
               const press = yield* on.session.page.press('Enter');
-              return { error: undefined, traces: { click, fill, press }, called };
+              const enabledAt = yield* on.read<number>('enabledAt');
+              return { error: undefined, traces: { click, fill, press }, called, enabledAt };
             }),
         );
         // Each took more than the handler's 1.5 s, but acted near its start.
@@ -256,8 +257,10 @@ describe.skipIf(!found)('recording input in a real browser', () => {
         expect(
           Math.abs(called.press + traces.press.afterMs! - first(got, 'keydown').at),
         ).toBeLessThan(50);
-        // The click waited for the button to be enabled first.
-        expect(traces.click.afterMs).toBeGreaterThanOrEqual(350);
+        // The click waited for the button to be enabled first: the page got it after that, by
+        // the page's own clock (not by how long the click took, which how long the page took to
+        // open before it eats into, on a busy machine).
+        expect(first(got, 'pointerdown').at).toBeGreaterThanOrEqual(enabledAt);
         expectPressedAt(traces.click.point, first(got, 'pointerdown'));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
