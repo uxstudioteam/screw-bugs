@@ -453,7 +453,7 @@ describe('HTML report', () => {
   it('keeps the top bar on top and fades the cases where they go under it or out of view', () => {
     expect(page).toMatch(/\.menubar \{ position: sticky; top: 0; z-index: 10;/);
     expect(page).toContain('.menubar.solid { background: var(--bg); }');
-    expect(page).toMatch(/<header class="menubar with-mid solid">/);
+    expect(page).toMatch(/<header class="menubar with-mid solid lean">/);
     // --bar is the bar's own height: 56 px, 72 px from 768 px wide.
     expect(page).toContain('--bar: 56px;');
     expect(page).toContain('@media (min-width: 768px) { :root { --bar: 72px; } }');
@@ -743,31 +743,30 @@ describe('investigation report', () => {
     return page.slice(from, page.indexOf('</article>', from));
   };
 
-  it('leads with the agent headline, labelled as its write-up, next to the code verdict', () => {
-    const evaluation = page.slice(page.indexOf('<section class="eval"'));
-    expect(evaluation).toMatch(
-      /<h2 class="verdict" id="eval-title">Signup works, but a taken email gets no error at all\.<\/h2>\s*<p class="counts">\s*1 of 3 cases passed/,
+  it('leads with the agent headline under the code counts, and says whose is which in Run details', () => {
+    expect(page).toMatch(
+      /<span class="counts">1 of 3 cases passed[^<]*<\/span>\s*<\/p>\s*<\/header>\s*<p class="verdict" id="verdict">Signup works, but a taken email gets no error at all\.<\/p>/,
     );
-    expect(evaluation).toMatch(
-      /Verdict and issues: the agent&#39;s write-up\.\s+Statuses: decided by\s+code/,
+    const details = page.slice(page.indexOf('id="details"'));
+    expect(details).toMatch(
+      /Statuses decided by code in a real\s+browser; the verdict, issues and areas not tested are the agent&#39;s write-up\./,
     );
-    expect(page).toContain('Statuses decided by code in a real browser; write-up by the agent.');
     expect(page).not.toContain('has not submitted a write-up');
   });
 
   it('lists what to fix most severe first, linking to the cases with their real status', () => {
-    const fix = page.slice(
-      page.indexOf('<ul class="issues">'),
-      page.indexOf('</ul>', page.indexOf('<ul class="issues">')),
+    const issues = page.slice(page.indexOf('id="issues"'), page.indexOf('id="tests"'));
+    // Issues come first in the column, before the tests.
+    expect(page.indexOf('id="issues"')).toBeLessThan(page.indexOf('id="tests"'));
+    expect(issues.indexOf('Show an error for a taken email')).toBeLessThan(
+      issues.indexOf('Polish the dashboard greeting'),
     );
-    expect(fix.indexOf('Show an error for a taken email')).toBeLessThan(
-      fix.indexOf('Polish the dashboard greeting'),
+    // Numbered in that order; the severity is said to screen readers only.
+    expect(issues).toMatch(
+      /<h3 class="issue-title">\s*1\. Show an error for a taken email<span class="sr"> \(High\)<\/span>/,
     );
-    expect(fix).toMatch(/class="sev">High[^]*?href="#case-taken"[^]*?\(Failed\)/);
-    // The one to fix first is the agent's first, as it ordered them.
-    expect(page).toMatch(
-      /<p class="fix-first">\s*<span class="k">Fix first<\/span><span>Polish the dashboard greeting<\/span>/,
-    );
+    expect(issues).toMatch(/<h3 class="issue-title">\s*2\. Polish the dashboard greeting/);
+    expect(issues).not.toContain('Fix first');
   });
 
   it('plays the session video from the case, and links timecodes that work without script', () => {
@@ -800,20 +799,126 @@ describe('investigation report', () => {
     expect(taken).toContain('src="evidence/02/01-step3-failed.png"');
     expect(taken).toMatch(/<input type="checkbox" class="mk-toggle" id="marks-02-01" checked/);
     expect(taken).toMatch(/<label class="mk-switch" for="marks-02-01"\s*>/);
-    // Zoomed in on the marks: the red box is exactly over its element (x 128, y 100, 256 wide),
-    // as a share of the crop (x 0, y -10, 512 wide); its line is drawn outside it, by the styles.
-    expect(taken).toMatch(/class="frame zoom v-wide"[^>]*style="aspect-ratio:512 \/ 320"/);
-    expect(taken).toMatch(
+    // The issue that names the case shows its Actual, zoomed in on the marks: the red box is
+    // exactly over its element (x 128, y 100, 256 wide), as a share of the crop (x 0, y -10, 512
+    // wide); its line is drawn outside it, by the styles.
+    const issue = page.slice(
+      page.indexOf('id="issue-2"'),
+      page.indexOf('</article>', page.indexOf('id="issue-2"')),
+    );
+    expect(issue).toMatch(/class="frame zoom v-wide"[^>]*style="aspect-ratio:512 \/ 320"/);
+    expect(issue).toMatch(
       /class="mk mk-red"\s+style="left:25%;top:28\.125%;width:50%;height:15\.625%"/,
     );
     // A narrow figure gets a crop of its own, which keeps its labels in it.
-    expect(taken).toMatch(/class="frame zoom v-narrow"[^>]*style="aspect-ratio:512 \/ 400"/);
+    expect(issue).toMatch(/class="frame zoom v-narrow"[^>]*style="aspect-ratio:512 \/ 400"/);
+    // The case's own card shows its screenshots as a pile that opens the viewer at its Actual.
+    // A button, never a link: a screenshot opens in the viewer, never in a tab.
+    expect(taken).toMatch(
+      /<button\s+type="button"\s+class="stack st-actual"[^>]*data-shot="0"[^>]*>\s*<img\s+src="evidence\/02\/01-step3-failed\.png"/,
+    );
+    expect(page).not.toMatch(/<a\s[^>]*class="(frame|stack)/);
     // The element the step acted on, drawn by code, dashed and labelled as the code's.
     expect(taken).toMatch(/class="mk mk-step"/);
     expect(taken).toContain('Step 3 acted on this element');
     // A highlight that could not be placed is said in words, with no box.
     expect(taken).toContain('not drawn: element not found on this screenshot');
     expect(taken.match(/class="mk mk-green/g)).toBeNull();
+  });
+
+  it("shows a fix's evidence from two cases side by side, with every mark on those shots", () => {
+    const compared = renderHtmlReport(
+      reportBundleOf(job, recorded, {
+        findings: {
+          ...findings,
+          fixes: [
+            {
+              title: 'The greeting and the error disagree',
+              severity: 'medium',
+              caseIds: ['taken', 'signup'],
+              why: 'One says welcome, the other nothing.',
+              evidence: [
+                {
+                  shot: '02-01',
+                  target: { label: 'Email' },
+                  mark: 'red',
+                  note: 'No error here',
+                },
+                {
+                  shot: '01-01',
+                  target: { role: 'img', name: 'Banner' },
+                  mark: 'green',
+                  note: 'Banner text',
+                  region: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
+                },
+              ],
+            },
+          ],
+          notTested: [{ what: 'Signing in after', why: 'It never got there.', caseId: 'later' }],
+        },
+        marks: {
+          '02-01': [
+            {
+              mark: 'red',
+              target: 'label "Email"',
+              note: 'No error next to the field',
+              box: { x: 128, y: 100, width: 256, height: 50 },
+              fixes: [0],
+            },
+            {
+              mark: 'green',
+              target: 'text "Gone"',
+              box: { x: 600, y: 600, width: 80, height: 20 },
+            },
+          ],
+          '01-01': [
+            {
+              mark: 'green',
+              target: 'img "Banner"',
+              box: { x: 200, y: 400, width: 400, height: 200 },
+              part: { x: 400, y: 500, width: 200, height: 100 },
+              fixes: [0],
+            },
+          ],
+        },
+      }),
+    );
+    const issue = compared.slice(
+      compared.indexOf('id="issue-1"'),
+      compared.indexOf('</article>', compared.indexOf('id="issue-1"')),
+    );
+    // Two figures side by side, in the order the agent gave them, each captioned with its note
+    // and the case it is from, and opening the viewer at its place among the issue's shots.
+    expect(issue).toContain('class="ev-grid two"');
+    const figures = issue.match(/<figure class="shot ev[^"]*">/g);
+    expect(figures).toEqual(['<figure class="shot ev ev-red">', '<figure class="shot ev">']);
+    expect(issue.indexOf('No error here')).toBeLessThan(issue.indexOf('Banner text'));
+    expect(issue).toMatch(
+      /<span class="ev-cap"\s*>No error here<\/span\s*><span class="ev-case">A taken email gets an error</,
+    );
+    // Each one says when it was taken, as a timecode that plays the video from there.
+    expect(issue).toMatch(/<span class="ev-time"><a\s+class="tc"[^>]*data-t="[\d.]+"/);
+    expect(issue).toMatch(
+      /class="frame zoom"[^>]*data-shot="0"[^]*class="frame zoom"[^>]*data-shot="1"/,
+    );
+    // Both shots' frames are cut to the image's own shape, so they line up.
+    expect(issue).toMatch(/class="frame zoom"[^>]*style="aspect-ratio:\d+ \/ \d+"/);
+    // The case's other highlight on that shot is drawn too: every mark on it, numbered.
+    expect(issue).toMatch(/class="mk mk-red"[^>]*>\s*<span[^>]*>1<\/span/);
+    // A region: its part marked, with the whole element dashed around it.
+    expect(issue).toMatch(/class="mk-el mk-green"/);
+    // The viewer steps through the issue's own shots, with their legends.
+    expect(issue).toMatch(/<template class="shots"[^]*01-step3-failed[^]*01-dashboard/);
+    expect(issue).toContain('(part of img &quot;Banner&quot;)');
+    // A case that could not finish is under "What I didn't check", with the area it left out.
+    const unchecked = compared.slice(
+      compared.indexOf('id="not-tested"'),
+      compared.indexOf('id="details"'),
+    );
+    expect(unchecked).toMatch(
+      /id="skip-later"[^]*Never reached[^]*Left untested<\/span> Signing in after/,
+    );
+    expect(unchecked).toMatch(/href="#case-later"\s*>Because “Never reached” did not finish/);
   });
 
   it('says in words, instead of drawing it, when the element a step acted on is off the image', () => {
@@ -845,7 +950,7 @@ describe('investigation report', () => {
     const taken = section('taken');
     // Every screenshot frame holds the words under its image, so they show only if it fails;
     // until the script finds that, they are kept from screen readers.
-    const frames = page.match(/<a\s+class="frame[^]*?<\/a\s*>/g) ?? [];
+    const frames = page.match(/class="frame[^"]*"[^>]*>[^]*?<img\s+src="[^"]+"/g) ?? [];
     expect(frames.length).toBeGreaterThan(0);
     for (const frame of frames) {
       const src = /<img\s+src="([^"]+)"/.exec(frame)![1]!;
@@ -870,7 +975,7 @@ describe('investigation report', () => {
     // looks for images that failed before it ran and hides the boxes; a video that fails shows
     // its words in the player's place.
     expect(REPORT_SCRIPT).toContain("d.addEventListener('error',");
-    expect(REPORT_SCRIPT).toContain("t.matches('figure img'))badImg(t)},true)");
+    expect(REPORT_SCRIPT).toContain("t.matches('figure img,.stack img'))badImg(t)},true)");
     expect(REPORT_SCRIPT).toContain('i.complete&&i.naturalWidth===0');
     expect(REPORT_SCRIPT).toContain(
       "v.addEventListener('error',bad);if(v.error)queueMicrotask(bad)",
@@ -936,21 +1041,21 @@ describe('investigation report', () => {
         },
       }),
     );
-    expect(gaps).toMatch(/<p class="counts">\s*3 of 3 cases passed · 3 areas not tested\s*<\/p>/);
+    expect(gaps).toMatch(/<span class="counts">3 of 3 cases passed · 3 areas not tested<\/span>/);
     expect(gaps).not.toContain('All 3 cases passed');
-    const block = gaps.slice(gaps.indexOf('<div class="not-tested"'));
-    // In the evaluation, before the cases.
-    expect(gaps.indexOf('<div class="not-tested"')).toBeLessThan(
-      gaps.indexOf('<section class="cases"'),
-    );
-    expect(block).toMatch(/<h3>Not tested<\/h3>/);
+    const block = gaps.slice(gaps.indexOf('id="not-tested"'), gaps.indexOf('id="next"'));
+    // Its own fold, "What I didn't check", the first one after the tests, closed.
+    expect(gaps.indexOf('id="tests"')).toBeLessThan(gaps.indexOf('id="not-tested"'));
+    expect(gaps.indexOf('id="not-tested"')).toBeLessThan(gaps.indexOf('id="next"'));
+    expect(gaps).toContain('<details class="fold" id="not-tested">');
+    expect(block).toMatch(/What I didn't check <span class="n">\(3\)<\/span>/);
     expect(block).toMatch(
-      /<li><strong>Exporting a portfolio<\/strong> <span class="why">It needs a paid account\.<\/span><\/li>/,
+      /<li>\s*<strong>Exporting a portfolio<\/strong> <span class="why">It needs a paid account\.<\/span>\s*<\/li>/,
     );
     // Without any, a run whose cases all passed says so, as before.
     const none = renderHtmlReport(reportBundleOf(job, allPassed, { findings }));
-    expect(none).toMatch(/<p class="counts">\s*All 3 cases passed/);
-    expect(none).not.toContain('class="not-tested"');
+    expect(none).toMatch(/<span class="counts">All 3 cases passed/);
+    expect(none).not.toContain('id="not-tested"');
     // One area is one.
     const one = renderHtmlReport(
       reportBundleOf(job, allPassed, {
@@ -1002,9 +1107,9 @@ describe('investigation report', () => {
     expect(plain).not.toContain('class="issues"');
     expect(plain).not.toContain('class="fix-first"');
     expect(plain).not.toMatch(/agent's write-up/i);
-    // The verdict is the code's counts, and the line under it is made from the counts alone.
+    // The verdict is the code's counts, and the line above it is made from the counts alone.
     expect(plain).toMatch(
-      /<h2 class="verdict" id="eval-title">1 of 3 cases passed<\/h2>\s*<p class="counts">\s*1 failed, 1 not verified, 1 passed\./,
+      /<span class="counts">1 failed, 1 not verified, 1 passed\.<\/span>[^]*?<p class="verdict" id="verdict">1 of 3 cases passed<\/p>/,
     );
     expect(plain).toContain('The agent has not submitted a write-up for this run.');
     expect(plain).toContain('src="video/session-1.webm#t=0"');
@@ -1376,9 +1481,9 @@ describe('zoomed thumbnails', () => {
     );
     const from = page.indexOf('id="case-signup"');
     const signup = page.slice(from, page.indexOf('</article>', from));
-    // A thumbnail in the card: the whole image, linking the untouched file.
+    // The card's pile: the whole image, linking the untouched file.
     expect(signup).toMatch(
-      /class="shot thumb role-shot"\s*>\s*<a\s+class="frame"\s+href="evidence\/01\/01-dashboard\.png"/,
+      /<button\s+type="button"\s+class="stack"[^>]*data-shot="0"[^>]*>\s*<img\s+src="evidence\/01\/01-dashboard\.png"/,
     );
     // In the viewer, whole, with the step's box exactly over its element: 700 / 1280, 20 / 800.
     expect(signup).toMatch(
@@ -1386,7 +1491,7 @@ describe('zoomed thumbnails', () => {
     );
     expect(signup).toMatch(/class="mk-n at-below-start"\s*>Step 2</);
     // The screenshot of a failure, its Actual, zooms in on its box.
-    const taken = page.slice(page.indexOf('id="case-taken"'));
+    const taken = page.slice(page.indexOf('id="issue-taken"'));
     expect(
       taken.slice(
         taken.indexOf('role-actual'),
@@ -1481,7 +1586,7 @@ describe('lines that never cover what they mark', () => {
     // Thinner on narrow frames, never thinner than a readable least; never a fill over the element.
     expect(styles).toMatch(/\.mk \{ --bw: clamp\(1\.5px, [\d.]+cqi, 3px\)/);
     expect(styles).not.toMatch(/^\.mk(::before)? \{[^}]*background/m);
-    expect(styles).toMatch(/\.mk-n \{[^}]*font: 700 clamp\(10px, [\d.]+cqi, 12px\)/);
+    expect(styles).toMatch(/\.mk-n \{[^}]*font: 700 12px\/1\.4 var\(--sans\)/);
   });
 
   it('keeps labels off the elements around a marked one, when there is room elsewhere', () => {
@@ -1649,23 +1754,31 @@ describe('report typography', () => {
     expect(styles).toContain('font-synthesis: none;');
   });
 
-  it('sets type from the scale: medium is 500, never 600; 700 and letter-spacing only where due', () => {
+  it("sets the report's type as its design does", () => {
     const page = renderHtmlReport(bundle);
-    // The menu bar takes its type from screw-bugs Cloud's landing page (600 and tight tracking);
-    // the rest of the page from the scale.
-    const all = page
-      .slice(page.indexOf('<style>'), page.indexOf('</style>'))
-      .replace(menuBarStyles, '');
+    const all = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
     expect(page).toContain(menuBarStyles);
-    expect(all).not.toMatch(/font-weight: 600|font: 600/);
-    expect(all).toContain('--t-title: 700 28px/36px var(--sans); --ls-title: -0.9px;');
-    expect(all).toContain('--t-lead: 700 20px/26px var(--sans); --ls-lead: -0.5px;');
-    expect(all.match(/letter-spacing:/g)).toHaveLength(2);
-    expect(all.match(/text-transform: uppercase/g)).toHaveLength(1);
-    expect(all).toMatch(/\.fix-first \.k \{[^}]*font: var\(--t-small-strong\)[^}]*uppercase/);
-    // The prompt is clamped to two lines; the filter pills keep their weight when selected.
-    expect(all).toMatch(/\.prompt-text \{[^}]*-webkit-line-clamp: 2/);
-    expect(all).not.toMatch(/\.filters button\[aria-pressed="true"\] \{[^}]*font-weight/);
+    expect(all).toContain(
+      '.rp-head h1 { margin: 0; max-width: 440px; font: 700 32px/40px var(--sans); letter-spacing: -1px;',
+    );
+    // Four sizes and no others, anywhere on the page: 32, 24, 16 and 12 px; nothing relative.
+    const sizes = new Set(
+      [...all.matchAll(/(?:font: [^;]*?|font-size: )(\d+(?:\.\d+)?)(px|em|rem)/g)].map(
+        (m) => `${m[1]}${m[2]}`,
+      ),
+    );
+    expect([...sizes].toSorted()).toEqual(['12px', '16px', '24px', '32px']);
+    expect(all).toMatch(
+      /\.block > h2 \{[^}]*font: var\(--t-section\); letter-spacing: var\(--ls-section\)/,
+    );
+    // Bold issue titles, semibold test titles and fold rows, the counts and the evidence's step in
+    // italics (Geist has none: only those two may be slanted by the browser).
+    expect(all).toMatch(/\.issue-title \{[^}]*font: 700 16px\/22px/);
+    expect(all).toMatch(/\.case-head h3 \{[^}]*font: 600 16px\/20px/);
+    expect(all).toMatch(/\.after h2 \{[^}]*font: 600 16px\/20px/);
+    expect(all).toContain('.rp-meta .counts, .ev .ev-case { font-synthesis: style; }');
+    expect(all).toContain('font-synthesis: none;');
+    expect(all).not.toContain('text-transform: uppercase');
   });
 
   it('uses the lime accent only as a fill, behind dark text', () => {
@@ -1698,11 +1811,10 @@ describe("a case the agent's findings mark failed", () => {
     expect(card).toContain('Checks passed');
   });
 
-  it('counts it as failed at the top and in the filters, and says the agent decided it', () => {
+  it('counts it as failed at the top, and says the agent decided it', () => {
     expect(page).toContain('0 of 3 cases passed');
     expect(page).toMatch(/1 marked failed by the agent(&#39;|&#x27;|')s review/);
-    expect(page).toMatch(/data-filter="failed"[^]*?2 failed/);
-    expect(page).not.toContain('data-filter="passed"');
+    expect(page).not.toContain('data-filter');
   });
 
   it('leaves a case without it as the code decided, also when it lists what did not work', () => {

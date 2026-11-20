@@ -119,11 +119,25 @@ export const checkFindings = (findings: Findings, pack: EvidencePack): ReadonlyA
   const unknownCase = (where: string, id: string) =>
     problems.push(`${where}: "${id}" is not a case of this run; use one of: ${ids}.`);
 
-  findings.fixes.forEach((fix, i) =>
+  const allShots = pack.cases.flatMap((c) => c.shots.map((s) => s.id));
+  findings.fixes.forEach((fix, i) => {
     fix.caseIds.forEach((id, j) => {
       if (!cases.has(id)) unknownCase(`fixes[${i}].caseIds[${j}]`, id);
-    }),
-  );
+    });
+    (fix.evidence ?? []).forEach((evidence, j) => {
+      if (allShots.includes(evidence.shot)) return;
+      problems.push(
+        `fixes[${i}].evidence[${j}].shot: "${evidence.shot}" is not a screenshot of this run; ` +
+          (allShots.length > 0
+            ? `use one of: ${list(allShots)}.`
+            : 'it has none, so leave the evidence out.'),
+      );
+    });
+  });
+  (findings.notTested ?? []).forEach((item, i) => {
+    if (item.caseId !== undefined && !cases.has(item.caseId))
+      unknownCase(`notTested[${i}].caseId`, item.caseId);
+  });
   const seen = new Set<string>();
   findings.cases.forEach((entry, i) => {
     const evidence = cases.get(entry.id);

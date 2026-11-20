@@ -186,7 +186,16 @@ fixed slots with short texts:
       "title": "Show an error for a wrong password",
       "severity": "high",
       "caseIds": ["wrong-password"],
-      "why": "Users are left on the form with no idea what happened."
+      "why": "Users are left on the form with no idea what happened.",
+      "evidence": [
+        { "shot": "02-02", "target": { "label": "Password" }, "mark": "red", "note": "No error" },
+        {
+          "shot": "01-03",
+          "target": { "role": "alert" },
+          "mark": "green",
+          "note": "Sign-up shows one"
+        }
+      ]
     }
   ],
   "cases": [
@@ -208,12 +217,16 @@ fixed slots with short texts:
       "observed": ["The button stays enabled while signing in."]
     }
   ],
-  "notTested": [{ "what": "Password reset", "why": "The test inbox was not available." }],
+  "notTested": [
+    { "what": "Password reset", "why": "The test inbox was not available." },
+    { "what": "Signing out", "why": "Sign-in failed first.", "caseId": "wrong-password" }
+  ],
   "nextTests": ["A locked account"]
 }
 ```
 
-Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that case; findings that
+Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that case (a fix's
+`evidence` may use a screenshot of any case of the run); findings that
 do not fit are rejected with one line per problem saying what to change (exit code 6), and nothing
 is saved. A case named that does not exist is one of those problems.
 
@@ -262,9 +275,24 @@ only on what the screenshot shows: an element that was in the page or frame but 
 it was taken (transparent, such as a section that had not faded in yet, or cut away by its box or
 by its frame) gets no box and says why; and when another match is on the screenshot, matches
 outside it (a copy far below a viewport screenshot, or outside the part of its frame that shows)
-or not visible are left out, and the legend says how many. `notTested` lists what the run did not
-cover and why; the report shows it next to the counts, and a run whose cases all passed then reads
-"7 of 7 cases passed · 3 areas not tested" rather than "All 7 cases passed". `observed` lines are
+or not visible are left out, and the legend says how many. A highlight's optional `region` marks
+only a part of its element, as fractions of the element's box (`{ "x": 0.4, "y": 0.6, "width":
+0.3, "height": 0.2 }`), such as a line of text inside a picture: code clips it to the box it found
+and draws the part, with the whole element dashed around it; the agent still never gives
+coordinates on the screenshot.
+
+A fix's `evidence` is marks like highlights, on screenshots of any case, in the order to compare
+them: give a mismatch both sides (the preview, then the page it should match). The report shows
+each fix as an issue, with its evidence side by side, each screenshot zoomed in on those marks and
+captioned with the mark's note and its case; every other mark on that screenshot is drawn too.
+A fix without evidence shows its cases' Actual and Expected screenshots, and a failed case no fix
+names gets an issue of its own. A mark that is both a case's highlight and a fix's evidence (the
+same element, colour and region) is drawn once.
+
+`notTested` lists what the run did not cover and why (and, with `caseId`, the case that did not
+finish and left it out); the report shows it in the fold "What I didn't check" with the cases that
+could not finish, and a run whose cases all passed then reads "7 of 7 cases passed · 3 areas not tested"
+rather than "All 7 cases passed". `observed` lines are
 shown as "observed, not checked by a step". The findings go to `findings.json`; screenshots with
 highlights get a copy with the boxes drawn in, under `annotated/` (named for that write-up, so a
 copy drawn for an earlier one is never shown), and the report is written again, so it shows the
@@ -280,6 +308,7 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 | `did`, `worked`, `didnt` (per case) | at most 8 lines each, 160 characters a line                      |
 | `failed` (per case)                 | 160 characters                                                   |
 | `highlights` (per case)             | at most 6; `note` 120 characters                                 |
+| `evidence` (per fix)                | at most 4; `note` 60 characters                                  |
 | `keyMoments` (per case)             | at most 8; `label` 80 characters                                 |
 | `observed` (per case)               | at most 5 lines, 200 characters a line                           |
 | `notTested`                         | at most 8; `what` 100 characters, `why` 160                      |
@@ -843,19 +872,20 @@ report rules below do not change.
 ### Report
 
 Every run that ends, finished or errored, writes `report.html` into its folder. One page, one
-player: at the top the target, the number of cases, how long the run took and the device, what was
-asked (two lines, with the rest a click away) and a filter per status. Below, the run's video in a
-browser window (a phone, for a run on a phone) with the page's address at each moment, as the run
-recorded it, and beside it the evaluation and one card per case. The evaluation is the agent's
-headline with the counts under it, one line per fix (most severe first), the agent's first fix as
-"Fix first", and what was not tested and why; without a write-up, the counts alone. Each card has
-the case's status (an icon and its word), its time on the video, why it did not pass, and its
-screenshots: for a case that did not pass, the page when it stopped as "Actual" (beside one the
-agent marked only in green as "Expected"), else small thumbnails. A screenshot opens in a viewer
-with the highlights drawn over it (a checkbox hides them) and the element the step acted on; the
-arrow keys step through the case's screenshots. "Steps and details" opens the case's steps with
-their timecodes and the agent's write-up of it. Then what to test next, and the run's details
-(what it checks, target, times, video, version, raw files). Scrolling the cases drives the player:
+player: the run's video in a browser window (a phone, for a run on a phone) with the page's address
+at each moment, as the run recorded it, its timeline in one segment per case, and the case playing
+now; on a phone the player stays pinned at the top while the rest scrolls. Beside it: the run's
+title, how long it ran and its counts, and the verdict (the agent's headline; without a write-up,
+the counts). Then the issues, numbered, most severe first: each fix with its evidence side by side
+(the screenshot that shows the bug on a red tile), each screenshot with its time on the video, the
+mark's note and its case. Then one card per case: its status (an icon and its word), its time on
+the video, why it did not pass, and its screenshots as a pile (for a case that did not pass, the
+page when it stopped, in red). A screenshot opens in a viewer with the highlights drawn over it and
+the element the step acted on, the issue's or case's title and the legend of its marks under it;
+the arrow keys step through the case's screenshots. "Steps and details" opens the case's steps with their timecodes and the agent's
+write-up of it. Last, three folds: what was not checked and why, what to test next, and the run's
+details (what was asked, what it checks, target, device, browser, times, video, version, raw
+files, and which parts are the agent's write-up). Scrolling the cases drives the player:
 the case at the reading line plays and the cases follow the video; with "Loop case" on (it starts
 off) the case plays in a loop instead. Code lays out the page and decides every status, except that the agent's write-up
 may mark a case failed (its card then says so, as the agent's verdict, beside the code's result);
@@ -868,7 +898,8 @@ load by relative paths, so it opens from disk and still works when the run folde
 moved. It has a light and a dark theme: it follows the
 system, and a switch picks one (kept in the browser where it allows). Without script it follows the
 system, the video has the browser's own controls, timecodes are plain links that open the video at
-that time and screenshots open the image. One video loads at a time, so the screenshots load from
+that time. A screenshot opens only in the report's viewer (a card over the page, dimmed and
+blurred), never in a tab. One video loads at a time, so the screenshots load from
 any static server, also one without HTTP range requests such as `python3 -m http.server`.
 `run`, `status` and the MCP tool `run_status` give its path once the run has ended.
 

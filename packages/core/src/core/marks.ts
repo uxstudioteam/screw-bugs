@@ -7,10 +7,13 @@ import {
   type ElementTarget,
   elementOf,
   type Findings,
+  type FixEvidence,
+  type Highlight,
   framesOf,
   matchText,
   type PageNode,
   type PlacedMark,
+  type Region,
   type Shot,
   type ShotFrame,
   type ShotPage,
@@ -489,11 +492,57 @@ export const resolveHighlight = (target: Target, page: ShotPage): Resolution => 
   return resolution;
 };
 
+/** The part of `box` that `region` (fractions of it) names, clipped to it; none when empty. */
+export const partOf = (box: Box, region: Region): Box | undefined => {
+  const part = clipBox(
+    {
+      x: box.x + region.x * box.width,
+      y: box.y + region.y * box.height,
+      width: region.width * box.width,
+      height: region.height * box.height,
+    },
+    box,
+  );
+  return part.width > 0 && part.height > 0 ? part : undefined;
+};
+
 /**
- * Places every highlight of `findings` on its screenshot. `shots` has every screenshot of the run
- * by ID, with its saved page state when it has one, and why its boxes cannot be placed on the
- * image when they cannot (`unplaced`, see `pageUnplaced`). Highlights on unknown screenshots are
- * left out: `checkFindings` rejects them before findings are saved.
+ * A target as an identity, not as words: its fields in a fixed order, with its frame as a path,
+ * so two targets that read the same (a text that quotes a frame, and that text in that frame)
+ * stay two.
+ */
+const targetKey = (target: Target): string => {
+  const sorted = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(sorted)
+      : value !== null && typeof value === 'object'
+        ? Object.fromEntries(
+            Object.keys(value)
+              .toSorted()
+              .map((k) => [k, sorted((value as Record<string, unknown>)[k])]),
+          )
+        : value;
+  return JSON.stringify(sorted({ ...target, frame: framesOf(target.frame) }));
+};
+
+const sameRegion = (a: Region | undefined, b: Region | undefined) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height);
+
+/**
+ * Places every highlight of `findings` on its screenshot, and every mark of its fixes' evidence
+ * (on a screenshot of any case). `shots` has every screenshot of the run by ID, with its saved
+ * page state when it has one, and why its boxes cannot be placed on the image when they cannot
+ * (`unplaced`, see `pageUnplaced`). A screenshot's marks are its case's highlights, in order, then
+ * the evidence marks that are not one of them; a highlight that is also evidence (the same
+ * element, colour and region) is kept once, with the fixes it shows. So wherever a screenshot is
+ * shown, all its marks are. Marks on unknown screenshots are left out: `checkFindings` rejects them
+ * before findings are saved.
  */
 export const placeMarks = (
   findings: Findings,
@@ -506,15 +555,36 @@ export const placeMarks = (
     }
   >,
 ): Record<string, ReadonlyArray<PlacedMark>> => {
-  const placed: Record<string, Array<PlacedMark>> = {};
-  for (const entry of findings.cases)
-    for (const highlight of entry.highlights ?? []) {
-      const found = shots.get(highlight.shot);
-      if (found === undefined) continue;
+  const named: Record<
+    string,
+    Array<{ mark: Highlight | FixEvidence; key: string; fixes: Array<number> }>
+  > = {};
+  const add = (mark: Highlight | FixEvidence, fix: number | undefined) => {
+    if (!shots.has(mark.shot)) return;
+    const list = (named[mark.shot] ??= []);
+    const key = `${mark.mark} ${targetKey(mark.target)}`;
+    const same = list.find((m) => m.key === key && sameRegion(m.mark.region, mark.region));
+    if (same !== undefined) {
+      if (fix !== undefined && !same.fixes.includes(fix)) same.fixes.push(fix);
+      if (same.mark.note === undefined && mark.note !== undefined)
+        same.mark = { ...same.mark, note: mark.note };
+      return;
+    }
+    list.push({ mark, key, fixes: fix === undefined ? [] : [fix] });
+  };
+  for (const entry of findings.cases) for (const h of entry.highlights ?? []) add(h, undefined);
+  findings.fixes.forEach((fix, i) => {
+    for (const e of fix.evidence ?? []) add(e, i);
+  });
+  const placed: Record<string, ReadonlyArray<PlacedMark>> = {};
+  for (const [id, marks] of Object.entries(named)) {
+    const found = shots.get(id)!;
+    placed[id] = marks.map(({ mark: highlight, fixes }) => {
       const base = {
         mark: highlight.mark,
         target: describeTarget(highlight.target),
         ...(highlight.note !== undefined ? { note: highlight.note } : {}),
+        ...(fixes.length > 0 ? { fixes } : {}),
       };
       const resolution: Resolution =
         found.page === undefined
@@ -522,16 +592,23 @@ export const placeMarks = (
           : found.unplaced !== undefined
             ? { _tag: 'missing', reason: found.unplaced }
             : resolveHighlight(highlight.target, found.page);
-      (placed[highlight.shot] ??= []).push(
-        resolution._tag === 'found'
-          ? {
-              ...base,
-              box: resolution.box,
-              ...(resolution.content !== undefined ? { content: resolution.content } : {}),
-              ...(resolution.ignored !== undefined ? { ignored: resolution.ignored } : {}),
-            }
-          : { ...base, problem: resolution.reason },
-      );
-    }
+      if (resolution._tag !== 'found') return { ...base, problem: resolution.reason };
+      const part =
+        highlight.region === undefined ? undefined : partOf(resolution.box, highlight.region);
+      // A region that leaves nothing of its element is said in words, never drawn as the whole.
+      if (highlight.region !== undefined && part === undefined)
+        return {
+          ...base,
+          problem: 'its region leaves nothing of the element; give a part inside its box',
+        };
+      return {
+        ...base,
+        box: resolution.box,
+        ...(resolution.content !== undefined ? { content: resolution.content } : {}),
+        ...(resolution.ignored !== undefined ? { ignored: resolution.ignored } : {}),
+        ...(part !== undefined ? { part } : {}),
+      };
+    });
+  }
   return placed;
 };

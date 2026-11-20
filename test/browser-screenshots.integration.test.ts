@@ -379,7 +379,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           await tab.goto(`file://${path.join(dir, 'report.html')}`);
           const figures = await Promise.all(
             aligns.map(async (align) => {
-              const frame = tab.locator(`#case-${align} figure.thumb.role-actual .frame:visible`);
+              const frame = tab.locator(`#issue-${align} figure.thumb.role-actual .frame:visible`);
               await frame.scrollIntoViewIfNeeded();
               return {
                 narrow: (await frame.getAttribute('class'))!.includes('v-narrow'),
@@ -447,7 +447,16 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           const shot = ledger.cases[0]!.shots!.find((s) => s.name === 'filled')!;
           yield* engine.submitFindings(jobId, {
             headline: 'Sign-in form works.',
-            fixes: [],
+            // A fix with evidence: its screenshot shows in the issue, marked.
+            fixes: [
+              {
+                title: 'The email field reads as a heading',
+                severity: 'low',
+                caseIds: ['login'],
+                why: 'Its label is set like a title.',
+                evidence: [{ shot: shot.id, target: { text: 'Email' }, mark: 'red' }],
+              },
+            ],
             cases: [
               {
                 id: 'login',
@@ -458,6 +467,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
               },
             ],
           });
+          yield* engine.writeReport(jobId);
           return path.join(root, '.screw-bugs', 'runs', jobId);
         }).pipe(Effect.provide(engine));
         // The same page with nothing beside it, as in a viewer that shows only the HTML.
@@ -592,7 +602,9 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
         expect(alone.messages).toContain(
           "Screenshot didn't load: evidence/01/02-filled.png. Open this report from its run folder in a browser.",
         );
-        expect(alone.messages).toHaveLength(alone.frames.shown);
+        // The case's pile of screenshots says so too, in their place.
+        expect(alone.messages).toContain("Screenshots didn't load");
+        expect(alone.messages).toHaveLength(alone.frames.shown + 1);
         // The video says it cannot load, in the player's place.
         expect(alone.played.playerBroken).toBe(1);
         expect(alone.played.videoMessage).toBe(true);
@@ -723,7 +735,8 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
         // (Page code as text: the project has no DOM types.)
-        const images = `[...document.querySelectorAll('figure img')]`;
+        // The cards' piles and any figure.
+        const images = `[...document.querySelectorAll('figure img, .stack img')]`;
         const loaded = `${images}.filter((img) => img.complete && img.naturalWidth > 0).length`;
         const result = yield* Effect.tryPromise(async () => {
           const page = await browser.newPage();
@@ -750,7 +763,7 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
               img.onload = () => resolve(true);
               img.onerror = () => resolve(false);
               setTimeout(() => resolve(false), 5000);
-              img.src = document.querySelector('figure img').getAttribute('src') + '?again';
+              img.src = document.querySelector('figure img, .stack img').getAttribute('src') + '?again';
             })`,
           );
           const broken = await page.locator('figure.broken').count();

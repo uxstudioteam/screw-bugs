@@ -239,14 +239,14 @@ const walkthroughStyles = /* css */ `
 .wt-steps { list-style: none; margin: 0; padding: 0; }
 .wt-step { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 16px; align-items: center; min-height: 56px; padding: 8px 16px; border-radius: 10px; font: var(--t-body-lg); color: var(--text); }
 .wt.live .wt-step { color: var(--muted); cursor: pointer; }
-.wt.live .wt-step.on { background: var(--accent-subtle); color: var(--text); font: 500 18px/24px var(--sans); min-height: 60px; }
+.wt.live .wt-step.on { background: var(--accent-subtle); color: var(--text); font: 500 16px/22px var(--sans); min-height: 60px; }
 .wt-pill { justify-self: start; display: inline-block; min-width: 72px; text-align: center; font: var(--t-mono); padding: 6px 10px; border-radius: 999px; background: var(--subtle); color: var(--text); text-decoration: none; }
 .wt.live .wt-pill { color: var(--muted); }
 .wt.live .wt-step.on .wt-pill { background: var(--accent); color: var(--on-accent); font: var(--t-mono-strong); }
 a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-pill.off { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 .wt-text { overflow-wrap: anywhere; }
-.wt-text code { font-size: .85em; padding: 1px 5px; border-radius: 4px; background: var(--subtle); }
+.wt-text code { font-size: 12px; padding: 1px 5px; border-radius: 4px; background: var(--subtle); }
 .wt-state { font: var(--t-small); color: var(--muted); margin-left: 6px; }
 .wt-why { grid-column: 2; margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg-2); color: var(--st); font: var(--t-control); overflow-wrap: anywhere; white-space: pre-wrap; display: flex; gap: 8px; align-items: flex-start; }
 .wt-case-why { margin: 4px 16px 8px; }
@@ -262,7 +262,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 
 /* What is drawn over the video: the step's box, the cursor, ripples, typing rings, labels. */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
-.wt-box span { position: absolute; left: -2px; top: 100%; margin-top: 9px; font: 500 11px/1.4 var(--sans); color: #fff; background: var(--mark-step); padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
+.wt-box span { position: absolute; left: -2px; top: 100%; margin-top: 9px; font: 500 12px/1.4 var(--sans); color: #fff; background: var(--mark-step); padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
 .wt-cursor, .wt-ripple, .wt-ring, .wt-act { position: absolute; pointer-events: none; }
 .wt-cursor { width: 22px; height: 22px; z-index: 4; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)); }
 .wt-cursor svg { display: block; }
@@ -309,8 +309,8 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt:is(:fullscreen, .focus) .dots { display: none; }
 .wt:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
 .wt:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
-.wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 18px/26px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.wt:is(:fullscreen, .focus) .wt-cap code { font-size: .85em; }
+.wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.wt:is(:fullscreen, .focus) .wt-cap code { font-size: 12px; }
 .wt-ico { display: none; }
 .wt:is(:fullscreen, .focus) .wt-cap .wt-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
 .wt:is(:fullscreen, .focus) .wt-cap .wt-ico svg { display: block; }

@@ -25,6 +25,9 @@ export const light = `
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
   --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
+  --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
+  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --segment: #c7c8c7;
+  --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
   color-scheme: light;
 `;
 
@@ -39,6 +42,9 @@ export const dark = `
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
+  --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
+  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
+  --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   color-scheme: dark;
 `;
 
@@ -49,17 +55,18 @@ export const styles = /* css */ `:root { ${light}
   --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   /* The type scale (the design's typography spec), as \`font\` values: Geist for everything but
      times, counts, URL-like labels and metadata, which are Geist Mono. Medium is 500, never 600;
-     700 only for the title and the verdict, the only two with letter-spacing (\`--ls-title\`,
-     \`--ls-lead\`). Nothing is uppercase but the "Fix first" label. */
-  --t-title: 700 28px/36px var(--sans); --ls-title: -0.9px;
-  --t-lead: 700 20px/26px var(--sans); --ls-lead: -0.5px;
+     700 only for the title, the section headings and the verdict, the only three with
+     letter-spacing (\`--ls-title\`, \`--ls-section\`, \`--ls-lead\`). Nothing is uppercase. */
+  --t-title: 700 32px/40px var(--sans); --ls-title: -1px;
+  --t-section: 700 24px/30px var(--sans); --ls-section: -0.6px;
+  --t-lead: 700 24px/30px var(--sans); --ls-lead: -0.6px;
   --t-body-lg: 400 16px/22px var(--sans);
-  --t-prompt: 400 16px/21px var(--sans);
-  --t-heading-sm: 500 16px/21px var(--sans);
-  --t-card-title: 500 15px/19px var(--sans);
-  --t-body: 400 14px/20px var(--sans);
-  --t-body-tight: 400 14px/18px var(--sans);
-  --t-control: 400 13px/17px var(--sans);
+  --t-prompt: 400 16px/22px var(--sans);
+  --t-heading-sm: 500 16px/22px var(--sans);
+  --t-card-title: 500 16px/20px var(--sans);
+  --t-body: 400 16px/22px var(--sans);
+  --t-body-tight: 400 16px/20px var(--sans);
+  --t-control: 400 12px/16px var(--sans);
   --t-small: 400 12px/16px var(--sans);
   --t-small-strong: 500 12px/16px var(--sans);
   --t-mono: 400 12px/16px var(--mono);
@@ -85,7 +92,8 @@ button { font: inherit; color: inherit; }
 button, summary, a, label.toggle input, .knob { transition: color var(--ease), background-color var(--ease), border-color var(--ease), box-shadow var(--ease), opacity var(--ease); }
 button:disabled { opacity: .5; pointer-events: none; }
 strong, b { font-weight: 500; }
-code { font: 0.88em var(--mono); }
+/* Code in running text is the mono face at the scale's small size, never a size of its own. */
+code { font: 400 12px/1.5 var(--mono); }
 q.value { quotes: "\\201C" "\\201D"; }
 [hidden] { display: none !important; }
 .note { color: var(--muted); }
@@ -176,7 +184,7 @@ figure { margin: 0; }
 .track { position: absolute; inset: 11px 0; border-radius: 3px; background: var(--subtle); }
 .done { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--text); }
 .idle { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--border-strong); }
-.seg { position: absolute; top: -1px; bottom: -1px; border-radius: 3px; background: color-mix(in srgb, var(--pass) 40%, transparent); }
+.seg { position: absolute; top: -1px; bottom: -1px; border-radius: 3px; background: var(--segment); }
 .seg.s-failed, .seg.s-blocked, .seg.s-not_verified { background: var(--fail); }
 .seg.off { opacity: .35; }
 .seg.on { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -210,6 +218,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
 .frame { position: relative; display: grid; overflow: hidden; text-decoration: none; container-type: inline-size; background: var(--bg-2); }
+/* A frame that opens the viewer is a button, so a screenshot never opens in a tab. */
+button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: inherit; cursor: zoom-in; }
 .frame img { display: block; width: 100%; height: auto; }
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 .frame > img, .frame > .unloaded { grid-area: 1 / 1; }
@@ -234,7 +244,10 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .mk-green { --mk-c: var(--mark-green); }
 .mk-step { --mk-c: var(--mark-step); --bw: clamp(1px, 0.3cqi, 2px); }
 .mk-step::before { border-style: dashed; }
-.mk-n { position: absolute; padding: 1px 0.5em; border-radius: 3px; font: 700 clamp(10px, 2cqi, 12px)/1.4 var(--sans); color: #fff; white-space: nowrap; background: var(--mk-c); box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
+/* The whole element around a mark that covers only a part of it (the agent's region). */
+.mk-el { position: absolute; pointer-events: none; border: 1.5px dashed var(--mk-c); border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.7); }
+.broken .mk-el, .mk-toggle:not(:checked) ~ .frame .mk-el { display: none; }
+.mk-n { position: absolute; padding: 1px 0.5em; border-radius: 3px; font: 700 12px/1.4 var(--sans); color: #fff; white-space: nowrap; background: var(--mk-c); box-shadow: 0 0 0 1.5px rgba(255,255,255,.95); }
 /* The agent's marks are labelled bold, as on their annotated copies; a step's own box, medium. */
 .mk-step .mk-n { font-weight: 500; }
 /* Labels sit outside their box, on the side code picked (see placeLabels), never over the element. */
@@ -252,7 +265,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .mk-toggle:checked ~ * .mk-switch .i-off, .mk-toggle:not(:checked) ~ * .mk-switch .i-on { display: none; }
 .mk-toggle:focus-visible ~ * .mk-switch { box-shadow: var(--focus); }
 .lg-red, .lg-green, .lg-step { display: inline-flex; align-items: baseline; gap: 7px; }
-.key { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; border: 3px solid; border-radius: 3px; font: 700 11px/1 var(--sans); color: #fff; align-self: center; }
+.key { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; border: 3px solid; border-radius: 3px; font: 700 12px/1 var(--sans); color: #fff; align-self: center; }
 .lg-red .key { border-color: var(--mark-red); background: var(--mark-red); }
 .lg-green .key { border-color: var(--mark-green); background: var(--mark-green); }
 .lg-step .key { border: 2px dashed var(--mark-step); background: transparent; }

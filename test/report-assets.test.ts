@@ -196,12 +196,14 @@ describe('asset base URL', () => {
       expect(page).not.toMatch(/(src|href|data-session-src)="(evidence|video)\//);
     }
     const { report, walkthrough } = hosted;
-    // Screenshots: the frame's image and link, the viewer's file link, the "+N more" link.
+    // Screenshots: the frame's image and link, the viewer's file link, a card's pile.
     expect(report).toContain(`src="${BASE}evidence/02/04-step2-failed.png"`);
     expect(report).toContain(
       `href="${BASE}evidence/01/02-step3.png" target="_blank" rel="noopener">evidence/01/02-step3.png</a>`,
     );
-    expect(report).toMatch(new RegExp(`class="more-shots"\\s+href="${BASE}evidence/02/`));
+    expect(report).toMatch(
+      new RegExp(`<button\\s+type="button"\\s+class="stack[^"]*"[^]*?src="${BASE}evidence/02/`),
+    );
     // The videos, timecodes with their fragment, and the session list.
     expect(report).toContain(`src="${BASE}video/session-1.webm#t=0.1"`);
     expect(report).toContain(`data-session-src="${BASE}video/session-1.webm"`);

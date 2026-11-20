@@ -222,30 +222,21 @@ describe('the player clock and the meta row', () => {
     expect(browserWords(undefined)).toBeUndefined();
   });
 
-  it('shows the browser in the meta row only when the run recorded it', () => {
-    const meta = (page: string) =>
-      page.slice(
-        page.indexOf('<ul class="meta"'),
-        page.indexOf('</ul>', page.indexOf('<ul class="meta"')),
-      );
-    // Runs from before ledgers kept the browser: no browser item at all.
+  it('names the browser in Run details only when the run recorded it', () => {
+    const details = (page: string) => page.slice(page.indexOf('id="details"'));
+    // Runs from before ledgers kept the browser: no browser row at all.
     expect(bundle.browser).toBeUndefined();
-    expect(meta(renderHtmlReport(bundle))).not.toMatch(/Chrom|Browser/);
+    expect(details(renderHtmlReport(bundle))).not.toMatch(/Chrom|<dt>Browser/);
     const chrome = reportBundleOf(job, {
       ...ledger,
       browser: { type: 'chromium', channel: 'chrome', version: '131.0.6778.33' },
     });
-    const withChrome = meta(renderHtmlReport(chrome));
-    expect(withChrome).toMatch(
-      /<svg class="logo"[^>]*aria-hidden="true"[^]*Browser: <\/span\s*>Chrome 131/,
-    );
+    expect(details(renderHtmlReport(chrome))).toMatch(/<dt>Browser<\/dt>\s*<dd>Chrome 131<\/dd>/);
     const edge = reportBundleOf(job, {
       ...ledger,
       browser: { type: 'chromium', channel: 'msedge', version: '131.0.2903.70' },
     });
-    const withEdge = meta(renderHtmlReport(edge));
-    expect(withEdge).toContain('Edge 131');
-    expect(withEdge).not.toContain('class="logo"');
+    expect(details(renderHtmlReport(edge))).toContain('Edge 131');
   });
 
   it("takes the recording's shape from what the run measured, and nothing else", () => {

@@ -309,6 +309,81 @@ describe('findings', () => {
     ]);
   });
 
+  it("takes a fix's evidence on any case's screenshot, and links an untested area to a case", () => {
+    const fine = findings({
+      fixes: [
+        {
+          title: 'Show the dashboard',
+          severity: 'high',
+          caseIds: ['login'],
+          why: 'Users cannot get in.',
+          evidence: [
+            { shot: '01-02', target: { text: 'Welcome' }, mark: 'red', note: 'No welcome' },
+            {
+              shot: '01-01',
+              target: { role: 'button', name: 'Sign in' },
+              mark: 'green',
+              region: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
+            },
+          ],
+        },
+      ],
+      notTested: [{ what: 'Signing out', why: 'Sign-in failed first.', caseId: 'login' }],
+    });
+    expect(Exit.isSuccess(decode(fine))).toBe(true);
+    expect(checkFindings(fine, pack)).toEqual([]);
+    // Screenshots and cases the run does not have are refused, saying which it has.
+    expect(
+      checkFindings(
+        findings({
+          fixes: [
+            {
+              title: 'A',
+              severity: 'low',
+              caseIds: ['login'],
+              why: 'B',
+              evidence: [{ shot: '09-09', target: { text: 'X' }, mark: 'red' }],
+            },
+          ],
+          notTested: [{ what: 'C', why: 'D', caseId: 'nope' }],
+        }),
+        pack,
+      ),
+    ).toEqual([
+      'fixes[0].evidence[0].shot: "09-09" is not a screenshot of this run; use one of: 01-01, 01-02.',
+      'notTested[0].caseId: "nope" is not a case of this run; use one of: login, home.',
+    ]);
+    // A region is fractions of the element's box, from 0 to 1.
+    const outside = {
+      ...fine,
+      fixes: [
+        {
+          ...fine.fixes[0]!,
+          evidence: [
+            {
+              shot: '01-01',
+              target: { text: 'X' },
+              mark: 'red',
+              region: { x: 0, y: 0, width: 1.5, height: 1 },
+            },
+          ],
+        },
+      ],
+    };
+    expect(Exit.isFailure(decode(outside))).toBe(true);
+    // At most 4 marks of evidence per fix.
+    const many = {
+      ...fine,
+      fixes: [
+        {
+          ...fine.fixes[0]!,
+          evidence: Array.from({ length: 5 }, () => fine.fixes[0]!.evidence![0]!),
+        },
+      ],
+    };
+    expect(Exit.isFailure(decode(many))).toBe(true);
+  });
+
   it('rejects a case written up twice', () => {
     expect(
       checkFindings(findings({ fixes: [], cases: [{ id: 'home' }, { id: 'home' }] }), pack),
@@ -638,6 +713,121 @@ describe('placing highlights', () => {
       box: box(10, 80),
       ignored: '1 more match outside this screenshot was ignored',
     });
+  });
+
+  it("places a fix's evidence with the case's highlights, once, and clips a region to its element", () => {
+    const shots = new Map([
+      ['01-01', { shot: ledger.cases[0]!.shots![0]!, page: shotPage }],
+      [
+        '01-02',
+        {
+          shot: ledger.cases[0]!.shots![1]!,
+          page: page([{ tag: 'img', role: 'img', name: 'Logo', box: box(100, 200, 400, 100) }]),
+        },
+      ],
+    ]);
+    const placed = placeMarks(
+      findings({
+        fixes: [
+          { title: 'A', severity: 'high', caseIds: ['login'], why: 'B' },
+          {
+            title: 'C',
+            severity: 'low',
+            caseIds: ['home'],
+            why: 'D',
+            evidence: [
+              // The same element and colour as a highlight: one mark, now evidence too.
+              { shot: '01-01', target: { role: 'button', name: 'Sign in' }, mark: 'green' },
+              // Text inside a picture: a part of the image, in fractions of its box.
+              {
+                shot: '01-02',
+                target: { role: 'img', name: 'Logo' },
+                mark: 'red',
+                note: 'The tagline',
+                region: { x: 0.25, y: 0.5, width: 0.9, height: 0.25 },
+              },
+            ],
+          },
+        ],
+      }),
+      shots,
+    );
+    expect(placed['01-01']).toHaveLength(1);
+    expect(placed['01-01']![0]).toMatchObject({ mark: 'green', fixes: [1] });
+    expect(placed['01-01']![0]!.part).toBeUndefined();
+    // Clipped to the element: 0.25 + 0.9 of its width goes past it, so it ends at its edge.
+    expect(placed['01-02']).toEqual([
+      {
+        mark: 'red',
+        target: 'img "Logo"',
+        note: 'The tagline',
+        fixes: [1],
+        box: box(100, 200, 400, 100),
+        part: box(200, 250, 300, 25),
+      },
+    ]);
+    // Two targets that read alike but name different elements stay two marks.
+    const alike = placeMarks(
+      findings({
+        cases: [
+          {
+            id: 'login',
+            highlights: [
+              {
+                shot: '01-02',
+                target: { text: 'Save" in iframe css "iframe.preview' },
+                mark: 'red',
+              },
+            ],
+          },
+        ],
+        fixes: [
+          {
+            title: 'C',
+            severity: 'low',
+            caseIds: ['login'],
+            why: 'D',
+            evidence: [
+              {
+                shot: '01-02',
+                target: { frame: { css: 'iframe.preview' }, text: 'Save' },
+                mark: 'red',
+              },
+            ],
+          },
+        ],
+      }),
+      shots,
+    )['01-02']!;
+    expect(alike).toHaveLength(2);
+    expect(alike.map((m) => m.fixes)).toEqual([undefined, [0]]);
+    // A region that leaves nothing of its element is not drawn, and never as the whole element.
+    const empty = placeMarks(
+      findings({
+        fixes: [
+          {
+            title: 'C',
+            severity: 'low',
+            caseIds: ['login'],
+            why: 'D',
+            evidence: [
+              {
+                shot: '01-02',
+                target: { role: 'img', name: 'Logo' },
+                mark: 'red',
+                region: { x: 1, y: 0, width: 0.2, height: 0.2 },
+              },
+            ],
+          },
+        ],
+      }),
+      shots,
+    )['01-02']![0]!;
+    expect(empty.box).toBeUndefined();
+    expect(empty.part).toBeUndefined();
+    expect(empty.problem).toBe(
+      'its region leaves nothing of the element; give a part inside its box',
+    );
   });
 
   it('refuses a mark on an element that was not visible when the screenshot was taken', () => {
