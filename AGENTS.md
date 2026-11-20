@@ -355,7 +355,11 @@ All code must:
   with the viewport in their top left corner, so `fitWindow` gives the window's size afterwards,
   the screencast is asked for frames that large (at the browser's scale, `windowFrames`), and a
   frame up to that size fits too, ffmpeg cropping the viewport out of its corner; one larger than
-  the window (the device-pixel capture's, above) still never does. When every frame is left out for its size, `ready` fails
+  the window (the device-pixel capture's, above) still never does. The window's size counts the
+  toolbar's room its contents lack (1280×887), so once a frame is kept, later ones fit only up to
+  its height and a pixel (`firstBound`): a full-page screenshot makes the screencast send a frame
+  the size of the page, whose corner is the page's top, not the viewport, and its size keeps it
+  off the video, whenever it was painted. When every frame is left out for its size, `ready` fails
   saying the size the browser sent and the size the video needs (`RecordingFailed`, whose
   `reason` tells that apart from no frames, an ffmpeg that could not start or encode, and a
   video that could not be written).

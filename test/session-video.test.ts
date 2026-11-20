@@ -19,6 +19,7 @@ import {
   BACKLOG_FRAMES,
   READY_TIMEOUT_MS,
   ffmpegArgs,
+  firstBound,
   fits,
   frameGate,
   framePacer,
@@ -326,6 +327,50 @@ describe('reading a frame', () => {
     const gate = frameGate({ width: 402, height: 680 }, { width: 500, height: 768 });
     expect(gate.admit({ width: 500, height: 681 }, 1_000)).toBe(0);
     expect(gate.admit({ width: 1206, height: 2043 }, 1_010)).toBeUndefined();
+  });
+
+  it('lets in no frame taller than the first it kept, so a full-page capture’s never shows', () => {
+    // macOS counts a toolbar's room in the window's size: 1280×887 for 1280×800 of contents. A
+    // full-page screenshot of a page 860 tall sends one frame 1280×860, the page's top in its
+    // corner, which the window's size alone would let in.
+    const desktop = { width: 1280, height: 800 };
+    const toolbar = { width: 1280, height: 887 };
+    expect(fits({ width: 1280, height: 860 }, desktop, toolbar)).toBe(true);
+    const gate = frameGate(desktop, toolbar);
+    expect(gate.admit(desktop, 1_000)).toBe(0);
+    expect(gate.admit({ width: 1280, height: 860 }, 1_040)).toBeUndefined();
+    expect(gate.admit({ width: 1280, height: 801 }, 1_080)).toBe(80);
+    expect(gate.admit(desktop, 1_120)).toBe(120);
+    // A phone at 3x in a window 500 wide (Chrome 158 on macOS): its frames are the window's
+    // width (1500×2043) at first and the viewport's (1206×2043) after a navigation, and either
+    // may come first; both are kept, a full-page capture's taller one never.
+    const wideFirst = frameGate({ width: 1206, height: 2042 }, { width: 1500, height: 2304 });
+    expect(wideFirst.admit({ width: 1500, height: 2043 }, 1_000)).toBe(0);
+    expect(wideFirst.admit({ width: 1206, height: 2043 }, 1_040)).toBe(40);
+    expect(wideFirst.admit({ width: 1206, height: 2160 }, 1_080)).toBeUndefined();
+    expect(wideFirst.admit({ width: 1500, height: 2043 }, 1_120)).toBe(120);
+    const narrowFirst = frameGate({ width: 1206, height: 2042 }, { width: 1500, height: 2304 });
+    expect(narrowFirst.admit({ width: 1206, height: 2043 }, 1_000)).toBe(0);
+    expect(narrowFirst.admit({ width: 1500, height: 2043 }, 1_040)).toBe(40);
+    expect(narrowFirst.admit({ width: 1206, height: 2160 }, 1_080)).toBeUndefined();
+    expect(narrowFirst.admit({ width: 1206, height: 2043 }, 1_120)).toBe(120);
+    // A first frame a little smaller than the video still lets in frames the video's size.
+    const small = frameGate(desktop, toolbar);
+    expect(small.admit({ width: 1278, height: 797 }, 1_000)).toBe(0);
+    expect(small.admit(desktop, 1_040)).toBe(40);
+    expect(small.admit({ width: 1280, height: 860 }, 1_080)).toBeUndefined();
+  });
+
+  it('bounds later frames’ height by the first kept one and a pixel, never past the window', () => {
+    expect(firstBound({ width: 1206, height: 2043 }, { width: 1500, height: 2304 })).toEqual({
+      width: 1500,
+      height: 2044,
+    });
+    expect(firstBound({ width: 1280, height: 800 }, { width: 1280, height: 887 })).toEqual({
+      width: 1280,
+      height: 801,
+    });
+    expect(firstBound({ width: 1280, height: 800 }, undefined)).toBeUndefined();
   });
 });
 
