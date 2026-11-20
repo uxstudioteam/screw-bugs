@@ -55,6 +55,7 @@ const fakeTab = () => {
   const calls: Array<string> = [];
   const page = {
     on: () => page,
+    off: () => page,
     evaluate: async () => undefined,
     screencast: { start: async () => ({ dispose: async () => undefined }) },
   };
@@ -377,14 +378,15 @@ describe('reading a frame', () => {
 describe('which frames go on the video', () => {
   const size = { width: 401, height: 680 };
 
-  it('times frames from the first kept one, and only ever forward', () => {
+  it('times frames from the first kept one, and only ever forward, in the order they came', () => {
     const gate = frameGate({ width: 402, height: 680 });
     expect(gate.admit(size, 10_000.4)).toBe(0);
     expect(gate.first()).toBe(10_000.4);
     expect(gate.admit(size, 10_040.4)).toBe(40);
-    // Older, or in the same ms: not on the video.
-    expect(gate.admit(size, 10_020)).toBeUndefined();
-    expect(gate.admit(size, 10_040.6)).toBeUndefined();
+    // Stamped earlier, or in the same ms (as a restarted screencast's first frame may be): it
+    // came later, so it shows the page later, a millisecond after the last.
+    expect(gate.admit(size, 10_020)).toBe(41);
+    expect(gate.admit(size, 10_040.6)).toBe(42);
     expect(gate.admit(size, 10_080)).toBe(80);
     expect(gate.at(11_000.4)).toBe(1_000);
   });
@@ -505,6 +507,8 @@ describe('the Matroska stream', () => {
  */
 const recorderRig = (
   ffmpeg: {
+    /** Screencast starts after the first fail: every one, or only the next. */
+    readonly restartsFail?: 'always' | 'once';
     /** Ends at once with this code, reading nothing. */
     readonly failsWith?: number;
     /** Reads nothing until this is done. */
@@ -518,11 +522,42 @@ const recorderRig = (
     const path = yield* Path.Path;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-recorder-' });
     let onFrame: ((frame: { data: Uint8Array; timestamp: number }) => void) | undefined;
+    /** What the screencast was asked to do, in order. */
+    const casts: Array<string> = [];
+    let started = false;
+    const listeners = new Map<string, Set<() => void>>();
     const page = {
+      on: (event: string, listener: () => void) => {
+        listeners.set(event, (listeners.get(event) ?? new Set()).add(listener));
+      },
+      off: (event: string, listener: () => void) => {
+        listeners.get(event)?.delete(listener);
+      },
+      isClosed: () => false,
       screencast: {
+        // As Playwright's: a start that failed still counts as started, until `stop`.
+        stop: async () => {
+          casts.push('reset');
+          started = false;
+        },
         start: async (options: { onFrame: typeof onFrame }) => {
+          casts.push('start');
+          if (started) throw new Error('Screencast is already started');
+          started = true;
+          if (
+            casts.length > 1 &&
+            (ffmpeg.restartsFail === 'always' ||
+              (ffmpeg.restartsFail === 'once' && !casts.includes('reset')))
+          )
+            throw new Error('Protocol error (Page.startScreencast): refused');
           onFrame = options.onFrame;
-          return { dispose: async () => undefined };
+          return {
+            dispose: async () => {
+              casts.push('stop');
+              started = false;
+              if (onFrame === options.onFrame) onFrame = undefined;
+            },
+          };
         },
       },
     } as unknown as Page;
@@ -587,13 +622,25 @@ const recorderRig = (
         });
     return {
       recorder,
+      /** A frame the screencast sends, when it is started. */
       send: (tag: number, timestamp: number, width = 401, height = 680) =>
-        onFrame!({ data: jpeg(width, height, tag), timestamp }),
+        onFrame?.({ data: jpeg(width, height, tag), timestamp }),
+      /** The tab tells of `event` (a load). */
+      emit: (event: string) => {
+        for (const listener of listeners.get(event) ?? []) listener();
+      },
+      casts,
+      listening: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
       frames,
       file,
       fs,
     };
   });
+
+/** Lets the promises the fake screencast settles at once run their callbacks. */
+const settled = Effect.forEach(Array.from({ length: 50 }), () => Effect.promise(async () => {}), {
+  discard: true,
+});
 
 describe('recording a session', () => {
   it.effect(
@@ -633,6 +680,133 @@ describe('recording a session', () => {
         expect(yield* rig.recorder.finish).toBeUndefined();
         expect(rig.frames()).toHaveLength(4);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    'starts the screencast again when the tab loads a document, and stops it with the scope',
+    () =>
+      Effect.gen(function* () {
+        // Chrome's headless mode (158, macOS) may send no frame of a document loaded after the
+        // screencast started.
+        const rig = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const rig = yield* recorderRig();
+            yield* TestClock.setTime(10_000);
+            rig.send(1, 10_000);
+            expect(yield* rig.recorder.firstFrame).toBe(10_000);
+            rig.emit('domcontentloaded');
+            rig.emit('load');
+            // Restarts run one after another, each stopping the one before.
+            yield* settled;
+            expect(rig.casts).toEqual(['start', 'stop', 'start', 'stop', 'start']);
+            // The new screencast's frames go on the same video, timed as before; its first is
+            // stamped with when it started, which may be before the last frame of the page before.
+            rig.send(2, 10_040);
+            yield* TestClock.setTime(10_100);
+            expect(yield* rig.recorder.finish).toBeUndefined();
+            expect(rig.frames().slice(0, 2)).toEqual([
+              [0, 1],
+              [40, 2],
+            ]);
+            return rig;
+          }),
+        );
+        // Stopped with the scope, and no longer started again by loads.
+        expect(rig.casts).toEqual(['start', 'stop', 'start', 'stop', 'start', 'stop']);
+        expect(rig.listening()).toBe(0);
+        rig.emit('load');
+        yield* settled;
+        expect(rig.casts).toHaveLength(6);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    'puts a restarted screencast’s first frame after the last, even stamped before it',
+    () =>
+      Effect.gen(function* () {
+        const rig = yield* recorderRig();
+        yield* TestClock.setTime(10_000);
+        rig.send(1, 10_000);
+        expect(yield* rig.recorder.firstFrame).toBe(10_000);
+        // The page before paints once more, then the next one loads; its only frame comes from the
+        // restarted screencast, stamped when it started, before that last paint.
+        rig.send(2, 10_040);
+        rig.emit('load');
+        yield* settled;
+        rig.send(3, 10_035);
+        yield* TestClock.setTime(10_100);
+        expect(yield* rig.recorder.finish).toBeUndefined();
+        // Kept a millisecond after the last, so in its slot of the video's rate, the next (80).
+        expect(rig.frames().slice(0, 3)).toEqual([
+          [0, 1],
+          [40, 2],
+          [80, 3],
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('starts the screencast again after a screenshot, so the page after it comes too', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig();
+      yield* TestClock.setTime(10_000);
+      rig.send(1, 10_000);
+      expect(yield* rig.recorder.firstFrame).toBe(10_000);
+      yield* rig.recorder.hold(
+        Effect.gen(function* () {
+          // A load's only frame, painted while the screenshot is taken: left out.
+          rig.send(2, 10_020);
+          yield* TestClock.setTime(10_050);
+        }),
+      );
+      yield* settled;
+      expect(rig.casts).toEqual(['start', 'stop', 'start']);
+      // The restarted screencast sends the page as it is now.
+      rig.send(3, 10_060);
+      yield* TestClock.setTime(10_100);
+      expect(yield* rig.recorder.finish).toBeUndefined();
+      expect(rig.frames().slice(0, 2)).toEqual([
+        [0, 1],
+        [60, 3],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('says the video stopped when the screencast cannot be started again', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig({ restartsFail: 'always' });
+      yield* TestClock.setTime(10_000);
+      rig.send(1, 10_000);
+      expect(yield* rig.recorder.firstFrame).toBe(10_000);
+      expect(yield* rig.recorder.stopped).toBeUndefined();
+      rig.emit('load');
+      yield* settled;
+      // Tried twice (stopped after each failure, as Playwright needs to start again), then the
+      // session ends as when ffmpeg stops, saying why the first try failed.
+      expect(rig.casts).toEqual(['start', 'stop', 'start', 'reset', 'start', 'reset']);
+      expect(yield* rig.recorder.stopped).toBe(
+        'the video stopped being recorded (the screencast could not be started again: Error: Protocol error (Page.startScreencast): refused).',
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('records on when the screencast starts again at the second try', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig({ restartsFail: 'once' });
+      yield* TestClock.setTime(10_000);
+      rig.send(1, 10_000);
+      expect(yield* rig.recorder.firstFrame).toBe(10_000);
+      rig.emit('load');
+      yield* settled;
+      expect(rig.casts).toEqual(['start', 'stop', 'start', 'reset', 'start']);
+      expect(yield* rig.recorder.stopped).toBeUndefined();
+      rig.send(2, 10_040);
+      yield* TestClock.setTime(10_100);
+      expect(yield* rig.recorder.finish).toBeUndefined();
+      expect(rig.frames().slice(0, 2)).toEqual([
+        [0, 1],
+        [40, 2],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect('says there is no video when the tab never showed a frame', () =>

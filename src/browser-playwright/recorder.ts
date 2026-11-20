@@ -165,13 +165,17 @@ export const frameGate = (video: FrameSize, window?: FrameSize) => {
     },
     /**
      * The frame's time on the video in ms when it is kept, else undefined: when it does not fit
-     * (`size` undefined is a frame that could not be read), was painted while a screenshot was
-     * taken, or does not come after the last kept frame (the video's frames only go forward).
+     * (`size` undefined is a frame that could not be read) or was painted while a screenshot was
+     * taken. Frames come in the order the page painted them, but not always stamped so: Chrome
+     * stamps the frame a screencast sends when it starts (again, `startRecorder`) with when it
+     * started, which can be before the last frame it sent was stamped. A frame stamped at or
+     * before the last kept one goes a millisecond after it, so the video's frames only go forward
+     * and the latest is always the page's latest state.
      */
     admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
       if (size === undefined || !fits(size, video, bound) || held(timestamp)) return undefined;
-      const ms = Math.round(timestamp - (first ?? timestamp));
-      if (lastMs !== undefined && ms <= lastMs) return undefined;
+      const painted = Math.round(timestamp - (first ?? timestamp));
+      const ms = lastMs !== undefined && painted <= lastMs ? lastMs + 1 : painted;
       if (first === undefined) bound = firstBound(size, bound);
       first ??= timestamp;
       lastMs = ms;
@@ -348,7 +352,10 @@ export const ffmpegArgs = (size: FrameSize, file: string): ReadonlyArray<string>
 export interface Recorder {
   /** When the first frame on the video was painted, in epoch ms; waits for it. */
   readonly firstFrame: Effect.Effect<number>;
-  /** Runs `effect` (a screenshot) keeping the frames painted meanwhile off the video. */
+  /**
+   * Runs `effect` (a screenshot) keeping the frames painted meanwhile off the video, then starts
+   * the screencast again, so the page as it is after it comes too.
+   */
   readonly hold: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   /**
    * Ends the video and saves it at its path: why it could not be, else undefined. Call once the
@@ -361,7 +368,10 @@ export interface Recorder {
    * opened it by then (no frame came, or it is stuck).
    */
   readonly ready: Effect.Effect<void, RecordingFailed>;
-  /** Why the video stopped being recorded before `finish`, once ffmpeg ended early. */
+  /**
+   * Why the video stopped being recorded before `finish`: ffmpeg ended early, or the screencast
+   * could not be started again on a tab still open.
+   */
   readonly stopped: Effect.Effect<string | undefined>;
 }
 
@@ -475,20 +485,58 @@ export const startRecorder = (
       last = { jpeg: data, paintedAt: timestamp, came: clock.currentTimeMillisUnsafe() };
       if (now.length > 0) Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
     };
-    yield* Effect.acquireRelease(
-      Effect.tryPromise({
+    // Boundary: Playwright's screencast is a promise API, and the tab tells of loads by events.
+    const cast = () =>
+      page.screencast.start({
         // Two pixels more than the video, so the page's odd last row or column comes as it is:
         // the screencast shrinks, resampling, a frame not smaller than the size it is asked for
         // (1206x2043 for 1206x2043, as for 1206x2042; not for 1206x2044). From a window larger
         // than the viewport, as large as the window, so the viewport in its corner is not shrunk.
-        try: () =>
-          page.screencast.start({
-            size: {
-              width: Math.max(options.size.width, options.window?.width ?? 0) + 2,
-              height: Math.max(options.size.height, options.window?.height ?? 0) + 2,
-            },
-            onFrame,
-          }),
+        size: {
+          width: Math.max(options.size.width, options.window?.width ?? 0) + 2,
+          height: Math.max(options.size.height, options.window?.height ?? 0) + 2,
+        },
+        onFrame,
+      });
+    let casting: Awaited<ReturnType<typeof cast>> | undefined;
+    let released = false;
+    let restarting: Promise<void> = Promise.resolve();
+    /** Why the screencast could not be started again on a tab still open, once it could not. */
+    let restartFailed: string | undefined;
+    /**
+     * Starts the screencast again, after the restarts asked for before; it sends the page as it is
+     * then. Chrome's headless mode (158, macOS) may send no frame of a document the tab loads after
+     * the screencast started: the video would show the page before it for good.
+     */
+    const restart = () => {
+      restarting = restarting
+        .then(async () => {
+          if (released) return;
+          const previous = casting;
+          casting = undefined;
+          await previous?.dispose().catch(() => undefined);
+          let firstError: unknown;
+          for (let attempt = 0; attempt < 2 && !released && casting === undefined; attempt++)
+            try {
+              casting = await cast();
+            } catch (error) {
+              firstError ??= error;
+              // Playwright counts a start that failed as started: stopped first, it can start again.
+              await page.screencast.stop().catch(() => undefined);
+              // A tab that closed is told of as such (the session's `crashed`), not as this.
+              if (attempt === 1 && !page.isClosed())
+                restartFailed ??= String(firstError).split('\n')[0];
+            }
+        })
+        .catch(() => undefined);
+    };
+    yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () => {
+          casting = await cast();
+          page.on('domcontentloaded', restart);
+          page.on('load', restart);
+        },
         catch: (error) =>
           new RecordingFailed({
             reason: 'no_frames',
@@ -496,11 +544,14 @@ export const startRecorder = (
             cause: error,
           }),
       }),
-      (listening) =>
-        Effect.tryPromise(() => listening.dispose()).pipe(
-          Effect.timeoutOption('2 seconds'),
-          Effect.ignore,
-        ),
+      () =>
+        Effect.tryPromise(async () => {
+          released = true;
+          page.off('domcontentloaded', restart);
+          page.off('load', restart);
+          await restarting;
+          await casting?.dispose();
+        }).pipe(Effect.timeoutOption('2 seconds'), Effect.ignore),
     );
 
     const finish = yield* Effect.cached(
@@ -537,11 +588,15 @@ export const startRecorder = (
 
     return {
       firstFrame: Deferred.await(first),
+      // Frames painted while the screenshot is taken are left out; a page that paints nothing
+      // after it (a load whose only frame came meanwhile) would leave the frame before it on the
+      // video, so the screencast is started again after it, which sends the page as it is.
       hold: (effect) =>
         Effect.acquireUseRelease(
           Clock.currentTimeMillis.pipe(Effect.map(gate.hold)),
           () => effect,
-          (release) => Clock.currentTimeMillis.pipe(Effect.map(release)),
+          (release) =>
+            Clock.currentTimeMillis.pipe(Effect.map(release), Effect.andThen(Effect.sync(restart))),
         ),
       finish,
       ready: Effect.gen(function* () {
@@ -577,9 +632,13 @@ export const startRecorder = (
           });
       }),
       stopped: Effect.sync(() =>
-        ended || endedWith === undefined
+        ended
           ? undefined
-          : `the video stopped being recorded (${ffmpegEnded(endedWith)}).`,
+          : endedWith !== undefined
+            ? `the video stopped being recorded (${ffmpegEnded(endedWith)}).`
+            : restartFailed !== undefined
+              ? `the video stopped being recorded (the screencast could not be started again: ${restartFailed}).`
+              : undefined,
       ),
     } satisfies Recorder;
   });
