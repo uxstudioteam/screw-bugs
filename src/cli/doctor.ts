@@ -8,7 +8,7 @@ import {
   installBrowserCommand,
   installFfmpegCommand,
 } from '../browser-playwright/index.js';
-import { Browser, type BrowserInfo, type BrowserKind } from '../core/index.js';
+import { Browser, type BrowserInfo, type BrowserKind, type RecordingCheck } from '../core/index.js';
 import type { DoctorCheck, DoctorReport } from '../schema/index.js';
 import { type BuildInfo, describeBuild, RunningBuild } from './build-info.js';
 import { isAtLeast, minimumNode } from './node-version.js';
@@ -83,6 +83,52 @@ export const checkVideo = (lookup: FfmpegLookup, installCommand: string): Doctor
           why: 'screw-bugs records every browser session as a video with it; runs need that video.',
         },
       };
+
+/** Where to report a recording that fails on a machine that has everything it needs. */
+const ISSUES_URL = 'https://github.com/uxstudioteam/screw-bugs/issues';
+
+/**
+ * The test recording (`Browser.checkRecording`): a failure, said by what went wrong, since a run
+ * that cannot be recorded does not start. `ffmpegCommand` downloads Playwright's ffmpeg again.
+ */
+export const checkRecorded = (result: RecordingCheck, ffmpegCommand: string): DoctorCheck => {
+  if (result.ok) return { id: 'recording', ok: true, detail: result.detail };
+  const failed = (detail: string, fix: DoctorCheck['fix']): DoctorCheck => ({
+    id: 'recording',
+    ok: false,
+    detail: `${detail}: ${result.problem.charAt(0).toLowerCase()}${result.problem.slice(1).replace(/\.$/, '')}.`,
+    ...(fix ? { fix } : {}),
+  });
+  const why = 'Every run is recorded as a video; a session that cannot be recorded does not run.';
+  switch (result.reason) {
+    case 'frames_rejected':
+      return failed('A test recording got no frame of the right size', {
+        action: `Report this, with your OS and browser version, at ${ISSUES_URL}.`,
+        why: `${why} The browser's window showed less (or more) than the page it was given.`,
+      });
+    case 'no_frames':
+      return failed('A test recording got no frame from the browser', {
+        action: `Update the browser; if it still fails, report this at ${ISSUES_URL}.`,
+        why,
+      });
+    case 'encoder':
+      return failed("Playwright's ffmpeg could not encode a test recording", {
+        action: "Download Playwright's ffmpeg again with the command.",
+        command: ffmpegCommand,
+        why,
+      });
+    case 'output':
+      return failed('A test recording could not be saved or read back', {
+        action: 'Check that the temporary folder is writable and the disk has room.',
+        why,
+      });
+    case 'browser':
+      return failed('A test recording could not open a browser session', {
+        action: `Check that the browser starts on this machine; if it does, report this at ${ISSUES_URL}.`,
+        why,
+      });
+  }
+};
 
 export const checkDisk = (path: string, freeBytes: number | undefined): DoctorCheck => {
   if (freeBytes === undefined) {
@@ -222,7 +268,10 @@ export const runDoctor = (
       { concurrency: 'unbounded' },
     );
     const installCommand = found ? '' : yield* installBrowserCommand;
-    const ffmpegCommand = ffmpeg.found ? '' : yield* installFfmpegCommand;
+    const ffmpegCommand = yield* installFfmpegCommand;
+    // Only with a browser and ffmpeg: without them, their own checks say what is missing.
+    const recorded =
+      found !== undefined && ffmpeg.found ? yield* browser.checkRecording : undefined;
     const checks = [
       checkRunning(
         name,
@@ -232,7 +281,8 @@ export const runDoctor = (
       // Boundary: the version of the Node running us; there is no Effect service for it.
       checkNode(process.versions.node, engines.node),
       checkBrowser(found, installCommand),
-      checkVideo(ffmpeg, ffmpegCommand),
+      checkVideo(ffmpeg, ffmpeg.found ? '' : ffmpegCommand),
+      ...(recorded ? [checkRecorded(recorded, ffmpegCommand)] : []),
       checkDisk(projectRoot, free),
       ...(tailnet ? [tailnet] : []),
       ...(updateCheck ? [updateCheck] : []),

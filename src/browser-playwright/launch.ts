@@ -1,4 +1,4 @@
-import { type Context, Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { Context, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
@@ -7,13 +7,14 @@ import {
   BrowserNotFound,
   type BrowserKind,
   PageActionFailed,
+  type RecordingCheck,
   type VideoSupport,
 } from '../core/index.js';
 import { annotateAll } from './annotate.js';
 import { stillVideo } from './still.js';
 import { signInBrowser } from './sign-in.js';
-import { deviceLabel, deviceScale, launchArgs, newSession } from './page.js';
-import { videoRecording } from './recorder.js';
+import { deviceLabel, deviceScale, launchArgs, newSession, videoSize } from './page.js';
+import { RecordingFailed, sizeText, videoProblemReason, videoRecording } from './recorder.js';
 
 interface Candidate {
   readonly kind: BrowserKind;
@@ -118,6 +119,85 @@ const open = (
     })),
   );
 
+/** How long the doctor's test recording keeps its session open, after its first frame. */
+export const TEST_RECORDING_MS = 500;
+/** How long the doctor's test recording may take in all (launching the browser included). */
+export const TEST_RECORDING_TIMEOUT_MS = 60_000;
+/** The size of a desktop session's video, which the test recording should have. */
+const DESKTOP_VIDEO = videoSize({ width: 1280, height: 800 }, 1);
+
+/**
+ * `Browser.checkRecording`: a desktop session opened as a run opens one (`open`, then its
+ * `newSession`, with the recorder a run uses), on a blank page, closed after `TEST_RECORDING_MS`;
+ * its video saved in a temporary folder and read back with ffmpeg (`stillVideo`).
+ */
+const checkRecording = (
+  platform: Context.Context<
+    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  >,
+  readBack: (file: string) => Effect.Effect<unknown>,
+): Effect.Effect<RecordingCheck> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-doctor-' });
+    const videoDir = path.join(dir, 'video');
+    const file = path.join(videoDir, 'session-1.webm');
+    const browser = yield* open({ headed: false }, platform);
+    const session = yield* browser.newSession({
+      device: 'desktop',
+      video: { dir: videoDir, path: file },
+    });
+    yield* Effect.sleep(TEST_RECORDING_MS);
+    const { videoProblem } = yield* session.close;
+    if (videoProblem !== undefined)
+      return {
+        ok: false,
+        reason: videoProblemReason(videoProblem),
+        problem: videoProblem,
+      } as const;
+    const bytes = yield* fs.stat(file).pipe(
+      Effect.map((info) => Number(info.size)),
+      Effect.orElseSucceed(() => 0),
+    );
+    if (bytes === 0)
+      return {
+        ok: false,
+        reason: 'output',
+        problem: 'The test video was not saved, or is empty.',
+      } as const;
+    if ((yield* readBack(file)) === undefined)
+      return {
+        ok: false,
+        reason: 'output',
+        problem: 'The test video was saved, but ffmpeg could not read it back.',
+      } as const;
+    return {
+      ok: true,
+      detail: `Recorded a ${sizeText(DESKTOP_VIDEO)} test video and played it back`,
+    } as const;
+  }).pipe(
+    Effect.scoped,
+    Effect.provideContext(platform),
+    Effect.timeoutOption(TEST_RECORDING_TIMEOUT_MS),
+    Effect.map((result): RecordingCheck =>
+      result._tag === 'Some'
+        ? result.value
+        : {
+            ok: false,
+            reason: 'browser',
+            problem: `The test recording did not end within ${TEST_RECORDING_TIMEOUT_MS / 1000} s.`,
+          },
+    ),
+    Effect.catch((error) =>
+      Effect.succeed<RecordingCheck>(
+        error._tag === 'PageActionFailed' && error.cause instanceof RecordingFailed
+          ? { ok: false, reason: error.cause.reason, problem: error.cause.message }
+          : { ok: false, reason: 'browser', problem: error.message },
+      ),
+    ),
+  );
+
 /**
  * Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. Needs the
  * platform (`FileSystem`, `Path`) to find Playwright's ffmpeg, and `ChildProcessSpawner` to run it
@@ -140,22 +220,24 @@ export const BrowserPlaywright = Layer.effect(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+    const still = (file: string) =>
+      findFfmpeg.pipe(
+        Effect.flatMap((lookup) =>
+          lookup.found && lookup.path !== undefined
+            ? stillVideo(lookup.path, file)
+            : Effect.succeed(undefined),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
     return {
       detect: Effect.scoped(open({ headed: false }, platform)).pipe(
         Effect.map((session) => session.info),
       ),
       videoSupport,
-      stillVideo: (file) =>
-        findFfmpeg.pipe(
-          Effect.flatMap((lookup) =>
-            lookup.found && lookup.path !== undefined
-              ? stillVideo(lookup.path, file)
-              : Effect.succeed(undefined),
-          ),
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
+      checkRecording: checkRecording(Context.add(platform, Path.Path, path), still),
+      stillVideo: still,
       open: (options) => open(options, platform),
       deviceLabel,
       annotate: (jobs) =>

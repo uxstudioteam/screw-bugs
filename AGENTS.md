@@ -341,6 +341,15 @@ All code must:
   recorded. A session starts only once ffmpeg has opened the video (`Recorder.ready`); an ffmpeg
   that ends during the session ends it as a crashed browser does (`crashed`), and one that falls
   behind gets no more frames (at most `BACKLOG_FRAMES` wait) until it catches up.
+  Before the screencast starts, the session's window contents are made the viewport's size in CSS
+  pixels (`fitWindow`: CDP's `Browser.getWindowForTarget`, then `Browser.setContentsSize`, its
+  session detached after), since the frames show only what the window's contents show, and
+  Chrome's headless mode on macOS leaves a toolbar's height of a window Playwright sized to the
+  viewport (1280×713 frames for 1280×800). It never changes the emulated viewport; a browser
+  without the method is left as it is. When every frame is left out for its size, `ready` fails
+  saying the size the browser sent and the size the video needs (`RecordingFailed`, whose
+  `reason` tells that apart from no frames, an ffmpeg that could not start or encode, and a
+  video that could not be written).
 - A run folder also holds: `video/session-<n>.webm` (one continuous video per browser session),
   `evidence/<NN>/<MM>-<name>.png` screenshots with a `.json` sidecar each (the page state that
   highlights are resolved against), `evidence.json` (the evidence pack, written by the run when it
@@ -448,7 +457,12 @@ All code must:
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running
-  unrecorded.
+  unrecorded. With a browser and ffmpeg there, doctor's `recording` check
+  (`Browser.checkRecording`) records a blank desktop page for a moment through the path a run
+  takes (`open`, its `newSession` with the run's recorder), saves the video in a temporary folder
+  and reads it back with ffmpeg; a failure names what went wrong (frames of the wrong size, with
+  both sizes; no frames; ffmpeg could not encode; the video could not be saved or read back; no
+  browser session).
 
 ## CI and repo
 

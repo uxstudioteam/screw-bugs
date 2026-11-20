@@ -7,7 +7,9 @@ import type { Browser as PlaywrightBrowser, Page } from 'playwright-core';
 import {
   deviceScale,
   FIRST_FRAME_TIMEOUT_MS,
+  FIT_WINDOW_TIMEOUT_MS,
   firstFrameAt,
+  fitWindow,
   launchArgs,
   newSession,
   videoSize,
@@ -24,7 +26,10 @@ import {
   lastFrameTime,
   matroskaFrame,
   matroskaHeader,
+  RecordingFailed,
+  rejectedFramesText,
   startRecorder,
+  videoProblemReason,
   videoRecording,
   vint,
 } from '../src/browser-playwright/recorder.js';
@@ -86,6 +91,117 @@ describe('a session that cannot be recorded', () => {
       // One context, not recorded by Playwright, and closed: no second, unrecorded try.
       expect(calls).toEqual(['new context', 'close context']);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+/** A tab whose CDP sessions answer `send` with `answer`, noting every call in `calls`. */
+const cdpTab = (answer: (method: string) => Promise<unknown>) => {
+  const calls: Array<string> = [];
+  const session = {
+    send: (method: string, params?: unknown) => {
+      calls.push(`${method}${params === undefined ? '' : ` ${JSON.stringify(params)}`}`);
+      return answer(method);
+    },
+    detach: async () => void calls.push('detach'),
+  };
+  const page = {
+    on: () => page,
+    evaluate: async () => undefined,
+    context: () => context,
+  };
+  const context = {
+    newPage: async () => page,
+    newCDPSession: async () => {
+      calls.push('new CDP session');
+      return session;
+    },
+    close: async () => void calls.push('close context'),
+    pages: () => [page],
+  };
+  const browser = { newContext: async () => context, on: () => browser };
+  return { browser: browser as unknown as PlaywrightBrowser, page: page as unknown as Page, calls };
+};
+
+/**
+ * A video whose recorder notes when it was started, then fails (as one with no ffmpeg would), so
+ * the session ends there.
+ */
+const fakeVideo = (calls: Array<string>) => ({
+  path: '/v/session-1.webm',
+  record: () =>
+    Effect.sync(() => calls.push('record')).pipe(
+      Effect.andThen(Effect.fail(new RecordingFailed({ reason: 'encoder', message: 'no ffmpeg' }))),
+    ),
+});
+
+describe("a session's window", () => {
+  it.effect(
+    'is made to show the whole viewport before recording starts, and its CDP session let go',
+    () =>
+      Effect.gen(function* () {
+        const { browser, calls } = cdpTab(async (method) =>
+          method === 'Browser.getWindowForTarget'
+            ? { windowId: 7, bounds: { width: 1280, height: 800 } }
+            : {},
+        );
+        yield* Effect.scoped(newSession(browser, 'desktop', fakeVideo(calls), false)).pipe(
+          Effect.flip,
+        );
+        expect(calls).toEqual([
+          'new CDP session',
+          'Browser.getWindowForTarget',
+          'Browser.setContentsSize {"windowId":7,"width":1280,"height":800}',
+          'detach',
+          'record',
+          'close context',
+        ]);
+      }),
+  );
+
+  it.effect('the phone’s is its viewport in CSS pixels, not its device pixels', () =>
+    Effect.gen(function* () {
+      const { page, calls } = cdpTab(async () => ({ windowId: 3 }));
+      yield* fitWindow(page, { width: 402, height: 874 });
+      expect(calls).toContain('Browser.setContentsSize {"windowId":3,"width":402,"height":874}');
+    }),
+  );
+
+  it.effect('is left as it is by a browser without the method, and recording still starts', () =>
+    Effect.gen(function* () {
+      const { browser, calls } = cdpTab(async (method) => {
+        if (method === 'Browser.setContentsSize')
+          throw new Error(
+            "Protocol error (Browser.setContentsSize): 'Browser.setContentsSize' wasn't found",
+          );
+        return { windowId: 7 };
+      });
+      const error = yield* Effect.scoped(
+        newSession(browser, 'desktop', fakeVideo(calls), false),
+      ).pipe(Effect.flip);
+      // Fails only for what the recorder said.
+      expect(error.message).toContain('no ffmpeg');
+      expect(calls).toEqual([
+        'new CDP session',
+        'Browser.getWindowForTarget',
+        'Browser.setContentsSize {"windowId":7,"width":1280,"height":800}',
+        'detach',
+        'record',
+        'close context',
+      ]);
+    }),
+  );
+
+  it.effect('is left as it is when it cannot be reached at all (no CDP), or does not answer', () =>
+    Effect.gen(function* () {
+      const { page } = fakeTab();
+      // No `context()` at all: nothing to fit, nothing fails.
+      yield* fitWindow(page, { width: 1280, height: 800 });
+      const { page: stuck, calls } = cdpTab(() => new Promise(() => undefined));
+      const fiber = yield* Effect.forkChild(fitWindow(stuck, { width: 1280, height: 800 }));
+      yield* TestClock.adjust(FIT_WINDOW_TIMEOUT_MS);
+      yield* Fiber.join(fiber);
+      expect(calls).toEqual(['new CDP session', 'Browser.getWindowForTarget', 'detach']);
+    }),
   );
 });
 
@@ -424,6 +540,7 @@ describe('recording a session', () => {
       rig.send(1, 1_000);
       const error = yield* rig.recorder.ready.pipe(Effect.flip);
       expect(error.message).toBe('ffmpeg ended with code 1.');
+      expect(error.reason).toBe('encoder');
       expect(yield* rig.recorder.stopped).toBe(
         'the video stopped being recorded (ffmpeg ended with code 1).',
       );
@@ -453,6 +570,49 @@ describe('recording a session', () => {
       expect(yield* rig.recorder.stopped).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect('says which size of frames came, and which it needs, when none fits the video', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig({ opens: true });
+      // A window 87 px shorter than the viewport, as Chrome's headless mode on macOS gave.
+      rig.send(1, 1_000, 402, 593);
+      rig.send(2, 1_040, 402, 593);
+      const waiting = yield* Effect.forkChild(Effect.flip(rig.recorder.ready));
+      yield* TestClock.adjust(READY_TIMEOUT_MS);
+      const error = yield* Fiber.join(waiting);
+      expect(error).toBeInstanceOf(RecordingFailed);
+      expect(error.reason).toBe('frames_rejected');
+      expect(error.message).toBe(
+        'the browser sent 402×593 frames, but the video needs 402×680 (2 frames left out), so ffmpeg got none.',
+      );
+      expect(rig.frames()).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect('says the tab sent nothing when no frame came at all', () =>
+    Effect.gen(function* () {
+      const rig = yield* recorderRig({ opens: true });
+      const waiting = yield* Effect.forkChild(Effect.flip(rig.recorder.ready));
+      yield* TestClock.adjust(READY_TIMEOUT_MS);
+      const error = yield* Fiber.join(waiting);
+      expect(error.reason).toBe('no_frames');
+      expect(error.message).toBe('the tab sent no frame within 3 s, so ffmpeg got none.');
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it('names frames it could not read, and tells video problems apart', () => {
+    expect(rejectedFramesText(undefined, 1, { width: 2, height: 2 })).toBe(
+      'the browser sent 1 frame that could not be read, so ffmpeg got none.',
+    );
+    expect(videoProblemReason('The tab never showed a frame, so there is no video.')).toBe(
+      'no_frames',
+    );
+    expect(videoProblemReason('The video could not be saved: ffmpeg ended with code 1.')).toBe(
+      'encoder',
+    );
+    expect(videoProblemReason('The video was not saved within 30 s.')).toBe('encoder');
+    expect(videoProblemReason('The video could not be saved: EACCES')).toBe('output');
+  });
 
   it.effect('is ready once ffmpeg has opened the video, and fails when it never does', () =>
     Effect.gen(function* () {

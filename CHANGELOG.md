@@ -6,6 +6,21 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Runs on macOS with Chrome's headless mode (Chrome 158) failed before their first step with
+  "ffmpeg did not start writing the video within 3 s": the headless window kept room for a
+  toolbar, so Chrome sent 1280×713 frames for a 1280×800 page and the recorder could use none.
+  Each session now makes its window's contents the viewport's size before recording starts.
+- When the browser sends frames of the wrong size, the run's error now says which size it sent
+  and which the video needs, instead of saying ffmpeg did not start.
+
+### Added
+
+- `doctor` makes a short test recording the way a run does and reads it back, so a machine that
+  cannot record says so before a run, and says why: frames of the wrong size, no frames from the
+  browser, ffmpeg could not encode, or the video could not be saved.
+
 ## [0.1.11] - 2026-11-20
 
 ### Changed

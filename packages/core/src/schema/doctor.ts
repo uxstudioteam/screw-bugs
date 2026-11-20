@@ -5,6 +5,7 @@ export const DoctorCheckId = Schema.Literals([
   'node',
   'browser',
   'video',
+  'recording',
   'disk',
   'tailnet',
   'update',
