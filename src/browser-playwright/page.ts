@@ -148,6 +148,48 @@ export const videoSize = (
   return { width: even(viewport.width), height: even(viewport.height) };
 };
 
+/** How long fitting a session's window to its viewport (`fitWindow`) may take. */
+export const FIT_WINDOW_TIMEOUT_MS = 2_000;
+
+/**
+ * Makes the contents of `page`'s browser window at least as big as `viewport` (CSS pixels, so
+ * the window's DIP whatever scale it renders at), through CDP's `Browser.setContentsSize`, before
+ * the screencast starts: its frames show what the window's contents show. Playwright sizes a
+ * headless window to the viewport as a whole, so where the window keeps room for a toolbar
+ * (Chrome's headless mode on macOS: 87 px of a 1280×800 window), the frames come that much
+ * shorter than the viewport and the video, which needs them whole, gets none. Elsewhere the
+ * contents already fit and nothing changes. The emulated viewport, and so the page, is as before.
+ * A browser without the method (or without CDP) is left as it is: the recorder then says which
+ * size of frames it got.
+ */
+export const fitWindow = (
+  page: Page,
+  viewport: { readonly width: number; readonly height: number },
+) =>
+  Effect.gen(function* () {
+    const session = yield* Effect.acquireRelease(
+      attempt(() => page.context().newCDPSession(page), firstLine),
+      (session) =>
+        attempt(() => session.detach(), firstLine).pipe(
+          Effect.timeoutOption(FIT_WINDOW_TIMEOUT_MS),
+          Effect.ignore,
+        ),
+    );
+    const { windowId } = yield* attempt(
+      () => session.send('Browser.getWindowForTarget'),
+      firstLine,
+    );
+    yield* attempt(
+      () =>
+        session.send('Browser.setContentsSize', {
+          windowId,
+          width: viewport.width,
+          height: viewport.height,
+        }),
+      firstLine,
+    );
+  }).pipe(Effect.scoped, Effect.timeoutOption(FIT_WINDOW_TIMEOUT_MS), Effect.ignore);
+
 /** How long closing a session (and saving its video) may take. */
 export const CLOSE_TIMEOUT_MS = 30_000;
 /** How long measuring an element for a screenshot or reading page facts may take. */
@@ -3015,6 +3057,8 @@ export const newSession = (
         attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
       ),
     );
+    // The screencast sends what the window's contents show, which must hold the whole viewport.
+    if (video !== undefined) yield* fitWindow(page, options.viewport);
     // Video is not optional: a session that cannot be recorded does not run.
     const recorder =
       video === undefined

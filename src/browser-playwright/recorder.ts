@@ -1,4 +1,4 @@
-import { type Cause, Clock, Deferred, Effect, Exit, FileSystem, Queue, Stream } from 'effect';
+import { type Cause, Clock, Data, Deferred, Effect, Exit, FileSystem, Queue, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Page } from 'playwright-core';
 
@@ -51,6 +51,36 @@ export interface FrameSize {
   readonly width: number;
   readonly height: number;
 }
+
+/** `1280×800`. */
+export const sizeText = (size: FrameSize): string => `${size.width}×${size.height}`;
+
+/**
+ * Why a session's video could not be recorded, by what went wrong, so `doctor` can tell them
+ * apart: the browser's frames were all left out for their size (`frames_rejected`), the tab sent
+ * none (`no_frames`), ffmpeg could not start or encode (`encoder`), or the video could not be
+ * written or read back (`output`).
+ */
+export class RecordingFailed extends Data.TaggedError('RecordingFailed')<{
+  readonly reason: 'frames_rejected' | 'no_frames' | 'encoder' | 'output';
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+/**
+ * What the recorder says when every frame the browser sent was left out for its size: the last
+ * such size, against the video's. A window smaller than the viewport (a headless window on
+ * macOS whose contents lost the toolbar's height) sends frames cut short.
+ */
+export const rejectedFramesText = (
+  observed: FrameSize | undefined,
+  count: number,
+  video: FrameSize,
+): string =>
+  observed === undefined
+    ? `the browser sent ${count} frame${count === 1 ? '' : 's'} that could not be read, so ffmpeg got none.`
+    : `the browser sent ${sizeText(observed)} frames, but the video needs ${sizeText(video)} ` +
+      `(${count} frame${count === 1 ? '' : 's'} left out), so ffmpeg got none.`;
 
 /** A JPEG's size, from its first start-of-frame segment; undefined when it has none. */
 export const jpegSize = (bytes: Uint8Array): FrameSize | undefined => {
@@ -302,10 +332,18 @@ export interface Recorder {
    * writes, for at most `READY_TIMEOUT_MS`; fails when ffmpeg has ended instead, or has not
    * opened it by then (no frame came, or it is stuck).
    */
-  readonly ready: Effect.Effect<void, Error>;
+  readonly ready: Effect.Effect<void, RecordingFailed>;
   /** Why the video stopped being recorded before `finish`, once ffmpeg ended early. */
   readonly stopped: Effect.Effect<string | undefined>;
 }
+
+/** The kind of problem a session's close gave about its video (`finish`, or its timeout). */
+export const videoProblemReason = (problem: string): RecordingFailed['reason'] =>
+  problem.includes('never showed a frame')
+    ? 'no_frames'
+    : problem.includes('ffmpeg') || problem.includes('not saved within')
+      ? 'encoder'
+      : 'output';
 
 const ffmpegEnded = (code: number | string) =>
   typeof code === 'number' ? `ffmpeg ended with code ${code}` : `ffmpeg failed: ${code}`;
@@ -332,14 +370,25 @@ export const startRecorder = (
       strategy: 'dropping',
     });
     const first = yield* Deferred.make<number>();
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(options.ffmpeg, [...ffmpegArgs(options.size, partial)], {
-        stdin: Stream.fromQueue(queue),
-        stdout: 'ignore',
-        stderr: 'ignore',
-        forceKillAfter: FFMPEG_KILL_AFTER,
-      }),
-    );
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make(options.ffmpeg, [...ffmpegArgs(options.size, partial)], {
+          stdin: Stream.fromQueue(queue),
+          stdout: 'ignore',
+          stderr: 'ignore',
+          forceKillAfter: FFMPEG_KILL_AFTER,
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new RecordingFailed({
+              reason: 'encoder',
+              message: `ffmpeg did not start: ${error.message}`,
+              cause: error,
+            }),
+        ),
+      );
     // Once ffmpeg has ended, frames are no longer queued for it.
     const exited = yield* Deferred.make<number | string>();
     let endedWith: number | string | undefined;
@@ -360,6 +409,9 @@ export const startRecorder = (
     Queue.offerUnsafe(queue, matroskaHeader());
 
     let ended = false;
+    /** Frames left out for their size (or unreadable) before the first kept one, and the last. */
+    let rejected: { count: number; size: FrameSize | undefined } = { count: 0, size: undefined };
+    let seen = 0;
     const pacer = framePacer<Uint8Array>();
     /** The latest frame on the video (written, or waiting in `pacer`). */
     let last: { readonly jpeg: Uint8Array; readonly paintedAt: number; came: number } | undefined;
@@ -372,7 +424,11 @@ export const startRecorder = (
       readonly timestamp: number;
     }) => {
       if (ended) return;
-      const ms = gate.admit(jpegSize(data), timestamp);
+      seen++;
+      const size = jpegSize(data);
+      if (gate.first() === undefined && (size === undefined || !fits(size, options.size)))
+        rejected = { count: rejected.count + 1, size };
+      const ms = gate.admit(size, timestamp);
       if (ms === undefined) return;
       const now = pacer.add(data, ms);
       // Not on the video when ffmpeg is gone or too far behind.
@@ -393,7 +449,11 @@ export const startRecorder = (
             onFrame,
           }),
         catch: (error) =>
-          new Error(`the screencast did not start: ${String(error).split('\n')[0]}`),
+          new RecordingFailed({
+            reason: 'no_frames',
+            message: `the screencast did not start: ${String(error).split('\n')[0]}`,
+            cause: error,
+          }),
       }),
       (listening) =>
         Effect.tryPromise(() => listening.dispose()).pipe(
@@ -447,18 +507,33 @@ export const startRecorder = (
         yield* Effect.raceFirst(Deferred.await(first), Deferred.await(exited)).pipe(
           Effect.timeoutOption(READY_TIMEOUT_MS),
         );
+        if (endedWith === undefined && gate.first() === undefined) {
+          // Nothing went to ffmpeg: say what came instead, the sizes when frames were left out.
+          if (rejected.count > 0)
+            return yield* new RecordingFailed({
+              reason: 'frames_rejected',
+              message: rejectedFramesText(rejected.size, rejected.count, options.size),
+            });
+          if (seen === 0)
+            return yield* new RecordingFailed({
+              reason: 'no_frames',
+              message: `the tab sent no frame within ${READY_TIMEOUT_MS / 1000} s, so ffmpeg got none.`,
+            });
+        }
         const opened = yield* Effect.gen(function* () {
           while (endedWith === undefined && !(yield* fs.exists(partial)))
             yield* Effect.sleep(READY_POLL);
         }).pipe(Effect.ignore, Effect.timeoutOption(READY_TIMEOUT_MS));
         if (endedWith !== undefined)
-          return yield* Effect.fail(new Error(`${ffmpegEnded(endedWith)}.`));
+          return yield* new RecordingFailed({
+            reason: 'encoder',
+            message: `${ffmpegEnded(endedWith)}.`,
+          });
         if (opened._tag === 'None')
-          return yield* Effect.fail(
-            new Error(
-              `ffmpeg did not start writing the video within ${READY_TIMEOUT_MS / 1000} s.`,
-            ),
-          );
+          return yield* new RecordingFailed({
+            reason: 'encoder',
+            message: `ffmpeg did not start writing the video within ${READY_TIMEOUT_MS / 1000} s.`,
+          });
       }),
       stopped: Effect.sync(() =>
         ended || endedWith === undefined
@@ -486,7 +561,16 @@ export const videoRecording = (video: {
       record: (page: Page, size: FrameSize) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          yield* fs.makeDirectory(video.dir, { recursive: true });
+          yield* fs.makeDirectory(video.dir, { recursive: true }).pipe(
+            Effect.mapError(
+              (error) =>
+                new RecordingFailed({
+                  reason: 'output',
+                  message: `the video's folder could not be made: ${error.message}`,
+                  cause: error,
+                }),
+            ),
+          );
           return yield* startRecorder(page, { ffmpeg: video.ffmpeg, file: video.path, size });
         }).pipe(Effect.provideContext(platform)),
     };

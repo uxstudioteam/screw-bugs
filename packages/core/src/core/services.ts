@@ -412,6 +412,21 @@ export type VideoSupport =
   | { readonly ok: true }
   | { readonly ok: false; readonly problem: string; readonly command: string };
 
+/**
+ * A short test recording through the path a run's sessions take (`Browser.checkRecording`), for
+ * `doctor`. A failure says what went wrong: every frame the browser sent was left out for its
+ * size (`frames_rejected`), the tab sent none (`no_frames`), ffmpeg could not start or encode
+ * (`encoder`), the video could not be saved or read back (`output`), or no browser session could
+ * be opened (`browser`).
+ */
+export type RecordingCheck =
+  | { readonly ok: true; readonly detail: string }
+  | {
+      readonly ok: false;
+      readonly reason: 'frames_rejected' | 'no_frames' | 'encoder' | 'output' | 'browser';
+      readonly problem: string;
+    };
+
 /** Finds and launches a browser. Headless unless `headed` is set (used for logins). */
 export class Browser extends Context.Service<
   Browser,
@@ -419,6 +434,11 @@ export class Browser extends Context.Service<
     readonly detect: Effect.Effect<BrowserInfo, BrowserNotFound>;
     /** Whether sessions can be recorded; looked up without downloading or launching anything. */
     readonly videoSupport: Effect.Effect<VideoSupport>;
+    /**
+     * Records a blank desktop page for a moment in a session opened as a run's are, saves the
+     * video in a temporary folder (removed after) and reads it back. Launches a browser.
+     */
+    readonly checkRecording: Effect.Effect<RecordingCheck>;
     /**
      * Where the saved video at `file` (an absolute path) stands still (see `stillStretches`);
      * undefined when that could not be measured. Reads the video only.

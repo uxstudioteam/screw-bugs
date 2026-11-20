@@ -374,12 +374,19 @@ const fakeAnnotate = (log: Array<string>) => (jobs: ReadonlyArray<{ readonly out
     return jobs.map((job) => job.out);
   });
 
+/** What a test recording says when it worked. */
+export const recordingWorks = {
+  ok: true,
+  detail: 'Recorded a 1280×800 test video and played it back',
+} as const;
+
 export const browserWith = (
   site: FakeSite,
   log: Array<string> = [],
   options: {
     readonly annotate?: Browser['Service']['annotate'];
     readonly videoSupport?: Browser['Service']['videoSupport'];
+    readonly checkRecording?: Browser['Service']['checkRecording'];
     readonly signIn?: Browser['Service']['signIn'];
     readonly stillVideo?: Browser['Service']['stillVideo'];
     /** Bytes each session saves as its video (none by default). */
@@ -389,6 +396,7 @@ export const browserWith = (
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     videoSupport: options.videoSupport ?? Effect.succeed({ ok: true } as const),
+    checkRecording: options.checkRecording ?? Effect.succeed(recordingWorks),
     stillVideo: options.stillVideo ?? (() => Effect.succeed(undefined)),
     open: () =>
       Effect.succeed({
@@ -419,6 +427,7 @@ export const browserHangingAfterFirstPage = (site: FakeSite) => {
   return Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     videoSupport: Effect.succeed({ ok: true } as const),
+    checkRecording: Effect.succeed(recordingWorks),
     stillVideo: () => Effect.succeed(undefined),
     open: () =>
       Effect.succeed({
@@ -439,6 +448,7 @@ export const browserHangingOnClick = (site: FakeSite) =>
   Layer.succeed(Browser, {
     detect: Effect.succeed(chrome),
     videoSupport: Effect.succeed({ ok: true } as const),
+    checkRecording: Effect.succeed(recordingWorks),
     stillVideo: () => Effect.succeed(undefined),
     open: () =>
       Effect.succeed({
@@ -464,6 +474,7 @@ export const BrowserWithoutVideo = browserWith({}, [], {
 export const BrowserMissing = Layer.succeed(Browser, {
   detect: Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   videoSupport: Effect.succeed({ ok: true } as const),
+  checkRecording: Effect.succeed(recordingWorks),
   stillVideo: () => Effect.succeed(undefined),
   open: () => Effect.fail(new BrowserNotFound({ tried: ['chrome'] })),
   deviceLabel: fakeDeviceLabel,

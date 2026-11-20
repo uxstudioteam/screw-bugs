@@ -10,6 +10,7 @@ import {
   checkBrowser,
   checkDisk,
   checkNode,
+  checkRecorded,
   checkRunning,
   checkVideo,
   MIN_FREE_BYTES,
@@ -18,7 +19,7 @@ import {
 import { RunningBuild } from '../src/cli/build-info.js';
 import { isAtLeast } from '../src/cli/node-version.js';
 import { PackageInfo } from '../src/cli/package-info.js';
-import { BrowserFound, BrowserMissing } from './fakes.js';
+import { BrowserFound, BrowserMissing, browserWith } from './fakes.js';
 
 const platform = PackageInfo.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -111,6 +112,7 @@ describe('doctor', () => {
         'node',
         'browser',
         'video',
+        'recording',
         'disk',
       ]);
       expect(report.checks.every((c) => c.ok)).toBe(true);
@@ -148,6 +150,79 @@ describe('doctor', () => {
       expect(report.ok).toBe(false);
     }).pipe(Effect.provide(Layer.mergeAll(BrowserFound, platform))),
   );
+
+  it.effect('tries a recording only with a browser and ffmpeg there', () =>
+    Effect.gen(function* () {
+      const tried: Array<string> = [];
+      const browser = browserWith({}, [], {
+        checkRecording: Effect.sync(() => {
+          tried.push('recording');
+          return { ok: true, detail: 'Recorded' } as const;
+        }),
+      });
+      const withFfmpeg = yield* runDoctor(process.cwd(), ffmpegFound).pipe(Effect.provide(browser));
+      expect(withFfmpeg.checks.find((c) => c.id === 'recording')).toEqual({
+        id: 'recording',
+        ok: true,
+        detail: 'Recorded',
+      });
+      const without = yield* runDoctor(process.cwd(), ffmpegMissing).pipe(Effect.provide(browser));
+      expect(without.checks.map((c) => c.id)).not.toContain('recording');
+      expect(tried).toEqual(['recording']);
+      const noBrowser = yield* runDoctor(process.cwd(), ffmpegFound).pipe(
+        Effect.provide(BrowserMissing),
+      );
+      expect(noBrowser.checks.map((c) => c.id)).not.toContain('recording');
+    }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect('fails a recording whose frames were all the wrong size, and says the sizes', () =>
+    Effect.gen(function* () {
+      const report = yield* runDoctor(process.cwd(), ffmpegFound).pipe(
+        Effect.provide(
+          browserWith({}, [], {
+            checkRecording: Effect.succeed({
+              ok: false,
+              reason: 'frames_rejected',
+              problem:
+                'the browser sent 1280×713 frames, but the video needs 1280×800 (38 frames left out), so ffmpeg got none.',
+            } as const),
+          }),
+        ),
+      );
+      const recording = report.checks.find((c) => c.id === 'recording');
+      expect(recording?.ok).toBe(false);
+      expect(recording?.severity).toBeUndefined();
+      expect(recording?.detail).toBe(
+        'A test recording got no frame of the right size: the browser sent 1280×713 frames, but the video needs 1280×800 (38 frames left out), so ffmpeg got none.',
+      );
+      expect(recording?.fix?.command).toBeUndefined();
+      expect(report.ok).toBe(false);
+    }).pipe(Effect.provide(platform)),
+  );
+
+  it('tells an encoder failure from a missing ffmpeg and a video that could not be saved', () => {
+    const encoder = checkRecorded(
+      { ok: false, reason: 'encoder', problem: 'ffmpeg ended with code 1.' },
+      'npx install ffmpeg',
+    );
+    expect(encoder.detail).toBe(
+      "Playwright's ffmpeg could not encode a test recording: ffmpeg ended with code 1.",
+    );
+    expect(encoder.fix?.command).toBe('npx install ffmpeg');
+    const output = checkRecorded(
+      { ok: false, reason: 'output', problem: 'The test video was not saved, or is empty.' },
+      'npx install ffmpeg',
+    );
+    expect(output.detail).toBe(
+      'A test recording could not be saved or read back: the test video was not saved, or is empty.',
+    );
+    expect(output.fix?.command).toBeUndefined();
+    for (const reason of ['no_frames', 'browser'] as const)
+      expect(checkRecorded({ ok: false, reason, problem: 'x' }, 'npx install ffmpeg').ok).toBe(
+        false,
+      );
+  });
 
   it('fails when ffmpeg could not be looked up at all', () => {
     const check = checkVideo({ found: false, path: undefined }, 'npx install ffmpeg');
