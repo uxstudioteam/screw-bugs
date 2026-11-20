@@ -64,12 +64,19 @@ describe.skipIf(!found)('signing in from the live view, in a real browser', () =
               icons: [`${origin}/pic.png`, `${origin}/favicon.ico`],
             });
             const first = yield* frameAt(live, '/sign-in');
-            expect(first.width).toBe(1280);
+            expect([first.width, first.height]).toEqual([1280, 800]);
             expect(first.jpeg.length).toBeGreaterThan(100);
-            // A smaller viewer gets a smaller viewport.
+            // The frame shows the whole viewport (a window that kept room for a toolbar, as
+            // macOS's did, is made big enough first).
+            expect(first.contents.width).toBeGreaterThanOrEqual(1280);
+            expect(first.contents.height).toBeGreaterThanOrEqual(800);
+            // A smaller viewer gets a smaller viewport, also narrower than a window can be (macOS
+            // keeps one at least 500 wide): the frame then shows more, the viewport in its corner.
             yield* live.input({ type: 'viewport', width: 390, height: 700 });
             const small = yield* frameWhere(live, (frame) => frame.width === 390);
             expect(small.height).toBe(700);
+            expect(small.contents.width).toBeGreaterThanOrEqual(390);
+            expect(small.contents.height).toBeGreaterThanOrEqual(700);
             yield* live.input({ type: 'key', key: 'Tab', modifiers: [] });
             yield* live.input({ type: 'text', text: 'ada@example.com' });
             yield* live.input({ type: 'key', key: 'Enter', modifiers: [] });

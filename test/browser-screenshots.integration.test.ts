@@ -269,8 +269,27 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             );
             await tab.waitForTimeout(100);
             const bare = await tab.screenshot({ clip: inside });
+            // How far apart they are, in any channel of any pixel, compared in a blank tab.
+            const blank = await context.newPage();
+            const apart = await blank.evaluate<number>(`(async () => {
+              const pixels = async (b64) => {
+                const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob());
+                const c = new OffscreenCanvas(image.width, image.height);
+                const g = c.getContext('2d');
+                g.drawImage(image, 0, 0);
+                return g.getImageData(0, 0, image.width, image.height).data;
+              };
+              const a = await pixels('${marked.toString('base64')}');
+              const b = await pixels('${bare.toString('base64')}');
+              if (a.length !== b.length) return 255;
+              let most = 0;
+              for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i] - b[i]));
+              return most;
+            })()`);
             await context.close();
-            return { box, badge, shownButton, same: marked.equals(bare) };
+            // The same but for a level of the text's smoothing, which a layer above it can change
+            // in Chrome; a mark drawn over the line differs by far more.
+            return { box, badge, shownButton, same: apart <= 2 };
           });
 
         const phone = yield* look(390, 2);

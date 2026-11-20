@@ -15,6 +15,7 @@ import {
   type SignInSite,
 } from '../core/index.js';
 import type { SignInInput } from '../schema/index.js';
+import { fitWindow } from './page.js';
 
 /** The live view's viewport until the viewer says how much room it has. */
 export const SIGN_IN_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -169,10 +170,16 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
     const open: Array<Page> = [first];
 
     /** Streams `page`'s frames from now on, and stops the tab streamed before. */
-    const stream = async (page: Page) => {
+    const restream = async (page: Page) => {
       const before = cast;
       cast = undefined;
       await before?.detach().catch(() => undefined);
+      if (page.isClosed() || page !== active) return;
+      const shown = { ...viewport };
+      // The frames show the window's contents, which must hold the whole viewport (see
+      // `fitWindow`); where the window stays wider, they show more, the viewport in their corner.
+      // Boundary: this runs from Playwright's event callbacks, so as a promise.
+      const window = await Effect.runPromise(fitWindow(page, shown));
       if (page.isClosed() || page !== active) return;
       const session = await page.context().newCDPSession(page);
       cast = session;
@@ -182,18 +189,40 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
         latest = {
           seq: ++seq,
           jpeg: frame.data,
-          width: Math.round(frame.metadata.deviceWidth),
-          height: Math.round(frame.metadata.deviceHeight),
+          ...shown,
+          contents: {
+            width: Math.round(frame.metadata.deviceWidth),
+            height: Math.round(frame.metadata.deviceHeight),
+          },
           url: page.url(),
         };
       });
+      // As large as the window, so the viewport in its corner is not shrunk.
       await session.send('Page.startScreencast', {
         format: 'jpeg',
         quality: FRAME_QUALITY,
-        maxWidth: viewport.width,
-        maxHeight: viewport.height,
+        maxWidth: Math.max(shown.width, window?.width ?? 0),
+        maxHeight: Math.max(shown.height, window?.height ?? 0),
         everyNthFrame: 1,
       });
+    };
+    /** `restream`, one at a time, so two never both stream (one of them never stopped). */
+    let streaming: Promise<void> = Promise.resolve();
+    const stream = (page: Page) =>
+      (streaming = streaming.catch(() => undefined).then(() => restream(page)));
+
+    /**
+     * Starts the stream again whenever `page` loads a document: Chrome (158) sends no frame of a
+     * new document to a screencast started on the one before, so the live view would keep showing
+     * the page it left (the sign-in form, after the app redirects). On its DOM and once it loaded,
+     * so a page slow to load still shows as soon as it can.
+     */
+    const follow = (page: Page) => {
+      const again = () => {
+        if (page === active) stream(page).catch(() => undefined);
+      };
+      page.on('domcontentloaded', again);
+      page.on('load', again);
     };
 
     /** Makes `page` the one shown and driven. */
@@ -204,6 +233,7 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
 
     context.on('page', (page) => {
       open.push(page);
+      follow(page);
       page.setViewportSize(viewport).catch(() => undefined);
       page.on('close', () => {
         open.splice(open.indexOf(page), 1);
@@ -218,6 +248,7 @@ export const signInBrowser = (browser: PlaywrightBrowser, url: string) =>
       if (active === first && last !== undefined) activate(last);
     });
 
+    follow(first);
     yield* attempt(() => stream(first));
     // A page that is slow or fails to load still opens: the person sees what it shows.
     yield* attempt(() => first.goto(url, { timeout: SIGN_IN_LOAD_TIMEOUT_MS })).pipe(Effect.ignore);

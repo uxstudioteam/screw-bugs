@@ -13,7 +13,14 @@ import {
 import { annotateAll } from './annotate.js';
 import { stillVideo } from './still.js';
 import { signInBrowser } from './sign-in.js';
-import { deviceLabel, deviceScale, launchArgs, newSession, videoSize } from './page.js';
+import {
+  deviceLabel,
+  deviceScale,
+  deviceViewport,
+  launchArgs,
+  newSession,
+  videoSize,
+} from './page.js';
 import { RecordingFailed, sizeText, videoProblemReason, videoRecording } from './recorder.js';
 
 interface Candidate {
@@ -121,17 +128,19 @@ const open = (
 
 /** How long the doctor's test recording keeps its session open, after its first frame. */
 export const TEST_RECORDING_MS = 500;
-/** How long the doctor's test recording may take in all (launching the browser included). */
+/** How long each of the doctor's test recordings may take (launching the browser included). */
 export const TEST_RECORDING_TIMEOUT_MS = 60_000;
-/** The size of a desktop session's video, which the test recording should have. */
-const DESKTOP_VIDEO = videoSize({ width: 1280, height: 800 }, 1);
+/** The size of `device`'s session video, which its test recording should have. */
+const deviceVideo = (device: Device) => videoSize(deviceViewport(device), deviceScale(device));
 
 /**
- * `Browser.checkRecording`: a desktop session opened as a run opens one (`open`, then its
- * `newSession`, with the recorder a run uses), on a blank page, closed after `TEST_RECORDING_MS`;
- * its video saved in a temporary folder and read back with ffmpeg (`stillVideo`).
+ * One test recording: a session on `device` opened as a run opens one (`open` at its scale, then
+ * its `newSession`, with the recorder a run uses), on a blank page, closed after
+ * `TEST_RECORDING_MS`; its video saved in a temporary folder and read back with ffmpeg
+ * (`stillVideo`).
  */
-const checkRecording = (
+const testRecording = (
+  device: Device,
   platform: Context.Context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >,
@@ -143,9 +152,9 @@ const checkRecording = (
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-doctor-' });
     const videoDir = path.join(dir, 'video');
     const file = path.join(videoDir, 'session-1.webm');
-    const browser = yield* open({ headed: false }, platform);
+    const browser = yield* open({ headed: false, device }, platform);
     const session = yield* browser.newSession({
-      device: 'desktop',
+      device,
       video: { dir: videoDir, path: file },
     });
     yield* Effect.sleep(TEST_RECORDING_MS);
@@ -172,10 +181,7 @@ const checkRecording = (
         reason: 'output',
         problem: 'The test video was saved, but ffmpeg could not read it back.',
       } as const;
-    return {
-      ok: true,
-      detail: `Recorded a ${sizeText(DESKTOP_VIDEO)} test video and played it back`,
-    } as const;
+    return { ok: true, detail: sizeText(deviceVideo(device)) } as const;
   }).pipe(
     Effect.scoped,
     Effect.provideContext(platform),
@@ -197,6 +203,34 @@ const checkRecording = (
       ),
     ),
   );
+
+/**
+ * `Browser.checkRecording`: a test recording on a desktop, then one on a phone (`testRecording`),
+ * since a phone's is recorded at its own scale from a window that can be wider than it (macOS
+ * keeps one at least 500 wide). The first that fails says what went wrong, a phone's saying so.
+ */
+const checkRecording = (
+  platform: Context.Context<
+    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  >,
+  readBack: (file: string) => Effect.Effect<unknown>,
+): Effect.Effect<RecordingCheck> =>
+  Effect.gen(function* () {
+    const desktop = yield* testRecording('desktop', platform, readBack);
+    if (!desktop.ok) return desktop;
+    const phone = yield* testRecording('mobile', platform, readBack);
+    if (!phone.ok)
+      return {
+        ...phone,
+        problem: `On a phone, ${phone.problem.charAt(0).toLowerCase()}${phone.problem.slice(1)}`,
+      };
+    return {
+      ok: true,
+      detail:
+        `Recorded a ${desktop.detail} desktop and a ${phone.detail} phone test video ` +
+        'and played them back',
+    } as const;
+  });
 
 /**
  * Launches the installed Chrome, else Edge, else Playwright's downloaded Chromium. Needs the

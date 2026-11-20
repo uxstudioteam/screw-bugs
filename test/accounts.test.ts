@@ -263,7 +263,14 @@ const fakeLive = (inputs: Array<SignInInput>): SignInBrowser => ({
   frame: (after) =>
     Effect.succeed(
       after < 1
-        ? { seq: 1, jpeg: 'AAAA', width: 1280, height: 800, url: 'http://localhost:3000/login' }
+        ? {
+            seq: 1,
+            jpeg: 'AAAA',
+            width: 1280,
+            height: 800,
+            contents: { width: 1280, height: 800 },
+            url: 'http://localhost:3000/login',
+          }
         : undefined,
     ),
   input: (input) =>

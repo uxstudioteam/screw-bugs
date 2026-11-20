@@ -228,7 +228,11 @@ All code must:
   app when the link is given; the live view and its frame polling start only after Start, which
   first checks `/status`.
 - The live view (`renderSignInPage`) drives a headless browser of its own (`Browser.signIn`): its
-  active tab (popups followed) streamed as JPEG frames through CDP's screencast, the person's
+  active tab (popups followed) streamed as JPEG frames through CDP's screencast (its window fit
+  to the viewport first, as a run's is; each frame says the window contents it shows, and the page
+  draws only the viewport's top left corner of them, as macOS keeps a window at least 500 wide;
+  started again when the tab loads a document, since Chrome sends a screencast started on the
+  document before no frame of the new one), the person's
   pointer, wheel, keys, text and back/reload played in with Playwright's mouse and keyboard, its
   viewport fit to theirs. What they type is never logged, recorded or saved. Saving keeps only the
   cookies the browser sends to the origin's host (`sentTo`, RFC 6265 domain matching) and that
@@ -463,11 +467,12 @@ All code must:
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running
   unrecorded. With a browser and ffmpeg there, doctor's `recording` check
-  (`Browser.checkRecording`) records a blank desktop page for a moment through the path a run
-  takes (`open`, its `newSession` with the run's recorder), saves the video in a temporary folder
-  and reads it back with ffmpeg; a failure names what went wrong (frames of the wrong size, with
-  both sizes; no frames; ffmpeg could not encode; the video could not be saved or read back; no
-  browser session).
+  (`Browser.checkRecording`) records a blank page for a moment on a desktop, then on a phone (at
+  its scale, from a window that can be wider than it), each through the path a run takes (`open`,
+  its `newSession` with the run's recorder), saves the videos in a temporary folder and reads them
+  back with ffmpeg; the first failure names what went wrong (frames of the wrong size, with both
+  sizes; no frames; ffmpeg could not encode; the video could not be saved or read back; no browser
+  session), a phone's starting `On a phone,`.
 
 ## CI and repo
 

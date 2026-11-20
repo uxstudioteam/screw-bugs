@@ -235,14 +235,15 @@ describe.skipIf(!found)('a window wider than the viewport', () => {
 
 describe.skipIf(!found)("doctor's test recording", () => {
   it.live(
-    'records a blank page as a run does, and reads the video back',
+    'records a blank page on a desktop and a phone as a run does, and reads the videos back',
     () =>
       Effect.gen(function* () {
         const browser = yield* Browser;
         const result = yield* browser.checkRecording;
         expect(result).toEqual({
           ok: true,
-          detail: 'Recorded a 1280×800 test video and played it back',
+          detail:
+            'Recorded a 1280×800 desktop and a 1206×2042 phone test video and played them back',
         });
       }).pipe(Effect.provide(BrowserPlaywright.pipe(Layer.provideMerge(NodeServices.layer)))),
     20_000,

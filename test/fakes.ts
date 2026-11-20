@@ -377,7 +377,7 @@ const fakeAnnotate = (log: Array<string>) => (jobs: ReadonlyArray<{ readonly out
 /** What a test recording says when it worked. */
 export const recordingWorks = {
   ok: true,
-  detail: 'Recorded a 1280×800 test video and played it back',
+  detail: 'Recorded a 1280×800 desktop and a 1206×2042 phone test video and played them back',
 } as const;
 
 export const browserWith = (
