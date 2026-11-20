@@ -161,11 +161,16 @@ export const FIT_WINDOW_TIMEOUT_MS = 2_000;
  * contents already fit and nothing changes. The emulated viewport, and so the page, is as before.
  * A browser without the method (or without CDP) is left as it is: the recorder then says which
  * size of frames it got.
+ *
+ * Gives the window's size afterwards (CSS pixels, the toolbar's room included), or undefined when
+ * it could not be read: a window may stay wider than the viewport (on macOS no narrower than 500,
+ * wider than a phone's 402), and the screencast then sends the whole window's contents with the
+ * viewport in their top left corner (`windowFrames`).
  */
 export const fitWindow = (
   page: Page,
   viewport: { readonly width: number; readonly height: number },
-) =>
+): Effect.Effect<FrameSize | undefined> =>
   Effect.gen(function* () {
     const session = yield* Effect.acquireRelease(
       attempt(() => page.context().newCDPSession(page), firstLine),
@@ -175,20 +180,43 @@ export const fitWindow = (
           Effect.ignore,
         ),
     );
-    const { windowId } = yield* attempt(
-      () => session.send('Browser.getWindowForTarget'),
-      firstLine,
-    );
-    yield* attempt(
+    const before = yield* attempt(() => session.send('Browser.getWindowForTarget'), firstLine);
+    const resized = yield* attempt(
       () =>
         session.send('Browser.setContentsSize', {
-          windowId,
+          windowId: before.windowId,
           width: viewport.width,
           height: viewport.height,
         }),
       firstLine,
+    ).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
     );
-  }).pipe(Effect.scoped, Effect.timeoutOption(FIT_WINDOW_TIMEOUT_MS), Effect.ignore);
+    const { bounds } = resized
+      ? yield* attempt(() => session.send('Browser.getWindowForTarget'), firstLine)
+      : before;
+    // A browser may leave the bounds, or their size, out.
+    return bounds?.width !== undefined && bounds.height !== undefined
+      ? { width: bounds.width, height: bounds.height }
+      : undefined;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeoutOption(FIT_WINDOW_TIMEOUT_MS),
+    Effect.map(Option.getOrUndefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+/**
+ * The largest frame the screencast may send for a window of `window` CSS pixels (`fitWindow`) at
+ * `scale`: the window's contents at the scale the browser renders at, the viewport in their top
+ * left corner, which the video crops (`ffmpegArgs`). Undefined (frames the video's size only)
+ * when the window's size is not known.
+ */
+export const windowFrames = (window: FrameSize | undefined, scale: number): FrameSize | undefined =>
+  window === undefined
+    ? undefined
+    : { width: Math.ceil(window.width * scale), height: Math.ceil(window.height * scale) };
 
 /** How long closing a session (and saving its video) may take. */
 export const CLOSE_TIMEOUT_MS = 30_000;
@@ -2987,10 +3015,14 @@ const StorageStateShape = Schema.Struct({
 export interface SessionVideo {
   /** The video, a `.webm`. */
   readonly path: string;
-  /** Starts recording a tab into `path` at `size`. */
+  /**
+   * Starts recording a tab into `path` at `size`, from frames up to `window` (`windowFrames`) with
+   * the viewport in their top left corner.
+   */
   readonly record: (
     page: Page,
     size: FrameSize,
+    window?: FrameSize,
   ) => Effect.Effect<Recorder, PlatformError | Error, Scope.Scope>;
 }
 
@@ -3058,20 +3090,26 @@ export const newSession = (
       ),
     );
     // The screencast sends what the window's contents show, which must hold the whole viewport.
-    if (video !== undefined) yield* fitWindow(page, options.viewport);
+    const window = video === undefined ? undefined : yield* fitWindow(page, options.viewport);
     // Video is not optional: a session that cannot be recorded does not run.
     const recorder =
       video === undefined
         ? undefined
-        : yield* video.record(page, videoSize(options.viewport, renderScale)).pipe(
-            Effect.mapError(
-              (error) =>
-                new PageActionFailed({
-                  message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${firstLine(error)}`,
-                  cause: error,
-                }),
-            ),
-          );
+        : yield* video
+            .record(
+              page,
+              videoSize(options.viewport, renderScale),
+              windowFrames(window, renderScale),
+            )
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new PageActionFailed({
+                    message: `The session could not be recorded as video (run \`npx screw-bugs doctor\` to see what is missing): ${firstLine(error)}`,
+                    cause: error,
+                  }),
+              ),
+            );
     const tabOpenedAt = clock.currentTimeMillisUnsafe();
     const videoStartedAt =
       recorder === undefined
