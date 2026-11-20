@@ -272,8 +272,8 @@ const reportStyles = /* css */ `
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
-/* An issue's evidence, under a divider: two columns, compared side by side (one alone keeps its
-   column's width). The screenshot that shows the bug sits on a red tile that reaches past it. */
+/* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
+   card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
 .ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
 .ev { margin: 0; container-type: inline-size; }
 .ev .frame { width: 100%; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
