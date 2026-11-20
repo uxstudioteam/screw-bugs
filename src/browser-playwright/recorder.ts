@@ -113,9 +113,9 @@ export const jpegSize = (bytes: Uint8Array): FrameSize | undefined => {
 /**
  * Whether a frame of `frame`'s size shows the page whole in a video of `video`'s: the video's
  * size, a little smaller or a pixel larger; or, from a window wider or taller than the viewport
- * (`window`, its contents at most, see `windowFrames`), up to the window's size, the viewport in
- * its top left corner, which the video crops. A frame larger than the window (a device-pixel
- * capture's, in a browser at 1x) is never one.
+ * (`window`, see `windowFrames`), up to the window's size, the viewport in its top left corner,
+ * which the video crops. A frame larger than the window (a device-pixel capture's, in a browser at
+ * 1x) is never one.
  */
 export const fits = (frame: FrameSize, video: FrameSize, window?: FrameSize): boolean =>
   frame.width <= Math.max(video.width + 1, window?.width ?? 0) &&
@@ -124,11 +124,30 @@ export const fits = (frame: FrameSize, video: FrameSize, window?: FrameSize): bo
   frame.height >= video.height - FRAME_SLACK;
 
 /**
+ * The most a window of `window`'s size lets in once a frame of `first`'s size was kept: as tall as
+ * that frame and a pixel, no more than the window, and as wide as the window. The window's height
+ * can count room its contents do not have (macOS keeps a toolbar's: 1280×887 for 1280×800 of
+ * contents), and a full-page screenshot makes the screencast send one frame the size of the page,
+ * whose top left corner is the page's, not the viewport's: within the window's size, the video
+ * would show it cropped, and keep showing it until the page paints again. The first kept frame is
+ * as tall as the window's contents: the session waits for it (`Recorder.ready`) before any step,
+ * and frames from before the window was fit are shorter than the video, never kept. Its width is
+ * not bounded the same way: a phone's frames in a window wider than it (Chrome 158 on macOS) are
+ * the window's width at first and the viewport's after a navigation, and either may come first.
+ */
+export const firstBound = (first: FrameSize, window: FrameSize | undefined) =>
+  window === undefined
+    ? undefined
+    : { width: window.width, height: Math.min(window.height, first.height + 1) };
+
+/**
  * Which frames go on the video, and where: a frame's time on the video is its paint time (epoch
  * ms) after the first kept frame's, so the video starts at its first frame, as Playwright's does.
- * `window` is as for `fits`.
+ * `window` is as for `fits` until a frame is kept; from then on the frames it lets in are at most
+ * as tall as that first frame and a pixel (`firstBound`).
  */
 export const frameGate = (video: FrameSize, window?: FrameSize) => {
+  let bound = window;
   /** Screenshots being taken (`end` undefined) or taken, by when, in epoch ms. */
   let holds: Array<{ readonly start: number; end: number | undefined }> = [];
   let first: number | undefined;
@@ -150,9 +169,10 @@ export const frameGate = (video: FrameSize, window?: FrameSize) => {
      * taken, or does not come after the last kept frame (the video's frames only go forward).
      */
     admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
-      if (size === undefined || !fits(size, video, window) || held(timestamp)) return undefined;
+      if (size === undefined || !fits(size, video, bound) || held(timestamp)) return undefined;
       const ms = Math.round(timestamp - (first ?? timestamp));
       if (lastMs !== undefined && ms <= lastMs) return undefined;
+      if (first === undefined) bound = firstBound(size, bound);
       first ??= timestamp;
       lastMs = ms;
       // A screenshot taken before this frame was painted cannot hold back any later frame.

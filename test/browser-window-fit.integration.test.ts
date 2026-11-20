@@ -1,11 +1,13 @@
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
 import { Effect, FileSystem, Layer, Path } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Browser as PlaywrightBrowser, BrowserContext, Page } from 'playwright-core';
 import { BrowserPlaywright, findFfmpeg } from '../src/browser-playwright/index.js';
 import { newSession } from '../src/browser-playwright/page.js';
 import { RecordingFailed, startRecorder } from '../src/browser-playwright/recorder.js';
-import { Browser } from '../src/core/index.js';
+import { Browser, grayPng } from '../src/core/index.js';
 import { found, useFixtureSite } from './browser-fixture.js';
 import { launched, recording, servedPage } from './browser-input.js';
 
@@ -228,6 +230,102 @@ describe.skipIf(!found)('a window wider than the viewport', () => {
         const [r2, , b2] = yield* playedPixel(browser, video, PHONE.width - 30, PHONE.height / 2);
         expect(r2).toBeGreaterThan(150);
         expect(b2).toBeLessThan(80);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    20_000,
+  );
+});
+
+// Chrome's headless mode on macOS counts a toolbar's room in the window's size (1280×887 for a
+// 1280×800 viewport), more than its contents show. A full-page screenshot makes the screencast
+// send one frame the size of the page, the page's top in its corner: within that size, it was put
+// on the video, which showed the page's top until the page painted again. A recorder told of such
+// a window reproduces it anywhere.
+
+const TOOLBAR = { width: 1280, height: 887 };
+
+/** The grey of the pixel at `x`, `y` in each frame of the video at `file`, as ffmpeg reads it. */
+const cornerOfEveryFrame = (file: string, x: number, y: number) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-frames-' });
+    const code = yield* spawner.exitCode(
+      ChildProcess.make(
+        (yield* findFfmpeg).path!,
+        [
+          ...'-hide_banner -loglevel error -nostdin -i'.split(' '),
+          file,
+          // Every frame it has, once each.
+          ...'-fps_mode passthrough -pix_fmt gray -f image2'.split(' '),
+          path.join(dir, 'f%05d.png'),
+        ],
+        { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' },
+      ),
+    );
+    expect(code).toBe(0);
+    const greys: Array<number> = [];
+    for (const name of (yield* fs.readDirectory(dir)).toSorted()) {
+      // Boundary: zlib has no Effect service, and PNG frames are zlib-compressed.
+      const frame = grayPng(yield* fs.readFile(path.join(dir, name)), (d) => inflateSync(d))!;
+      greys.push(frame.pixels[y * frame.width + x]!);
+    }
+    return greys;
+  });
+
+describe.skipIf(!found)('a window whose size counts room its contents lack', () => {
+  it.live(
+    'keeps full-page screenshots’ frames off the video',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-toolbar-' });
+        const file = path.join(dir, 'session-1.webm');
+        const browser = yield* launched;
+        const page = yield* Effect.acquireRelease(
+          Effect.tryPromise(async () => {
+            const context = await browser.newContext({ viewport: VIEWPORT });
+            const page = await context.newPage();
+            // Its contents the viewport's size, as a session's are (`fitWindow`).
+            await shrink(page, VIEWPORT);
+            // A page 860 tall, white at its top and black below, scrolled to its bottom: the
+            // viewport is all black, before the recording starts too.
+            await page.setContent(
+              '<style>html,body{margin:0}div{height:60px;background:#fff}' +
+                'p{margin:0;height:800px;background:#000}</style><div></div><p></p>',
+            );
+            await page.evaluate(
+              'scrollTo(0, 60), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))',
+            );
+            return page;
+          }),
+          (page) => Effect.tryPromise(() => page.context().close()).pipe(Effect.ignore),
+        );
+        const ffmpeg = yield* findFfmpeg;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const recorder = yield* startRecorder(page, {
+              ffmpeg: ffmpeg.path!,
+              file,
+              size: VIEWPORT,
+              window: TOOLBAR,
+            });
+            // Boundary: Playwright promises. Something on the page to paint.
+            yield* Effect.tryPromise(() => page.evaluate("document.body.dataset.n = '1'"));
+            yield* recorder.ready;
+            for (let shot = 0; shot < 5; shot++) {
+              yield* Effect.sleep('150 millis');
+              yield* Effect.tryPromise(() => page.screenshot({ fullPage: true }));
+            }
+            yield* Effect.sleep('300 millis');
+            expect(yield* recorder.finish).toBeUndefined();
+          }),
+        );
+        const greys = yield* cornerOfEveryFrame(file, 10, 10);
+        expect(greys.length).toBeGreaterThan(0);
+        // Every frame shows the viewport (black), none the page's top (white).
+        expect(greys.filter((grey) => grey > 80)).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     20_000,
   );
