@@ -346,7 +346,12 @@ All code must:
   session detached after), since the frames show only what the window's contents show, and
   Chrome's headless mode on macOS leaves a toolbar's height of a window Playwright sized to the
   viewport (1280×713 frames for 1280×800). It never changes the emulated viewport; a browser
-  without the method is left as it is. When every frame is left out for its size, `ready` fails
+  without the method is left as it is. A window can stay wider than the viewport (macOS keeps one
+  at least 500 wide, wider than a phone's 402): the frames then show the whole window's contents
+  with the viewport in their top left corner, so `fitWindow` gives the window's size afterwards,
+  the screencast is asked for frames that large (at the browser's scale, `windowFrames`), and a
+  frame up to that size fits too, ffmpeg cropping the viewport out of its corner; one larger than
+  the window (the device-pixel capture's, above) still never does. When every frame is left out for its size, `ready` fails
   saying the size the browser sent and the size the video needs (`RecordingFailed`, whose
   `reason` tells that apart from no frames, an ffmpeg that could not start or encode, and a
   video that could not be written).

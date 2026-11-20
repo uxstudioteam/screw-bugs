@@ -98,48 +98,153 @@ describe.skipIf(!found)('a window that shows less than the viewport', () => {
     20_000,
   );
 
-  it.live('left as it is, makes the recorder say which frames it got and which it needs', () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-short-' });
-      const browser = yield* launched;
-      const page = yield* Effect.acquireRelease(
-        Effect.tryPromise(async () => {
-          const context = await browser.newContext({ viewport: VIEWPORT });
-          const page = await context.newPage();
-          await shrink(page, SHORT);
-          return page;
-        }),
-        (page) => Effect.tryPromise(() => page.context().close()).pipe(Effect.ignore),
+  it.live(
+    'left as it is, makes the recorder say which frames it got and which it needs',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-short-' });
+        const browser = yield* launched;
+        const page = yield* Effect.acquireRelease(
+          Effect.tryPromise(async () => {
+            const context = await browser.newContext({ viewport: VIEWPORT });
+            const page = await context.newPage();
+            await shrink(page, SHORT);
+            return page;
+          }),
+          (page) => Effect.tryPromise(() => page.context().close()).pipe(Effect.ignore),
+        );
+        const ffmpeg = yield* findFfmpeg;
+        const recorder = yield* startRecorder(page, {
+          ffmpeg: ffmpeg.path!,
+          file: path.join(dir, 'session-1.webm'),
+          size: VIEWPORT,
+        });
+        // Boundary: Playwright promises. Something on the page to paint.
+        yield* Effect.tryPromise(() => page.setContent('<h1>Short</h1>'));
+        const error = yield* recorder.ready.pipe(Effect.flip);
+        expect(error).toBeInstanceOf(RecordingFailed);
+        expect(error.reason).toBe('frames_rejected');
+        expect(error.message).toMatch(
+          /^the browser sent 1280×713 frames, but the video needs 1280×800 \(\d+ frames? left out\), so ffmpeg got none\.$/,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    // A browser, then up to `READY_TIMEOUT_MS` for frames that never fit.
+    20_000,
+  );
+});
+
+/**
+ * The colour of the pixel at `x`, `y` at the end of the video (its last frame, once the page has
+ * long been painted; its first may be the tab before), as the browser plays it.
+ * Boundary: Playwright promises.
+ */
+const playedPixel = (browser: PlaywrightBrowser, video: Uint8Array, x: number, y: number) =>
+  Effect.tryPromise(async () => {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.setContent(
+        `<video muted src="data:video/webm;base64,${Buffer.from(video).toString('base64')}"></video>`,
       );
-      const ffmpeg = yield* findFfmpeg;
-      const recorder = yield* startRecorder(page, {
-        ffmpeg: ffmpeg.path!,
-        file: path.join(dir, 'session-1.webm'),
-        size: VIEWPORT,
-      });
-      // Boundary: Playwright promises. Something on the page to paint.
-      yield* Effect.tryPromise(() => page.setContent('<h1>Short</h1>'));
-      const error = yield* recorder.ready.pipe(Effect.flip);
-      expect(error).toBeInstanceOf(RecordingFailed);
-      expect(error.reason).toBe('frames_rejected');
-      expect(error.message).toMatch(
-        /^the browser sent 1280×713 frames, but the video needs 1280×800 \(\d+ frames? left out\), so ffmpeg got none\.$/,
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      return await page.evaluate<[number, number, number]>(`(async () => {
+        const v = document.querySelector('video');
+        if (v.readyState < 2) await new Promise((done) => v.addEventListener('loadeddata', done));
+        // Drawn once a frame is decoded and shown, not before (that draws nothing).
+        const shown = new Promise((done) => v.requestVideoFrameCallback(done));
+        v.currentTime = Number.isFinite(v.duration) ? Math.max(0, v.duration - 0.05) : 1e9;
+        await shown;
+        const c = document.createElement('canvas');
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        const g = c.getContext('2d');
+        g.drawImage(v, 0, 0);
+        return [...g.getImageData(${x}, ${y}, 1, 1).data.slice(0, 3)];
+      })()`);
+    } finally {
+      await context.close();
+    }
+  });
+
+// macOS keeps a headless window at least 500 wide, wider than a phone's 402: the screencast then
+// sends the whole window's contents, the viewport in their top left corner. A window widened the
+// same way reproduces it anywhere.
+
+const PHONE = { width: 402, height: 680 };
+const WIDE = { width: 500, height: 680 };
+
+describe.skipIf(!found)('a window wider than the viewport', () => {
+  it.live(
+    'records the viewport from its corner, at its own size, not the window shrunk',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-wide-' });
+        const file = path.join(dir, 'session-1.webm');
+        const browser = yield* launched;
+        const { page, window } = yield* Effect.acquireRelease(
+          Effect.tryPromise(async () => {
+            const context = await browser.newContext({ viewport: PHONE });
+            const page = await context.newPage();
+            await shrink(page, WIDE);
+            const session = await context.newCDPSession(page);
+            const { bounds } = await session.send('Browser.getWindowForTarget');
+            await session.detach();
+            // A blue frame around the viewport, red inside it.
+            await page.setContent(
+              '<style>html,body{margin:0;height:100%;background:#c00}' +
+                'div{position:fixed;inset:0;border:8px solid #00f}</style><div></div>',
+            );
+            return { page, window: { width: bounds.width!, height: bounds.height! } };
+          }),
+          ({ page }) => Effect.tryPromise(() => page.context().close()).pipe(Effect.ignore),
+        );
+        expect(window.width).toBeGreaterThanOrEqual(WIDE.width);
+        const ffmpeg = yield* findFfmpeg;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const recorder = yield* startRecorder(page, {
+              ffmpeg: ffmpeg.path!,
+              file,
+              size: PHONE,
+              window,
+            });
+            // Boundary: Playwright promises. Something on the page to paint.
+            yield* Effect.tryPromise(() => page.evaluate("document.body.dataset.n = '1'"));
+            yield* recorder.ready;
+            yield* Effect.sleep('300 millis');
+            expect(yield* recorder.finish).toBeUndefined();
+          }),
+        );
+        const video = yield* fs.readFile(file);
+        expect(yield* playedSize(browser, video)).toEqual([PHONE.width, PHONE.height]);
+        // The viewport's right edge is its blue frame (the window's contents shrunk would put it
+        // further left, past red), and inside it is red.
+        const [r, , b] = yield* playedPixel(browser, video, PHONE.width - 3, PHONE.height / 2);
+        expect(b).toBeGreaterThan(180);
+        expect(r).toBeLessThan(80);
+        const [r2, , b2] = yield* playedPixel(browser, video, PHONE.width - 30, PHONE.height / 2);
+        expect(r2).toBeGreaterThan(150);
+        expect(b2).toBeLessThan(80);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    20_000,
   );
 });
 
 describe.skipIf(!found)("doctor's test recording", () => {
-  it.live('records a blank page as a run does, and reads the video back', () =>
-    Effect.gen(function* () {
-      const browser = yield* Browser;
-      const result = yield* browser.checkRecording;
-      expect(result).toEqual({
-        ok: true,
-        detail: 'Recorded a 1280×800 test video and played it back',
-      });
-    }).pipe(Effect.provide(BrowserPlaywright.pipe(Layer.provideMerge(NodeServices.layer)))),
+  it.live(
+    'records a blank page as a run does, and reads the video back',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* Browser;
+        const result = yield* browser.checkRecording;
+        expect(result).toEqual({
+          ok: true,
+          detail: 'Recorded a 1280×800 test video and played it back',
+        });
+      }).pipe(Effect.provide(BrowserPlaywright.pipe(Layer.provideMerge(NodeServices.layer)))),
+    20_000,
   );
 });

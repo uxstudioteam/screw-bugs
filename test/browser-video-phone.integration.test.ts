@@ -29,8 +29,10 @@ const framesOf = (file: string, fromS: number, input: ReadonlyArray<string> = []
           ...input,
           '-i',
           file,
-          // Sampled at the most frames a second it has: it has a frame only where the page changed.
-          ...`-ss ${fromS} -r ${VIDEO_FPS} -pix_fmt gray -f image2`.split(' '),
+          // Sampled at the most frames a second it has: it has a frame only where the page changed,
+          // so each is repeated until the next (`cfr`), also over a long still stretch, which an
+          // image sequence's own mode would leave out.
+          ...`-ss ${fromS} -r ${VIDEO_FPS} -fps_mode cfr -pix_fmt gray -f image2`.split(' '),
           path.join(dir, 'f%05d.png'),
         ],
         { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' },

@@ -15,6 +15,7 @@ import {
   videoSize,
 } from '../src/browser-playwright/page.js';
 import {
+  type FrameSize,
   BACKLOG_FRAMES,
   READY_TIMEOUT_MS,
   ffmpegArgs,
@@ -28,6 +29,7 @@ import {
   matroskaHeader,
   RecordingFailed,
   rejectedFramesText,
+  sizeText,
   startRecorder,
   videoProblemReason,
   videoRecording,
@@ -128,8 +130,12 @@ const cdpTab = (answer: (method: string) => Promise<unknown>) => {
  */
 const fakeVideo = (calls: Array<string>) => ({
   path: '/v/session-1.webm',
-  record: () =>
-    Effect.sync(() => calls.push('record')).pipe(
+  record: (_page: Page, size: FrameSize, window?: FrameSize) =>
+    Effect.sync(() =>
+      calls.push(
+        `record ${sizeText(size)}${window === undefined ? '' : ` from up to ${sizeText(window)}`}`,
+      ),
+    ).pipe(
       Effect.andThen(Effect.fail(new RecordingFailed({ reason: 'encoder', message: 'no ffmpeg' }))),
     ),
 });
@@ -139,9 +145,10 @@ describe("a session's window", () => {
     'is made to show the whole viewport before recording starts, and its CDP session let go',
     () =>
       Effect.gen(function* () {
+        // The window keeps room for a toolbar over its contents (macOS).
         const { browser, calls } = cdpTab(async (method) =>
           method === 'Browser.getWindowForTarget'
-            ? { windowId: 7, bounds: { width: 1280, height: 800 } }
+            ? { windowId: 7, bounds: { width: 1280, height: 887 } }
             : {},
         );
         yield* Effect.scoped(newSession(browser, 'desktop', fakeVideo(calls), false)).pipe(
@@ -151,11 +158,46 @@ describe("a session's window", () => {
           'new CDP session',
           'Browser.getWindowForTarget',
           'Browser.setContentsSize {"windowId":7,"width":1280,"height":800}',
+          'Browser.getWindowForTarget',
           'detach',
-          'record',
+          'record 1280×800 from up to 1280×887',
           'close context',
         ]);
       }),
+  );
+
+  it.effect(
+    'that stays wider than a phone gives its frames up to its size, at the browser’s scale',
+    () =>
+      Effect.gen(function* () {
+        // macOS keeps a window at least 500 wide, wider than the phone's 402.
+        let resized = false;
+        const { browser, calls } = cdpTab(async (method) => {
+          if (method === 'Browser.setContentsSize') resized = true;
+          return method === 'Browser.getWindowForTarget'
+            ? { windowId: 7, bounds: { width: 500, height: resized ? 768 : 681 } }
+            : {};
+        });
+        yield* Effect.scoped(
+          newSession(browser, 'mobile', fakeVideo(calls), false, undefined, 3),
+        ).pipe(Effect.flip);
+        expect(calls).toContain('record 1206×2042 from up to 1500×2304');
+      }),
+  );
+
+  it.effect('gives its size as it is when it cannot be resized, and none when it has none', () =>
+    Effect.gen(function* () {
+      const { page } = cdpTab(async (method) => {
+        if (method === 'Browser.setContentsSize') throw new Error('not found');
+        return { windowId: 7, bounds: { width: 500, height: 681 } };
+      });
+      expect(yield* fitWindow(page, { width: 402, height: 681 })).toEqual({
+        width: 500,
+        height: 681,
+      });
+      const { page: boundless } = cdpTab(async () => ({ windowId: 7 }));
+      expect(yield* fitWindow(boundless, { width: 402, height: 681 })).toBeUndefined();
+    }),
   );
 
   it.effect('the phone’s is its viewport in CSS pixels, not its device pixels', () =>
@@ -185,7 +227,7 @@ describe("a session's window", () => {
         'Browser.getWindowForTarget',
         'Browser.setContentsSize {"windowId":7,"width":1280,"height":800}',
         'detach',
-        'record',
+        'record 1280×800',
         'close context',
       ]);
     }),
@@ -259,6 +301,31 @@ describe('reading a frame', () => {
     expect(fits({ width: 1206, height: 2043 }, video)).toBe(false);
     expect(fits({ width: 404, height: 680 }, video)).toBe(false);
     expect(fits({ width: 200, height: 340 }, video)).toBe(false);
+  });
+
+  it('keeps larger frames from a window larger than the viewport, never larger than the window', () => {
+    // A phone at 3x in a window 500×768 (its toolbar's room included): 1500×2304 at most.
+    const video = { width: 1206, height: 2042 };
+    const window = { width: 1500, height: 2304 };
+    expect(fits({ width: 1500, height: 2043 }, video, window)).toBe(true);
+    expect(fits({ width: 1206, height: 2043 }, video, window)).toBe(true);
+    expect(fits({ width: 1500, height: 2043 }, video)).toBe(false);
+    // Still never cut short, nor larger than the window.
+    expect(fits({ width: 1500, height: 1782 }, video, window)).toBe(false);
+    expect(fits({ width: 1502, height: 2043 }, video, window)).toBe(false);
+    // In a browser at 1x, a device-pixel capture's frame is larger than the window.
+    expect(
+      fits({ width: 1206, height: 2043 }, { width: 402, height: 680 }, { width: 500, height: 768 }),
+    ).toBe(false);
+    expect(
+      fits({ width: 500, height: 681 }, { width: 402, height: 680 }, { width: 500, height: 768 }),
+    ).toBe(true);
+  });
+
+  it('puts a larger window’s frames on the video, never one larger than the window', () => {
+    const gate = frameGate({ width: 402, height: 680 }, { width: 500, height: 768 });
+    expect(gate.admit({ width: 500, height: 681 }, 1_000)).toBe(0);
+    expect(gate.admit({ width: 1206, height: 2043 }, 1_010)).toBeUndefined();
   });
 });
 

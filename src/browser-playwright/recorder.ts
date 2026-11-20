@@ -110,18 +110,25 @@ export const jpegSize = (bytes: Uint8Array): FrameSize | undefined => {
   return undefined;
 };
 
-/** Whether a frame of `frame`'s size shows the page whole in a video of `video`'s. */
-export const fits = (frame: FrameSize, video: FrameSize): boolean =>
-  frame.width <= video.width + 1 &&
-  frame.height <= video.height + 1 &&
+/**
+ * Whether a frame of `frame`'s size shows the page whole in a video of `video`'s: the video's
+ * size, a little smaller or a pixel larger; or, from a window wider or taller than the viewport
+ * (`window`, its contents at most, see `windowFrames`), up to the window's size, the viewport in
+ * its top left corner, which the video crops. A frame larger than the window (a device-pixel
+ * capture's, in a browser at 1x) is never one.
+ */
+export const fits = (frame: FrameSize, video: FrameSize, window?: FrameSize): boolean =>
+  frame.width <= Math.max(video.width + 1, window?.width ?? 0) &&
+  frame.height <= Math.max(video.height + 1, window?.height ?? 0) &&
   frame.width >= video.width - FRAME_SLACK &&
   frame.height >= video.height - FRAME_SLACK;
 
 /**
  * Which frames go on the video, and where: a frame's time on the video is its paint time (epoch
  * ms) after the first kept frame's, so the video starts at its first frame, as Playwright's does.
+ * `window` is as for `fits`.
  */
-export const frameGate = (video: FrameSize) => {
+export const frameGate = (video: FrameSize, window?: FrameSize) => {
   /** Screenshots being taken (`end` undefined) or taken, by when, in epoch ms. */
   let holds: Array<{ readonly start: number; end: number | undefined }> = [];
   let first: number | undefined;
@@ -143,7 +150,7 @@ export const frameGate = (video: FrameSize) => {
      * taken, or does not come after the last kept frame (the video's frames only go forward).
      */
     admit: (size: FrameSize | undefined, timestamp: number): number | undefined => {
-      if (size === undefined || !fits(size, video) || held(timestamp)) return undefined;
+      if (size === undefined || !fits(size, video, window) || held(timestamp)) return undefined;
       const ms = Math.round(timestamp - (first ?? timestamp));
       if (lastMs !== undefined && ms <= lastMs) return undefined;
       first ??= timestamp;
@@ -308,7 +315,8 @@ export const ffmpegArgs = (size: FrameSize, file: string): ReadonlyArray<string>
     `-b:v ${Math.round(pixelRateScale * 1000)}k -threads ${threads}`,
     `-tile-columns ${Math.ceil(Math.log2(threads))} -row-mt 1`,
     // A frame a little smaller than the video (see `FRAME_SLACK`) is padded, as Playwright does;
-    // one a pixel larger loses its odd row or column first. Cropped before it is padded: `pad` cuts
+    // one a pixel larger loses its odd row or column first, and one of a window wider or taller
+    // than the viewport (`fits`) all but the viewport in its corner. Cropped before padded: `pad` cuts
     // an odd-height 4:2:0 frame (the JPEG's) to even and pads it back, greying its last row.
     `-vf crop='min(iw,${w})':'min(ih,${h})':0:0,pad=${w}:${h}:0:0:gray`,
     '-f webm',
@@ -350,20 +358,26 @@ const ffmpegEnded = (code: number | string) =>
 
 /**
  * Records `page`'s video into `file` (a `.webm`) with the ffmpeg at `ffmpeg`, at `size` (see
- * `videoSize`). Written to a file beside it first and moved there by `finish`, so a run whose
- * process dies leaves no half-written video where a video is looked for. Fails when ffmpeg or
- * the screencast cannot start; with the scope, ffmpeg and the screencast are stopped.
+ * `videoSize`), from frames up to `window` (see `fits`). Written to a file beside it first and
+ * moved there by `finish`, so a run whose process dies leaves no half-written video where a
+ * video is looked for. Fails when ffmpeg or the screencast cannot start; with the scope, ffmpeg
+ * and the screencast are stopped.
  */
 export const startRecorder = (
   page: Page,
-  options: { readonly ffmpeg: string; readonly file: string; readonly size: FrameSize },
+  options: {
+    readonly ffmpeg: string;
+    readonly file: string;
+    readonly size: FrameSize;
+    readonly window?: FrameSize | undefined;
+  },
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
     const partial = `${options.file}.part`;
-    const gate = frameGate(options.size);
+    const gate = frameGate(options.size, options.window);
     // Bounded, so an ffmpeg that stops reading never makes frames pile up in memory.
     const queue = yield* Queue.make<Uint8Array, Cause.Done>({
       capacity: BACKLOG_FRAMES,
@@ -426,7 +440,10 @@ export const startRecorder = (
       if (ended) return;
       seen++;
       const size = jpegSize(data);
-      if (gate.first() === undefined && (size === undefined || !fits(size, options.size)))
+      if (
+        gate.first() === undefined &&
+        (size === undefined || !fits(size, options.size, options.window))
+      )
         rejected = { count: rejected.count + 1, size };
       const ms = gate.admit(size, timestamp);
       if (ms === undefined) return;
@@ -442,10 +459,14 @@ export const startRecorder = (
       Effect.tryPromise({
         // Two pixels more than the video, so the page's odd last row or column comes as it is:
         // the screencast shrinks, resampling, a frame not smaller than the size it is asked for
-        // (1206x2043 for 1206x2043, as for 1206x2042; not for 1206x2044).
+        // (1206x2043 for 1206x2043, as for 1206x2042; not for 1206x2044). From a window larger
+        // than the viewport, as large as the window, so the viewport in its corner is not shrunk.
         try: () =>
           page.screencast.start({
-            size: { width: options.size.width + 2, height: options.size.height + 2 },
+            size: {
+              width: Math.max(options.size.width, options.window?.width ?? 0) + 2,
+              height: Math.max(options.size.height, options.window?.height ?? 0) + 2,
+            },
             onFrame,
           }),
         catch: (error) =>
@@ -558,7 +579,7 @@ export const videoRecording = (video: {
     >();
     return {
       path: video.path,
-      record: (page: Page, size: FrameSize) =>
+      record: (page: Page, size: FrameSize, window?: FrameSize) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           yield* fs.makeDirectory(video.dir, { recursive: true }).pipe(
@@ -571,7 +592,12 @@ export const videoRecording = (video: {
                 }),
             ),
           );
-          return yield* startRecorder(page, { ffmpeg: video.ffmpeg, file: video.path, size });
+          return yield* startRecorder(page, {
+            ffmpeg: video.ffmpeg,
+            file: video.path,
+            size,
+            window,
+          });
         }).pipe(Effect.provideContext(platform)),
     };
   });
