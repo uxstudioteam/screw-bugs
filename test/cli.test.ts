@@ -681,7 +681,9 @@ layer(NodeServices.layer)('cli', (it) => {
       const markdown = yield* printedBy(['report', jobId, '--format', 'markdown']);
       expect(markdown.code).toBe(ExitCode.Ok);
       expect(markdown.out).toMatch(/^### ❌ screw-bugs: 1 of 2 cases passed\n/);
-      expect(markdown.out).toContain('| Says hello | ❌ Failed | Step 1 (expectText "Hi")');
+      expect(markdown.out).toContain(
+        '| Says hello | ❌ Failed | Looking for "Hi" after opening https://a.dev/',
+      );
       expect(markdown.out).toContain(`\`.screw-bugs/runs/${jobId}/report.html\``);
 
       expect(yield* exitCodeIn(root, ['report', '20990101-000000-0000', '--json'])).toBe(
@@ -769,7 +771,7 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* readText(path.join(dir, 'report.html'))).toContain('href="walkthrough.html"');
       const failed = yield* readText(file);
       expect(failed).toContain('Says hello');
-      expect(failed).toContain('Step 1 (expectText');
+      expect(failed).toContain('Looking for &quot;Hi&quot;');
 
       // It never writes the report: one that is gone stays gone.
       const report = path.join(dir, 'report.html');

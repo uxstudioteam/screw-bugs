@@ -6,6 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A case's reason now says in plain words what the step was doing, and for a check, which action
+  it came after: `Looking for "Saved" after clicking the "Save" button: The text did not appear
+  within 10 s.` instead of `Step 6 (expectText "Saved"): The text "Saved" did not appear within
+  10 s.` The report, walkthrough, live page, PR summary, `run_status` and the CLI all show it.
+  The step's number stays in the ledger (`step`) and in `run_status`'s detail line.
+
 ### Fixed
 
 - Runs on macOS with Chrome's headless mode (Chrome 158) failed before their first step with

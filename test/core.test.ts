@@ -164,7 +164,7 @@ describe('step executor', () => {
       expect(entry.status).toBe('failed');
       expect(entry.step).toBe(1);
       expect(entry.reason).toBe(
-        'Step 1 (expectText "Goodbye"): The text "Goodbye" did not appear within 5 s.',
+        'Looking for "Goodbye" after opening https://a.dev/: The text did not appear within 5 s.',
       );
       expect(log).not.toContain('press Enter');
       expect(entry.evidence).toEqual(['evidence/01/01-step1-failed.png']);
@@ -192,9 +192,7 @@ describe('step executor', () => {
       );
       expect(entry.status).toBe('failed');
       expect(entry.step).toBe(2);
-      expect(entry.reason).toBe(
-        'Step 2 (click link "Blog"): The page it opened returned HTTP 404.',
-      );
+      expect(entry.reason).toBe('Clicking the "Blog" link: The page it opened returned HTTP 404.');
       expect(entry.evidence).toEqual([
         'evidence/01/01-step1-click.png',
         'evidence/01/02-step2-click.png',
@@ -210,7 +208,7 @@ describe('step executor', () => {
       });
 
       const gone = yield* runSteps([{ action: 'click', target: { role: 'link', name: 'Gone' } }]);
-      expect(gone.reason).toBe('Step 1 (click link "Gone"): The page it opened returned HTTP 410.');
+      expect(gone.reason).toBe('Clicking the "Gone" link: The page it opened returned HTTP 410.');
     }),
   );
 
@@ -335,7 +333,7 @@ describe('step executor', () => {
         expect(entry).toMatchObject({
           status: 'blocked',
           step: 1,
-          reason: `Step 1 (goto ${url}): Refused to open a ${scheme} URL; only http and https pages are tested.`,
+          reason: `Opening ${url}: Refused to open a ${scheme} URL; only http and https pages are tested.`,
         });
         expect(log.some((line) => line.startsWith(`goto ${url}`))).toBe(false);
         expect(shots()).toEqual(['screenshot /run/evidence/01/01-step1-blocked.png']);
@@ -345,7 +343,7 @@ describe('step executor', () => {
       log.length = 0;
       const link = yield* opened([{ action: 'click', target: { role: 'link', name: 'Secrets' } }]);
       expect(link.reason).toBe(
-        'Step 1 (click link "Secrets"): It links to a file: URL, so it was not clicked; only http and https pages are tested.',
+        'Clicking the "Secrets" link: It links to a file: URL, so it was not clicked; only http and https pages are tested.',
       );
       expect(log).not.toContain('click link "Secrets"');
       const script = yield* opened([{ action: 'click', target: { role: 'link', name: 'Script' } }]);
@@ -362,7 +360,7 @@ describe('step executor', () => {
         status: 'blocked',
         step: 1,
         reason:
-          'Step 1 (click button "Local"): The page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+          'Clicking the "Local" button: The page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
         evidence: ['evidence/01/01-step1-click.png'],
       });
       expect(button.facts).toBeUndefined();
@@ -386,7 +384,7 @@ describe('step executor', () => {
       expect(entry).toMatchObject({
         status: 'failed',
         step: 1,
-        reason: 'Step 1 (click link "Slow"): The page it opened returned HTTP 404.',
+        reason: 'Clicking the "Slow" link: The page it opened returned HTTP 404.',
         evidence: ['evidence/01/01-step1-click.png', 'evidence/01/02-step1-failed.png'],
       });
       // Settled before the next step, which never ran.
@@ -408,8 +406,7 @@ describe('step executor', () => {
       expect(stuck).toMatchObject({
         status: 'blocked',
         step: 1,
-        reason:
-          'Step 1 (click link "Stuck"): The page it opened did not finish loading within 15 s.',
+        reason: 'Clicking the "Stuck" link: The page it opened did not finish loading within 15 s.',
       });
 
       // One that starts while an expectation waits is that step's, though it did not cause it.
@@ -421,7 +418,7 @@ describe('step executor', () => {
         status: 'failed',
         step: 1,
         reason:
-          'Step 1 (expectText "Later"): A page load that started during this step returned HTTP 410.',
+          'Looking for "Later" after opening https://a.dev/: A page load that started during this step returned HTTP 410.',
       });
       expect(later.evidence.at(-1)).toBe('evidence/01/02-step1-failed.png');
 
@@ -434,7 +431,7 @@ describe('step executor', () => {
         status: 'blocked',
         step: 1,
         reason:
-          'Step 1 (click link "Pop dead"): The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
+          'Clicking the "Pop dead" link: The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
       });
     }),
   );
@@ -450,7 +447,7 @@ describe('step executor', () => {
         status: 'failed',
         step: 2,
         reason:
-          'Step 2 (click link "Pop"): The page it opened in a new tab or window returned HTTP 404.',
+          'Clicking the "Pop" link: The page it opened in a new tab or window returned HTTP 404.',
       });
     }),
   );
@@ -469,7 +466,7 @@ describe('step executor', () => {
         status: 'blocked',
         step: 1,
         reason:
-          'Step 1 (click button "Frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+          'Clicking the "Frame" button: A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
         evidence: ['evidence/01/01-step1-click.png'],
       });
       // Only the screenshot from before the click, when the frame was not off the web yet.
@@ -509,7 +506,7 @@ describe('step executor', () => {
       ]);
       expect(entry.status).toBe('blocked');
       expect(entry.step).toBe(2);
-      expect(entry.reason).toMatch(/^Step 2 \(click text "Nowhere"\)/);
+      expect(entry.reason).toMatch(/^Clicking "Nowhere": /);
     }),
   );
 
@@ -691,7 +688,7 @@ describe('upload, reload and timeoutMs', () => {
       );
       expect(none.status).toBe('blocked');
       expect(none.reason).toBe(
-        'Step 1 (upload resume.pdf to label "Nope"): No file input or file chooser for label "Nope" within 5 s.',
+        'Uploading resume.pdf to the "Nope" field: No file input or file chooser for label "Nope" within 5 s.',
       );
       const many = yield* run(
         [
@@ -731,7 +728,7 @@ describe('upload, reload and timeoutMs', () => {
       expect(log).toContain('reload');
       const broken = yield* run([{ action: 'reload' }], [], { ...uploadSite, reloadStatus: 500 });
       expect(broken.status).toBe('failed');
-      expect(broken.reason).toBe('Step 1 (reload): The page returned HTTP 500.');
+      expect(broken.reason).toBe('Reloading the page: The page returned HTTP 500.');
     }),
   );
 
@@ -773,7 +770,7 @@ describe('upload, reload and timeoutMs', () => {
       );
       const failed = yield* run([{ action: 'expectText', text: 'Never', timeoutMs: 10_000 }], []);
       expect(failed.reason).toBe(
-        'Step 1 (expectText "Never"): The text "Never" did not appear within 10 s.',
+        'Looking for "Never" after opening https://a.dev/: The text did not appear within 10 s.',
       );
     }),
   );
@@ -889,12 +886,12 @@ describe('frames, waitFor and scroll', () => {
         { action: 'expectText', text: 'Bye', frame: preview, timeoutMs: 2_000 },
       ]);
       expect(missing.reason).toBe(
-        'Step 1 (expectText "Bye" in iframe css "iframe.preview"): The text "Bye" did not appear in iframe css "iframe.preview" within 2 s.',
+        'Looking for "Bye" in iframe css "iframe.preview" after opening https://a.dev/: The text did not appear within 2 s.',
       );
       const blocked = yield* run([{ action: 'click', target: { frame: preview, text: 'Nope' } }]);
       expect(blocked.status).toBe('blocked');
       expect(blocked.reason).toBe(
-        'Step 1 (click text "Nope" in iframe css "iframe.preview"): No visible element matched text "Nope" in iframe css "iframe.preview".',
+        'Clicking "Nope" in iframe css "iframe.preview": No visible element matched text "Nope" in iframe css "iframe.preview".',
       );
     }),
   );
@@ -979,7 +976,7 @@ describe('frames, waitFor and scroll', () => {
       // One that is not there blocks the case.
       const missing = yield* runSteps([{ action: 'hover', target: { text: 'Nowhere' } }]);
       expect(missing.status).toBe('blocked');
-      expect(missing.reason).toContain('Step 1 (hover text "Nowhere")');
+      expect(missing.reason).toContain('Hovering over "Nowhere"');
       expect(missing.shots?.some((s) => s.name === 'step1-hover')).toBe(false);
     }),
   );
@@ -1055,7 +1052,7 @@ describe('frames, waitFor and scroll', () => {
         caseOptions(),
       );
       expect(entry.reason).toBe(
-        'Step 1 (waitFor css ".never" to be visible): No element matching css ".never" became visible within 5 s; 2 are in the page, but display: none on div.menu.',
+        'Waiting for the element .never to show after opening https://a.dev/: No element matching css ".never" became visible within 5 s; 2 are in the page, but display: none on div.menu.',
       );
     }),
   );
@@ -1089,9 +1086,7 @@ describe('frames, waitFor and scroll', () => {
       ]);
       const blocked = yield* run([{ action: 'scroll', target: { text: 'Nope' } }]);
       expect(blocked.status).toBe('blocked');
-      expect(blocked.reason).toBe(
-        'Step 1 (scroll to text "Nope"): No visible element matched text "Nope".',
-      );
+      expect(blocked.reason).toBe('Scrolling to "Nope": No visible element matched text "Nope".');
     }),
   );
 
@@ -1146,49 +1141,55 @@ describe('frames, waitFor and scroll', () => {
 
     it('keeps the reason with its hint within what run_status shows', () => {
       const hint = 'it is in an iframe: add "frame":{"css":"iframe.preview"}';
+      const looking = 'Looking for "Get in touch"';
+      const after = `${looking} after pressing Enter`;
       expect(
-        withHint(
-          'Step 4 (expectText "Get in touch")',
-          'The text "Get in touch" did not appear within 5 s.',
-          'Not found within 5 s',
-          [hint],
-        ),
+        withHint([after, looking], 'The text did not appear within 5 s.', 'Not found within 5 s', [
+          hint,
+        ]),
       ).toBe(
-        'Step 4 (expectText "Get in touch"): The text "Get in touch" did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
+        'Looking for "Get in touch" after pressing Enter: The text did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
       );
       // Too long with the whole message: the short one.
       const click = withHint(
-        'Step 2 (click text "Get in touch")',
+        ['Clicking "Get in touch"'],
         'No visible element matched text "Get in touch" within 5 s.',
         'Not found within 5 s',
         [`${hint} to the target`],
       );
       expect(click).toBe(
-        'Step 2 (click text "Get in touch"): Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+        'Clicking "Get in touch": Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
       );
       expect(click.length).toBeLessThanOrEqual(REASON_MAX);
-      // Two frames named do not fit even so: one is.
+      // Two frames named do not fit with the action before: that is left out, not a frame.
       const two =
         'it is in 2 iframes: add "frame":{"css":"iframe.preview"} or "frame":{"css":"iframe.preview-2"}';
       const one = 'it is in 2 iframes: add "frame":{"css":"iframe.preview"} (1 more not named)';
       expect(
+        withHint([after, looking], 'The text did not appear within 5 s.', 'Not found within 5 s', [
+          two,
+          one,
+        ]),
+      ).toBe(`Looking for "Get in touch": Not found within 5 s; ${two}.`);
+      // Not even without it: one frame is named.
+      expect(
         withHint(
-          'Step 4 (expectText "Get in touch")',
-          'The text "Get in touch" did not appear within 5 s.',
+          [`Looking for "Get in touch with the team"`],
+          'The text did not appear within 5 s.',
           'Not found within 5 s',
           [two, one],
         ),
-      ).toBe(`Step 4 (expectText "Get in touch"): Not found within 5 s; ${one}.`);
-      // Too long even so: the label is cut, the hint stays whole.
+      ).toBe(`Looking for "Get in touch with the team": Not found within 5 s; ${one}.`);
+      // Too long even so: the head is cut at a word, the hint stays whole.
       const text = 'A very long heading that someone copied whole from the page';
       const cut = withHint(
-        `Step 3 (expectText "${text}")`,
-        `The text "${text}" did not appear within 5 s.`,
+        [`Looking for "${text}" after opening https://a.dev/`, `Looking for "${text}"`],
+        `The text did not appear within 5 s.`,
         'Not found within 5 s',
         [hint],
       );
       expect(cut).toBe(
-        `Step 3 (expectText "A very long heading that someone copied whole…): Not found within 5 s; ${hint}.`,
+        `Looking for "A very long heading that someone copied whole from the…: Not found within 5 s; ${hint}.`,
       );
       expect(cut.length).toBeLessThanOrEqual(REASON_MAX);
       expect(cut.endsWith(`; ${hint}.`)).toBe(true);
@@ -1212,21 +1213,21 @@ describe('frames, waitFor and scroll', () => {
           runCase(page, { id: 'c', title: 'C', steps }, caseOptions());
         const text = yield* run([{ action: 'expectText', text: 'Get in touch' }]);
         expect(text.reason).toBe(
-          'Step 1 (expectText "Get in touch"): The text "Get in touch" did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
+          'Looking for "Get in touch" after opening https://a.dev/: The text did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"}.',
         );
         const click = yield* run([{ action: 'click', target: { text: 'Send' } }]);
         expect(click.status).toBe('blocked');
         expect(click.reason).toBe(
-          'Step 1 (click text "Send"): No visible element matched text "Send"; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+          'Clicking "Send": No visible element matched text "Send"; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
         );
         // Too long whole: in fewer words, so the hint is not cut where reasons are.
         const waited = yield* run([{ action: 'waitFor', target: { text: 'Send' } }]);
         expect(waited.reason).toBe(
-          'Step 1 (waitFor text "Send" to be visible): Not visible within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
+          'Waiting for "Send" to show: Not visible within 5 s; it is in an iframe: add "frame":{"css":"iframe.preview"} to the target.',
         );
         const framed = yield* run([{ action: 'expectText', text: 'Welcome', frame: preview }]);
         expect(framed.reason).toBe(
-          'Step 1 (expectText "Welcome" in iframe css "iframe.preview"): Not found within 5 s; it is not in that iframe but in the page itself: remove "frame".',
+          'Looking for "Welcome" in iframe css "iframe.preview": Not found within 5 s; it is not in that iframe but in the page itself: remove "frame".',
         );
         expect(log.filter((line) => line.startsWith('findElsewhere'))).toEqual([
           'findElsewhere text "Get in touch"',
@@ -1238,7 +1239,7 @@ describe('frames, waitFor and scroll', () => {
         // Nowhere else: the reason stays as it was.
         const nowhere = yield* run([{ action: 'expectText', text: 'Bye' }]);
         expect(nowhere.reason).toBe(
-          'Step 1 (expectText "Bye"): The text "Bye" did not appear within 5 s.',
+          'Looking for "Bye" after opening https://a.dev/: The text did not appear within 5 s.',
         );
         // A case that passes, an element still there and a step that failed for another reason
         // never look.
@@ -2017,7 +2018,7 @@ layer(NodeServices.layer)('Engine', (it) => {
           ['after', 'blocked'],
         ]);
         expect(ledger.cases[1]?.reason).toBe(
-          'Step 1 (expectText "Welcome"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+          'Looking for "Welcome": A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
         );
         const crashed = yield* engine.startRun({
           version: 1,
@@ -2528,10 +2529,10 @@ describe('images and links', () => {
         reasons.push(entry.reason);
       }
       expect(reasons).toEqual([
-        'Step 1 (expectLink link "Twitter" contains "linkedin.com/in/"): The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".',
-        'Step 1 (expectLink link "LinkedIn" is "https://linkedin.com/in/ada"): The link goes to https://www.linkedin.com/in/ada, not https://linkedin.com/in/ada.',
-        'Step 1 (expectLink css ".tagline" contains "linkedin.com"): The element matching css ".tagline" is not a link: neither it nor an element around it has an address.',
-        'Step 1 (expectLink link "GitHub" contains "github.com"): No visible element matched link "GitHub".',
+        'Checking that the "Twitter" link links to "linkedin.com/in/" after opening https://a.dev/: The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".',
+        'Checking that the "LinkedIn" link links exactly to "https://linkedin.com/in/ada" after opening https://a.dev/: The link goes to https://www.linkedin.com/in/ada, not https://linkedin.com/in/ada.',
+        'Checking that the element .tagline links to "linkedin.com" after opening https://a.dev/: The element matching css ".tagline" is not a link: neither it nor an element around it has an address.',
+        'Checking that the "GitHub" link links to "github.com" after opening https://a.dev/: No visible element matched link "GitHub".',
       ]);
     }),
   );
@@ -2592,10 +2593,10 @@ describe('expectNoText', () => {
         reasons.push(entry.reason);
       }
       expect(reasons).toEqual([
-        'Step 1 (expectNoText "Lorem"): "Lorem" is on the page (text "Lorem").',
-        'Step 1 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).',
-        'Step 1 (expectNoText "Globex"): "Globex" is on the page, in iframe css "iframe.preview" (ARIA label "Globex Corporation").',
-        'Step 1 (expectNoText "Acme" in css ".clients"): "Acme" is in that element (image alt "Acme logo" in .clients).',
+        'Checking that "Lorem" is not shown after opening https://a.dev/: "Lorem" is on the page (text "Lorem").',
+        'Checking that "Acme" is not shown after opening https://a.dev/: "Acme" is on the page (image alt "Acme logo" in .clients).',
+        'Checking that "Globex" is not shown after opening https://a.dev/: "Globex" is on the page, in iframe css "iframe.preview" (ARIA label "Globex Corporation").',
+        'Checking that "Acme" is not shown in the element .clients after opening https://a.dev/: "Acme" is in that element (image alt "Acme logo" in .clients).',
       ]);
     }),
   );
@@ -2605,14 +2606,14 @@ describe('expectNoText', () => {
       const blank = yield* run([{ action: 'expectNoText', text: 'Acme' }], [], { blank: true });
       expect([blank.status, blank.reason]).toEqual([
         'blocked',
-        'Step 1 (expectNoText "Acme"): Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.',
+        'Checking that "Acme" is not shown after opening https://a.dev/: Nothing showed on the page within 5 s, so there was nothing to look for "Acme" in.',
       ]);
       const missing = yield* run([
         { action: 'expectNoText', text: 'Acme', target: { css: '.partners' } },
       ]);
       expect([missing.status, missing.reason]).toEqual([
         'blocked',
-        'Step 1 (expectNoText "Acme" in css ".partners"): No visible element matched css ".partners".',
+        'Checking that "Acme" is not shown in the element .partners after opening https://a.dev/: No visible element matched css ".partners".',
       ]);
       // An absence is never told from a look that could not see everything.
       const partial = yield* run([{ action: 'expectNoText', text: 'Acme' }], [], {
@@ -2620,7 +2621,7 @@ describe('expectNoText', () => {
       });
       expect([partial.status, partial.reason]).toEqual([
         'blocked',
-        'Step 1 (expectNoText "Acme"): Not everything could be looked at (1 frame in the page could not be read), so it cannot be told that "Acme" is not there.',
+        'Checking that "Acme" is not shown after opening https://a.dev/: Not everything could be looked at (1 frame in the page could not be read), so it cannot be told that "Acme" is not there.',
       ]);
     }),
   );

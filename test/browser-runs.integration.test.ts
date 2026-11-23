@@ -97,11 +97,11 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['script-file', 'passed'],
           ]);
           expect(byId['goto-file']?.reason).toBe(
-            'Step 1 (goto file:///etc/hostname): Refused to open a file: URL; only http and https pages are tested.',
+            'Opening file:///etc/hostname: Refused to open a file: URL; only http and https pages are tested.',
           );
           expect(byId['goto-data']?.reason).toContain('Refused to open a data: URL');
           expect(byId['link-file']?.reason).toBe(
-            'Step 2 (click link "Hostname"): It links to a file: URL, so it was not clicked; only http and https pages are tested.',
+            'Clicking the "Hostname" link: It links to a file: URL, so it was not clicked; only http and https pages are tested.',
           );
           expect(byId['link-data']?.reason).toContain('It links to a data: URL');
           expect(byId['link-script']?.reason).toContain('It links to a javascript: URL');
@@ -267,18 +267,20 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['reload-error', 'failed'],
           ]);
           expect(byId['chooser-too-many']?.reason).toBe(
-            'Step 2 (upload resume.pdf, photo.png to button "Choose file"): The file chooser that button "Choose file" opens takes one file, but 2 were given.',
+            'Uploading resume.pdf, photo.png to the "Choose file" button: The file chooser that button "Choose file" opens takes one file, but 2 were given.',
           );
           expect(byId['input-too-many']?.reason).toBe(
-            'Step 2 (upload resume.pdf, photo.png to label "Photo"): The file input for label "Photo" takes one file, but 2 were given.',
+            'Uploading resume.pdf, photo.png to the "Photo" field: The file input for label "Photo" takes one file, but 2 were given.',
           );
           expect(byId['no-input']?.reason).toBe(
-            'Step 2 (upload resume.pdf to button "Nothing"): No file input or file chooser for button "Nothing" within 1 s.',
+            'Uploading resume.pdf to the "Nothing" button: No file input or file chooser for button "Nothing" within 1 s.',
           );
           expect(byId['slow-default']?.reason).toBe(
-            'Step 2 (expectText "Ready"): The text "Ready" did not appear within 5 s.',
+            'Looking for "Ready" after opening /slow-ready: The text did not appear within 5 s.',
           );
-          expect(byId['reload-error']?.reason).toBe('Step 2 (reload): The page returned HTTP 500.');
+          expect(byId['reload-error']?.reason).toBe(
+            'Reloading the page: The page returned HTTP 500.',
+          );
           // Names and sizes, never contents; and a screenshot after the upload.
           expect(byId['hidden-input']?.steps?.find((s) => s.index === 2)?.files).toEqual([
             { name: 'resume.pdf', size: 15 },
@@ -409,13 +411,11 @@ describe.skipIf(!found)('a real run in a real browser', () => {
           const reason = (id: string) => ledger.cases.find((c) => c.id === id)?.reason;
           expect(reason('missing')).toContain('HTTP 404');
           expect(reason('broken-link')).toBe(
-            'Step 2 (click link "Broken"): The page it opened returned HTTP 404.',
+            'Clicking the "Broken" link: The page it opened returned HTTP 404.',
           );
           for (const id of ['redirect', 'slow'])
-            expect(reason(id)).toMatch(/^Step 2 \(click link .*HTTP 404\.$/);
-          expect(reason('enter')).toBe(
-            'Step 3 (press Enter): The page it opened returned HTTP 404.',
-          );
+            expect(reason(id)).toMatch(/^Clicking the "(Moved|Slow)" link: .*HTTP 404\.$/);
+          expect(reason('enter')).toBe('Pressing Enter: The page it opened returned HTTP 404.');
           expect(reason('no-button')).toContain('No visible element matched text');
 
           const dir = path.join(root, '.screw-bugs', 'runs', jobId);
