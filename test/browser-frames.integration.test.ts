@@ -140,7 +140,7 @@ describe.skipIf(!found)('frames and pages in a real browser', () => {
             [
               'restyle-slow',
               'failed',
-              'Waiting for the element iframe.preview--restyling to leave the page after clicking the "Template B" button: An element matching css "iframe.preview--restyling" was still in the page after 0.3 s.',
+              'Waiting for the element iframe.preview--restyling to leave the page: An element matching css "iframe.preview--restyling" was still in the page after 0.3 s.',
             ],
             [
               'scroll',
@@ -544,12 +544,12 @@ describe.skipIf(!found)('frames and pages in a real browser', () => {
             [
               'wrong',
               'failed',
-              `Checking that the "LinkedIn" link links to "twitter.com" after opening ${url}media: The link goes to https://www.linkedin.com/in/ada, which does not contain "twitter.com".`,
+              `Checking that the "LinkedIn" link links to "twitter.com": The link goes to https://www.linkedin.com/in/ada, which does not contain "twitter.com".`,
             ],
             [
               'not-link',
               'failed',
-              `Checking that the "Ada Lovelace" heading links to "ada" after opening ${url}media: The element matching heading "Ada Lovelace" is not a link: neither it nor an element around it has an address.`,
+              `Checking that the "Ada Lovelace" heading links to "ada": The element matching heading "Ada Lovelace" is not a link: neither it nor an element around it has an address.`,
             ],
           ]);
           // The facts list what the page shows: logos by alt text and source, social links.
