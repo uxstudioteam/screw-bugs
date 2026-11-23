@@ -75,44 +75,44 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'logo',
               'failed',
-              'Step 2 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).',
+              'Checking that "Acme" is not shown after opening /absence: "Acme" is on the page (image alt "Acme logo" in .clients).',
             ],
             [
               'svg',
               'failed',
-              'Step 1 (expectNoText "globex"): "globex" is on the page (image alt "Globex" in .clients).',
+              'Checking that "globex" is not shown: "globex" is on the page (image alt "Globex" in .clients).',
             ],
             [
               'tagline',
               'failed',
-              'Step 1 (expectNoText "Initech"): "Initech" is on the page (text "Trusted by Initech" in .tagline).',
+              'Checking that "Initech" is not shown: "Initech" is on the page (text "Trusted by Initech" in .tagline).',
             ],
             [
               'in-frame',
               'failed',
-              'Step 1 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").',
+              'Checking that "Hooli" is not shown: "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").',
             ],
             [
               'frame',
               'failed',
-              'Step 1 (expectNoText "Hooli" in iframe css "iframe.preview"): "Hooli" is in that frame (image alt "Hooli").',
+              'Checking that "Hooli" is not shown in iframe css "iframe.preview": "Hooli" is in that frame (image alt "Hooli").',
             ],
             ['scoped', 'passed', undefined],
             ['nowhere', 'passed', undefined],
             [
               'late',
               'failed',
-              'Step 2 (expectNoText "Late sample"): "Late sample" is on the page (text "Ready Late sample").',
+              'Checking that "Late sample" is not shown after opening /late-text: "Late sample" is on the page (text "Ready Late sample").',
             ],
             [
               'slow',
               'failed',
-              'Step 2 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo").',
+              'Checking that "Acme" is not shown after opening /slow-render: "Acme" is on the page (image alt "Acme logo").',
             ],
             [
               'blank',
               'blocked',
-              'Step 2 (expectNoText "Acme"): Nothing showed on the page within 0.5 s, so there was nothing to look for "Acme" in.',
+              'Checking that "Acme" is not shown after opening /blank: Nothing showed on the page within 0.5 s, so there was nothing to look for "Acme" in.',
             ],
           ]);
           // A pass watches for a second, and no longer.
@@ -216,27 +216,27 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'ninth',
               'failed',
-              'Step 2 (expectNoText "Sample client"): "Sample client" is on the page, in iframe css "iframe.f9" (text "Sample client").',
+              'Checking that "Sample client" is not shown after opening /nine-frames: "Sample client" is on the page, in iframe css "iframe.f9" (text "Sample client").',
             ],
             [
               'too-many',
               'blocked',
-              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the page shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown after opening /many-frames: Not everything could be looked at (the page shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
             ],
             [
               'late',
               'failed',
-              'Step 2 (expectNoText "Late client"): "Late client" is on the page, in iframe css "iframe.late" (text "Late client").',
+              'Checking that "Late client" is not shown after opening /late-frame: "Late client" is on the page, in iframe css "iframe.late" (text "Late client").',
             ],
             [
               'empty',
               'blocked',
-              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.empty" showed nothing within 0.5 s), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown after opening /empty-frame: Not everything could be looked at (the frame iframe css "iframe.empty" showed nothing within 0.5 s), so it cannot be told that "Sample" is not there.',
             ],
             [
               'unreadable',
               'blocked',
-              'Step 2 (expectNoText "Sample"): Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown after opening /broken-frame: Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
             ],
             // 1×1 frames that stay empty or cannot be read, and a blank one, do not block.
             ['tiny-and-blank', 'passed', undefined],
@@ -244,51 +244,51 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'pixel-text',
               'failed',
-              'Step 2 (expectNoText "Sample tracker"): "Sample tracker" is on the page, in iframe css "iframe.pixel" (text "Sample tracker").',
+              'Checking that "Sample tracker" is not shown after opening /pixel-text: "Sample tracker" is on the page, in iframe css "iframe.pixel" (text "Sample tracker").',
             ],
             [
               'thin',
               'failed',
-              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page, in iframe css "iframe.thin" (text "Forbidden").',
+              'Checking that "Forbidden" is not shown after opening /thin-frame: "Forbidden" is on the page, in iframe css "iframe.thin" (text "Forbidden").',
             ],
             // A blank frame is watched for the whole wait, not only the 1 s watch.
             [
               'written',
               'failed',
-              'Step 2 (expectNoText "Sample written"): "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
+              'Checking that "Sample written" is not shown after opening /written-late: "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
             ],
             // The 21 frames elsewhere on the page do not count for a check of one section.
             ['scoped', 'passed', undefined],
             [
               'shadow-text',
               'failed',
-              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page (text "Forbidden").',
+              'Checking that "Forbidden" is not shown after opening /shadow: "Forbidden" is on the page (text "Forbidden").',
             ],
             [
               'shadow-alt',
               'failed',
-              'Step 2 (expectNoText "Shadow logo"): "Shadow logo" is on the page (image alt "Shadow logo").',
+              'Checking that "Shadow logo" is not shown after opening /shadow: "Shadow logo" is on the page (image alt "Shadow logo").',
             ],
             [
               'slotted',
               'failed',
-              'Step 2 (expectNoText "Slotted sample"): "Slotted sample" is on the page (text "Slotted sample" in .card).',
+              'Checking that "Slotted sample" is not shown after opening /shadow: "Slotted sample" is on the page (text "Slotted sample" in .card).',
             ],
             [
               'shadow-frame',
               'failed',
-              'Step 2 (expectNoText "Shadow frame text"): "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
+              'Checking that "Shadow frame text" is not shown after opening /shadow: "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
             ],
             // A closed shadow root is read through CDP, whatever light content its host has.
             [
               'closed',
               'failed',
-              'Step 2 (expectNoText "Forbidden"): "Forbidden" is on the page (text "Forbidden").',
+              'Checking that "Forbidden" is not shown after opening /closed: "Forbidden" is on the page (text "Forbidden").',
             ],
             [
               'closed-frame',
               'failed',
-              'Step 2 (expectNoText "Framed secret"): "Framed secret" is on the page, in iframe css "iframe.chat" (text "Framed secret").',
+              'Checking that "Framed secret" is not shown after opening /closed: "Framed secret" is on the page, in iframe css "iframe.chat" (text "Framed secret").',
             ],
             ['closed-scoped', 'passed', undefined],
             ['closed-faded', 'passed', undefined],
@@ -298,25 +298,25 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'closed-flash',
               'failed',
-              'Step 2 (expectNoText "Flash secret"): "Flash secret" is on the page (text "Flash secret").',
+              'Checking that "Flash secret" is not shown after opening /closed-flash: "Flash secret" is on the page (text "Flash secret").',
             ],
             // A frame slotted into the section looked in is inside it.
             [
               'slotted-frame',
               'failed',
-              'Step 2 (expectNoText "Slotted frame text" in css "section.inner"): "Slotted frame text" is in that element (text "Slotted frame text").',
+              'Checking that "Slotted frame text" is not shown in the element section.inner after opening /slotted-frame: "Slotted frame text" is in that element (text "Slotted frame text").',
             ],
             // aria-labelledby is read, in the page and in shadow roots, and breaks nothing.
             ['labelled', 'passed', undefined],
             [
               'labelled-hidden',
               'failed',
-              'Step 2 (expectNoText "Hidden name"): "Hidden name" is on the page (ARIA label "Hidden name").',
+              'Checking that "Hidden name" is not shown after opening /labelled: "Hidden name" is on the page (ARIA label "Hidden name").',
             ],
             [
               'labelled-shadow',
               'failed',
-              'Step 2 (expectNoText "Shadow name"): "Shadow name" is on the page (ARIA label "Shadow name").',
+              'Checking that "Shadow name" is not shown after opening /labelled: "Shadow name" is on the page (ARIA label "Shadow name").',
             ],
             // Opacity follows the composed tree: a transparent host, a transparent slot.
             ['faded-frame', 'passed', undefined],
@@ -326,18 +326,18 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'inside',
               'blocked',
-              'Step 2 (expectNoText "Sample" in css "section.gallery"): Not everything could be looked at (where it looks shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown in the element section.gallery after opening /frames-inside: Not everything could be looked at (where it looks shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
             ],
             ['shadow-seen', 'passed', undefined],
             [
               'own-label',
               'failed',
-              'Step 2 (expectNoText "Forbidden" in button): "Forbidden" is in that element (ARIA label "Forbidden").',
+              'Checking that "Forbidden" is not shown in a button after opening /roots: "Forbidden" is in that element (ARIA label "Forbidden").',
             ],
             [
               'own-alt',
               'failed',
-              'Step 2 (expectNoText "Acme" in css "img.logo"): "Acme" is in that element (image alt "Acme logo").',
+              'Checking that "Acme" is not shown in the element img.logo after opening /roots: "Acme" is in that element (image alt "Acme logo").',
             ],
             ['image-root', 'passed', undefined],
             ['transparent', 'passed', undefined],

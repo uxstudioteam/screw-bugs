@@ -146,7 +146,7 @@ evidence.json`). Then the paths:
 
 ```text
 Job 20261029-104857-3f9a01c2 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified; watch it step by step in walkthrough.html (the URL below).
-- blog-link (failed): Step 2 (click link "Blog"): The page it opened returned HTTP 404.
+- blog-link (failed): Clicking the "Blog" link: The page it opened returned HTTP 404.
   step 2 at 5400 ms; shots 02-01 02-02; timecodes 5000 5100 5400 6300; url http://localhost:3000/blog; http 404 http://localhost:3000/blog; text "Not found"
 - home (passed)
   shots 01-01; timecodes 0 120 4900
@@ -432,8 +432,8 @@ second, so text that shows a moment late still counts. It passes only when every
 second read everything it had to. The reason says where it was found:
 
 ```text
-Step 3 (expectNoText "Acme"): "Acme" is on the page (image alt "Acme logo" in .clients).
-Step 4 (expectNoText "Hooli"): "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").
+Checking that "Acme" is not shown after opening /about: "Acme" is on the page (image alt "Acme logo" in .clients).
+Checking that "Hooli" is not shown: "Hooli" is on the page, in iframe css "iframe.preview" (image alt "Hooli").
 ```
 
 A page (or frame, or target) that shows nothing at all within the wait blocks the case
@@ -530,7 +530,7 @@ name (or, for a step with `frame`, in the page itself or in another frame), the 
 to change, in the form a step takes it:
 
 ```text
-Step 4 (expectText "Get in touch"): Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe[title='Portfolio preview']"}.
+Looking for "Get in touch" after clicking "Contact": Not found within 5 s; it is in an iframe: add "frame":{"css":"iframe[title='Portfolio preview']"}.
 ```
 
 The frame is named as a person would: by its ID, test ID, name, title or ARIA label, else by a
@@ -693,7 +693,7 @@ started, or the `timeoutMs` of its step), then judges every page load since the 
 started:
 
 - An HTTP error status (400 or above) fails that step, such as
-  `Step 2 (click link "Blog"): The page it opened returned HTTP 404.` A redirect counts by the page
+  `Clicking the "Blog" link: The page it opened returned HTTP 404.` A redirect counts by the page
   it ends at.
 - A page that could not be loaded at all blocks it
   (`The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.`),

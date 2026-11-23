@@ -92,16 +92,16 @@ describe.skipIf(!found)('page loads in a real browser', () => {
             ['file-frame', 'passed'],
           ]);
           expect(byId['late']?.reason).toBe(
-            'Step 2 (click button "Late"): The page it opened returned HTTP 404.',
+            'Clicking the "Late" button: The page it opened returned HTTP 404.',
           );
           expect(byId['late']?.evidence.some((file) => file.includes('after'))).toBe(false);
           expect(byId['broken-tab']?.reason).toBe(
-            'Step 2 (click link "Broken tab"): The page it opened in a new tab or window returned HTTP 404.',
+            'Clicking the "Broken tab" link: The page it opened in a new tab or window returned HTTP 404.',
           );
           expect(byId['data-frame']).toMatchObject({
             step: 2,
             reason:
-              'Step 2 (click button "Data frame"): A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
+              'Clicking the "Data frame" button: A frame in the page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
             // Only the page before the click, when the frame was still on the web.
             evidence: ['evidence/06/01-step2-click.png'],
           });
@@ -149,7 +149,7 @@ describe.skipIf(!found)('page loads in a real browser', () => {
             [
               'blocked',
               2,
-              'Step 2 (click link "Hang"): The page it opened did not finish loading within 15 s.',
+              'Clicking the "Hang" link: The page it opened did not finish loading within 15 s.',
             ],
           ]);
 
@@ -218,22 +218,22 @@ describe.skipIf(!found)('page loads in a real browser', () => {
             [
               'disabled',
               'blocked',
-              'Step 2 (click button "Go"): The element was found but could not be clicked within 5 s.',
+              'Clicking the "Go" button: The element was found but could not be clicked within 5 s.',
             ],
             [
               'popup-late',
               'failed',
-              'Step 3 (expectText "Ready"): A page load in a new tab or window that started during this step returned HTTP 404.',
+              'Looking for "Ready" after clicking the "Open" button: A page load in a new tab or window that started during this step returned HTTP 404.',
             ],
             [
               'unsafe-port',
               'blocked',
-              'Step 2 (click button "Unsafe port"): The page it opened in a new tab or window could not be loaded: net::ERR_UNSAFE_PORT.',
+              'Clicking the "Unsafe port" button: The page it opened in a new tab or window could not be loaded: net::ERR_UNSAFE_PORT.',
             ],
             [
               'closed-port',
               'blocked',
-              'Step 2 (click link "Closed port"): The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
+              'Clicking the "Closed port" link: The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.',
             ],
             ['download', 'passed', undefined],
           ]);

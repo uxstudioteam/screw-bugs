@@ -157,6 +157,116 @@ export const describeStep = (step: Step): string => {
   }
 };
 
+/** Role names that read better as other words, such as `the "Email" field` for a textbox. */
+const ROLE_WORDS: Readonly<Record<string, string>> = {
+  textbox: 'field',
+  searchbox: 'search field',
+  combobox: 'dropdown',
+  listbox: 'list',
+  menuitem: 'menu item',
+  menuitemcheckbox: 'menu item',
+  menuitemradio: 'menu item',
+  radio: 'radio button',
+  img: 'image',
+  spinbutton: 'number field',
+  gridcell: 'cell',
+  columnheader: 'column header',
+  rowheader: 'row header',
+  treeitem: 'tree item',
+};
+
+/** An element in plain words, such as `the "Save" button` or `the "Email" field`. */
+const plainElement = (target: ElementTarget): string => {
+  if (target.role !== undefined) {
+    const word = ROLE_WORDS[target.role] ?? target.role;
+    return target.name === undefined ? `a ${word}` : `the "${target.name}" ${word}`;
+  }
+  if (target.text !== undefined) return `"${target.text}"`;
+  if (target.label !== undefined) return `the "${target.label}" field`;
+  if (target.alt !== undefined) return `the "${target.alt}" image`;
+  return `the element ${target.css ?? ''}`;
+};
+
+/** A target in plain words, with the frame it is in, such as `"Send" in iframe css "iframe.preview"`. */
+const plainTarget = (target: Target): string =>
+  plainElement(target) + describeFrames(framesOf(target.frame));
+
+const WAITED_FOR: Record<NonNullable<Extract<Step, { action: 'waitFor' }>['state']>, string> = {
+  visible: 'to show',
+  hidden: 'to hide',
+  attached: 'to be in the page',
+  detached: 'to leave the page',
+};
+
+/**
+ * What a step does, in plain words for a person reading a report, such as `Clicking the "Save"
+ * button` or `Looking for "Welcome"`. `describeStep` says it as the job does.
+ */
+export const plainStep = (step: Step): string => {
+  switch (step.action) {
+    case 'goto':
+      return `Opening ${step.url}`;
+    case 'reload':
+      return 'Reloading the page';
+    case 'click':
+      return `Clicking ${plainTarget(step.target)}`;
+    case 'hover':
+      return `Hovering over ${plainTarget(step.target)}`;
+    case 'fill':
+      return `Filling in ${plainTarget(step.target)}`;
+    case 'upload':
+      return `Uploading ${step.files.map((f) => baseName(uploadFileOf(f).path)).join(', ')} to ${plainTarget(step.target)}`;
+    case 'press':
+      return `Pressing ${step.key}`;
+    case 'expectText':
+      return `Looking for "${step.text}"${describeFrames(framesOf(step.frame))}`;
+    case 'expectNoText':
+      return `Checking that "${step.text}" is not shown${
+        step.target !== undefined
+          ? ` in ${plainTarget(step.target)}`
+          : describeFrames(framesOf(step.frame))
+      }`;
+    case 'waitFor':
+      return `Waiting for ${plainTarget(step.target)} ${WAITED_FOR[step.state ?? 'visible']}`;
+    case 'scroll':
+      return step.target !== undefined
+        ? `Scrolling to ${plainTarget(step.target)}`
+        : step.to !== undefined
+          ? `Scrolling to the ${step.to}${describeFrames(framesOf(step.frame))}`
+          : `Scrolling by ${step.by ?? 0} px${describeFrames(framesOf(step.frame))}`;
+    case 'expectUrl':
+      return `Checking that the URL contains "${step.includes}"`;
+    case 'expectLink':
+      return `Checking that ${plainTarget(step.target)} links ${step.match === 'exact' ? 'exactly ' : ''}to "${step.href}"`;
+    case 'screenshot':
+      return `Taking the screenshot ${step.name}`;
+  }
+};
+
+/** Steps that only look at the page, so a reason says which action they followed. */
+const CHECKS: ReadonlyArray<Step['action']> = [
+  'expectText',
+  'expectNoText',
+  'waitFor',
+  'expectUrl',
+  'expectLink',
+  'screenshot',
+];
+
+/**
+ * How a reason starts, in plain words, most first: the step, and for a check, the action it
+ * came after (`Looking for "Saved" after clicking the "Save" button`), then the step alone.
+ */
+export const reasonHeads = (steps: ReadonlyArray<Step>, index: number): ReadonlyArray<string> => {
+  const step = steps[index]!;
+  const own = plainStep(step);
+  if (!CHECKS.includes(step.action)) return [own];
+  const before = steps.slice(0, index).findLast((s) => !CHECKS.includes(s.action));
+  if (before === undefined) return [own];
+  const after = plainStep(before);
+  return [`${own} after ${after.charAt(0).toLowerCase()}${after.slice(1)}`, own];
+};
+
 /** Relative URLs (`/login`) are resolved against the job URL. */
 export const resolveUrl = (url: string, base: string): string =>
   URL.canParse(url, base) ? new URL(url, base).href : url;
@@ -240,12 +350,13 @@ export const frameHint = (
 
 /**
  * A reason with a hint after it (see `frameHint`), kept within `REASON_MAX` so the hint shows
- * whole where reasons are cut. `hints` says the same in fewer words each, most first; the first
- * that fits is used, with the step's own message, else with `short`. When none fits, the
- * shortest is used, with `label` cut at a word (or only its step number).
+ * whole where reasons are cut. `heads` say how the reason starts, most first (see
+ * `reasonHeads`); `hints` say the same in fewer words each, most first. The first that fits is
+ * used, with the step's own message, else with `short`. When none fits, the shortest hint is used,
+ * with the shortest head cut at a word.
  */
 export const withHint = (
-  label: string,
+  heads: ReadonlyArray<string>,
   message: string,
   short: string,
   hints: ReadonlyArray<string>,
@@ -253,22 +364,19 @@ export const withHint = (
   const join = (head: string, said: string, hint: string) =>
     `${head}: ${said.replace(/\.$/, '')}; ${hint}.`;
   for (const hint of hints)
-    for (const said of [message, short]) {
-      const reason = join(label, said, hint);
-      if (reason.length <= REASON_MAX) return reason;
-    }
-  // Still too long: the shortest hint, and the label cut at a word, such as `Step 2 (click text…)`.
+    for (const head of heads)
+      for (const said of [message, short]) {
+        const reason = join(head, said, hint);
+        if (reason.length <= REASON_MAX) return reason;
+      }
+  // Still too long: the shortest hint, and the head cut at a word, such as `Looking for "A very…`.
   const hint = hints.at(-1) ?? '';
-  const brief = join(label, short, hint);
-  const room = REASON_MAX - (brief.length - label.length);
-  const step = label.split(' (')[0]!;
-  const sliced = label.slice(0, Math.max(0, room - 2));
-  const cut = /\s/.test(label.charAt(room - 2)) ? sliced.trimEnd() : sliced.replace(/\s*\S*$/, '');
-  return cut.length > step.length + 2
-    ? join(`${cut}…)`, short, hint)
-    : step.length <= room
-      ? join(step, short, hint)
-      : brief;
+  const head = heads.at(-1) ?? '';
+  const brief = join(head, short, hint);
+  const room = REASON_MAX - (brief.length - head.length);
+  const sliced = head.slice(0, Math.max(0, room - 1));
+  const cut = /\s/.test(head.charAt(room - 1)) ? sliced.trimEnd() : sliced.replace(/\s*\S*$/, '');
+  return cut.length > 0 ? join(`${cut}…`, short, hint) : `${short.replace(/\.$/, '')}; ${hint}.`;
 };
 
 /** An element a step looked for, with `short` for when a hint needs the room. */
@@ -508,7 +616,7 @@ const runStep = (
             ? ok
             : {
                 _tag: 'failed',
-                message: `The text "${step.text}" did not appear${describeFrames(frames)} within ${seconds(step.timeoutMs)}.`,
+                message: `The text did not appear within ${seconds(step.timeoutMs)}.`,
                 missing: {
                   sought: { _tag: 'text', text: step.text },
                   frames,
@@ -861,7 +969,8 @@ export const runCase = (
       hints: ReadonlyArray<string> = [],
     ) =>
       Effect.gen(function* () {
-        const label = `Step ${index + 1 - offset} (${describeStep(steps[index]!)})`;
+        const heads = reasonHeads(steps, index);
+        const label = heads[0]!;
         const refused = yield* offWeb;
         if (refused !== undefined)
           return done({
@@ -884,7 +993,7 @@ export const runCase = (
           status: outcome._tag,
           reason:
             hints.length > 0 && outcome.missing !== undefined
-              ? withHint(label, outcome.message, outcome.missing.short, hints)
+              ? withHint(heads, outcome.message, outcome.missing.short, hints)
               : `${label}: ${outcome.message}`,
           step: index + 1 - offset,
         });

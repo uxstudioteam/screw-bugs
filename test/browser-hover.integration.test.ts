@@ -137,10 +137,10 @@ describe.skipIf(!found)('a hover step in a real browser', () => {
           ]);
           for (const id of ['hover-away-last', 'hover-away'])
             expect(byId[id]?.reason).toBe(
-              'Step 2 (hover text "Preview"): The page it opened returned HTTP 404.',
+              'Hovering over "Preview": The page it opened returned HTTP 404.',
             );
           expect(byId['hover-away']?.evidence.some((file) => file.includes('after'))).toBe(false);
-          expect(byId['hover-missing']?.reason).toContain('Step 2 (hover text "No such message")');
+          expect(byId['hover-missing']?.reason).toContain('Hovering over "No such message"');
 
           // The hover records no time or point, only what it was; it is measured, and its
           // screenshot taken, after it.
@@ -234,7 +234,7 @@ describe.skipIf(!found)('a hover step in a real browser', () => {
               title: 'Hover that fails',
               status: 'blocked',
               step: 2,
-              reason: 'Step 2 (hover text "Hi there"): The mouse could not be moved over it.',
+              reason: 'Hovering over "Hi there": The mouse could not be moved over it.',
               session: 1,
               startMs: 2000,
               endMs: 3200,

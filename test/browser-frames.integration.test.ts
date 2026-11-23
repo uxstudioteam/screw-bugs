@@ -134,18 +134,18 @@ describe.skipIf(!found)('frames and pages in a real browser', () => {
             [
               'not-in-page',
               'failed',
-              'Step 2 (expectText "Hi, I\'m Nadia"): Not found within 1 s; it is in an iframe: add "frame":{"css":"iframe[title=\'Preview\']"}.',
+              'Looking for "Hi, I\'m Nadia" after opening /editor: Not found within 1 s; it is in an iframe: add "frame":{"css":"iframe[title=\'Preview\']"}.',
             ],
             ['restyle', 'passed', undefined],
             [
               'restyle-slow',
               'failed',
-              'Step 3 (waitFor css "iframe.preview--restyling" to be detached): An element matching css "iframe.preview--restyling" was still in the page after 0.3 s.',
+              'Waiting for the element iframe.preview--restyling to leave the page after clicking the "Template B" button: An element matching css "iframe.preview--restyling" was still in the page after 0.3 s.',
             ],
             [
               'scroll',
               'blocked',
-              'Step 8 (scroll to text "Nowhere" in iframe css "iframe.preview"): No visible element matched text "Nowhere" in iframe css "iframe.preview" within 0.5 s.',
+              'Scrolling to "Nowhere" in iframe css "iframe.preview": No visible element matched text "Nowhere" in iframe css "iframe.preview" within 0.5 s.',
             ],
             ['mismatch', 'passed', undefined],
           ]);
@@ -311,25 +311,25 @@ describe.skipIf(!found)('frames and pages in a real browser', () => {
           const ledger = yield* engine.awaitRun(jobId);
           const reasons = Object.fromEntries(ledger.cases.map((c) => [c.id, c.reason]));
           expect(reasons).toEqual({
-            text: 'Step 2 (expectText "Get in touch"): The text "Get in touch" did not appear within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"}.',
+            text: 'Looking for "Get in touch" after opening /hints: The text did not appear within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"}.',
             click:
-              'Step 2 (click text "Send"): No visible element matched text "Send" within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"} to the target.',
+              'Clicking "Send": No visible element matched text "Send" within 0.5 s; it is in an iframe: add "frame":{"css":"#contact"} to the target.',
             // Frames inside frames: the whole way there, outermost first.
             nested:
-              'Step 2 (expectText "Deep text"): Not found within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}].',
+              'Looking for "Deep text": Not found within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}].',
             // Too long whole: the label gives way (here, all but its number); the hint stays whole.
-            wait: 'Step 2: Not visible within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}] to the target.',
+            wait: 'Waiting for…: Not visible within 0.5 s; it is in an iframe: add "frame":[{"css":"iframe.shell"},{"css":"iframe[title=\'Inner box\']"}] to the target.',
             three:
-              'Step 2 (expectText "Hey"): Not found within 1 s; it is in 3 iframes: add "frame":{"css":"iframe.a"} or "frame":{"css":"iframe.b"} (1 more not named).',
+              'Looking for "Hey": Not found within 1 s; it is in 3 iframes: add "frame":{"css":"iframe.a"} or "frame":{"css":"iframe.b"} (1 more not named).',
             'in-page':
-              'Step 2 (expectText "Page text" in iframe css "#contact"): Not found within 0.5 s; it is not in that iframe but in the page itself: remove "frame".',
+              'Looking for "Page text" in iframe css "#contact": Not found within 0.5 s; it is not in that iframe but in the page itself: remove "frame".',
             other:
-              'Step 2 (click…): Not found within 0.5 s; it is not in that iframe but in another: use "frame":{"css":"iframe[data-testid=\'promo\']"} in the target.',
+              'Clicking "Promo…: Not found within 0.5 s; it is not in that iframe but in another: use "frame":{"css":"iframe[data-testid=\'promo\']"} in the target.',
             // Nowhere, or only in a frame nobody sees: nothing to add.
             nowhere:
-              'Step 2 (expectText "Nowhere at all"): The text "Nowhere at all" did not appear within 0.5 s.',
+              'Looking for "Nowhere at all" after opening /hints: The text did not appear within 0.5 s.',
             hidden:
-              'Step 2 (expectText "Hidden frame text"): The text "Hidden frame text" did not appear within 0.5 s.',
+              'Looking for "Hidden frame text" after opening /hints: The text did not appear within 0.5 s.',
             passes: undefined,
           });
           for (const reason of Object.values(reasons))
@@ -544,12 +544,12 @@ describe.skipIf(!found)('frames and pages in a real browser', () => {
             [
               'wrong',
               'failed',
-              'Step 1 (expectLink link "LinkedIn" contains "twitter.com"): The link goes to https://www.linkedin.com/in/ada, which does not contain "twitter.com".',
+              `Checking that the "LinkedIn" link links to "twitter.com" after opening ${url}media: The link goes to https://www.linkedin.com/in/ada, which does not contain "twitter.com".`,
             ],
             [
               'not-link',
               'failed',
-              'Step 1 (expectLink heading "Ada Lovelace" contains "ada"): The element matching heading "Ada Lovelace" is not a link: neither it nor an element around it has an address.',
+              `Checking that the "Ada Lovelace" heading links to "ada" after opening ${url}media: The element matching heading "Ada Lovelace" is not a link: neither it nor an element around it has an address.`,
             ],
           ]);
           // The facts list what the page shows: logos by alt text and source, social links.
