@@ -14,12 +14,27 @@ All notable changes to screw-bugs are listed here. The format follows
   Each session now makes its window's contents the viewport's size before recording starts.
 - When the browser sends frames of the wrong size, the run's error now says which size it sent
   and which the video needs, instead of saying ffmpeg did not start.
+- Phone runs (`--device mobile`) record on macOS with Chrome's headless mode too. macOS keeps a
+  window at least 500 pixels wide, wider than a phone, so the recorder now takes the window's
+  frames and crops the phone's viewport out of their top left corner.
+- Videos on macOS with Chrome's headless mode no longer freeze on a page the run already left.
+  Chrome there often sends no frames of a page loaded after recording started, so a video could
+  show the first page for the whole run, or stay blank on a phone. Recording now starts again
+  each time the tab loads a page and after each step's screenshot. If it cannot start again, the
+  session ends with an error instead of carrying on unrecorded.
+- Videos on macOS with Chrome's headless mode no longer show a frame of the page's top for a
+  moment when a step takes a full-page screenshot.
+- The sign-in live view on macOS with Chrome's headless mode shows the whole page, not the page
+  minus a toolbar's height, and on a phone-sized view only the viewport, not the wider window
+  around it. It also keeps showing the page after the browser goes to another page, instead of
+  staying on the one before.
 
 ### Added
 
 - `doctor` makes a short test recording the way a run does and reads it back, so a machine that
   cannot record says so before a run, and says why: frames of the wrong size, no frames from the
-  browser, ffmpeg could not encode, or the video could not be saved.
+  browser, ffmpeg could not encode, or the video could not be saved. It records a desktop and
+  then a phone, and a phone's failure starts "On a phone,".
 
 ## [0.1.11] - 2026-11-20
 
