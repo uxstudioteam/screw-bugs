@@ -216,12 +216,12 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'ninth',
               'failed',
-              'Checking that "Sample client" is not shown after opening /nine-frames: "Sample client" is on the page, in iframe css "iframe.f9" (text "Sample client").',
+              'Checking that "Sample client" is not shown: "Sample client" is on the page, in iframe css "iframe.f9" (text "Sample client").',
             ],
             [
               'too-many',
               'blocked',
-              'Checking that "Sample" is not shown after opening /many-frames: Not everything could be looked at (the page shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown: Not everything could be looked at (the page shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
             ],
             [
               'late',
@@ -231,12 +231,12 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'empty',
               'blocked',
-              'Checking that "Sample" is not shown after opening /empty-frame: Not everything could be looked at (the frame iframe css "iframe.empty" showed nothing within 0.5 s), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown: Not everything could be looked at (the frame iframe css "iframe.empty" showed nothing within 0.5 s), so it cannot be told that "Sample" is not there.',
             ],
             [
               'unreadable',
               'blocked',
-              'Checking that "Sample" is not shown after opening /broken-frame: Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown: Not everything could be looked at (the frame iframe css "iframe.broken" could not be read), so it cannot be told that "Sample" is not there.',
             ],
             // 1×1 frames that stay empty or cannot be read, and a blank one, do not block.
             ['tiny-and-blank', 'passed', undefined],
@@ -244,7 +244,7 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'pixel-text',
               'failed',
-              'Checking that "Sample tracker" is not shown after opening /pixel-text: "Sample tracker" is on the page, in iframe css "iframe.pixel" (text "Sample tracker").',
+              'Checking that "Sample tracker" is not shown: "Sample tracker" is on the page, in iframe css "iframe.pixel" (text "Sample tracker").',
             ],
             [
               'thin',
@@ -255,7 +255,7 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'written',
               'failed',
-              'Checking that "Sample written" is not shown after opening /written-late: "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
+              'Checking that "Sample written" is not shown: "Sample written" is on the page, in iframe css "iframe.written" (text "Sample written").',
             ],
             // The 21 frames elsewhere on the page do not count for a check of one section.
             ['scoped', 'passed', undefined],
@@ -277,7 +277,7 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'shadow-frame',
               'failed',
-              'Checking that "Shadow frame text" is not shown after opening /shadow: "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
+              'Checking that "Shadow frame text" is not shown: "Shadow frame text" is on the page, in iframe css "iframe.shadowed" (text "Shadow frame text").',
             ],
             // A closed shadow root is read through CDP, whatever light content its host has.
             [
@@ -304,7 +304,7 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'slotted-frame',
               'failed',
-              'Checking that "Slotted frame text" is not shown in the element section.inner after opening /slotted-frame: "Slotted frame text" is in that element (text "Slotted frame text").',
+              'Checking that "Slotted frame text" is not shown in the element section.inner: "Slotted frame text" is in that element (text "Slotted frame text").',
             ],
             // aria-labelledby is read, in the page and in shadow roots, and breaks nothing.
             ['labelled', 'passed', undefined],
@@ -326,7 +326,7 @@ describe.skipIf(!found)('absence checks in a real browser', () => {
             [
               'inside',
               'blocked',
-              'Checking that "Sample" is not shown in the element section.gallery after opening /frames-inside: Not everything could be looked at (where it looks shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
+              'Checking that "Sample" is not shown in the element section.gallery: Not everything could be looked at (where it looks shows 21 frames, more than the 20 that are read), so it cannot be told that "Sample" is not there.',
             ],
             ['shadow-seen', 'passed', undefined],
             [

@@ -124,7 +124,7 @@ describe.skipIf(!found)('how elements show on the screen, in a real browser', ()
           // An element that is in the page but never shows: why, in the step's own words.
           expect(waited?.status).toBe('failed');
           expect(waited?.reason).toBe(
-            `Waiting for the "Never shown" button to show after opening ${url}onscreen: No element matching button "Never shown" became visible within 1 s; one is in the page, but display: none on div.`,
+            `Waiting for the "Never shown" button to show: No element matching button "Never shown" became visible within 1 s; one is in the page, but display: none on div.`,
           );
           expect(clicked?.status).toBe('blocked');
           expect(clicked?.reason).toBe(

@@ -23,6 +23,7 @@ import {
   ReportRenderer,
   runCase,
   Storage,
+  headed,
   withHint,
 } from '../src/core/index.js';
 import {
@@ -1052,7 +1053,7 @@ describe('frames, waitFor and scroll', () => {
         caseOptions(),
       );
       expect(entry.reason).toBe(
-        'Waiting for the element .never to show after opening https://a.dev/: No element matching css ".never" became visible within 5 s; 2 are in the page, but display: none on div.menu.',
+        'Waiting for the element .never to show: No element matching css ".never" became visible within 5 s; 2 are in the page, but display: none on div.menu.',
       );
     }),
   );
@@ -1137,6 +1138,18 @@ describe('frames, waitFor and scroll', () => {
         'it is not in that iframe but in 2 others: use "frame":{"css":"#outer"} or "frame":[{"css":"#outer"},{"css":"iframe.inner"}]',
       );
       expect(frameHint({ inPage: false, frames: [], count: 0 }, [preview], false)).toBeUndefined();
+    });
+
+    it('leaves out the action before when the reason would not fit with it', () => {
+      const looking = 'Looking for "Saved"';
+      const message = 'The text did not appear within 5 s.';
+      expect(headed([`${looking} after opening https://a.dev/`, looking], message)).toBe(
+        'Looking for "Saved" after opening https://a.dev/: The text did not appear within 5 s.',
+      );
+      const long = `https://a.dev/${'very-long-path/'.repeat(8)}`;
+      expect(headed([`${looking} after opening ${long}`, looking], message)).toBe(
+        'Looking for "Saved": The text did not appear within 5 s.',
+      );
     });
 
     it('keeps the reason with its hint within what run_status shows', () => {
@@ -2529,9 +2542,9 @@ describe('images and links', () => {
         reasons.push(entry.reason);
       }
       expect(reasons).toEqual([
-        'Checking that the "Twitter" link links to "linkedin.com/in/" after opening https://a.dev/: The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".',
-        'Checking that the "LinkedIn" link links exactly to "https://linkedin.com/in/ada" after opening https://a.dev/: The link goes to https://www.linkedin.com/in/ada, not https://linkedin.com/in/ada.',
-        'Checking that the element .tagline links to "linkedin.com" after opening https://a.dev/: The element matching css ".tagline" is not a link: neither it nor an element around it has an address.',
+        'Checking that the "Twitter" link links to "linkedin.com/in/": The link goes to https://twitter.com/ada, which does not contain "linkedin.com/in/".',
+        'Checking that the "LinkedIn" link links exactly to "https://linkedin.com/in/ada": The link goes to https://www.linkedin.com/in/ada, not https://linkedin.com/in/ada.',
+        'Checking that the element .tagline links to "linkedin.com": The element matching css ".tagline" is not a link: neither it nor an element around it has an address.',
         'Checking that the "GitHub" link links to "github.com" after opening https://a.dev/: No visible element matched link "GitHub".',
       ]);
     }),
@@ -2595,7 +2608,7 @@ describe('expectNoText', () => {
       expect(reasons).toEqual([
         'Checking that "Lorem" is not shown after opening https://a.dev/: "Lorem" is on the page (text "Lorem").',
         'Checking that "Acme" is not shown after opening https://a.dev/: "Acme" is on the page (image alt "Acme logo" in .clients).',
-        'Checking that "Globex" is not shown after opening https://a.dev/: "Globex" is on the page, in iframe css "iframe.preview" (ARIA label "Globex Corporation").',
+        'Checking that "Globex" is not shown: "Globex" is on the page, in iframe css "iframe.preview" (ARIA label "Globex Corporation").',
         'Checking that "Acme" is not shown in the element .clients after opening https://a.dev/: "Acme" is in that element (image alt "Acme logo" in .clients).',
       ]);
     }),
@@ -2621,7 +2634,7 @@ describe('expectNoText', () => {
       });
       expect([partial.status, partial.reason]).toEqual([
         'blocked',
-        'Checking that "Acme" is not shown after opening https://a.dev/: Not everything could be looked at (1 frame in the page could not be read), so it cannot be told that "Acme" is not there.',
+        'Checking that "Acme" is not shown: Not everything could be looked at (1 frame in the page could not be read), so it cannot be told that "Acme" is not there.',
       ]);
     }),
   );

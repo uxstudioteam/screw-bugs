@@ -379,6 +379,16 @@ export const withHint = (
   return cut.length > 0 ? join(`${cut}…`, short, hint) : `${short.replace(/\.$/, '')}; ${hint}.`;
 };
 
+/**
+ * A reason: the first of `heads` (see `reasonHeads`) with which it fits within `REASON_MAX`, so
+ * the action a check came after (a long start URL, say) never pushes what went wrong out of
+ * where reasons are cut; else the last.
+ */
+export const headed = (heads: ReadonlyArray<string>, message: string): string => {
+  const reasons = heads.map((head) => `${head}: ${message}`);
+  return reasons.find((reason) => reason.length <= REASON_MAX) ?? reasons.at(-1) ?? message;
+};
+
 /** An element a step looked for, with `short` for when a hint needs the room. */
 const lookedFor = (target: Target, short: string): Missing => ({
   sought: { _tag: 'element', target: elementOf(target) },
@@ -970,15 +980,16 @@ export const runCase = (
     ) =>
       Effect.gen(function* () {
         const heads = reasonHeads(steps, index);
-        const label = heads[0]!;
         const refused = yield* offWeb;
         if (refused !== undefined)
           return done({
             ...base,
             status: 'blocked',
-            reason:
-              `${label}: ${wentOff[refused.where]} a ${refused.scheme} URL; ` +
-              `${ONLY_WEB}, so nothing from it was saved.`,
+            reason: headed(
+              heads,
+              `${wentOff[refused.where]} a ${refused.scheme} URL; ` +
+                `${ONLY_WEB}, so nothing from it was saved.`,
+            ),
             step: index + 1 - offset,
           });
         if (outcome === undefined) return undefined;
@@ -994,7 +1005,7 @@ export const runCase = (
           reason:
             hints.length > 0 && outcome.missing !== undefined
               ? withHint(heads, outcome.message, outcome.missing.short, hints)
-              : `${label}: ${outcome.message}`,
+              : headed(heads, outcome.message),
           step: index + 1 - offset,
         });
       });
