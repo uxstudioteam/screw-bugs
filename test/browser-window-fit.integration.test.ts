@@ -1,12 +1,18 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from '@effect/vitest';
 import { NodeServices } from '@effect/platform-node';
-import { Effect, FileSystem, Layer, Path } from 'effect';
+import { Effect, FileSystem, Layer, Option, Path } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Browser as PlaywrightBrowser, BrowserContext, Page } from 'playwright-core';
 import { BrowserPlaywright, findFfmpeg } from '../src/browser-playwright/index.js';
 import { newSession } from '../src/browser-playwright/page.js';
-import { RecordingFailed, startRecorder } from '../src/browser-playwright/recorder.js';
+import {
+  type FrameSize,
+  jpegSize,
+  RecordingFailed,
+  sizeText,
+  startRecorder,
+} from '../src/browser-playwright/recorder.js';
 import { Browser, grayPng } from '../src/core/index.js';
 import { found, useFixtureSite } from './browser-fixture.js';
 import { launched, recording, servedPage } from './browser-input.js';
@@ -46,6 +52,59 @@ const shrinking = (browser: PlaywrightBrowser): PlaywrightBrowser =>
           }
         : Reflect.get(target, key, target),
   });
+
+/**
+ * The size of the first frame the screencast sends from a tab whose window contents are shrunk to
+ * `SHORT`, asked for as the recorder asks; undefined without a browser or a frame within 3 s.
+ * Chrome's headless mode on macOS sends 1280×713. Chrome on Linux (in CI) records that tab whole, so
+ * no window there shows less than the viewport and the test of one is skipped. Boundary: Playwright
+ * promises.
+ */
+const shortWindowFrames: FrameSize | undefined = found
+  ? await Effect.runPromise(
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        const page = yield* Effect.acquireRelease(
+          Effect.tryPromise(async () => {
+            const context = await browser.newContext({ viewport: VIEWPORT });
+            const page = await context.newPage();
+            await shrink(page, SHORT);
+            return page;
+          }),
+          (page) => Effect.tryPromise(() => page.context().close()).pipe(Effect.ignore),
+        );
+        let sent!: (size: FrameSize | undefined) => void;
+        const first = new Promise<FrameSize | undefined>((resolve) => (sent = resolve));
+        yield* Effect.acquireRelease(
+          Effect.tryPromise(() =>
+            page.screencast.start({
+              size: { width: VIEWPORT.width + 2, height: VIEWPORT.height + 2 },
+              onFrame: ({ data }) => sent(jpegSize(data)),
+            }),
+          ),
+          (cast) => Effect.tryPromise(() => cast.dispose()).pipe(Effect.ignore),
+        );
+        // Something to paint, for a frame.
+        yield* Effect.tryPromise(() => page.setContent('<h1>Short</h1>'));
+        return Option.getOrUndefined(
+          yield* Effect.promise(() => first).pipe(Effect.timeoutOption('3 seconds')),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.orElseSucceed(() => undefined),
+      ),
+    )
+  : undefined;
+
+const showsLess =
+  shortWindowFrames !== undefined && sizeText(shortWindowFrames) === sizeText(SHORT);
+if (found && !showsLess) {
+  console.warn(
+    `Skipping the test of a window left showing less than the viewport: this browser sent ${
+      shortWindowFrames === undefined ? 'no frame' : `${sizeText(shortWindowFrames)} frames`
+    } from a window shrunk to ${sizeText(SHORT)}, not ${sizeText(SHORT)}.`,
+  );
+}
 
 /** The video's width and height, as the browser plays it. Boundary: Playwright promises. */
 const playedSize = (browser: PlaywrightBrowser, video: Uint8Array) =>
@@ -100,7 +159,7 @@ describe.skipIf(!found)('a window that shows less than the viewport', () => {
     20_000,
   );
 
-  it.live(
+  it.live.skipIf(!showsLess)(
     'left as it is, makes the recorder say which frames it got and which it needs',
     () =>
       Effect.gen(function* () {
