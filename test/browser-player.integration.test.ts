@@ -462,7 +462,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           ...job([]),
           spec: {
             version: 1,
-            url: 'https://example.test/',
+            // A short address: a field as wide as its contents still fits the label.
+            url: 'https://a.test/',
             cases: [
               {
                 id: 'c1',
@@ -551,12 +552,33 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             }
             seen[name] = at;
           }
-          return { errors, seen };
+          // The walkthrough's in-page fullscreen, whose URL field is as wide as what it holds:
+          // the label fits it, unclipped, as the address does.
+          await page.evaluate(`document.querySelector('.wt').classList.add('focus')`);
+          const fit = `(() => {
+            const u = document.getElementById('wt-url').parentElement, r = u.querySelector('.reload');
+            const a = u.getBoundingClientRect(), b = r.getBoundingClientRect();
+            return {
+              reloading: u.classList.contains('reloading'),
+              address: u.querySelector('.addr').textContent,
+              inside: b.left >= a.left && b.right <= a.right,
+              clipped: r.scrollWidth > r.clientWidth,
+            };
+          })()`;
+          await page.evaluate(`document.getElementById('wt-video').currentTime = 1.1`);
+          const focused = await until<{ reloading: boolean }>(page, fit, (s) => s.reloading);
+          return { errors, seen, focused };
         });
         expect(result.errors).toEqual([]);
         const off = { reloading: false, still: true, label: 0, address: 1 };
         const on = { reloading: true, still: true, label: 1, address: 0 };
         for (const [name] of pages) expect(result.seen[name]).toEqual([off, on, on, off]);
+        expect(result.focused).toEqual({
+          reloading: true,
+          address: 'a.test/a',
+          inside: true,
+          clipped: false,
+        });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
