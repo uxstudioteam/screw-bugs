@@ -313,9 +313,9 @@ All code must:
   else until it ended. `shownMs` is measured by the recorder, which notes each frame it puts on
   the video with its JPEG's size (`BrowserSessionPage.framesSince`): after a blank frame, the
   first one no longer blank (`shownAt`; a spinner or a sparse page counts, so what a later step
-  makes the page show is never taken for it), looked for until the next input (or the end of a
-  later step whose input has no time, such as a fill), the next navigation, the case's end or
-  `SHOWN_WINDOW_MS` after the step; none when the page never grew
+  makes the page show is never taken for it), looked for until the next input (or, for a later
+  action whose input has no time, such as a fill, until it returned: `StepAction.doneMs`), the
+  next navigation, the case's end or `SHOWN_WINDOW_MS` after the step; none when the page never grew
   from blank, so a page that stays blank is never hidden. Measuring changes nothing else.
 - `live.html` (`runFiles.live`, `renderLivePage`): the page a person watches a run on while it
   goes. Only the run writes it: when it starts and with every ledger write (each case's end and

@@ -142,17 +142,17 @@ describe.skipIf(!found)('a hover step in a real browser', () => {
           expect(byId['hover-away']?.evidence.some((file) => file.includes('after'))).toBe(false);
           expect(byId['hover-missing']?.reason).toContain('Hovering over "No such message"');
 
-          // The hover records no time or point, only what it was; it is measured, and its
-          // screenshot taken, after it.
+          // The hover records no time or point, only what it was and when it returned; it is
+          // measured, and its screenshot taken, after it.
           const hover = byId['hover']!.steps!.find((s) => s.index === 2)!;
-          expect(hover.action).toEqual({ kind: 'hover' });
+          expect(hover.action).toEqual({ kind: 'hover', doneMs: expect.any(Number) });
           expect(hover.onScreen).toMatchObject({ shown: 1 });
           expect(hover.onScreen).not.toHaveProperty('problem');
           expect(byId['hover']!.shots?.some((s) => s.name === 'step2-hover' && s.step === 2)).toBe(
             true,
           );
           const framed = byId['hover-frame']!.steps!.find((s) => s.index === 2)!;
-          expect(framed.action).toEqual({ kind: 'hover' });
+          expect(framed.action).toEqual({ kind: 'hover', doneMs: expect.any(Number) });
         }).pipe(Effect.provide(engine));
       }).pipe(Effect.provide(NodeServices.layer)),
     90_000,

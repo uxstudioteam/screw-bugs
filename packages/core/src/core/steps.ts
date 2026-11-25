@@ -1032,9 +1032,11 @@ export const runCase = (
       Effect.gen(function* () {
         const askedAt = yield* options.now;
         const trace = yield* act;
+        const doneMs = Math.round(yield* options.now);
         acted = {
           kind,
           ...(trace.afterMs !== undefined ? { atMs: Math.round(askedAt + trace.afterMs) } : {}),
+          doneMs,
           ...(trace.point !== undefined ? { point: trace.point } : {}),
           ...(trace.target !== undefined ? { target: trace.target } : {}),
           ...(trace.target !== undefined && trace.scale !== undefined

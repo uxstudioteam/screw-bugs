@@ -149,6 +149,20 @@ describe("a case's step timings with when each page showed (withShown)", () => {
       [900, 60_000],
     ]);
     expect(withShown([goto(100, 200), fill], sparse, 5_000)[0]?.shownMs).toBeUndefined();
+    // Results that paint before the fill's step ends, while its screenshot is taken, but after the
+    // fill returned, do not count either.
+    const filled: StepTiming = {
+      index: 2,
+      startMs: 200,
+      endMs: 1_000,
+      action: { kind: 'fill', doneMs: 600 },
+    };
+    const early = frames([
+      [250, 13_000],
+      [400, 13_200],
+      [800, 60_000],
+    ]);
+    expect(withShown([goto(100, 200), filled], early, 5_000)[0]?.shownMs).toBeUndefined();
   });
 });
 

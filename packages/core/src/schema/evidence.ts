@@ -120,6 +120,12 @@ export const StepAction = Schema.Struct({
    */
   atMs: Schema.optionalKey(Schema.Number),
   /**
+   * When the action returned, in ms on the video's clock: whatever input it gave had been given by
+   * then, so it bounds what came before it (see `withShown`), but it is no time of the input
+   * itself. The step's screenshot comes after. Missing in older runs.
+   */
+  doneMs: Schema.optionalKey(Schema.Number),
+  /**
    * Where the mouse pressed, in the viewport as the video shows it (`viewport`, in its CSS pixels):
    * the point of the trusted mouse event the browser dispatched to the page's main frame for it,
    * where it was on the screen, so a page laid out wider than the viewport or zoomed in is

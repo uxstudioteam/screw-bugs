@@ -271,6 +271,7 @@ describe('step executor', () => {
       expect(click?.action).toEqual({
         kind: 'click',
         atMs: expect.any(Number),
+        doneMs: expect.any(Number),
         point: { x: 60, y: 35 },
         target: FAKE_TARGET_BOX,
         viewport: FAKE_VIEWPORT,
@@ -279,16 +280,24 @@ describe('step executor', () => {
       expect(fill?.action).toEqual({
         kind: 'fill',
         atMs: expect.any(Number),
+        doneMs: expect.any(Number),
         target: FAKE_TARGET_BOX,
         viewport: FAKE_VIEWPORT,
       });
-      expect(press?.action).toEqual({ kind: 'press', atMs: expect.any(Number) });
+      expect(press?.action).toEqual({
+        kind: 'press',
+        atMs: expect.any(Number),
+        doneMs: expect.any(Number),
+      });
       expect(check).not.toHaveProperty('action');
       // On the video's clock, inside its step, 5 ms after the action was called.
       for (const step of [click, fill, press]) {
         expect(step!.action!.atMs).toBeGreaterThanOrEqual(step!.startMs);
         expect(step!.action!.atMs).toBeLessThanOrEqual(step!.endMs);
         expect(step!.action!.atMs! % 100).toBe(5);
+        // When it returned: after its input, before its step's end (and its screenshot).
+        expect(step!.action!.doneMs).toBeGreaterThan(step!.action!.atMs!);
+        expect(step!.action!.doneMs).toBeLessThanOrEqual(step!.endMs);
       }
       // Never what was typed.
       expect(JSON.stringify(entry.steps)).not.toContain('ada@example.com');
@@ -308,7 +317,7 @@ describe('step executor', () => {
         },
         caseOptions(),
       );
-      expect(entry.steps?.[1]?.action).toEqual({ kind: 'click' });
+      expect(entry.steps?.[1]?.action).toEqual({ kind: 'click', doneMs: expect.any(Number) });
     }),
   );
 
@@ -970,7 +979,7 @@ describe('frames, waitFor and scroll', () => {
       expect(shot).toBeGreaterThan(hovered);
       const [, hover] = entry.steps ?? [];
       // No time and no point: the browser's own mouse moves could not be told from it.
-      expect(hover?.action).toEqual({ kind: 'hover' });
+      expect(hover?.action).toEqual({ kind: 'hover', doneMs: expect.any(Number) });
       expect(hover?.onScreen).toEqual(shown);
       expect(entry.shots?.[0]).toMatchObject({ name: 'step1-hover', step: 1 });
 
