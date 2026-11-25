@@ -626,7 +626,41 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             const between = await at(0.15);
             const again = await at(0.3);
             const first = await at(0.02);
-            return { errors, inside, after, between, again, first };
+            // Resized between two loads, with the pill at rest: the next opening starts from the
+            // URL field's new box. (Resized while it closes, it closes onto the new box instead.)
+            await at(0.8);
+            await until<number>(
+              page,
+              `document.getElementById('${prefix}-video').closest('.window')` +
+                `.querySelector('.url-pill-body').getAnimations().length`,
+              (n) => n === 0,
+            );
+            await page.setViewportSize({ width: 700, height: 800 });
+            await page.evaluate(
+              'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))',
+            );
+            const opening = await page.evaluate<{ readonly field: string; readonly from: string }>(
+              `new Promise((done) => {
+                const v = document.getElementById('${prefix}-video');
+                const body = v.closest('.window').querySelector('.url-pill-body');
+                const a = document.getElementById('${prefix}-url').parentElement.getBoundingClientRect();
+                const b = body.getBoundingClientRect();
+                const field = [a.top - b.top, b.right - a.right, b.bottom - a.bottom, a.left - b.left]
+                  .map(Math.round).join(' ');
+                // inset() as computed drops the sides equal to their opposite.
+                const sides = (c) => {
+                  const n = (c.replace(/round.*/, '').match(/-?[\\d.]+(?=px)|\\b0\\b/g) || []).map((x) => Math.round(Number(x)));
+                  const [t, r = t, bo = t, l = r] = n.slice(0, 4);
+                  return [t, r, bo, l].join(' ');
+                };
+                v.addEventListener('seeked', () => {
+                  const t = body.getAnimations().find((x) => x.transitionProperty === 'clip-path');
+                  done({ field, from: t ? sides(t.effect.getKeyframes()[0].clipPath) : 'none' });
+                }, { once: true });
+                v.currentTime = 0.5;
+              })`,
+            );
+            return { errors, inside, after, between, again, first, opening };
           }),
         );
         for (const result of results) {
@@ -642,6 +676,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           expect(result.between.on).toBe(false);
           expect(result.again.on).toBe(true);
           expect(result.first).toMatchObject({ on: true, url: 'https://example.test/' });
+          expect(result.opening.from).toBe(result.opening.field);
         }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,

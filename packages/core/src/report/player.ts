@@ -336,7 +336,9 @@ export const share = (ms: number, of: number | undefined) =>
  * (`.on` on the `-loading` element while the time shown is in a load of the session playing and
  * the video shows, `.still` while it is paused, which stops its hourglass; the same as
  * `.loading-on` and `.loading-still` on the toolbar, for the URL field's pill, whose start and end,
- * the field's box, it measures each time it switches), session videos (switched with
+ * the field's box, it measures each time it switches and, while off, whenever either changes size:
+ * at rest it takes the new box at once, without a transition, so the next opening starts from
+ * it), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play; its button copies
  * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
@@ -381,6 +383,8 @@ const player=(p,o)=>{
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
   const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lus=[...fig.querySelectorAll('.loading-url')],tb=fig.querySelector('.toolbar'),pb=fig.querySelector('.url-pill-body');let lon=null;
+  const clip=()=>{const a=url.parentElement.getBoundingClientRect(),b=pb.getBoundingClientRect();if(!a.width||!b.width)return;const c='inset('+(a.top-b.top)+'px '+(b.right-a.right)+'px '+(b.bottom-a.bottom)+'px '+(a.left-b.left)+'px round 999px)';if(c===pb.style.getPropertyValue('--from'))return;const rest=!pb.getAnimations().length;if(rest)pb.style.transition='none';pb.style.setProperty('--from',c);if(rest){getComputedStyle(pb).clipPath;pb.style.transition=''}};
+  if(pb&&window.ResizeObserver){const ro=new ResizeObserver(()=>{if(!lon)clip()});ro.observe(url.parentElement);ro.observe(pb)}
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -396,7 +400,7 @@ const player=(p,o)=>{
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
     if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
-    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;const on=!!x;if(pb&&on!==lon){lon=on;const a=url.parentElement.getBoundingClientRect(),b=pb.getBoundingClientRect();if(a.width&&b.width)pb.style.setProperty('--from','inset('+(a.top-b.top)+'px '+(b.right-a.right)+'px '+(b.bottom-a.bottom)+'px '+(a.left-b.left)+'px round 999px)')}ld.classList.toggle('on',on);ld.classList.toggle('still',v.paused);if(tb){tb.classList.toggle('loading-on',on);tb.classList.toggle('loading-still',v.paused)}ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
+    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;const on=!!x;if(pb&&on!==lon){lon=on;clip()}ld.classList.toggle('on',on);ld.classList.toggle('still',v.paused);if(tb){tb.classList.toggle('loading-on',on);tb.classList.toggle('loading-still',v.paused)}ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};

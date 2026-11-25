@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-5MLsh1M+/8AQlqEeTl1Rug6xd9iUxLQ/zEILw05neo0=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-AeMj5vD/I1Ot3BTJ3EJOyGGx7JfBGvrTrfziO9tUzXo=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -792,6 +792,8 @@ const player=(p,o)=>{
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
   const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lus=[...fig.querySelectorAll('.loading-url')],tb=fig.querySelector('.toolbar'),pb=fig.querySelector('.url-pill-body');let lon=null;
+  const clip=()=>{const a=url.parentElement.getBoundingClientRect(),b=pb.getBoundingClientRect();if(!a.width||!b.width)return;const c='inset('+(a.top-b.top)+'px '+(b.right-a.right)+'px '+(b.bottom-a.bottom)+'px '+(a.left-b.left)+'px round 999px)';if(c===pb.style.getPropertyValue('--from'))return;const rest=!pb.getAnimations().length;if(rest)pb.style.transition='none';pb.style.setProperty('--from',c);if(rest){getComputedStyle(pb).clipPath;pb.style.transition=''}};
+  if(pb&&window.ResizeObserver){const ro=new ResizeObserver(()=>{if(!lon)clip()});ro.observe(url.parentElement);ro.observe(pb)}
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -807,7 +809,7 @@ const player=(p,o)=>{
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
     if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
-    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;const on=!!x;if(pb&&on!==lon){lon=on;const a=url.parentElement.getBoundingClientRect(),b=pb.getBoundingClientRect();if(a.width&&b.width)pb.style.setProperty('--from','inset('+(a.top-b.top)+'px '+(b.right-a.right)+'px '+(b.bottom-a.bottom)+'px '+(a.left-b.left)+'px round 999px)')}ld.classList.toggle('on',on);ld.classList.toggle('still',v.paused);if(tb){tb.classList.toggle('loading-on',on);tb.classList.toggle('loading-still',v.paused)}ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
+    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;const on=!!x;if(pb&&on!==lon){lon=on;clip()}ld.classList.toggle('on',on);ld.classList.toggle('still',v.paused);if(tb){tb.classList.toggle('loading-on',on);tb.classList.toggle('loading-still',v.paused)}ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
