@@ -281,6 +281,16 @@ figure { margin: 0; }
 .toolbar.loading-still .url-pill .loading-icon svg { animation-play-state: paused; }
 .url-pill .loading-text strong { font: var(--t-card-title); }
 .device-mobile .url-pill { top: 4px; width: 100%; height: 46px; }
+/* In a window too narrow for the pill beside the window's dots (its 76% reaches them below about
+   584 px), the dots step back while it is open. */
+.toolbar { container-type: inline-size; }
+.dots { transition: opacity .12s var(--ease-out) .06s; }
+@container (max-width: 583px) {
+  .toolbar.loading-on .dots { opacity: 0; transition: opacity .1s var(--ease-out); }
+}
+@container (max-width: 420px) {
+  .url-pill .loading-text strong { font: var(--t-small-strong); }
+}
 /* The screen's card: what screen readers get while a page loads, and what shows in the report's
    fullscreen, which has the screen alone, without the URL field, in the middle of it. */
 .loading-card { display: flex; align-items: center; gap: 14px; min-width: 0; max-width: min(460px, 100%); padding: 10px 28px 10px 10px; border-radius: 999px; background: var(--bg); color: var(--text); box-shadow: 0 10px 32px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); transform: translateY(4px) scale(.98); transition: transform .2s var(--ease-out); }
