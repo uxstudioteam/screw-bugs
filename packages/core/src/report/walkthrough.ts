@@ -308,8 +308,8 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt:is(:fullscreen, .focus) .screen { border-radius: 0; }
 .wt:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
 .wt:is(:fullscreen, .focus) .dots { display: none; }
-.wt:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
-.wt:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
+.wt:is(:fullscreen, .focus) .url { position: relative; top: auto; left: auto; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+.wt:is(:fullscreen, .focus) .window:not(:has(> .screen > .loading.on)) .url:has(> span:empty) { visibility: hidden; }
 .wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .wt:is(:fullscreen, .focus) .wt-cap code { font-size: 12px; }
 .wt-ico { display: none; }

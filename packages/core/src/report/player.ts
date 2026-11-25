@@ -84,20 +84,27 @@ export const videoFixPrompt = (jobId: string) =>
 /** What the URL field says at `ms`: the address without its scheme. */
 const urlText = (url: string | undefined) => (url === undefined ? '' : displayUrl(url, 120));
 
+/** "Navigating to a new page…" and the address it goes to, beside a lime hourglass. */
+const loadingContent = (urlId?: string) =>
+  html`<span class="loading-icon">${icon('hourglass', { size: 20, strokeWidth: 2.25 })}</span>
+    <span class="loading-text"
+      ><strong>Navigating to a new page…</strong
+      ><span class="loading-url" ${urlId === undefined ? '' : html` id="${urlId}"`}></span
+    ></span>`;
+
 /**
- * What shows over the video while a page loads (`PageLoad`): the frame blurred and dimmed behind
- * a card with an hourglass, "Navigating to a new page…" and the address. Shown by the page's
- * script (`PLAYER_JS`) while what plays is in a load; never without script.
+ * While a page loads (`PageLoad`), the window's URL field turns into a pill that says so
+ * (`urlLoading`), and the video under it is blurred and dimmed (`loadingScreen`). In the
+ * report's fullscreen, which shows the screen without the window's toolbar, the same card shows
+ * in the middle of the screen instead. Both are switched by the page's script (`PLAYER_JS`) while
+ * what plays is in a load; never without script.
  */
-const loadingCard = (prefix: string) =>
+const urlLoading = (prefix: string) =>
+  html`<span class="url-load" aria-hidden="true">${loadingContent(`${prefix}-loading-url`)}</span>`;
+
+const loadingScreen = (prefix: string) =>
   html`<div class="loading" id="${`${prefix}-loading`}" aria-hidden="true">
-    <div class="loading-card">
-      <span class="loading-icon">${icon('hourglass', { size: 22, strokeWidth: 2.25 })}</span>
-      <span class="loading-text"
-        ><strong>Navigating to a new page…</strong
-        ><span class="loading-url" id="${`${prefix}-loading-url`}"></span
-      ></span>
-    </div>
+    <div class="loading-card">${loadingContent()}</div>
   </div>`;
 
 /**
@@ -130,13 +137,16 @@ export const playerWindow = (options: {
   readonly extraClass?: string;
 }) => {
   const { prefix, sessions, first, startMs, urls, initialUrl, overlay } = options;
+  const hasLoads = (options.loads ?? []).length > 0;
   return html`<figure class="${`player ${options.extraClass ?? ''}`.trim()}">
     <div class="window">
       <div class="toolbar">
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="url" title="${initialUrl ?? ''}"
           ><span class="sr">Address: </span
-          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span></span
+          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span>${
+            hasLoads ? urlLoading(prefix) : ''
+          }</span
         >
       </div>
       <div class="screen">
@@ -149,7 +159,7 @@ export const playerWindow = (options: {
           data-session="${String(first.number)}"
           src="${`${first.src}#t=${fragmentSeconds(startMs)}`}"
         ></video>
-        ${overlay}${(options.loads ?? []).length > 0 ? loadingCard(prefix) : ''}
+        ${overlay}${hasLoads ? loadingScreen(prefix) : ''}
         <button
           type="button"
           class="big-play"
@@ -367,7 +377,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
-  const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lu=d.getElementById(p+'-loading-url');
+  const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lus=[...fig.querySelectorAll('.loading-url')];
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -383,7 +393,7 @@ const player=(p,o)=>{
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
     if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
-    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;ld.classList.toggle('on',!!x);ld.classList.toggle('still',v.paused);ld.setAttribute('aria-hidden',String(!x));if(x&&lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
+    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;ld.classList.toggle('on',!!x);ld.classList.toggle('still',v.paused);ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};

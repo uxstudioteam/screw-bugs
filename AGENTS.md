@@ -306,8 +306,10 @@ All code must:
   (`framePoint`). Recording never changes how an action behaves, whether it passes,
   its error or its timing, nor anything the page can observe: it never scrolls, measures or sends
   input.
-- Both players show a "Navigating to a new page…" card (the address under it) over the video,
-  blurred and dimmed, while what plays is in a page load (`pageLoads`): a goto or a reload that
+- In both players the window's URL field grows into a "Navigating to a new page…" pill (the
+  address under it) over the top of the video, which is blurred and dimmed (in the report's
+  fullscreen, which shows no URL field, the card is in the middle of the video), while what plays
+  is in a page load (`pageLoads`): a goto or a reload that
   ran (never one that failed, nor a click or a key that loads a page), from its start (the
   video's, for a session's first step) until its page showed its content (`StepTiming.shownMs`),
   else until it ended. `shownMs` is measured by the recorder, which notes each frame it puts on

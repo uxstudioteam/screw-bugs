@@ -573,6 +573,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         interface Load {
           readonly on: boolean;
           readonly url: string;
+          /** Whether the window's URL field is the pill (the styles' rule for it matches). */
+          readonly pill: boolean;
+          /** The address on the card the report's fullscreen shows. */
+          readonly cardUrl: string;
           readonly time: number;
         }
         const results = yield* Effect.forEach(['wt', 'rp'] as const, (prefix) =>
@@ -589,6 +593,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
               return {
                 on: l.classList.contains('on'),
                 url: document.getElementById('${prefix}-loading-url').textContent,
+                pill: document
+                  .getElementById('${prefix}-url')
+                  .matches('.window:has(> .screen > .loading.on) .url > *'),
+                cardUrl: l.querySelector('.loading-url').textContent,
                 time: document.getElementById('${prefix}-video').currentTime,
               };
             })()`;
@@ -615,8 +623,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         );
         for (const result of results) {
           expect(result.errors).toEqual([]);
-          expect(result.inside).toMatchObject({ on: true, url: 'https://example.test/shares' });
-          expect(result.after.on).toBe(false);
+          expect(result.inside).toMatchObject({
+            on: true,
+            url: 'https://example.test/shares',
+            pill: true,
+            cardUrl: 'https://example.test/shares',
+          });
+          expect(result.after).toMatchObject({ on: false, pill: false });
           expect(result.between.on).toBe(false);
           expect(result.again.on).toBe(true);
           expect(result.first).toMatchObject({ on: true, url: 'https://example.test/' });

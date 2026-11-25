@@ -44,7 +44,8 @@ All notable changes to screw-bugs are listed here. The format follows
   browser, ffmpeg could not encode, or the video could not be saved. It records a desktop and
   then a phone, and a phone's failure starts "On a phone,".
 - While a "Go to" or "Reload" step loads its page, the report's and the walkthrough's player blur
-  and dim the video and show "Navigating to a new page…" with the address, so the blank page a
+  and dim the video, and the window's address bar grows into a pill that says "Navigating to a new
+  page…" with the address, so the blank page a
   load shows no longer looks like a bug. It lasts until the page showed its content on the video,
   which for an app that draws its page in the browser is after the load event: the recorder notes
   when a frame of the page with its content follows the blank one (`shownMs` on the step in the
