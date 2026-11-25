@@ -312,9 +312,10 @@ All code must:
   video's, for a session's first step) until its page showed its content (`StepTiming.shownMs`),
   else until it ended. `shownMs` is measured by the recorder, which notes each frame it puts on
   the video with its JPEG's size (`BrowserSessionPage.framesSince`): after a blank frame, the
-  first one halfway to the largest after it (`shownAt`), looked for until the next input, the
-  next navigation, the case's end or `SHOWN_WINDOW_MS` after the step; none when the page never
-  grew from blank, so a page that stays blank is never hidden. Measuring changes nothing else.
+  first one no longer blank (`shownAt`; a spinner or a sparse page counts, so what a later step
+  makes the page show is never taken for it), looked for until the next input, the next
+  navigation, the case's end or `SHOWN_WINDOW_MS` after the step; none when the page never grew
+  from blank, so a page that stays blank is never hidden. Measuring changes nothing else.
 - `live.html` (`runFiles.live`, `renderLivePage`): the page a person watches a run on while it
   goes. Only the run writes it: when it starts and with every ledger write (each case's end and
   the heartbeat), just before the ledger, from that ledger: the counts, every case (running and

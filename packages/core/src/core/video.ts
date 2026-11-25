@@ -268,7 +268,7 @@ export interface VideoFrame {
 }
 
 /** How long after a goto or a reload ended its page may still be filling in, at most. */
-export const SHOWN_WINDOW_MS = 5_000;
+export const SHOWN_WINDOW_MS = 3_000;
 /** A frame is blank when its JPEG is at most this many times the size of the smallest one. */
 export const BLANK_SLACK = 1.25;
 /** A page showed its content only once its frames grew to at least this many times a blank one. */
@@ -277,11 +277,12 @@ export const SHOWN_GROWTH = 2;
 /**
  * When the page showed its content, from the frames put on the video from `fromMs` (a goto's or a
  * reload's start) to `untilMs`: the first blank frame (at most `BLANK_SLACK` times the smallest
- * in that time) is the new page before its content; the first frame after it that is at least
- * halfway from that size to the largest after it is the page with its content. Undefined when
- * nothing shows that: no frame came, none came after a blank one, or the frames never grew to
- * `SHOWN_GROWTH` times the blank size (a page with little on it, one painted whole at once, or one
- * that stayed blank, which must not be hidden).
+ * in that time) is the new page before its content; the first frame after it that is no longer
+ * blank is the page showing something, even a spinner or a sparse page, so what a later step
+ * makes it show (the results of a search typed in it) is never taken for its content. Undefined
+ * when nothing shows that: no frame came, none came after a blank one, or the frames never grew
+ * to `SHOWN_GROWTH` times the blank size (one painted whole at once, or one that stayed blank,
+ * which must not be hidden).
  */
 export const shownAt = (
   frames: ReadonlyArray<VideoFrame>,
@@ -291,11 +292,11 @@ export const shownAt = (
   const inside = frames.filter((f) => f.ms >= fromMs && f.ms <= untilMs);
   if (inside.length === 0) return undefined;
   const smallest = Math.min(...inside.map((f) => f.bytes));
-  const after = inside.slice(inside.findIndex((f) => f.bytes <= smallest * BLANK_SLACK) + 1);
+  const blank = smallest * BLANK_SLACK;
+  const after = inside.slice(inside.findIndex((f) => f.bytes <= blank) + 1);
   if (after.length === 0) return undefined;
-  const largest = Math.max(...after.map((f) => f.bytes));
-  if (largest < smallest * SHOWN_GROWTH) return undefined;
-  return after.find((f) => f.bytes >= (smallest + largest) / 2)?.ms;
+  if (Math.max(...after.map((f) => f.bytes)) < smallest * SHOWN_GROWTH) return undefined;
+  return after.find((f) => f.bytes > blank)?.ms;
 };
 
 /**

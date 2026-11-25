@@ -46,15 +46,22 @@ describe('when a loaded page showed its content (shownAt)', () => {
     expect(shownAt(staging, 8641, 8819 + SHOWN_WINDOW_MS)).toBe(9152);
   });
 
-  it('is the content after a spinner or a skeleton, not the spinner', () => {
+  it('is the first frame no longer blank: a spinner or a sparse page, not what came after it', () => {
     const spinner = frames([
       [100, 50_000],
       [300, 9_000],
-      [500, 12_000],
-      [900, 30_000],
+      [500, 9_400],
+      [700, 12_000],
       [1_000, 61_000],
     ]);
-    expect(shownAt(spinner, 0, 2_000)).toBe(1_000);
+    expect(shownAt(spinner, 0, 2_000)).toBe(700);
+    // A sparse search page, then the results of a search a later step typed in it.
+    const search = frames([
+      [300, 13_000],
+      [500, 20_000],
+      [900, 80_000],
+    ]);
+    expect(shownAt(search, 0, 2_000)).toBe(500);
   });
 
   it('is undefined for a page that stayed blank, so its blankness is never hidden', () => {
