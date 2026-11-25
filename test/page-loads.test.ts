@@ -140,6 +140,15 @@ describe("a case's step timings with when each page showed (withShown)", () => {
       withShown([goto(8641, 8819), goto(9000, 9100, 2)], staging, 16_000)[0]?.shownMs,
     ).toBeUndefined();
     expect(withShown([goto(8641, 8819)], staging, 9_000)[0]?.shownMs).toBeUndefined();
+    // A fill has no input time: it bounds the look with its end. A sparse page that stays as
+    // small as a blank one is not followed into the results the fill brought.
+    const fill: StepTiming = { index: 2, startMs: 200, endMs: 600, action: { kind: 'fill' } };
+    const sparse = frames([
+      [250, 13_000],
+      [400, 13_200],
+      [900, 60_000],
+    ]);
+    expect(withShown([goto(100, 200), fill], sparse, 5_000)[0]?.shownMs).toBeUndefined();
   });
 });
 

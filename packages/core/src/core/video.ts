@@ -302,8 +302,10 @@ export const shownAt = (
 /**
  * A case's step timings with `shownMs` on each goto and reload whose page showed its content
  * after a blank moment (`shownAt`). What is looked at ends `SHOWN_WINDOW_MS` after the step, at
- * the next input a later step gave (a person sees the page by then), at the next goto or reload,
- * and at the case's end (`caseEndMs`), so nothing a later step did counts.
+ * the next input a later step gave (a person sees the page by then), or the end of a later step
+ * whose input has no time (a fill: it waits for its element, so the page may still be filling in
+ * while it starts, but it has acted once it ends), at the next goto or reload, and at the case's
+ * end (`caseEndMs`), so nothing a later step did counts.
  */
 export const withShown = (
   steps: ReadonlyArray<StepTiming>,
@@ -318,9 +320,7 @@ export const withShown = (
       .flatMap((later) =>
         later.action?.kind === 'goto' || later.action?.kind === 'reload'
           ? [later.startMs]
-          : later.action?.atMs !== undefined
-            ? [later.action.atMs]
-            : [],
+          : [later.action?.atMs ?? later.endMs],
       );
     const until = Math.min(step.endMs + SHOWN_WINDOW_MS, caseEndMs, ...bounds);
     const shownMs = shownAt(frames, step.startMs, until);
