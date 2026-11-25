@@ -93,14 +93,17 @@ const loadingContent = (urlId?: string) =>
     ></span>`;
 
 /**
- * While a page loads (`PageLoad`), the window's URL field turns into a pill that says so
- * (`urlLoading`), and the video under it is blurred and dimmed (`loadingScreen`). In the
- * report's fullscreen, which shows the screen without the window's toolbar, the same card shows
- * in the middle of the screen instead. Both are switched by the page's script (`PLAYER_JS`) while
- * what plays is in a load; never without script.
+ * While a page loads (`PageLoad`), a pill grows out of the window's URL field over the top of the
+ * video (`urlPill`: it starts clipped to the field's box, which the script measures), and the video
+ * under it is blurred and dimmed (`loadingScreen`). The screen's card is the message screen
+ * readers get; it shows only in the report's fullscreen, which has the screen without the window's
+ * toolbar. Both are switched by the page's script (`PLAYER_JS`) while what plays is in a load;
+ * never without script.
  */
-const urlLoading = (prefix: string) =>
-  html`<span class="url-load" aria-hidden="true">${loadingContent(`${prefix}-loading-url`)}</span>`;
+const urlPill = (prefix: string) =>
+  html`<span class="url-pill" aria-hidden="true"
+    ><span class="url-pill-body">${loadingContent(`${prefix}-loading-url`)}</span></span
+  >`;
 
 const loadingScreen = (prefix: string) =>
   html`<div class="loading" id="${`${prefix}-loading`}" aria-hidden="true">
@@ -144,10 +147,8 @@ export const playerWindow = (options: {
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="url" title="${initialUrl ?? ''}"
           ><span class="sr">Address: </span
-          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span>${
-            hasLoads ? urlLoading(prefix) : ''
-          }</span
-        >
+          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span></span
+        >${hasLoads ? urlPill(prefix) : ''}
       </div>
       <div class="screen">
         <video
@@ -333,7 +334,9 @@ export const share = (ms: number, of: number | undefined) =>
  * video or its big play button first lays it out that way and plays),
  * the URL field (the last address recorded by the time shown), the overlay over a page that loads
  * (`.on` on the `-loading` element while the time shown is in a load of the session playing and
- * the video shows, `.still` while it is paused, which stops its hourglass), session videos (switched with
+ * the video shows, `.still` while it is paused, which stops its hourglass; the same as
+ * `.loading-on` and `.loading-still` on the toolbar, for the URL field's pill, whose start and end,
+ * the field's box, it measures each time it switches), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play; its button copies
  * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
@@ -377,7 +380,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
-  const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lus=[...fig.querySelectorAll('.loading-url')];
+  const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lus=[...fig.querySelectorAll('.loading-url')],tb=fig.querySelector('.toolbar'),pb=fig.querySelector('.url-pill-body');let lon=null;
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -393,7 +396,7 @@ const player=(p,o)=>{
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
     if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
-    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;ld.classList.toggle('on',!!x);ld.classList.toggle('still',v.paused);ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
+    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;const on=!!x;if(pb&&on!==lon){lon=on;const a=url.parentElement.getBoundingClientRect(),b=pb.getBoundingClientRect();if(a.width&&b.width)pb.style.setProperty('--from','inset('+(a.top-b.top)+'px '+(b.right-a.right)+'px '+(b.bottom-a.bottom)+'px '+(a.left-b.left)+'px round 999px)')}ld.classList.toggle('on',on);ld.classList.toggle('still',v.paused);if(tb){tb.classList.toggle('loading-on',on);tb.classList.toggle('loading-still',v.paused)}ld.setAttribute('aria-hidden',String(!x));if(x)for(const lu of lus)if(lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};

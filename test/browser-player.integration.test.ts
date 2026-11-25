@@ -573,8 +573,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         interface Load {
           readonly on: boolean;
           readonly url: string;
-          /** Whether the window's URL field is the pill (the styles' rule for it matches). */
+          /** Whether the pill grows out of the window's URL field (its toolbar's class). */
           readonly pill: boolean;
+          /** Whether screen readers get the card: not hidden from them, and laid out. */
+          readonly spoken: boolean;
           /** The address on the card the report's fullscreen shows. */
           readonly cardUrl: string;
           readonly time: number;
@@ -595,7 +597,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
                 url: document.getElementById('${prefix}-loading-url').textContent,
                 pill: document
                   .getElementById('${prefix}-url')
-                  .matches('.window:has(> .screen > .loading.on) .url > *'),
+                  .closest('.toolbar')
+                  .classList.contains('loading-on'),
+                spoken:
+                  l.getAttribute('aria-hidden') === 'false' &&
+                  getComputedStyle(l).visibility === 'visible' &&
+                  getComputedStyle(l.querySelector('.loading-card')).display !== 'none' &&
+                  l.querySelector('.loading-card').textContent.includes('Navigating to a new page'),
                 cardUrl: l.querySelector('.loading-url').textContent,
                 time: document.getElementById('${prefix}-video').currentTime,
               };
@@ -627,9 +635,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             on: true,
             url: 'https://example.test/shares',
             pill: true,
+            spoken: true,
             cardUrl: 'https://example.test/shares',
           });
-          expect(result.after).toMatchObject({ on: false, pill: false });
+          expect(result.after).toMatchObject({ on: false, pill: false, spoken: false });
           expect(result.between.on).toBe(false);
           expect(result.again.on).toBe(true);
           expect(result.first).toMatchObject({ on: true, url: 'https://example.test/' });

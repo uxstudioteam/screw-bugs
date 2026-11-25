@@ -80,6 +80,8 @@ export const styles = /* css */ `:root { ${light}
   --focus: 0 0 0 3px var(--ring-soft);
   --subtle-hover: color-mix(in srgb, var(--subtle), var(--border) 60%);
   --ease: .15s ease;
+  /* A strong ease-out, for what enters or leaves: it moves at once, then settles. */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }
 :root[data-theme="dark"] { ${dark} }
@@ -142,15 +144,15 @@ figure { margin: 0; }
 .dots i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
 .dots i:nth-child(2) { background: #febc2e; }
 .dots i:nth-child(3) { background: #28c840; }
-.url { --morph: .4s cubic-bezier(.32, .72, 0, 1); position: absolute; top: 7px; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; interpolate-size: allow-keywords; transition: width var(--morph), min-width var(--morph), height var(--morph), padding var(--morph), background-color .25s ease, border-color .25s ease, box-shadow var(--morph); }
-.url > span { overflow: hidden; text-overflow: ellipsis; transition: opacity .18s ease .16s, transform var(--morph); }
-.url:empty::before, .url > span:empty::before { content: "\\00a0"; }
+.url { position: absolute; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.url span { overflow: hidden; text-overflow: ellipsis; }
+.url:empty::before, .url span:empty::before { content: "\\00a0"; }
 .screen { position: relative; aspect-ratio: var(--ar, 16 / 10); background: var(--video); }
 .screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); cursor: pointer; }
 .device-mobile .window { border-radius: 28px; padding: 8px 8px 10px; background: var(--subtle); }
 .device-mobile .toolbar { height: 38px; border: 0; padding: 0; margin-bottom: 8px; }
 .device-mobile .dots { display: none; }
-.device-mobile .url { top: 4px; width: 100%; height: 30px; }
+.device-mobile .url { width: 100%; height: 30px; }
 .device-mobile .screen { border-radius: 20px; overflow: hidden; }
 /* What the window adds around its screen, in height and in width (toolbar, padding and borders,
    from the rules above): a page that fits the window into a space works out its size from these. */
@@ -175,27 +177,38 @@ figure { margin: 0; }
 .big-play:hover span { background: rgba(0, 0, 0, .78); transform: scale(1.06); }
 .big-play:focus-visible { box-shadow: none; }
 .big-play:focus-visible span { box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), var(--focus); }
-/* While a page loads (\`pageLoads\`), the window's URL field grows into a pill over the top of the
-   video, with a lime hourglass that turns, "Navigating to a new page…" and the address, and the
-   video under it is blurred and dimmed. The field's address fades out as it grows and back in as
-   it shrinks. With reduced motion (the rule at the end) nothing moves: the hourglass stands still
-   and pill, blur and all come and go at once. Clicks go through to the video. */
-.loading { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 12px; border-radius: inherit; background: var(--load-dim); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; visibility: hidden; pointer-events: none; container-type: inline-size; transition: opacity .25s ease, visibility 0s linear .25s; }
-.loading.on { opacity: 1; visibility: visible; transition: opacity .25s ease; }
-.window:has(> .screen > .loading.on) .url { width: min(440px, 76%); min-width: min(320px, 76%); height: 52px; padding: 0; border-color: transparent; background: var(--bg); box-shadow: 0 10px 32px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .12); }
-.window:has(> .screen > .loading.on) .url > span:not(.url-load) { opacity: 0; transform: translateY(6px); transition: opacity .1s ease, transform var(--morph); }
-.url > .url-load { position: absolute; inset: 0; display: flex; align-items: center; gap: 12px; padding: 0 24px 0 8px; overflow: hidden; color: var(--text); text-align: left; opacity: 0; transform: translateY(-4px); transition: opacity .12s ease, transform var(--morph); pointer-events: none; }
-.window:has(> .screen > .loading.on) .url > .url-load { opacity: 1; transform: none; transition: opacity .22s ease .1s, transform var(--morph); }
-.url-load .loading-icon { width: 36px; height: 36px; transform: scale(.55); transition: transform var(--morph); }
-.window:has(> .screen > .loading.on) .url-load .loading-icon { transform: none; }
-.window:has(> .screen > .loading.on) .url-load .loading-icon svg { animation: hourglass 1.6s cubic-bezier(.65, 0, .35, 1) infinite; }
-.window:has(> .screen > .loading.still) .url-load .loading-icon svg { animation-play-state: paused; }
-.url-load .loading-text strong { font: var(--t-card-title); }
-.device-mobile .window:has(> .screen > .loading.on) .url { width: 100%; min-width: 0; height: 46px; }
-/* The report's fullscreen shows the screen alone, without the URL field: the card is in the middle
-   of it there. */
-.loading-card { display: none; align-items: center; gap: 14px; min-width: 0; max-width: min(460px, 100%); padding: 10px 28px 10px 10px; border-radius: 999px; background: var(--bg); color: var(--text); box-shadow: 0 10px 32px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); transform: translateY(4px) scale(.98); transition: transform .25s ease; }
-.screen:fullscreen .loading-card { display: flex; }
+/* While a page loads (\`pageLoads\`), a pill grows out of the window's URL field over the top of the
+   video: "Navigating to a new page…" and the address beside a lime hourglass that turns, while the
+   video under it is blurred and dimmed. Only clip-path, opacity and transform move. The pill is
+   laid out at its full size from the start and clipped to the field's box (\`--from\`, measured by
+   the script); one gesture in about 280 ms: the field's address goes, the pill's clip opens
+   as it fades in over the field, and its hourglass, then its text, arrive while it opens; all
+   ease-out, as the pill enters and leaves, so it moves from the first frame. Leaving is shorter
+   and all at once: the content goes, the clip closes back onto the field, and while it closes
+   the pill fades into the field's address. Transitions, not
+   keyframes, so a seek in the middle turns it around from where it is. With reduced motion (the
+   rule at the end) nothing moves: the hourglass stands still and all of it comes and goes at
+   once. Clicks go through to the video. */
+.loading { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 12px; border-radius: inherit; background: var(--load-dim); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; visibility: hidden; pointer-events: none; container-type: inline-size; transition: opacity .2s var(--ease-out), visibility 0s linear .2s; }
+.loading.on { opacity: 1; visibility: visible; transition: opacity .2s var(--ease-out); }
+.url span { transition: opacity .16s var(--ease-out) .06s; }
+.toolbar.loading-on .url span { opacity: 0; transition: opacity .1s var(--ease-out); }
+.url-pill { position: absolute; top: 7px; left: 50%; width: min(440px, 76%); height: 52px; transform: translateX(-50%); opacity: 0; filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .2)) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .12)); pointer-events: none; transition: opacity .12s var(--ease-out) .06s; }
+.toolbar.loading-on .url-pill { opacity: 1; transition: opacity .12s var(--ease-out); }
+.url-pill-body { display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 24px 0 8px; border-radius: 999px; background: var(--bg); color: var(--text); text-align: left; clip-path: var(--from, inset(0 round 999px)); transition: clip-path .22s var(--ease-out); }
+.toolbar.loading-on .url-pill-body { clip-path: inset(0 round 999px); transition: clip-path .28s var(--ease-out); }
+.url-pill .loading-icon { width: 36px; height: 36px; opacity: 0; transform: scale(.9); transition: opacity .1s var(--ease-out), transform .1s var(--ease-out); }
+.url-pill .loading-text { opacity: 0; transform: translateY(4px); transition: opacity .1s var(--ease-out), transform .1s var(--ease-out); }
+.toolbar.loading-on .url-pill .loading-icon { opacity: 1; transform: none; transition: opacity .2s var(--ease-out) .04s, transform .2s var(--ease-out) .04s; }
+.toolbar.loading-on .url-pill .loading-text { opacity: 1; transform: none; transition: opacity .2s var(--ease-out) .08s, transform .2s var(--ease-out) .08s; }
+.toolbar.loading-on .url-pill .loading-icon svg { animation: hourglass 1.6s cubic-bezier(.65, 0, .35, 1) infinite; }
+.toolbar.loading-still .url-pill .loading-icon svg { animation-play-state: paused; }
+.url-pill .loading-text strong { font: var(--t-card-title); }
+.device-mobile .url-pill { top: 4px; width: 100%; height: 46px; }
+/* The screen's card: what screen readers get while a page loads, and what shows in the report's
+   fullscreen, which has the screen alone, without the URL field, in the middle of it. */
+.loading-card { display: flex; align-items: center; gap: 14px; min-width: 0; max-width: min(460px, 100%); padding: 10px 28px 10px 10px; border-radius: 999px; background: var(--bg); color: var(--text); box-shadow: 0 10px 32px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); transform: translateY(4px) scale(.98); transition: transform .2s var(--ease-out); }
+.screen:not(:fullscreen) .loading-card { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .loading.on .loading-card { transform: none; }
 /* Until the video first plays, its big play button is in the middle: the card goes under it. */
 .screen:has(> .big-play) .loading { place-items: end center; padding-bottom: max(12px, 8%); }
