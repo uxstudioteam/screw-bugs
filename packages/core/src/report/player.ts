@@ -124,7 +124,7 @@ export const playerWindow = (options: {
             reloads.length === 0
               ? ''
               : html`<span class="reload" aria-hidden="true"
-                  >${icon('rotate-cw', { size: 14, strokeWidth: 2.25 })}Reloading page</span
+                  >${icon('loader-circle', { size: 14, strokeWidth: 2.25 })}Reloading page</span
                 >`
           }</span
         >
