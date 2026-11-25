@@ -272,6 +272,10 @@ All code must:
   around each recorded action, and for older runs without it over the stretches where no step ran.
   Measuring never changes the video, a status or what the run did; when it fails there is no
   `still`.
+- In both players the window's URL field says "Reloading page" (a spinning icon, crossfaded with
+  the address) while what plays is in a reload step that ran (`reloads`): from its start until it
+  ended, and at least `RELOAD_MIN_MS` (1.5 s); never for a goto, nor for a click or a key that
+  loads a page. "Skip inactive" never skips that time (`idleStretches`).
 - `walkthrough.html` (the video with its steps as a clickable script; checks are left out, and a case a check
   decided says why under its title) is written with
   `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just

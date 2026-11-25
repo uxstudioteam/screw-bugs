@@ -22,6 +22,8 @@ import {
   IDLE_MARGIN_MS,
   IDLE_MIN_MS,
   idleStretches,
+  RELOAD_MIN_MS,
+  reloads,
   reportHeading,
   urlAt,
   urlTimeline,
@@ -483,6 +485,94 @@ describe('cases on the video', () => {
     expect(idleStretches(reportBundleOf(job, filled))).toEqual([
       { session: 1, fromMs: 5_600 + IDLE_MARGIN_MS, toMs: 8_000 - IDLE_MARGIN_MS },
     ]);
+  });
+});
+
+describe('reloads on the video', () => {
+  const reloadJob: JobRecord = {
+    ...job,
+    spec: {
+      ...job.spec,
+      cases: [
+        {
+          id: 'reload',
+          title: 'Reload the notes',
+          steps: [
+            { action: 'goto', url: '/work' },
+            { action: 'click', target: { role: 'link', name: 'Q4 planning' } },
+            { action: 'reload' },
+            { action: 'expectText', text: 'Q4 planning' },
+            { action: 'reload' },
+          ],
+        },
+      ],
+    },
+  };
+  const reloadLedger: CaseLedger = {
+    ...ledger,
+    sessions: [{ ...ledger.sessions![0]!, videoDurationMs: 20_000 }],
+    cases: [
+      {
+        id: 'reload',
+        title: 'Reload the notes',
+        status: 'passed',
+        session: 1,
+        startMs: 0,
+        endMs: 8_400,
+        steps: [
+          { index: 1, startMs: 0, endMs: 1_000 },
+          { index: 2, startMs: 1_000, endMs: 1_400 },
+          { index: 3, startMs: 3_000, endMs: 3_200 },
+          { index: 4, startMs: 3_200, endMs: 3_500 },
+          { index: 5, startMs: 6_000, endMs: 8_400 },
+        ],
+        evidence: [],
+      },
+    ],
+  };
+  const reloadBundle = reportBundleOf(reloadJob, reloadLedger);
+
+  it('marks each reload step from its start, at least RELOAD_MIN_MS, and never a goto or click', () => {
+    expect(RELOAD_MIN_MS).toBe(1_500);
+    expect(reloads(reloadBundle)).toEqual([
+      // A quick reload is stretched, so "Reloading page" can be read.
+      { session: 1, fromMs: 3_000, toMs: 3_000 + RELOAD_MIN_MS },
+      // A longer one lasts until it ended.
+      { session: 1, fromMs: 6_000, toMs: 8_400 },
+    ]);
+    expect(reloads(bundle)).toEqual([]);
+  });
+
+  it('never skips the time a reload is marked', () => {
+    // An older run: the gap after the quick reload's step (3.5 s to 6 s) would be skipped; with
+    // the reload marked until 4.5 s, what is left is too short.
+    expect(idleStretches(reloadBundle)).toEqual([
+      { session: 1, fromMs: 8_400 + IDLE_MARGIN_MS, toMs: 20_000 - IDLE_MARGIN_MS },
+    ]);
+    // A measured run whose picture stood still throughout.
+    const still = reportBundleOf(reloadJob, {
+      ...reloadLedger,
+      sessions: [{ ...reloadLedger.sessions![0]!, still: [{ fromMs: 0, toMs: 20_000 }] }],
+    });
+    expect(idleStretches(still)).toEqual([
+      { session: 1, fromMs: 0, toMs: 3_000 - IDLE_MARGIN_MS },
+      { session: 1, fromMs: 8_400 + IDLE_MARGIN_MS, toMs: 20_000 - IDLE_MARGIN_MS },
+    ]);
+  });
+
+  it('gives both players the label and the reloads, and a run without one neither', () => {
+    for (const page of [renderHtmlReport(reloadBundle), renderWalkthrough(reloadBundle)]) {
+      expect(page).toMatch(
+        /<span class="reload" aria-hidden="true"\s*><svg class="icon"[^>]*>.*?<\/svg>Reloading page<\/span/,
+      );
+      expect(page).toMatch(/data-reload="1"\s+data-from="3"\s+data-to="4.5"/);
+      expect(page).toMatch(/data-reload="1"\s+data-from="6"\s+data-to="8.4"/);
+      expect(page.match(/data-reload="/g)).toHaveLength(2);
+    }
+    for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
+      expect(page).not.toContain('class="reload"');
+      expect(page).not.toContain('data-reload="');
+    }
   });
 });
 
