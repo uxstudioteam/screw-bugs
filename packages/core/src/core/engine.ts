@@ -54,7 +54,13 @@ import {
   type UploadSource,
 } from './services.js';
 import { runCase } from './steps.js';
-import { stillWithin, VIDEO_HEAD_BYTES, videoProblemOf, webmDurationMs } from './video.js';
+import {
+  stillWithin,
+  VIDEO_HEAD_BYTES,
+  videoProblemOf,
+  webmDurationMs,
+  withShown,
+} from './video.js';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -664,11 +670,23 @@ export class Engine extends Context.Service<
                       progress = { case: index + 1, step, kind };
                     }),
                 });
+                // When each page it loaded showed its content on the video, from the frames so far.
+                const shown =
+                  entry.steps === undefined || entry.startMs === undefined
+                    ? entry
+                    : {
+                        ...entry,
+                        steps: withShown(
+                          entry.steps,
+                          yield* session.framesSince(entry.startMs),
+                          entry.endMs ?? Number.POSITIVE_INFINITY,
+                        ),
+                      };
                 // Saved with this case's result: the next case, which starts now, if there is one.
                 progress = index + 1 < cases.length ? { case: index + 2 } : undefined;
                 yield* update((current) => ({
                   ...current,
-                  cases: current.cases.with(index, { ...entry, session: 1 }),
+                  cases: current.cases.with(index, { ...shown, session: 1 }),
                 }));
                 // A failed or blocked case does not stop the session; a browser that is gone does.
                 const crashed = yield* session.crashed;

@@ -20,6 +20,7 @@ import {
   type TextWatch,
   RunNotFound,
   Storage,
+  type VideoFrame,
   withLiveness,
 } from '../src/core/index.js';
 import {
@@ -337,6 +338,8 @@ export const fakeSession = (
     readonly hangs?: () => boolean;
     /** Bytes the session saves as its video at this path when it closes. */
     readonly video?: { readonly dir: string; readonly path: string; readonly bytes: Uint8Array };
+    /** The frames its video has, as the recorder would give them (`framesSince`). */
+    readonly frames?: ReadonlyArray<VideoFrame>;
   } = {},
 ): Effect.Effect<BrowserSessionPage> =>
   Effect.gen(function* () {
@@ -352,6 +355,7 @@ export const fakeSession = (
         }),
       crashed: Effect.sync(() => page.crashed()),
       videoStartedAt,
+      framesSince: (fromMs) => Effect.succeed((options.frames ?? []).filter((f) => f.ms >= fromMs)),
       close: Effect.gen(function* () {
         log.push('close session');
         const video = options.video;
@@ -391,6 +395,8 @@ export const browserWith = (
     readonly stillVideo?: Browser['Service']['stillVideo'];
     /** Bytes each session saves as its video (none by default). */
     readonly video?: Uint8Array;
+    /** The frames each session's video has (`framesSince`; none by default). */
+    readonly frames?: ReadonlyArray<VideoFrame>;
   } = {},
 ) =>
   Layer.succeed(Browser, {
@@ -404,13 +410,12 @@ export const browserWith = (
         newSession: (session) => {
           if (session.session !== undefined) log.push(`session ${session.session}`);
           const recorded = options.video;
-          return fakeSession(
-            fakePage(site, log),
-            log,
-            recorded !== undefined && session.video !== undefined
+          return fakeSession(fakePage(site, log), log, {
+            ...(recorded !== undefined && session.video !== undefined
               ? { video: { ...session.video, bytes: recorded } }
-              : {},
-          );
+              : {}),
+            ...(options.frames !== undefined ? { frames: options.frames } : {}),
+          });
         },
       }),
     deviceLabel: fakeDeviceLabel,

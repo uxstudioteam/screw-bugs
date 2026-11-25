@@ -3198,6 +3198,8 @@ export const newSession = (
           : recorder.stopped,
       ),
       videoStartedAt,
+      framesSince: (fromMs) =>
+        recorder === undefined ? Effect.succeed([]) : recorder.framesSince(fromMs),
       close,
     } satisfies BrowserSessionPage;
   });

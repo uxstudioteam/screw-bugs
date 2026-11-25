@@ -2,7 +2,14 @@ import type { ReportBundle } from '../schema/index.js';
 import type { Assets } from './assets.js';
 import { html, icon, safeRelative, type Value } from './markup.js';
 import { THEME_BUTTON_JS } from './menu-bar.js';
-import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
+import {
+  displayUrl,
+  formatClock,
+  fragmentSeconds,
+  type PageLoad,
+  sessionLength,
+  type UrlPoint,
+} from './view.js';
 
 /*
  * The one player both pages have: the run's video in a browser window (or a phone, for a run on
@@ -78,6 +85,22 @@ export const videoFixPrompt = (jobId: string) =>
 const urlText = (url: string | undefined) => (url === undefined ? '' : displayUrl(url, 120));
 
 /**
+ * What shows over the video while a page loads (`PageLoad`): the frame blurred and dimmed behind
+ * a card with an hourglass, "Navigating to a new page…" and the address. Shown by the page's
+ * script (`PLAYER_JS`) while what plays is in a load; never without script.
+ */
+const loadingCard = (prefix: string) =>
+  html`<div class="loading" id="${`${prefix}-loading`}" aria-hidden="true">
+    <div class="loading-card">
+      <span class="loading-icon">${icon('hourglass', { size: 22, strokeWidth: 2.25 })}</span>
+      <span class="loading-text"
+        ><strong>Navigating to a new page…</strong
+        ><span class="loading-url" id="${`${prefix}-loading-url`}"></span
+      ></span>
+    </div>
+  </div>`;
+
+/**
  * The player: the window with its URL field and the video (with a big play button over it, which
  * the script shows until the video first plays, by any control, and never again), the note for a video that does not
  * load, the session videos for the script to switch between, and every recorded address for the
@@ -91,6 +114,8 @@ export const playerWindow = (options: {
   readonly startMs: number;
   readonly urls: ReadonlyArray<UrlPoint>;
   readonly initialUrl: string | undefined;
+  /** Where a goto or a reload loads its page, for the overlay over the video then (`pageLoads`). */
+  readonly loads?: ReadonlyArray<PageLoad>;
   /** Drawn over the video (the walkthrough's boxes and cursor). */
   readonly overlay?: Value;
   /** In the window, after the screen (the walkthrough's caption). */
@@ -124,7 +149,7 @@ export const playerWindow = (options: {
           data-session="${String(first.number)}"
           src="${`${first.src}#t=${fragmentSeconds(startMs)}`}"
         ></video>
-        ${overlay}
+        ${overlay}${(options.loads ?? []).length > 0 ? loadingCard(prefix) : ''}
         <button
           type="button"
           class="big-play"
@@ -167,6 +192,17 @@ export const playerWindow = (options: {
       ${sessions.map(
         (p) =>
           html`<li data-session="${String(p.number)}" data-session-src="${p.src}">${p.src}</li>`,
+      )}
+    </ul>
+    <ul hidden>
+      ${(options.loads ?? []).map(
+        (l) =>
+          html`<li
+            data-load-s="${String(l.session)}"
+            data-load-a="${fragmentSeconds(l.fromMs)}"
+            data-load-b="${fragmentSeconds(l.toMs)}"
+            data-load-url="${l.url ?? ''}"
+          ></li>`,
       )}
     </ul>
     <ul hidden>
@@ -285,7 +321,9 @@ export const share = (ms: number, of: number | undefined) =>
  * while it is), the space bar, a click on the video (plays or pauses it, as the play button does;
  * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
  * video or its big play button first lays it out that way and plays),
- * the URL field (the last address recorded by the time shown), session videos (switched with
+ * the URL field (the last address recorded by the time shown), the overlay over a page that loads
+ * (`.on` on the `-loading` element while the time shown is in a load of the session playing and
+ * the video shows, `.still` while it is paused, which stops its hourglass), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play; its button copies
  * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
@@ -329,6 +367,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
+  const loads=[...fig.querySelectorAll('[data-load-url]')].map(e=>({s:e.dataset.loadS,a:Number(e.dataset.loadA),b:Number(e.dataset.loadB),u:e.dataset.loadUrl})),ld=d.getElementById(p+'-loading'),lu=d.getElementById(p+'-loading-url');
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -344,6 +383,7 @@ const player=(p,o)=>{
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
     if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
+    if(ld){const x=down===null?loads.find(l=>l.s===cur&&t>=l.a&&t<l.b):undefined;ld.classList.toggle('on',!!x);ld.classList.toggle('still',v.paused);ld.setAttribute('aria-hidden',String(!x));if(x&&lu.dataset.u!==x.u){lu.dataset.u=x.u;lu.textContent=x.u;lu.title=x.u}}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};

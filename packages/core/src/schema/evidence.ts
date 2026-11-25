@@ -183,6 +183,13 @@ export const StepTiming = Schema.Struct({
   action: Schema.optionalKey(StepAction),
   /** How its element showed on the screen, when it was measured (see `OnScreen`). */
   onScreen: Schema.optionalKey(OnScreen),
+  /**
+   * For a goto or a reload: when the page it loaded first showed its content on the video, which
+   * can be after the step ended (an app that draws its page in the browser paints it after the
+   * load event), measured from the video's frames (`shownAt`). Missing in older runs, and when the
+   * video showed no blank page before it; the step's end stands for it then.
+   */
+  shownMs: Schema.optionalKey(Schema.Number),
 });
 export type StepTiming = typeof StepTiming.Type;
 

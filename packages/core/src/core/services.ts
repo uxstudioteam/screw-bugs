@@ -25,6 +25,7 @@ import type {
   WaitState,
 } from '../schema/index.js';
 import type { BrowserNotFound, PageActionFailed, RunNotFound, StorageFailed } from './errors.js';
+import type { VideoFrame } from './video.js';
 
 export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium';
 
@@ -364,6 +365,11 @@ export interface BrowserSessionPage {
   readonly crashed: Effect.Effect<string | undefined>;
   /** When the video started, in epoch ms from `Clock`. */
   readonly videoStartedAt: number;
+  /**
+   * The frames put on the video from `fromMs` (ms on its clock) on, with their sizes (see
+   * `shownAt`); earlier ones are forgotten. None for a session that is not recorded.
+   */
+  readonly framesSince: (fromMs: number) => Effect.Effect<ReadonlyArray<VideoFrame>>;
   /**
    * Closes the session and saves its video at the path it was opened with. Resolves with why
    * there is no video, when recording was not possible. Safe to call more than once.

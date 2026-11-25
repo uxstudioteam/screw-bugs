@@ -1867,6 +1867,33 @@ layer(NodeServices.layer)('Engine', (it) => {
     }),
   );
 
+  it.effect('records when the page a goto loaded showed its content, from the video frames', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      yield* Effect.gen(function* () {
+        const engine = yield* Engine;
+        const jobId = yield* engine.startRun({ version: 1, url: jobUrl, cases });
+        const ledger = yield* engine.awaitRun(jobId);
+        const steps = ledger.cases[0]?.steps ?? [];
+        // The test clock stands still: the goto, its blank page and its content are all at 0.
+        expect(steps[0]).toMatchObject({ action: { kind: 'goto' }, shownMs: 0 });
+        expect(steps.slice(1).some((s) => s.shownMs !== undefined)).toBe(false);
+      }).pipe(
+        Effect.provide(
+          engineWith(
+            root,
+            browserWith(site, [], {
+              frames: [
+                { ms: 0, bytes: 13_500 },
+                { ms: 0, bytes: 76_000 },
+              ],
+            }),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect('a run stopped while its video is measured still records the saved video', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

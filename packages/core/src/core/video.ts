@@ -1,4 +1,4 @@
-import type { StillStretch } from '../schema/index.js';
+import type { StepTiming, StillStretch } from '../schema/index.js';
 
 /*
  * Checking a session's video without a video library: the WebM file says how long it is in its
@@ -250,3 +250,78 @@ export const stillWithin = (
   stretches
     .map((s) => ({ fromMs: s.fromMs, toMs: Math.min(s.toMs, videoMs) }))
     .filter((s) => s.toMs - s.fromMs >= STILL_MIN_MS);
+
+/*
+ * When a page a goto or a reload loaded first showed its content on the video, for the players'
+ * "Navigating to a new page" overlay. A navigation ends on the page's load event, but an app that
+ * draws its page in the browser often paints it later: the video shows a blank page (white, or
+ * only the header the app drew first) between the two. The recorder knows each frame it put on
+ * the video and its size, and a screencast JPEG of a blank page is a fraction of the size of one
+ * of the same page with its content (13 KB against 75 KB at 1280×800 for screw-bugs Cloud's list
+ * of shares). Measuring never changes the video, a status or anything a run did.
+ */
+
+/** A frame on a session's video: when (ms on the video's clock) and how many bytes its JPEG has. */
+export interface VideoFrame {
+  readonly ms: number;
+  readonly bytes: number;
+}
+
+/** How long after a goto or a reload ended its page may still be filling in, at most. */
+export const SHOWN_WINDOW_MS = 5_000;
+/** A frame is blank when its JPEG is at most this many times the size of the smallest one. */
+export const BLANK_SLACK = 1.25;
+/** A page showed its content only once its frames grew to at least this many times a blank one. */
+export const SHOWN_GROWTH = 2;
+
+/**
+ * When the page showed its content, from the frames put on the video from `fromMs` (a goto's or a
+ * reload's start) to `untilMs`: the first blank frame (at most `BLANK_SLACK` times the smallest
+ * in that time) is the new page before its content; the first frame after it that is at least
+ * halfway from that size to the largest after it is the page with its content. Undefined when
+ * nothing shows that: no frame came, none came after a blank one, or the frames never grew to
+ * `SHOWN_GROWTH` times the blank size (a page with little on it, one painted whole at once, or one
+ * that stayed blank, which must not be hidden).
+ */
+export const shownAt = (
+  frames: ReadonlyArray<VideoFrame>,
+  fromMs: number,
+  untilMs: number,
+): number | undefined => {
+  const inside = frames.filter((f) => f.ms >= fromMs && f.ms <= untilMs);
+  if (inside.length === 0) return undefined;
+  const smallest = Math.min(...inside.map((f) => f.bytes));
+  const after = inside.slice(inside.findIndex((f) => f.bytes <= smallest * BLANK_SLACK) + 1);
+  if (after.length === 0) return undefined;
+  const largest = Math.max(...after.map((f) => f.bytes));
+  if (largest < smallest * SHOWN_GROWTH) return undefined;
+  return after.find((f) => f.bytes >= (smallest + largest) / 2)?.ms;
+};
+
+/**
+ * A case's step timings with `shownMs` on each goto and reload whose page showed its content
+ * after a blank moment (`shownAt`). What is looked at ends `SHOWN_WINDOW_MS` after the step, at
+ * the next input a later step gave (a person sees the page by then), at the next goto or reload,
+ * and at the case's end (`caseEndMs`), so nothing a later step did counts.
+ */
+export const withShown = (
+  steps: ReadonlyArray<StepTiming>,
+  frames: ReadonlyArray<VideoFrame>,
+  caseEndMs: number,
+): ReadonlyArray<StepTiming> =>
+  steps.map((step, i) => {
+    const kind = step.action?.kind;
+    if (kind !== 'goto' && kind !== 'reload') return step;
+    const bounds = steps
+      .slice(i + 1)
+      .flatMap((later) =>
+        later.action?.kind === 'goto' || later.action?.kind === 'reload'
+          ? [later.startMs]
+          : later.action?.atMs !== undefined
+            ? [later.action.atMs]
+            : [],
+      );
+    const until = Math.min(step.endMs + SHOWN_WINDOW_MS, caseEndMs, ...bounds);
+    const shownMs = shownAt(frames, step.startMs, until);
+    return shownMs === undefined ? step : { ...step, shownMs };
+  });

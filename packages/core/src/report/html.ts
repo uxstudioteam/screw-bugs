@@ -48,6 +48,7 @@ import {
   formatTimecode,
   fragmentSeconds,
   idleStretches,
+  pageLoads,
   reportHeading,
   runMs,
   severityLabel,
@@ -1096,6 +1097,7 @@ const playerBlock = (
       startMs,
       urls,
       initialUrl: urlAt(urls, first.number, startMs),
+      loads: pageLoads(bundle, views, urls),
       none: html`<strong>This case has no video</strong>, so it cannot be played. Its result and
         screenshots are in its card.`,
       ...(hosted ? {} : { fixPrompt: videoFixPrompt(bundle.jobId) }),

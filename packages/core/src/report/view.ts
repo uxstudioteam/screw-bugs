@@ -734,6 +734,58 @@ export const urlAt = (
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
 
+/** A stretch of a session's video in which a goto or a reload was loading its page. */
+export interface PageLoad {
+  readonly session: number;
+  readonly fromMs: number;
+  readonly toMs: number;
+  /** Where it went: a goto's address, or for a reload the one recorded before it, if any. */
+  readonly url: string | undefined;
+}
+
+/**
+ * Where each goto and reload that ran was loading its page on the video, for the players'
+ * "Navigating to a new page" overlay over the blank page a load shows: from the step's start (the
+ * video's, for a session's first step, before which the tab is blank) until its page showed its
+ * content (`StepTiming.shownMs`), else until the step ended (older runs, and loads that showed no
+ * blank page). A step that failed is left out, so what its page came to is seen; so is a click
+ * or a key that loads a page, which plays as itself, cursor, ripple and all.
+ */
+export const pageLoads = (
+  bundle: ReportBundle,
+  views: ReadonlyArray<CaseView> = caseViews(bundle),
+  urls: ReadonlyArray<UrlPoint> = urlTimeline(bundle, views),
+): ReadonlyArray<PageLoad> => {
+  const firstStart = new Map<number, number>();
+  for (const { entry, steps } of views)
+    for (const s of steps)
+      if (s.timing !== undefined) {
+        const session = sessionNumber(entry);
+        firstStart.set(
+          session,
+          Math.min(firstStart.get(session) ?? s.timing.startMs, s.timing.startMs),
+        );
+      }
+  return views
+    .flatMap(({ entry, steps }) => {
+      const session = sessionNumber(entry);
+      return steps.flatMap((s): ReadonlyArray<PageLoad> => {
+        const { step, timing } = s;
+        if (s.state !== 'done' || timing === undefined) return [];
+        if (step.action !== 'goto' && step.action !== 'reload') return [];
+        const fromMs = firstStart.get(session) === timing.startMs ? 0 : timing.startMs;
+        const toMs = timing.shownMs ?? timing.endMs;
+        if (toMs <= fromMs) return [];
+        const url =
+          step.action === 'goto'
+            ? resolved(step.url, bundle.spec.url)
+            : urlAt(urls, session, timing.startMs);
+        return [{ session, fromMs, toMs, url }];
+      });
+    })
+    .toSorted((a, b) => a.session - b.session || a.fromMs - b.fromMs);
+};
+
 /** A stretch of a session's video in which nothing happened: what "Skip inactive" jumps over. */
 export interface IdleStretch {
   readonly session: number;

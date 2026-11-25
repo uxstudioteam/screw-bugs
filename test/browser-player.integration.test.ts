@@ -511,4 +511,117 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    'both players: a page load shows its card while the time shown is in it, also when sought into',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 1600),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        const record: JobRecord = {
+          ...job([]),
+          spec: {
+            version: 1,
+            url: 'https://example.test/',
+            cases: [
+              {
+                id: 'list',
+                title: 'The list loads',
+                steps: [
+                  { action: 'goto', url: '/' },
+                  { action: 'goto', url: '/shares' },
+                  { action: 'scroll', by: 100 },
+                ],
+              },
+            ],
+          },
+        };
+        const ledger: CaseLedger = {
+          jobId: record.jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            {
+              id: 'list',
+              title: 'The list loads',
+              status: 'passed',
+              session: 1,
+              startMs: 0,
+              endMs: 1_500,
+              steps: [
+                // The session's first step: its load starts with the video.
+                { index: 1, startMs: 50, endMs: 100, action: { kind: 'goto' } },
+                { index: 2, startMs: 200, endMs: 400, action: { kind: 'goto' }, shownMs: 700 },
+                { index: 3, startMs: 400, endMs: 1_500 },
+              ],
+              evidence: [],
+            },
+          ],
+        };
+        const bundle = reportBundleOf(record, ledger);
+        yield* fs.writeFileString(path.join(dir, 'walkthrough.html'), renderWalkthrough(bundle));
+        yield* fs.writeFileString(path.join(dir, 'report.html'), renderHtmlReport(bundle));
+
+        interface Load {
+          readonly on: boolean;
+          readonly url: string;
+          readonly time: number;
+        }
+        const results = yield* Effect.forEach(['wt', 'rp'] as const, (prefix) =>
+          Effect.tryPromise(async () => {
+            const page = await browser.newPage();
+            const errors: Array<string> = [];
+            page.on('pageerror', (e) => errors.push(e.message));
+            await withoutGoogleFonts(page);
+            await page.goto(
+              `file://${path.join(dir, prefix === 'wt' ? 'walkthrough.html' : 'report.html')}`,
+            );
+            const state = `(() => {
+              const l = document.getElementById('${prefix}-loading');
+              return {
+                on: l.classList.contains('on'),
+                url: document.getElementById('${prefix}-loading-url').textContent,
+                time: document.getElementById('${prefix}-video').currentTime,
+              };
+            })()`;
+            // Seeks, then reads once the player has handled the seek (its listener came first).
+            const at = (s: number) =>
+              page.evaluate<Load>(`new Promise((done) => {
+                const v = document.getElementById('${prefix}-video');
+                v.addEventListener('seeked', () => done(${state}), { once: true });
+                v.currentTime = ${s};
+              })`);
+            await until<number>(
+              page,
+              `document.getElementById('${prefix}-video').readyState`,
+              (r) => r >= 1,
+            );
+            // Sought into the middle of a load, past its end, between two loads and into each.
+            const inside = await at(0.5);
+            const after = await at(0.8);
+            const between = await at(0.15);
+            const again = await at(0.3);
+            const first = await at(0.02);
+            return { errors, inside, after, between, again, first };
+          }),
+        );
+        for (const result of results) {
+          expect(result.errors).toEqual([]);
+          expect(result.inside).toMatchObject({ on: true, url: 'https://example.test/shares' });
+          expect(result.after.on).toBe(false);
+          expect(result.between.on).toBe(false);
+          expect(result.again.on).toBe(true);
+          expect(result.first).toMatchObject({ on: true, url: 'https://example.test/' });
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });

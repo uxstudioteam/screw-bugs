@@ -306,6 +306,15 @@ All code must:
   (`framePoint`). Recording never changes how an action behaves, whether it passes,
   its error or its timing, nor anything the page can observe: it never scrolls, measures or sends
   input.
+- Both players show a "Navigating to a new page…" card (the address under it) over the video,
+  blurred and dimmed, while what plays is in a page load (`pageLoads`): a goto or a reload that
+  ran (never one that failed, nor a click or a key that loads a page), from its start (the
+  video's, for a session's first step) until its page showed its content (`StepTiming.shownMs`),
+  else until it ended. `shownMs` is measured by the recorder, which notes each frame it puts on
+  the video with its JPEG's size (`BrowserSessionPage.framesSince`): after a blank frame, the
+  first one halfway to the largest after it (`shownAt`), looked for until the next input, the
+  next navigation, the case's end or `SHOWN_WINDOW_MS` after the step; none when the page never
+  grew from blank, so a page that stays blank is never hidden. Measuring changes nothing else.
 - `live.html` (`runFiles.live`, `renderLivePage`): the page a person watches a run on while it
   goes. Only the run writes it: when it starts and with every ledger write (each case's end and
   the heartbeat), just before the ledger, from that ledger: the counts, every case (running and

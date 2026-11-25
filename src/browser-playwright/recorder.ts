@@ -1,6 +1,7 @@
 import { type Cause, Clock, Data, Deferred, Effect, Exit, FileSystem, Queue, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { Page } from 'playwright-core';
+import type { VideoFrame } from '../core/index.js';
 
 /**
  * A session's video, recorded by screw-bugs itself rather than by Playwright's `recordVideo`:
@@ -373,6 +374,11 @@ export interface Recorder {
    * could not be started again on a tab still open.
    */
   readonly stopped: Effect.Effect<string | undefined>;
+  /**
+   * The frames put on the video from `fromMs` (ms on its clock) on, each with its JPEG's size;
+   * earlier ones are forgotten (see `BrowserSessionPage.framesSince`).
+   */
+  readonly framesSince: (fromMs: number) => Effect.Effect<ReadonlyArray<VideoFrame>>;
 }
 
 /** The kind of problem a session's close gave about its video (`finish`, or its timeout). */
@@ -457,6 +463,8 @@ export const startRecorder = (
     let rejected: { count: number; size: FrameSize | undefined } = { count: 0, size: undefined };
     let seen = 0;
     const pacer = framePacer<Uint8Array>();
+    /** The frames put on the video, as `framesSince` gives them. */
+    let written: Array<VideoFrame> = [];
     /** The latest frame on the video (written, or waiting in `pacer`). */
     let last: { readonly jpeg: Uint8Array; readonly paintedAt: number; came: number } | undefined;
     // Boundary: Playwright hands frames to a callback. It only queues them.
@@ -479,9 +487,13 @@ export const startRecorder = (
       if (ms === undefined) return;
       const now = pacer.add(data, ms);
       // Not on the video when ffmpeg is gone or too far behind.
-      for (const frame of now)
-        if (!Queue.offerUnsafe(queue, matroskaFrame(frame.ms, frame.frame)) && frame.frame === data)
-          return;
+      for (const frame of now) {
+        if (!Queue.offerUnsafe(queue, matroskaFrame(frame.ms, frame.frame))) {
+          if (frame.frame === data) return;
+          continue;
+        }
+        written.push({ ms: frame.ms, bytes: frame.frame.length });
+      }
       last = { jpeg: data, paintedAt: timestamp, came: clock.currentTimeMillisUnsafe() };
       if (now.length > 0) Deferred.doneUnsafe(first, Exit.succeed(gate.first()!));
     };
@@ -640,6 +652,11 @@ export const startRecorder = (
               ? `the video stopped being recorded (the screencast could not be started again: ${restartFailed}).`
               : undefined,
       ),
+      framesSince: (fromMs) =>
+        Effect.sync(() => {
+          written = written.filter((f) => f.ms >= fromMs);
+          return written;
+        }),
     } satisfies Recorder;
   });
 

@@ -24,6 +24,7 @@ export const light = `
   --input: var(--border-strong); --ring: var(--header);
   --shadow: 0 16px 40px -4px rgba(29, 33, 28, .14), 0 2px 6px rgba(29, 33, 28, .08);
   --scrim: rgba(29, 33, 28, .55);
+  --load-dim: rgba(29, 33, 28, .22);
   --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
   --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --segment: #c7c8c7;
@@ -41,6 +42,7 @@ export const dark = `
   --input: var(--border-strong); --ring: var(--muted);
   --shadow: 0 20px 48px -4px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   --scrim: rgba(0, 0, 0, .7);
+  --load-dim: rgba(0, 0, 0, .5);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
   --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
@@ -173,6 +175,30 @@ figure { margin: 0; }
 .big-play:hover span { background: rgba(0, 0, 0, .78); transform: scale(1.06); }
 .big-play:focus-visible { box-shadow: none; }
 .big-play:focus-visible span { box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), var(--focus); }
+/* Over the video while a page loads (\`pageLoads\`): what is under it blurred and dimmed, and a
+   pill card with an hourglass that turns, "Navigating to a new page…" and the address. It fades
+   in and out; with reduced motion (the rule at the end) nothing moves: the hourglass stands still
+   and the overlay, blur and all, comes and goes at once. Clicks go through to the video. */
+.loading { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 12px; border-radius: inherit; background: var(--load-dim); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; visibility: hidden; pointer-events: none; container-type: inline-size; transition: opacity .18s ease, visibility 0s linear .18s; }
+.loading.on { opacity: 1; visibility: visible; transition: opacity .18s ease; }
+.loading-card { display: flex; align-items: center; gap: 14px; min-width: 0; max-width: min(460px, 100%); padding: 10px 28px 10px 10px; border-radius: 999px; background: var(--bg); color: var(--text); box-shadow: 0 10px 32px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); transform: translateY(4px) scale(.98); transition: transform .18s ease; }
+.loading.on .loading-card { transform: none; }
+/* Until the video first plays, its big play button is in the middle: the card goes under it. */
+.screen:has(> .big-play) .loading { place-items: end center; padding-bottom: max(12px, 8%); }
+.loading-icon { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+.loading.on .loading-icon svg { animation: hourglass 1.6s cubic-bezier(.65, 0, .35, 1) infinite; }
+.loading.still .loading-icon svg { animation-play-state: paused; }
+@keyframes hourglass { 0%, 55% { transform: rotate(0deg); } 100% { transform: rotate(180deg); } }
+.loading-text { display: grid; gap: 2px; min-width: 0; }
+.loading-text strong { font: var(--t-heading-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loading-url { font: var(--t-mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loading-url:empty { display: none; }
+@container (max-width: 420px) {
+  .loading-card { gap: 10px; padding: 6px 18px 6px 6px; }
+  .loading-icon { width: 34px; height: 34px; }
+  .loading-icon svg { width: 16px; height: 16px; }
+  .loading-text strong { font: var(--t-small-strong); }
+}
 .novideo { margin: 0; padding: 18px 20px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--bg-2); color: var(--muted); }
 
 /* Controls: time · scrubber · length; then play, speed, a toggle and fullscreen. */
