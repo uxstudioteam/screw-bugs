@@ -6,6 +6,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- While a reload step plays in the report's or the walkthrough's video, the window's address bar
+  says "Reloading page" with a spinning icon, for at least 1.5 s so a quick reload can be read.
+  "Skip inactive" never skips it. A goto, or a click that opens another page, is not marked. The
+  address bar's corners are now fully rounded.
+
 ### Changed
 
 - A case's reason now says in plain words what the step was doing, and for a check, which action

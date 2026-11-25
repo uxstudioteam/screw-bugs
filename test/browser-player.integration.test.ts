@@ -446,6 +446,121 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'both players: the URL field says "Reloading page" through a reload, never through a goto',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 3500),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        const record: JobRecord = {
+          ...job([]),
+          spec: {
+            version: 1,
+            url: 'https://example.test/',
+            cases: [
+              {
+                id: 'c1',
+                title: 'Reloads',
+                steps: [
+                  { action: 'goto', url: '/a' },
+                  { action: 'reload' },
+                  { action: 'click', target: { role: 'link', name: 'B' } },
+                ],
+              },
+            ],
+          },
+        };
+        // The goto from 0.1 s to 0.6 s; the reload from 1 s to 1.2 s, marked until 2.5 s.
+        const ledger: CaseLedger = {
+          jobId: record.jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            {
+              ...caseIn('c1', 'Reloads', 1),
+              endMs: 3000,
+              steps: [
+                { index: 1, startMs: 100, endMs: 600 },
+                { index: 2, startMs: 1000, endMs: 1200 },
+                { index: 3, startMs: 2600, endMs: 2800 },
+              ],
+            },
+          ],
+        };
+        const bundle = reportBundleOf(record, ledger);
+        const pages = [
+          ['report.html', 'rp', renderHtmlReport(bundle)],
+          ['walkthrough.html', 'wt', renderWalkthrough(bundle)],
+        ] as const;
+        for (const [name, , html] of pages) yield* fs.writeFileString(path.join(dir, name), html);
+
+        interface State {
+          readonly reloading: boolean;
+          readonly still: boolean;
+          readonly label: number;
+          readonly address: number;
+        }
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          const seen: Record<string, ReadonlyArray<State>> = {};
+          for (const [name, prefix] of pages) {
+            await page.goto(`file://${path.join(dir, name)}`);
+            const video = `document.getElementById('${prefix}-video')`;
+            await until<number>(page, `${video}.readyState`, (n) => n > 0);
+            // Where the label settles once its transitions are done.
+            const state = `(() => {
+              const u = document.getElementById('${prefix}-url').parentElement;
+              return {
+                reloading: u.classList.contains('reloading'),
+                still: u.classList.contains('still'),
+                label: Number(getComputedStyle(u.querySelector('.reload')).opacity),
+                address: Number(getComputedStyle(u.querySelector('.addr')).opacity),
+              };
+            })()`;
+            const at: Array<State> = [];
+            // In the goto, in the reload, still within its 1.5 s, then past it: each waits until
+            // the player shows it, and fails saying where it was if it never does.
+            for (const [t, reloading] of [
+              [0.3, false],
+              [1.1, true],
+              [2.3, true],
+              [2.7, false],
+            ] as const) {
+              await page.evaluate(`${video}.currentTime = ${t}`);
+              at.push(
+                await until<State>(
+                  page,
+                  state,
+                  (s) =>
+                    s.reloading === reloading &&
+                    s.label === (reloading ? 1 : 0) &&
+                    s.address === (reloading ? 0 : 1),
+                ),
+              );
+            }
+            seen[name] = at;
+          }
+          return { errors, seen };
+        });
+        expect(result.errors).toEqual([]);
+        const off = { reloading: false, still: true, label: 0, address: 1 };
+        const on = { reloading: true, still: true, label: 1, address: 0 };
+        for (const [name] of pages) expect(result.seen[name]).toEqual([off, on, on, off]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'offers "Show full prompt" only while the prompt does not fit, measured as the page resizes',
     () =>
       Effect.gen(function* () {

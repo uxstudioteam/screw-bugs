@@ -734,6 +734,41 @@ export const urlAt = (
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
 
+/** The least time the players' URL field says "Reloading page" for, so a quick reload can be read. */
+export const RELOAD_MIN_MS = 1500;
+
+/** A stretch of a session's video in which the players' URL field says "Reloading page". */
+export interface Reload {
+  readonly session: number;
+  readonly fromMs: number;
+  readonly toMs: number;
+}
+
+/**
+ * Where each reload step that ran is on its session's video, for the players' URL field to say
+ * "Reloading page": from the step's start until it ended, and at least `RELOAD_MIN_MS`. Only
+ * reload steps: a goto, or a click or a key that loads a page, is not marked.
+ */
+export const reloads = (
+  bundle: ReportBundle,
+  views: ReadonlyArray<CaseView> = caseViews(bundle),
+): ReadonlyArray<Reload> =>
+  views
+    .flatMap(({ entry, steps }) =>
+      steps.flatMap(({ step, timing }): ReadonlyArray<Reload> =>
+        step.action === 'reload' && timing !== undefined
+          ? [
+              {
+                session: sessionNumber(entry),
+                fromMs: timing.startMs,
+                toMs: Math.max(timing.endMs, timing.startMs + RELOAD_MIN_MS),
+              },
+            ]
+          : [],
+      ),
+    )
+    .toSorted((a, b) => a.session - b.session || a.fromMs - b.fromMs);
+
 /** A stretch of a session's video in which nothing happened: what "Skip inactive" jumps over. */
 export interface IdleStretch {
   readonly session: number;
@@ -775,7 +810,8 @@ const without = (spans: ReadonlyArray<Span>, busy: ReadonlyArray<Span>): Readonl
  * step for an action recorded without a time, whose label shows while its step plays). For an
  * older run they are where no step ran: before the first step, between steps and after the last
  * one (to the end of the video, when its length is known); there a step that waited is not idle,
- * since what it waited for may show at any moment.
+ * since what it waited for may show at any moment. Either way, never while the URL field says
+ * "Reloading page" (`reloads`).
  */
 export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> => {
   const steps = new Map<number, Array<Span>>();
@@ -803,10 +839,14 @@ export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> 
       s.still !== undefined ? [[s.number, s.still] as const] : [],
     ),
   );
+  const reloading = reloads(bundle);
   const sessions = [...new Set([...steps.keys(), ...measured.keys()])].toSorted((a, b) => a - b);
   return sessions.flatMap((session) => {
     const still = measured.get(session);
-    const gaps: ReadonlyArray<Span> =
+    const shown = reloading.flatMap((r): ReadonlyArray<Span> =>
+      r.session === session ? [[r.fromMs, r.toMs]] : [],
+    );
+    const gaps: ReadonlyArray<Span> = without(
       still !== undefined
         ? without(
             still.map((s): Span => [s.fromMs, s.toMs]),
@@ -823,7 +863,9 @@ export const idleStretches = (bundle: ReportBundle): ReadonlyArray<IdleStretch> 
             const length = sessionLength(bundle, session);
             if (length !== undefined && length > at) found.push([at, length]);
             return found;
-          })();
+          })(),
+      shown,
+    );
     return gaps.flatMap(([from, to]) => {
       const [a, b] = [from <= 0 ? 0 : from + IDLE_MARGIN_MS, to - IDLE_MARGIN_MS];
       return b - a >= IDLE_MIN_MS ? [{ session, fromMs: a, toMs: b }] : [];

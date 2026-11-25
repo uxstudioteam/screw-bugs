@@ -78,6 +78,8 @@ export const styles = /* css */ `:root { ${light}
   --focus: 0 0 0 3px var(--ring-soft);
   --subtle-hover: color-mix(in srgb, var(--subtle), var(--border) 60%);
   --ease: .15s ease;
+  /* A strong ease-out, for what enters or leaves: it moves at once, then settles. */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }
 :root[data-theme="dark"] { ${dark} }
@@ -140,15 +142,27 @@ figure { margin: 0; }
 .dots i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
 .dots i:nth-child(2) { background: #febc2e; }
 .dots i:nth-child(3) { background: #28c840; }
-.url { position: absolute; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.url { position: absolute; left: 50%; transform: translateX(-50%); width: min(380px, 60%); height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font: var(--t-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
 .url span { overflow: hidden; text-overflow: ellipsis; }
 .url:empty::before, .url span:empty::before { content: "\\00a0"; }
+/* While a reload plays, the address crossfades to "Reloading page": the address leaves first,
+   rising out, and the label rises in just after it, so the two never stand on each other. Leaving
+   is the same the other way round. Transitions, so a seek halfway turns them around from where
+   they are. The icon spins while the video plays, and stops where it is when it pauses or the
+   label goes. */
+.url .addr { transition: opacity .2s var(--ease-out) .04s, transform .2s var(--ease-out) .04s; }
+.url .reload { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; color: var(--text); opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .12s var(--ease-out), transform .12s var(--ease-out); }
+.url.reloading .addr { opacity: 0; transform: translateY(-4px); transition-duration: .12s; transition-delay: 0s; }
+.url.reloading .reload { opacity: 1; transform: none; transition-duration: .2s; transition-delay: .04s; }
+.url .reload svg { flex: none; animation: url-spin .9s linear infinite paused; }
+.url.reloading:not(.still) .reload svg { animation-play-state: running; }
+@keyframes url-spin { to { transform: rotate(360deg); } }
 .screen { position: relative; aspect-ratio: var(--ar, 16 / 10); background: var(--video); }
 .screen video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--video); cursor: pointer; }
 .device-mobile .window { border-radius: 28px; padding: 8px 8px 10px; background: var(--subtle); }
 .device-mobile .toolbar { height: 38px; border: 0; padding: 0; margin-bottom: 8px; }
 .device-mobile .dots { display: none; }
-.device-mobile .url { width: 100%; height: 30px; border-radius: 10px; }
+.device-mobile .url { width: 100%; height: 30px; }
 .device-mobile .screen { border-radius: 20px; overflow: hidden; }
 /* What the window adds around its screen, in height and in width (toolbar, padding and borders,
    from the rules above): a page that fits the window into a space works out its size from these. */

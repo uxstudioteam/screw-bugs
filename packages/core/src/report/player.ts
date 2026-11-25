@@ -2,7 +2,14 @@ import type { ReportBundle } from '../schema/index.js';
 import type { Assets } from './assets.js';
 import { html, icon, safeRelative, type Value } from './markup.js';
 import { THEME_BUTTON_JS } from './menu-bar.js';
-import { displayUrl, formatClock, fragmentSeconds, sessionLength, type UrlPoint } from './view.js';
+import {
+  displayUrl,
+  formatClock,
+  fragmentSeconds,
+  sessionLength,
+  type Reload,
+  type UrlPoint,
+} from './view.js';
 
 /*
  * The one player both pages have: the run's video in a browser window (or a phone, for a run on
@@ -80,8 +87,9 @@ const urlText = (url: string | undefined) => (url === undefined ? '' : displayUr
 /**
  * The player: the window with its URL field and the video (with a big play button over it, which
  * the script shows until the video first plays, by any control, and never again), the note for a video that does not
- * load, the session videos for the script to switch between, and every recorded address for the
- * URL field to follow. `prefix` names its parts (`<prefix>-video`, `<prefix>-unloaded`, …).
+ * load, the session videos for the script to switch between, every recorded address for the
+ * URL field to follow, and the reloads (`reloads`) while which it says "Reloading page" instead.
+ * `prefix` names its parts (`<prefix>-video`, `<prefix>-unloaded`, …).
  */
 export const playerWindow = (options: {
   readonly prefix: string;
@@ -91,6 +99,7 @@ export const playerWindow = (options: {
   readonly startMs: number;
   readonly urls: ReadonlyArray<UrlPoint>;
   readonly initialUrl: string | undefined;
+  readonly reloads: ReadonlyArray<Reload>;
   /** Drawn over the video (the walkthrough's boxes and cursor). */
   readonly overlay?: Value;
   /** In the window, after the screen (the walkthrough's caption). */
@@ -104,14 +113,20 @@ export const playerWindow = (options: {
   readonly fixPrompt?: string;
   readonly extraClass?: string;
 }) => {
-  const { prefix, sessions, first, startMs, urls, initialUrl, overlay } = options;
+  const { prefix, sessions, first, startMs, urls, initialUrl, reloads, overlay } = options;
   return html`<figure class="${`player ${options.extraClass ?? ''}`.trim()}">
     <div class="window">
       <div class="toolbar">
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="url" title="${initialUrl ?? ''}"
           ><span class="sr">Address: </span
-          ><span id="${`${prefix}-url`}">${urlText(initialUrl)}</span></span
+          ><span class="addr" id="${`${prefix}-url`}">${urlText(initialUrl)}</span>${
+            reloads.length === 0
+              ? ''
+              : html`<span class="reload" aria-hidden="true"
+                  >${icon('rotate-cw', { size: 14, strokeWidth: 2.25 })}Reloading page</span
+                >`
+          }</span
         >
       </div>
       <div class="screen">
@@ -176,6 +191,16 @@ export const playerWindow = (options: {
             data-s="${String(u.session)}"
             data-at="${fragmentSeconds(u.ms)}"
             data-url="${u.url}"
+          ></li>`,
+      )}
+    </ul>
+    <ul hidden>
+      ${reloads.map(
+        (r) =>
+          html`<li
+            data-reload="${String(r.session)}"
+            data-from="${fragmentSeconds(r.fromMs)}"
+            data-to="${fragmentSeconds(r.toMs)}"
           ></li>`,
       )}
     </ul>
@@ -285,7 +310,9 @@ export const share = (ms: number, of: number | undefined) =>
  * while it is), the space bar, a click on the video (plays or pauses it, as the play button does;
  * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
  * video or its big play button first lays it out that way and plays),
- * the URL field (the last address recorded by the time shown), session videos (switched with
+ * the URL field (the last address recorded by the time shown; while the time shown is in a reload
+ * of the session playing, the class `reloading` crossfades it to "Reloading page", whose icon spins
+ * while the video plays, `still` pausing it), session videos (switched with
  * `load`, moving on to the next session when one ends) and a video that does not load (its note
  * takes the player's place, naming the file, while other sessions still play; its button copies
  * `videoFixPrompt` filled in with the file, the page's address, the browser and the error that file's video gave,
@@ -329,6 +356,7 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
+  const rls=[...fig.querySelectorAll('[data-reload]')].map(e=>({s:e.dataset.reload,f:Number(e.dataset.from),t:Number(e.dataset.to)}));
   const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
@@ -343,7 +371,7 @@ const player=(p,o)=>{
     now.textContent=clock(t);total.textContent=clock(L);
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
-    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);url.parentElement.title=u}
+    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);const box=url.parentElement;box.title=u;box.classList.toggle('reloading',down===null&&rls.some(x=>x.s===cur&&t>=x.f&&t<x.t));box.classList.toggle('still',v.paused)}
   };
   const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
