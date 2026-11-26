@@ -590,13 +590,17 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     refused: Effect.sync(() => refused),
 
     /**
-     * Makes the load that `request` (the last of its redirect chain) belongs to expect `status`,
-     * once its goto or reload got it. False when that load is not one of those watched.
+     * Makes the load that `response` (the page a goto or reload ended at) ends expect `status`.
+     * The load ends with that response, if it has not yet: a 3xx without a place to go is the
+     * page itself, which the response listener above never ends a load with. False when that
+     * load is not one of those watched.
      */
-    expect: (request: Request, status: number) => {
+    expect: (response: Response, status: number) => {
+      const request = response.request();
       const load = loads.get(firstOf(request));
       if (load === undefined) return false;
       load.expected = status;
+      ended(request, { status: response.status() });
       return true;
     },
 
@@ -1979,7 +1983,7 @@ const pageOperations = (
    * (see `Navigation`); fails when it loaded no page of its own whose status could be checked.
    */
   const expectStatus = (response: Response | null, status: number | undefined, what: string) =>
-    status === undefined || (response !== null && watch.expect(response.request(), status))
+    status === undefined || (response !== null && watch.expect(response, status))
       ? Effect.void
       : Effect.fail(
           new PageActionFailed({

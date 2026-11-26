@@ -534,6 +534,11 @@ const serve = () =>
         response.writeHead(302, { location: '/missing' });
         return response.end();
       }
+      // A redirect with nowhere to go: the browser shows it as the page.
+      if (path === '/stuck-redirect') {
+        response.writeHead(302, { 'content-type': 'text/html' });
+        return response.end('<p>Nowhere to go</p>');
+      }
       if (path === '/flaky') {
         flakyHits++;
         response.writeHead(flakyHits > 1 ? 500 : 200, { 'content-type': 'text/html' });

@@ -413,6 +413,19 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                   { action: 'expectText', text: 'Broken' },
                 ],
               },
+              {
+                id: 'expected-302',
+                title: 'A 302 with nowhere to go is the page, and judged by its status',
+                steps: [
+                  { action: 'goto', url: '/stuck-redirect', status: 302 },
+                  { action: 'expectText', text: 'Nowhere to go' },
+                ],
+              },
+              {
+                id: 'unexpected-302',
+                title: 'A 302 with nowhere to go where a 404 is expected',
+                steps: [{ action: 'goto', url: '/stuck-redirect', status: 404 }],
+              },
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
@@ -428,8 +441,13 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['no-button', 'blocked'],
             ['expected-404', 'passed'],
             ['soft-404', 'failed'],
+            ['expected-302', 'passed'],
+            ['unexpected-302', 'failed'],
           ]);
           const reason = (id: string) => ledger.cases.find((c) => c.id === id)?.reason;
+          expect(reason('unexpected-302')).toBe(
+            'Opening /stuck-redirect: The page returned HTTP 302, not the expected 404.',
+          );
           expect(reason('soft-404')).toBe(
             'Opening /links: The page returned HTTP 200, not the expected 404.',
           );
