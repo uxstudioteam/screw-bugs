@@ -167,9 +167,9 @@ no `@screw-bugs/core` at their version.
    `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. `@screw-bugs/core` has the same
    `./report` and `./schema` entries as `screw-bugs`, so the renderer imports
    (`report-<x>-<y>-<z>/report`) stay the same, and it brings no Playwright or Node code into
-   Cloud. Releases before `@screw-bugs/core` existed (0.1.9 and older) keep their
-   `npm:screw-bugs@<x.y.z>` aliases; `npm:screw-bugs@<x.y.z>` still works for newer ones too, as
-   screw-bugs re-exports the same modules. A release under a day old also goes in
+   Cloud. Always alias `@screw-bugs/core`, never `screw-bugs`: Cloud has no renderer for releases
+   before it existed (0.1.9 and older), whose reports show with the line's newest renderer and
+   whose `/v<x>-<y>-<z>/` links show the not-found page. A release under a day old also goes in
    its `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`. Until that PR is deployed, a
    release of a line Cloud already has still shares, but its reports show with the line's newest
    renderer Cloud has, and their `/v<x>-<y>-<z>/` links show the not-found page. The first release
