@@ -4,9 +4,20 @@ import { ShortLine as Line, Target } from './job.js';
 /*
  * The agent's write-up of an ended run: fixed, structured slots that the report lays out. Every
  * text is short and plain. The run's code sets each case's status; the only status the write-up
- * can give is `failed`, through a case's `failed` (see `judgedLedger`), never a pass. IDs (cases,
- * screenshots, timecodes) are checked against the run by `checkFindings` in core.
+ * can give is `failed`, through a case's `failed` (see `judgedLedger`), and only where whoever
+ * submits them allows it, `passed`: a case the code failed or blocked whose failure came from the
+ * test itself (`AgentMayPass` in core). IDs (cases, screenshots, timecodes) are checked against
+ * the run by `checkFindings` in core.
  */
+
+/** One line of at most `length` characters, with no line breaks. */
+const OneLine = (length: number, description: string) =>
+  Line(length, description).check(
+    Schema.makeFilter(
+      (text) => (/[\r\n]/.test(text) ? 'Use one line, with no line breaks' : undefined),
+      { toJsonSchema: () => ({ pattern: '^[^\\r\\n]*$' }) },
+    ),
+  );
 
 /** A list of at most `max` short lines. */
 const Lines = (max: number, length: number, description: string) =>
@@ -108,18 +119,22 @@ export const CaseFindings = Schema.Struct({
   worked: Schema.optionalKey(Lines(8, 160, 'What worked.')),
   didnt: Schema.optionalKey(Lines(8, 160, "What didn't work.")),
   failed: Schema.optionalKey(
-    Line(
+    OneLine(
       160,
       'Set when your own evidence (the database, logs, the screenshots, the video) shows the ' +
         'case did not do what its success says, even if every check passed: what is wrong, in ' +
         'one line. The case then counts as failed by your review everywhere results are shown. ' +
-        'Leave it out when the case did what it should; minor issues go in didnt. It can never ' +
-        'make a case pass.',
-    ).check(
-      Schema.makeFilter(
-        (text) => (/[\r\n]/.test(text) ? 'Use one line, with no line breaks' : undefined),
-        { toJsonSchema: () => ({ pattern: '^[^\\r\\n]*$' }) },
-      ),
+        'Leave it out when the case did what it should; minor issues go in didnt.',
+    ),
+  ),
+  passed: Schema.optionalKey(
+    OneLine(
+      160,
+      'Only works when the project allows it (screw-bugs.json review.agentMayPass); otherwise ' +
+        'the findings are rejected. Set only for a case the checks failed or blocked when the ' +
+        'failure came from the test itself (a wrong target, check or expectation) and the ' +
+        "evidence shows the site did what the case's success says: why, in one line. The case " +
+        'then counts as passed by your review everywhere results are shown. Never with failed.',
     ),
   ),
   highlights: Schema.optionalKey(

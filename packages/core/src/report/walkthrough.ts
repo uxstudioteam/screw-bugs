@@ -520,14 +520,21 @@ const why = (entry: CaseEntry, status: CaseStatus, extraClass = '') =>
     ${statusTag(status)}<span>${entry.reason}</span>
   </p>`;
 
-/** The agent's verdict on a case its findings mark failed, beside the code's result. */
+/** The agent's verdict on a case its findings mark failed or passed, beside the code's result. */
 const agentWhy = (view: CaseView) =>
-  html`<p class="wt-why s-failed wt-case-why">
-    ${statusTag('failed')}<span
-      >Agent's verdict: ${view.agentFailed ?? ''}
-      <span class="wt-checked">(${checksNote(view.checkStatus)})</span></span
-    >
-  </p>`;
+  view.agentFailed !== undefined
+    ? html`<p class="wt-why s-failed wt-case-why">
+        ${statusTag('failed')}<span
+          >Agent's verdict: ${view.agentFailed}
+          <span class="wt-checked">(${checksNote(view.checkStatus)})</span></span
+        >
+      </p>`
+    : html`<p class="wt-why s-passed wt-case-why">
+        ${statusTag('passed')}<span
+          >Passed by the agent's review: ${view.agentPassed ?? ''}
+          <span class="wt-checked">(${checksNote(view.checkStatus)})</span></span
+        >
+      </p>`;
 
 /**
  * The input a step gives the page, as an icon by its words in the fullscreen caption: a left
@@ -627,9 +634,9 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
         >${statusLabel[entry.status]}</span
       >
     </div>
-    ${timedButNoVideo}${view.agentFailed !== undefined ? agentWhy(view) : ''}${
-      entry.reason && !decidedShown ? why(entry, view.checkStatus, ' wt-case-why') : ''
-    }
+    ${timedButNoVideo}${
+      view.agentFailed !== undefined || view.agentPassed !== undefined ? agentWhy(view) : ''
+    }${entry.reason && !decidedShown ? why(entry, view.checkStatus, ' wt-case-why') : ''}
     ${
       steps.length > 0
         ? html`<ol class="wt-steps">

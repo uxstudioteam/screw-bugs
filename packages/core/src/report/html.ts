@@ -71,8 +71,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * not finish, and areas no case covered), and one card per case under "Tests". Scrolling the cases
  * drives the player: the case at the reading line is the current one, and the player plays it (in
  * a loop only when the reader turns "Loop case" on; it is off at first). Statuses come from the ledger, except that the agent's
- * write-up may mark a case failed (`judgedCase`), which the card labels as the agent's verdict
- * beside the code's result; the write-up fills its own slots and is labelled as its own.
+ * write-up may mark a case failed, or (where its submit allowed it) passed (`judgedCase`), which
+ * the card labels as the agent's verdict beside the code's result; the write-up fills its own slots and is labelled as its own.
  */
 
 /**
@@ -782,9 +782,16 @@ const caseCard = (
               <span class="k">Agent's verdict</span>${view.agentFailed}
               <span class="checked">${checksNote(view.checkStatus)}</span>
             </p>`
-          : ''
+          : view.agentPassed !== undefined
+            ? html`<p class="agent-verdict">
+                <span class="k">Passed by the agent's review</span>${view.agentPassed}
+                <span class="checked"
+                  >${checksNote(view.checkStatus)}${entry.reason ? `: ${entry.reason}` : ''}</span
+                >
+              </p>`
+            : ''
       }
-      ${entry.reason ? html`<p class="reason">${entry.reason}</p>` : ''}
+      ${entry.reason && view.agentPassed === undefined ? html`<p class="reason">${entry.reason}</p>` : ''}
     </div>
     ${shotStack(view, shots, assets)}
     <details class="case-more">
@@ -1046,10 +1053,17 @@ const uncheckedBlock = (
 const verdictBlock = (bundle: ReportBundle) =>
   html`<p class="verdict" id="verdict">${evaluationOf(bundle).verdict}</p>`;
 
-/** `; 2 marked failed by the agent's review`, when its findings mark any case failed. */
+/**
+ * `; 2 marked failed by the agent's review`, `; 1 marked passed by the agent's review`, or both,
+ * when its findings mark any case failed or passed.
+ */
 const agentFailedNote = (views: ReadonlyArray<CaseView>): string => {
-  const n = views.filter((v) => v.agentFailed !== undefined).length;
-  return n === 0 ? '' : `; ${n} marked failed by the agent's review`;
+  const failed = views.filter((v) => v.agentFailed !== undefined).length;
+  const passed = views.filter((v) => v.agentPassed !== undefined).length;
+  return [
+    ...(failed > 0 ? [`; ${failed} marked failed by the agent's review`] : []),
+    ...(passed > 0 ? [`; ${passed} marked passed by the agent's review`] : []),
+  ].join('');
 };
 
 /** The player, its controls with one segment per case, and the case playing now. */

@@ -8,6 +8,7 @@ import {
   type EvidenceStep,
   type Findings,
   type JobRecord,
+  mayPassByAgent,
   uploadFileOf,
 } from '../schema/index.js';
 import { describeStep, withStartPage } from './steps.js';
@@ -109,10 +110,30 @@ const list = (values: ReadonlyArray<string | number>, max = 12) => {
 };
 
 /**
- * Everything in `findings` that does not fit the run, one plain line each, saying what to change:
- * case IDs, screenshot IDs and timecodes it does not have. Empty when the findings fit.
+ * What a submit of findings allows. `agentMayPass` lets a case's `passed` turn a case the code
+ * failed or blocked into a pass; never the agent's own choice, but its caller's (a project's
+ * `review.agentMayPass`, or a hosted service that reviews its runs). Off by default.
  */
-export const checkFindings = (findings: Findings, pack: EvidencePack): ReadonlyArray<string> => {
+export interface FindingsOptions {
+  readonly agentMayPass?: boolean;
+}
+
+/** The line a `passed` gets where passing is not allowed: what to do instead, and how to allow it. */
+export const PASS_NOT_ALLOWED =
+  "an agent's review may not mark cases passed in this project; leave passed out (the code's " +
+  'status stands, and didnt or observed can say why the test was wrong), or ask the user to set ' +
+  '"review": {"agentMayPass": true} in screw-bugs.json.';
+
+/**
+ * Everything in `findings` that does not fit the run, one plain line each, saying what to change:
+ * case IDs, screenshot IDs and timecodes it does not have, and a `passed` that may not be given
+ * (see `FindingsOptions`). Empty when the findings fit.
+ */
+export const checkFindings = (
+  findings: Findings,
+  pack: EvidencePack,
+  options: FindingsOptions = {},
+): ReadonlyArray<string> => {
   const problems: Array<string> = [];
   const cases = new Map(pack.cases.map((c) => [c.id, c]));
   const ids = list(pack.cases.map((c) => c.id));
@@ -145,6 +166,17 @@ export const checkFindings = (findings: Findings, pack: EvidencePack): ReadonlyA
     if (seen.has(entry.id))
       problems.push(`cases[${i}].id: case "${entry.id}" is written up twice; merge the two.`);
     seen.add(entry.id);
+    if (entry.passed !== undefined) {
+      const where = `cases[${i}].passed`;
+      if (options.agentMayPass !== true) problems.push(`${where}: ${PASS_NOT_ALLOWED}`);
+      else if (entry.failed !== undefined)
+        problems.push(`${where}: case "${entry.id}" has both failed and passed; keep one.`);
+      else if (!mayPassByAgent(evidence.status))
+        problems.push(
+          `${where}: case "${entry.id}" is ${evidence.status.replace('_', ' ')}, and only a case ` +
+            'the checks failed or blocked can be marked passed; leave passed out.',
+        );
+    }
     const shots = evidence.shots.map((s) => s.id);
     (entry.highlights ?? []).forEach((highlight, j) => {
       if (shots.includes(highlight.shot)) return;

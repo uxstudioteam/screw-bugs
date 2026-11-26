@@ -49,9 +49,16 @@ export const renderPrSummary = (
   options: { readonly reportPath?: string } = {},
 ): string => {
   const { findings } = bundle;
-  // Statuses as results show them: a case the agent's findings mark failed counts as failed.
+  // Statuses as results show them: a case the agent's findings mark failed counts as failed, one
+  // they mark passed as passed.
   const ledger = judgedLedger(bundle.ledger, findings);
-  const byAgent = ledger.cases.filter((c) => c.agentFailed !== undefined).length;
+  const failedByAgent = ledger.cases.filter((c) => c.agentFailed !== undefined).length;
+  const passedByAgent = ledger.cases.filter((c) => c.agentPassed !== undefined).length;
+  const byAgent = failedByAgent + passedByAgent;
+  const agentNote = [
+    ...(failedByAgent > 0 ? [`${failedByAgent} marked failed by the agent's review`] : []),
+    ...(passedByAgent > 0 ? [`${passedByAgent} passed by the agent's review`] : []),
+  ].join(', ');
   const counts = countsOf(ledger.cases);
   const total = ledger.cases.length;
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
@@ -65,7 +72,10 @@ export const renderPrSummary = (
       : `${counts.passed} of ${total} ${total === 1 ? 'case' : 'cases'} passed${gaps ? ` · ${gaps}` : ''}`;
   const notTested = findings?.notTested ?? [];
   const headline = findings ? inline(findings.headline) : verdict;
-  const notPassing = ledger.cases.filter((c) => c.status !== 'passed');
+  // Cases that did not pass, and those the agent's review passed, so the overrule stays visible.
+  const notPassing = ledger.cases.filter(
+    (c) => c.status !== 'passed' || c.agentPassed !== undefined,
+  );
   const runDir = `.screw-bugs/runs/${bundle.jobId}`;
   const reportPath = options.reportPath ?? `${runDir}/${bundle.files.html ?? 'report.html'}`;
   const sessions = ledger.sessions ?? [];
@@ -88,7 +98,7 @@ export const renderPrSummary = (
     ...(findings
       ? [
           `**${byAgent > 0 ? 'Code and agent decided' : 'Code decided'}:** ${verdict}${
-            byAgent > 0 ? ` (${byAgent} marked failed by the agent's review)` : ''
+            byAgent > 0 ? ` (${agentNote})` : ''
           }. _The ${notTested.length > 0 ? 'headline, fixes and what was not tested' : 'headline and fixes'} are the agent's write-up._`,
           '',
         ]
@@ -128,9 +138,12 @@ export const renderPrSummary = (
                 c.agentFailed !== undefined
                   ? `Agent's verdict: ${inline(c.agentFailed)} (${checksNote(c.checkStatus)})` +
                     (c.reason ? `; ${inline(c.reason)}` : '')
-                  : c.reason
-                    ? inline(c.reason)
-                    : '—'
+                  : c.agentPassed !== undefined
+                    ? `Passed by the agent's review: ${inline(c.agentPassed)} (${checksNote(c.checkStatus)})` +
+                      (c.reason ? `; ${inline(c.reason)}` : '')
+                    : c.reason
+                      ? inline(c.reason)
+                      : '—'
               } | ${at(c)} |`,
           ),
         ]

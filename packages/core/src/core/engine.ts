@@ -31,7 +31,7 @@ import {
   StorageFailed,
 } from './errors.js';
 import { aboutOf, needsSignIn, originOf } from './accounts.js';
-import { checkFindings, evidencePackOf } from './evidence.js';
+import { checkFindings, evidencePackOf, type FindingsOptions } from './evidence.js';
 import {
   AppVersion,
   HEARTBEAT_INTERVAL_MS,
@@ -136,11 +136,13 @@ export class Engine extends Context.Service<
     /**
      * Checks an agent's findings against an ended run (`checkFindings`), saves them as
      * `findings.json`, and draws their highlights onto copies of the screenshots. Writes no
-     * report: whoever calls it decides which report the run may get.
+     * report: whoever calls it decides which report the run may get. A case's `passed` is taken
+     * only with `options.agentMayPass` (off by default; see `FindingsOptions`).
      */
     readonly submitFindings: (
       jobId: JobId,
       findings: Findings,
+      options?: FindingsOptions,
     ) => Effect.Effect<
       {
         /** Absolute path of `findings.json`. */
@@ -840,13 +842,13 @@ export class Engine extends Context.Service<
               : { ...bundle, files: { ...bundle.files, walkthrough: runFiles.walkthrough } };
           }),
 
-        submitFindings: (jobId, findings) =>
+        submitFindings: (jobId, findings, options) =>
           Effect.gen(function* () {
             const job = yield* storage.readJob(jobId);
             const ledger = yield* status(jobId);
             if (ledger.state !== 'finished' && ledger.state !== 'errored')
               return yield* new RunNotEnded({ jobId });
-            const problems = checkFindings(findings, evidencePackOf(job, ledger));
+            const problems = checkFindings(findings, evidencePackOf(job, ledger), options);
             if (problems.length > 0) return yield* new FindingsRejected({ problems });
             const text = `${JSON.stringify(findings, null, 2)}\n`;
             yield* bounded(runFiles.findings, storage.writeFile(jobId, runFiles.findings, text));

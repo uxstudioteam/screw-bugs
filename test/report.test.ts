@@ -1787,6 +1787,66 @@ describe('report typography', () => {
   });
 });
 
+describe("a case the agent's findings mark passed", () => {
+  const verdict = 'The step expected the wrong text; the page shows the "already in use" error.';
+  const judged = reportBundleOf(job, ledger, {
+    findings: {
+      headline: 'Signup works; one check looked for the wrong words.',
+      fixes: [],
+      cases: [{ id: 'taken', passed: verdict }],
+    },
+  });
+  const page = renderHtmlReport(judged);
+  const card = page.slice(page.indexOf('id="case-taken"'), page.indexOf('id="case-later"'));
+
+  it("shows it passed, labelled as the agent's review, with the checks' result and reason beside it", () => {
+    const head = card.slice(0, card.indexOf('</h3>'));
+    expect(head).toContain('class="st s-passed"');
+    expect(card).toContain('data-status="passed"');
+    expect(card).toMatch(
+      /Passed by the agent's review<\/span>\s*The step expected the wrong text; the page shows the &quot;already in use&quot; error\./,
+    );
+    expect(card).toContain('Checks: failed: Step 3 (expectText &quot;already registered&quot;)');
+    // The code's reason shows once, beside the verdict; not as a failure of its own.
+    expect(card).not.toContain('<p class="reason">');
+  });
+
+  it('counts it as passed at the top, says the agent decided it, and lists no issue for it', () => {
+    expect(page).toContain('2 of 3 cases passed');
+    expect(page).toMatch(/1 marked passed by the agent(&#39;|&#x27;|')s review/);
+    expect(page).not.toContain('id="issue-taken"');
+  });
+
+  it('shows it passed in the walkthrough and the PR summary, with the verdict', () => {
+    const walkthrough = renderWalkthrough(judged);
+    const block = walkthrough.slice(walkthrough.indexOf('id="wt-taken"'));
+    expect(block.slice(0, block.indexOf('</h3>') + 200)).toContain('s-passed');
+    expect(walkthrough).toContain("Passed by the agent's review: The step expected the wrong text");
+    expect(walkthrough).toContain('(Checks: failed)');
+    const problems = walkthrough.slice(walkthrough.indexOf('Did not pass'));
+    expect(problems).not.toContain('A taken email gets an error');
+    const summary = renderPrSummary(judged);
+    expect(summary).toContain(
+      "**Code and agent decided:** 2 of 3 cases passed (1 passed by the agent's review).",
+    );
+    expect(summary).toContain('✅ 2 passed · ❌ 0 failed');
+    expect(summary).toContain(
+      "| A taken email gets an error | ✅ Passed | Passed by the agent's review: " +
+        'The step expected the wrong text; the page shows the "already in use" error. ' +
+        '(Checks: failed); Step 3 (expectText "already registered")',
+    );
+  });
+
+  it('keeps the code status in the bundle, and renders older findings as before', () => {
+    expect(judged.ledger.cases[1]!.status).toBe('failed');
+    const plain = renderHtmlReport(
+      reportBundleOf(job, ledger, { findings: { headline: 'x', fixes: [], cases: [] } }),
+    );
+    expect(plain).toContain('1 of 3 cases passed');
+    expect(plain).not.toMatch(/by the agent(&#39;|&#x27;|')s review/);
+  });
+});
+
 describe("a case the agent's findings mark failed", () => {
   const verdict = 'Arlo answered, claiming "My name is Maya" (messages table).';
   const judged = reportBundleOf(job, ledger, {
