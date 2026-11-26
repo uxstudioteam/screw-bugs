@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-11-26
+
 ### Added
 
 - `goto` and `reload` take an optional `status`, the exact HTTP status their page must answer
@@ -390,7 +392,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.8...v0.1.9
