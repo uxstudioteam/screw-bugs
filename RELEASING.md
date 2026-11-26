@@ -174,6 +174,8 @@ no `@screw-bugs/core` at their version.
    release of a line Cloud already has still shares, but its reports show with the line's newest
    renderer Cloud has, and their `/v<x>-<y>-<z>/` links show the not-found page. The first release
    of a new line (0.2.0) cannot share at all until then: Cloud refuses it as an unsupported version.
+   The PR's description lists every `Cloud:` note in the version's CHANGELOG section: changes
+   Cloud should act on, such as a step field its planner should start using.
 
 If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached

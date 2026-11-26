@@ -12,7 +12,9 @@ All notable changes to screw-bugs are listed here. The format follows
   with, so a case can check that a page is supposed to be an error, such as a not-found page:
   `{ "action": "goto", "url": "/reports", "status": 404 }`. That status no longer fails the step;
   any other does, 200 included (`Opening /reports: The page returned HTTP 200, not the expected
-  404.`). The report shows it in the step: `Go to /reports (expects HTTP 404)`.
+  404.`). The report shows it in the step: `Go to /reports (expects HTTP 404)`. Cloud: have the
+  planner (`apps/web/src/server/jobs/planner.ts`) give `status` to a `goto` that checks a
+  not-found or error page.
 - While a reload step plays in the report's or the walkthrough's video, the window's address bar
   says "Reloading page" with a spinning icon, for at least 1.5 s so a quick reload can be read.
   "Skip inactive" never skips it. A goto, or a click that opens another page, is not marked. The

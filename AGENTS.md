@@ -498,6 +498,14 @@ All code must:
   `.github/workflows/release.yml`, started by hand on a version tag (see `RELEASING.md`), never
   on push or tag. Never publish, bump the version, tag or start
   that workflow unless asked.
+- Once a release is on npm (the Release workflow succeeded), open its Screw Bugs Cloud PR in
+  `uxstudioteam/screw-bugs-cloud` (`RELEASING.md` step 6): the `report-<x>-<y>-<z>` alias, the
+  `renderers.ts` entry, `minimumReleaseAgeExclude` while the release is under a day old, and the
+  lockfile. Its description lists every `Cloud:` note in that version's CHANGELOG section. Link
+  it; never merge or deploy it.
+- A change Cloud should act on (a new step field its planner should use, such as `goto`'s
+  `status`, in `apps/web/src/server/jobs/planner.ts`) ends its CHANGELOG entry with a `Cloud:`
+  note saying what to change there.
 - `.github/workflows/next.yml` runs when someone moves the git tag `next` to a commit (only
   repository admins may: the "next tag" ruleset), or by hand on `main`. Its first step after the
   checkout refuses any commit that is not on `main`; it only ever publishes commits on `main`.
