@@ -1982,12 +1982,12 @@ const pageOperations = (
    * Has the page a goto or reload loaded judged by the status it expects, if it expects one
    * (see `Navigation`); fails when it loaded no page of its own whose status could be checked.
    */
-  const expectStatus = (response: Response | null, status: number | undefined, what: string) =>
+  const expectStatus = (response: Response | null, status: number | undefined) =>
     status === undefined || (response !== null && watch.expect(response, status))
       ? Effect.void
       : Effect.fail(
           new PageActionFailed({
-            message: `${what} loaded no new page, so its HTTP status could not be checked.`,
+            message: 'No new page loaded, so its HTTP status could not be checked.',
           }),
         );
 
@@ -2002,7 +2002,7 @@ const pageOperations = (
             ? `The page did not load within ${seconds(timeout)}.`
             : `Could not open ${url}: ${firstLine(error)}`,
       ).pipe(
-        Effect.flatMap((response) => expectStatus(response, wait?.status, `Opening ${url}`)),
+        Effect.flatMap((response) => expectStatus(response, wait?.status)),
         Effect.as<ActionTrace>({ afterMs: 0 }),
       );
     },
@@ -2016,7 +2016,7 @@ const pageOperations = (
             ? `The page did not reload within ${seconds(timeout)}.`
             : `Could not reload the page: ${firstLine(error)}`,
       ).pipe(
-        Effect.flatMap((response) => expectStatus(response, wait?.status, 'Reloading the page')),
+        Effect.flatMap((response) => expectStatus(response, wait?.status)),
         Effect.as<ActionTrace>({ afterMs: 0 }),
       );
     },
