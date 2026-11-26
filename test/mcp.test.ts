@@ -612,6 +612,52 @@ layer(platform)('MCP server', (it) => {
     );
   });
 
+  it("counts a case the agent's findings mark passed as passed, listed after the failures with its verdict", () => {
+    const ledger: CaseLedger = {
+      jobId: 'job-1' as never,
+      state: 'finished',
+      cases: [
+        { id: 'plain', title: 'plain', status: 'passed', evidence: [] },
+        {
+          id: 'not-found',
+          title: 'Unknown paths show a not-found page',
+          status: 'failed',
+          reason: 'Step 1 (goto /reports): The page returned HTTP 404.',
+          evidence: [],
+        },
+        { id: 'broken', title: 'broken', status: 'failed', reason: 'No button.', evidence: [] },
+      ],
+    };
+    const pack: EvidencePack = {
+      version: 1,
+      jobId: 'job-1',
+      state: 'finished',
+      sessionNote: '',
+      videos: [],
+      cases: ledger.cases.map((c) => ({
+        id: c.id,
+        title: c.title,
+        status: c.status,
+        ...(c.reason !== undefined ? { reason: c.reason } : {}),
+        steps: [],
+        timecodes: [],
+        shots: [],
+      })),
+    };
+    const judged = judgedLedger(ledger, {
+      headline: 'Not-found works.',
+      fixes: [],
+      cases: [{ id: 'not-found', passed: 'The step did not expect the 404 the page should give.' }],
+    });
+    expect(formatStatus(judged, pack)).toBe(
+      "Job job-1 is finished: 2 passed (1 by the agent's review), 1 failed, 0 blocked, 0 not verified.\n" +
+        '- broken (failed): No button.\n' +
+        "- not-found (passed): agent's review: The step did not expect the 404 the page should " +
+        'give. (checks: failed); Step 1 (goto /reports): The page returned HTTP 404.\n' +
+        '- plain (passed)',
+    );
+  });
+
   it.effect('submit_findings gives the counts its findings make when they mark cases failed', () =>
     Effect.gen(function* () {
       const request = yield* connect({
@@ -646,8 +692,9 @@ layer(platform)('MCP server', (it) => {
       const schema = JSON.stringify(
         result.tools.find((t: any) => t.name === 'submit_findings').inputSchema,
       );
-      expect(schema).toContain('you can only mark a case failed');
-      expect(schema).toContain('It can never make a case pass.');
+      expect(schema).toContain('you can mark a case failed');
+      expect(schema).toContain('Only works when the project allows it');
+      expect(schema).toContain('review.agentMayPass');
     }),
   );
 

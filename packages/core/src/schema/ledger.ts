@@ -288,23 +288,51 @@ export const agentFailures = (findings: Findings | undefined): ReadonlyMap<strin
     ),
   );
 
+/**
+ * The cases the agent's findings mark passed (`CaseFindings.passed`), by case ID, with why the
+ * failure came from the test itself. Empty without findings. `checkFindings` lets findings say so
+ * only where whoever submitted them allowed it; a saved one counts wherever it is.
+ */
+export const agentPasses = (findings: Findings | undefined): ReadonlyMap<string, string> =>
+  new Map(
+    (findings?.cases ?? []).flatMap((c) =>
+      c.passed !== undefined && c.passed.trim() !== '' ? [[c.id, c.passed.trim()] as const] : [],
+    ),
+  );
+
 /** A case as results show it: its status there, and what the run's code decided. */
 export type JudgedCase = CaseEntry & {
   /** The status the run's code gave it, as `ledger.json` keeps it. */
   readonly checkStatus: CaseStatus;
   /** What is wrong, when the agent's findings mark it failed (then `status` is `failed`). */
   readonly agentFailed?: string;
+  /**
+   * Why the code's failure came from the test itself, when the agent's findings mark it passed
+   * (then `status` is `passed`, and `checkStatus` is `failed` or `blocked`).
+   */
+  readonly agentPassed?: string;
 };
 
+/** Whether the agent's findings may turn a case the code gave `status` into a pass. */
+export const mayPassByAgent = (status: CaseStatus): boolean =>
+  status === 'failed' || status === 'blocked';
+
 /**
- * A case's status as results show it: `failed` when the agent's findings mark it failed, else the
- * code's. Findings can only turn a case into a failure, never make one pass.
+ * A case's status as results show it: `failed` when the agent's findings mark it failed,
+ * `passed` when they mark a case the code failed or blocked passed, else the code's.
  */
-export const judgedCase = (entry: CaseEntry, failures: ReadonlyMap<string, string>): JudgedCase => {
+export const judgedCase = (
+  entry: CaseEntry,
+  failures: ReadonlyMap<string, string>,
+  passes: ReadonlyMap<string, string> = new Map(),
+): JudgedCase => {
   const agentFailed = failures.get(entry.id);
-  return agentFailed === undefined
+  if (agentFailed !== undefined)
+    return { ...entry, status: 'failed', checkStatus: entry.status, agentFailed };
+  const agentPassed = mayPassByAgent(entry.status) ? passes.get(entry.id) : undefined;
+  return agentPassed === undefined
     ? { ...entry, checkStatus: entry.status }
-    : { ...entry, status: 'failed', checkStatus: entry.status, agentFailed };
+    : { ...entry, status: 'passed', checkStatus: entry.status, agentPassed };
 };
 
 /** A ledger whose cases have their statuses as results show them (see `judgedLedger`). */
@@ -319,7 +347,8 @@ export type JudgedLedger = Omit<CaseLedger, 'cases'> & {
  */
 export const judgedLedger = (ledger: CaseLedger, findings: Findings | undefined): JudgedLedger => {
   const failures = agentFailures(findings);
-  return { ...ledger, cases: ledger.cases.map((entry) => judgedCase(entry, failures)) };
+  const passes = agentPasses(findings);
+  return { ...ledger, cases: ledger.cases.map((entry) => judgedCase(entry, failures, passes)) };
 };
 
 /**

@@ -158,8 +158,10 @@ const formatLedgerHuman = (
         `${statusMark[c.status]} ${c.id} ${c.status.replace('_', ' ')}` +
         (c.agentFailed !== undefined
           ? ` by the agent's review: ${c.agentFailed} (checks ${c.checkStatus.replace('_', ' ')})`
-          : '') +
-        (c.status !== 'passed' && c.reason ? `: ${c.reason}` : ''),
+          : c.agentPassed !== undefined
+            ? ` by the agent's review: ${c.agentPassed} (checks ${c.checkStatus.replace('_', ' ')})`
+            : '') +
+        ((c.status !== 'passed' || c.agentPassed !== undefined) && c.reason ? `: ${c.reason}` : ''),
     ),
   ].join('\n');
 
@@ -173,6 +175,7 @@ const caseResults = (ledger: JudgedLedger) =>
     status: c.status,
     checkStatus: c.checkStatus,
     ...(c.agentFailed !== undefined ? { agentFailed: c.agentFailed } : {}),
+    ...(c.agentPassed !== undefined ? { agentPassed: c.agentPassed } : {}),
   }));
 
 const run = Command.make(

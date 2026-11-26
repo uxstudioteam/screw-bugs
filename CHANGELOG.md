@@ -6,6 +6,20 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in: an agent's review may turn a case the checks failed or blocked into a pass, when the
+  failure came from the test itself (a wrong target, check or expectation) and the evidence shows
+  the site did what the case's `success` says. A case's findings take `passed`, one line saying
+  why. It is off unless the project sets `"review": {"agentMayPass": true}` in `screw-bugs.json`
+  (`submit_findings` and `screw-bugs findings` read it); otherwise findings with `passed` are
+  rejected, saying how to turn it on. `@screw-bugs/core`'s `Engine.submitFindings` takes
+  `{ agentMayPass }` (default false). Such a case shows as passed everywhere results are shown,
+  labelled "Passed by the agent's review" with the code's result beside it (`agentPassed` on
+  `JudgedCase` and in `--json`); `ledger.json` and `evidence.json` keep the code's status.
+  Cloud: call `submitFindings(jobId, findings, { agentMayPass: true })` for Cloud's own review,
+  and have its review prompt give `passed` for a case whose failure was the test's mistake.
+
 ## [0.1.12] - 2026-11-26
 
 ### Added

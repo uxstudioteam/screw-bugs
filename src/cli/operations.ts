@@ -825,7 +825,10 @@ export class Operations extends Context.Service<
               }).pipe(
                 Effect.mapError((error) => invalidFindings(jobId, schemaProblems(error.message))),
               );
-              const saved = yield* engine.submitFindings(jobId, findings).pipe(
+              // Whether a review may pass a case is the project's choice, never the agent's.
+              const config = yield* platform(loadConfig(projectRoot));
+              const agentMayPass = config?.review?.agentMayPass === true;
+              const saved = yield* engine.submitFindings(jobId, findings, { agentMayPass }).pipe(
                 Effect.catchTags({
                   RunNotFound: () => Effect.fail(runNotFound(jobId)),
                   StorageFailed: (e) => Effect.fail(storageFailure(e)),

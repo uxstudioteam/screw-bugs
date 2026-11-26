@@ -978,6 +978,77 @@ layer(NodeServices.layer)('cli', (it) => {
       }),
   );
 
+  it.effect('findings may pass a case the checks failed only when screw-bugs.json allows it', () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          cases: [
+            { id: 'hello', title: 'Says hello', steps: [{ action: 'expectText', text: 'Hi' }] },
+          ],
+        }),
+      );
+      const { printed, run } = capturing();
+      const printedBy = (args: ReadonlyArray<string>) =>
+        run(exitCodeIn(root, args, { env: { CI: 'true' } })).pipe(
+          Effect.map((code) => ({ code, out: printed.at(-1)! })),
+        );
+      const { jobId } = JSON.parse((yield* printedBy(['run', '--spec', spec, '--json'])).out);
+      const dir = path.join(root, '.screw-bugs', 'runs', jobId);
+      const ledgerBefore = yield* readText(path.join(dir, 'ledger.json'));
+      const file = path.join(root, 'findings.json');
+      const verdict = 'The step looked for "Hi", but the page says "Hello" as the case expects.';
+      yield* writeText(
+        file,
+        JSON.stringify({
+          headline: 'The greeting works; the test looked for the wrong word.',
+          fixes: [],
+          cases: [{ id: 'hello', passed: verdict }],
+        }),
+      );
+
+      // Off by default: nothing is saved, and the message says how to turn it on.
+      const refused = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(refused.code).toBe(ExitCode.InvalidFindings);
+      expect(JSON.parse(refused.out).error.message).toContain(
+        '"review": {"agentMayPass": true} in screw-bugs.json',
+      );
+      expect(yield* exists(path.join(dir, 'findings.json'))).toBe(false);
+
+      const configFile = path.join(root, 'screw-bugs.json');
+      const config = JSON.parse(yield* readText(configFile));
+      yield* writeText(configFile, JSON.stringify({ ...config, review: { agentMayPass: true } }));
+      const saved = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(saved.code).toBe(ExitCode.Ok);
+      const result = { status: 'passed', checkStatus: 'failed', agentPassed: verdict };
+      expect(JSON.parse(saved.out).cases).toEqual([{ id: 'hello', ...result }]);
+      const said = yield* printedBy(['findings', jobId, file]);
+      expect(said.out.split('\n')[0]).toContain(
+        "with them it is 1 passed (1 by the agent's review), 0 failed, 0 blocked, 0 not verified",
+      );
+
+      const status = JSON.parse((yield* printedBy(['status', jobId, '--json'])).out);
+      expect(status.cases).toEqual([{ id: 'hello', ...result }]);
+      // The raw data keeps the code's status.
+      expect(status.ledger.cases[0].status).toBe('failed');
+      expect(status.evidence.cases[0].status).toBe('failed');
+      expect(yield* readText(path.join(dir, 'ledger.json'))).toBe(ledgerBefore);
+      const lines = (yield* printedBy(['status', jobId])).out.split('\n');
+      expect(lines.find((l) => l.startsWith('- hello'))).toMatch(
+        /^- hello \(passed\): agent's review: The step looked for "Hi".*\(checks: failed\); Looking for "Hi"/,
+      );
+      expect(yield* readText(path.join(dir, 'report.html'))).toContain(
+        "Passed by the agent's review",
+      );
+    }),
+  );
+
   it.effect('run, status, report, walkthrough and findings give URLs on the report server', () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

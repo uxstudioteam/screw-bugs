@@ -230,7 +230,8 @@ Case IDs, screenshot IDs and timecodes must be ones `run_status` gave for that c
 do not fit are rejected with one line per problem saying what to change (exit code 6), and nothing
 is saved. A case named that does not exist is one of those problems.
 
-Code sets each case's status; findings can only mark a case failed, never make one pass. Give a
+Code sets each case's status; findings can mark a case failed and, only where the project allows
+it (below), passed. Give a
 case `failed` (one line saying what is wrong) whenever your own evidence (the app's database, its
 logs, the screenshots, the video) shows it did not do what its `success` says, even if every check
 passed, such as a chat reply that claims the right persona's name but comes from another one.
@@ -241,6 +242,22 @@ the walkthrough, the PR summary, the `submit_findings` reply, `run_status` (`2 f
 agent's review)`, with the case listed among the failures) and the CLI's `status`, `findings`,
 `report` and `runs` (`--json`: `cases`, each with its `status` as shown, the code's `checkStatus`
 and `agentFailed`). `ledger.json` and `evidence.json` keep the code's statuses.
+
+Sometimes a case fails because the test itself was wrong (a wrong target, check or expectation),
+while the evidence shows the site did what the case's `success` says, such as a not-found page
+whose step did not expect its HTTP 404. A review may then turn that case into a pass with
+`passed` (one line saying why), but only when the project opts in; it is off by default, and the
+agent never decides it:
+
+```json
+{ "version": 1, "baseUrl": "http://localhost:3000", "review": { "agentMayPass": true } }
+```
+
+With it on, `passed` is taken only for a case the checks failed or blocked, never together with
+`failed`; without it, findings that give `passed` are rejected with a line saying how to turn it
+on. A case passed this way counts as passed everywhere results are shown, labelled "Passed by the
+agent's review" with the code's result and reason beside it (`run_status`: `3 passed (1 by the
+agent's review)`; `--json`: `agentPassed` beside `checkStatus`).
 
 A highlight names an element like a step `target`; code
 finds it in the page state saved with that screenshot and draws the box: red for a problem, green

@@ -27,6 +27,7 @@ import {
   type Target,
   type WaitState,
   agentFailures,
+  agentPasses,
   baseName,
   judgedCase,
   judgedLedger,
@@ -269,6 +270,8 @@ export interface CaseView {
   readonly checkStatus: CaseStatus;
   /** What is wrong, when the agent's findings mark the case failed (see `judgedCase`). */
   readonly agentFailed: string | undefined;
+  /** Why the code's failure came from the test, when the agent's findings mark it passed. */
+  readonly agentPassed: string | undefined;
   readonly video: VideoView | undefined;
 }
 
@@ -336,10 +339,15 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
   const specs = new Map(casesOf(bundle.spec).map((spec) => [spec.id, spec]));
   const written = new Map((bundle.findings?.cases ?? []).map((c) => [c.id, c]));
   const failures = agentFailures(bundle.findings);
+  const passes = agentPasses(bundle.findings);
   return bundle.ledger.cases.map((recorded) => {
     // Steps and screenshots are as the code ran them; the status is the one results show.
     const checked = drawableEntry(recorded, bundle.device.kind);
-    const { checkStatus, agentFailed, ...entry } = judgedCase(checked, failures);
+    const { checkStatus, agentFailed, agentPassed, ...entry } = judgedCase(
+      checked,
+      failures,
+      passes,
+    );
     const spec = specs.get(entry.id);
     const steps = spec ? withStartPage(spec, bundle.spec.url) : [];
     const offset = spec ? steps.length - spec.steps.length : 0;
@@ -372,6 +380,7 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
       findings: written.get(entry.id),
       checkStatus,
       agentFailed,
+      agentPassed,
       video: videoOf(bundle, entry),
     };
   });

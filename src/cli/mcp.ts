@@ -97,9 +97,14 @@ export type ShownLedger = CaseLedger | JudgedLedger;
 const failedByAgent = (c: CaseEntry | JudgedCase): string | undefined =>
   'agentFailed' in c ? c.agentFailed : undefined;
 
+/** Why the agent's findings mark a case passed that the code failed; undefined for any other. */
+const passedByAgent = (c: CaseEntry | JudgedCase): string | undefined =>
+  'agentPassed' in c ? c.agentPassed : undefined;
+
 /**
  * `Job … is finished: 3 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not verified.`
- * The counts are the statuses results show: a case the agent's findings mark failed is failed.
+ * The counts are the statuses results show: a case the agent's findings mark failed is failed,
+ * one they mark passed is passed (`3 passed (1 by the agent's review), …`).
  * A running job also says where it is (`progressText`): `Job … is running case 2 of 3
  * (reply-maya), step 4 (click): …`.
  */
@@ -115,8 +120,9 @@ export const formatLedger = (ledger: ShownLedger): string => {
 const countsText = (ledger: ShownLedger): string => {
   const count = (status: string) => ledger.cases.filter((c) => c.status === status).length;
   const byAgent = ledger.cases.filter((c) => failedByAgent(c) !== undefined).length;
+  const passedBy = ledger.cases.filter((c) => passedByAgent(c) !== undefined).length;
   return (
-    `${count('passed')} passed, ` +
+    `${count('passed')} passed${passedBy > 0 ? ` (${passedBy} by the agent's review)` : ''}, ` +
     `${count('failed')} failed${byAgent > 0 ? ` (${byAgent} by the agent's review)` : ''}, ` +
     `${count('blocked')} blocked, ${count('not_verified')} not verified`
   );
@@ -145,23 +151,28 @@ const isOver = (ledger: ShownLedger) => ledger.state === 'finished' || ledger.st
 
 /**
  * The first line of a listed case: `- <id> (<status>): <reason>`. A case the agent's findings
- * mark failed gives the agent's verdict and the code's result as its reason, then the code's own.
+ * mark failed or passed gives the agent's verdict and the code's result as its reason, then the
+ * code's own; any other passed case has none.
  */
 const caseLine = (c: {
   readonly id: string;
   readonly status: string;
   readonly reason?: string;
   readonly agentFailed?: string;
+  readonly agentPassed?: string;
   readonly checkStatus?: CaseStatus;
 }) => {
+  const verdict = c.agentFailed ?? c.agentPassed;
   const reason =
-    c.agentFailed !== undefined
-      ? `agent's review: ${c.agentFailed} (${checksNote(c.checkStatus ?? 'passed')})` +
+    verdict !== undefined
+      ? `agent's review: ${verdict} (${checksNote(c.checkStatus ?? 'passed')})` +
         (c.reason?.trim() ? `; ${c.reason}` : '')
       : c.reason;
   return (
     `- ${c.id} (${c.status.replace('_', ' ')})` +
-    (c.status !== 'passed' && reason?.trim() ? `: ${oneLine(reason, REASON_MAX)}` : '')
+    ((c.status !== 'passed' || c.agentPassed !== undefined) && reason?.trim()
+      ? `: ${oneLine(reason, REASON_MAX)}`
+      : '')
   );
 };
 
@@ -229,23 +240,24 @@ const flagLines = (c: EvidenceCase): ReadonlyArray<string> =>
 export const formatEvidence = (ledger: ShownLedger, pack: EvidencePack): ReadonlyArray<string> => {
   if (!isOver(ledger)) return [];
   const flagged = (c: EvidenceCase) => flagLines(c).length > 0;
-  // Statuses as results show them: a case the agent's findings mark failed sorts with failures.
-  const verdicts = new Map(
-    ledger.cases.flatMap((c) => {
-      const failed = failedByAgent(c);
-      return failed === undefined ? [] : [[c.id, failed] as const];
-    }),
-  );
+  // Statuses as results show them: a case the agent's findings mark failed sorts with failures,
+  // one they mark passed with the passed cases that have something to say (before the rest).
+  const judged = new Map(ledger.cases.map((c) => [c.id, c]));
   const cases = pack.cases.map((c) => {
-    const agentFailed = verdicts.get(c.id);
-    return agentFailed === undefined
-      ? c
-      : { ...c, status: 'failed' as const, checkStatus: c.status, agentFailed };
+    const shown = judged.get(c.id);
+    const agentFailed = shown && failedByAgent(shown);
+    const agentPassed = shown && passedByAgent(shown);
+    return agentFailed !== undefined
+      ? { ...c, status: 'failed' as const, checkStatus: c.status, agentFailed }
+      : agentPassed !== undefined
+        ? { ...c, status: 'passed' as const, checkStatus: c.status, agentPassed }
+        : c;
   });
+  const noted = (c: (typeof cases)[number]) => flagged(c) || 'agentPassed' in c;
   const ordered = [
     ...cases.filter((c) => c.status !== 'passed'),
-    ...cases.filter((c) => c.status === 'passed' && flagged(c)),
-    ...cases.filter((c) => c.status === 'passed' && !flagged(c)),
+    ...cases.filter((c) => c.status === 'passed' && noted(c)),
+    ...cases.filter((c) => c.status === 'passed' && !noted(c)),
   ];
   const lines = ordered
     .flatMap((c) => [caseLine(c), detailLine(c), ...flagLines(c)])
@@ -256,9 +268,16 @@ export const formatEvidence = (ledger: ShownLedger, pack: EvidencePack): Readonl
   return [...lines, ...videos];
 };
 
-/** One line per case that did not pass, for a run without an evidence pack. */
+/**
+ * One line per case that did not pass, and per case the agent's findings passed, for a run without
+ * an evidence pack.
+ */
 export const formatNotPassing = (ledger: ShownLedger): ReadonlyArray<string> =>
-  isOver(ledger) ? ledger.cases.filter((c) => c.status !== 'passed').map(caseLine) : [];
+  isOver(ledger)
+    ? ledger.cases
+        .filter((c) => c.status !== 'passed' || passedByAgent(c) !== undefined)
+        .map(caseLine)
+    : [];
 
 /** How a reply gives the walkthrough: its URL, or its path when there is no URL. */
 export type WalkthroughLink = 'url' | 'path';
@@ -314,11 +333,12 @@ const unplacedLine = (marks: FindingsResult['marks']): string | undefined => {
 };
 
 /**
- * When the findings mark cases failed, the counts they make: `with them it is 3 passed, 2 failed
- * (1 by the agent's review), 0 blocked, 0 not verified; `. Empty otherwise.
+ * When the findings mark cases failed or passed, the counts they make: `with them it is 3 passed,
+ * 2 failed (1 by the agent's review), 0 blocked, 0 not verified; `. Empty otherwise.
  */
 const agentCounts = (judged: JudgedLedger): string => {
-  if (!judged.cases.some((c) => c.agentFailed !== undefined)) return '';
+  if (!judged.cases.some((c) => c.agentFailed !== undefined || c.agentPassed !== undefined))
+    return '';
   return `with them it is ${countsText(judged)}; `;
 };
 
@@ -471,9 +491,10 @@ const SubmitFindingsInput = Schema.Struct({
       'what and why, and the caseId of a case that did not finish and left it untested; a ' +
       'passing run covers only what its cases did), and next tests. Short ' +
       'texts and capped lists; see the field limits. Use only IDs and timecodes ' +
-      "from run_status. The run's checks decide statuses; you can only mark a case failed (its " +
+      "from run_status. The run's checks decide statuses; you can mark a case failed (its " +
       'failed: what is wrong), whenever your own evidence (a database, logs, the screenshots) ' +
-      'shows it did not do what its success says, even if its checks passed. Never a pass.',
+      'shows it did not do what its success says, even if its checks passed. A case passed ' +
+      '(its passed) only when the project allows it: see that field.',
   }),
 });
 

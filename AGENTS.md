@@ -186,10 +186,10 @@ All code must:
   the MCP server.`The command is the exact one for how this copy was installed (global npm or
   pnpm, a project dependency with its package manager, a git checkout; for npx, the MCP config's
   command`npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates.
-- `submit_findings` replies with one sentence (when the findings mark cases failed, it gives the
+- `submit_findings` replies with one sentence (when the findings mark cases failed or passed, it gives the
   counts they make: `with them it is 0 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not
   verified; `), at most one more about highlights that could not be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
-- Code sets each case's status. The agent's findings can only mark a case failed (a case's
+- Code sets each case's status. The agent's findings can mark a case failed (a case's
   `failed`: one line, at most 160 characters, saying what is wrong, for when its own evidence shows
   the case did not do what its `success` says, even if the checks passed; never inferred from
   `didnt`). That verdict then wins everywhere results are shown (`judgedLedger`): the report (the
@@ -198,8 +198,19 @@ All code must:
   `submit_findings` reply, `run_status` (its counts sentence, `… N failed (M by the agent's
   review) …`, and its case order), and the CLI's `run`, `status`, `findings`, `report` and `runs`
   (`--json`: `cases` with each `status` as shown, the code's `checkStatus` and `agentFailed`).
-  Nothing an agent submits can make a case pass. `ledger.json` and `evidence.json` keep the code's
-  status. A finding for a case the run does not have is an error reply.
+  Only where its caller allows it (opt-in, never the agent's choice: `Engine.submitFindings`'
+  `{ agentMayPass }`, off by default; locally `"review": {"agentMayPass": true}` in
+  `screw-bugs.json`, which `submit_findings` and `screw-bugs findings` read; screw-bugs Cloud
+  turns it on for its own review) may a case's `passed` (one line, at most 160 characters, why
+  the failure came from the test itself, a wrong target, check or expectation, and the evidence
+  shows the site did what `success` says) turn a case the code failed or blocked into a pass,
+  the mirror of `failed` everywhere results are shown (`agentPassed`; the card's "Passed by the
+  agent's review" with the code's result and reason beside it; `… N passed (M by the agent's
+  review) …`; in `run_status` listed after the cases that did not pass, with the verdict and the
+  code's reason). `checkFindings` rejects a `passed` where it is not allowed, beside `failed`, or
+  for a case the code passed or could not verify. Renderers show a saved `passed` whatever the
+  setting now. `ledger.json` and `evidence.json` keep the code's status. A finding for a case the
+  run does not have is an error reply.
 - How a step's element showed on the screen (`OnScreen`: how much of it was on the screen after
   clipping, and whether it was clipped, covered, off screen or faded out) is measured by code for
   every check of an element or text that held (waitFor visible, expectText, expectLink), before a

@@ -3,6 +3,7 @@ import { Effect, Exit, Schema } from 'effect';
 import {
   checkFindings,
   contentWithin,
+  PASS_NOT_ALLOWED,
   elementBoxes,
   evidencePackOf,
   parseSelector,
@@ -15,6 +16,7 @@ import {
 import { schemaProblems } from '../src/cli/operations.js';
 import {
   agentFailures,
+  agentPasses,
   type Candidate,
   candidateKey,
   CaseLedger,
@@ -204,7 +206,7 @@ describe('findings', () => {
     ).toEqual(['cases[0].id: "nope" is not a case of this run; use one of: login, home.']);
   });
 
-  it("only turns cases into failures: the agent's verdict wins, the code's status stays beside it", () => {
+  it("turns cases into failures: the agent's verdict wins, the code's status stays beside it", () => {
     const judged = judgedLedger(
       ledger,
       findings({
@@ -237,6 +239,95 @@ describe('findings', () => {
       'blocked',
       'No account.',
     ]);
+  });
+
+  it("takes a case's passed verdict only where the submit allows it, for a case the code failed or blocked", () => {
+    const passed = findings({
+      cases: [{ id: 'login', passed: 'The step expected the wrong text; the dashboard greets.' }],
+    });
+    expect(Exit.isSuccess(decode(passed))).toBe(true);
+    // Off by default: never the agent's own choice.
+    expect(checkFindings(passed, pack)).toEqual([`cases[0].passed: ${PASS_NOT_ALLOWED}`]);
+    expect(checkFindings(passed, pack, { agentMayPass: false })).toEqual([
+      `cases[0].passed: ${PASS_NOT_ALLOWED}`,
+    ]);
+    expect(PASS_NOT_ALLOWED).toContain('"review": {"agentMayPass": true} in screw-bugs.json');
+    expect(checkFindings(passed, pack, { agentMayPass: true })).toEqual([]);
+    // Nothing to overrule on a passed case, and never with failed.
+    expect(
+      checkFindings(findings({ fixes: [], cases: [{ id: 'home', passed: 'Fine.' }] }), pack, {
+        agentMayPass: true,
+      }),
+    ).toEqual([
+      'cases[0].passed: case "home" is passed, and only a case the checks failed or blocked ' +
+        'can be marked passed; leave passed out.',
+    ]);
+    expect(
+      checkFindings(
+        findings({ cases: [{ id: 'login', failed: 'Broken.', passed: 'Fine.' }] }),
+        pack,
+        { agentMayPass: true },
+      ),
+    ).toEqual(['cases[0].passed: case "login" has both failed and passed; keep one.']);
+    const notVerified = evidencePackOf(job, {
+      ...ledger,
+      cases: [{ ...ledger.cases[0]!, status: 'not_verified' }, ledger.cases[1]!],
+    });
+    expect(checkFindings(passed, notVerified, { agentMayPass: true })).toEqual([
+      'cases[0].passed: case "login" is not verified, and only a case the checks failed or ' +
+        'blocked can be marked passed; leave passed out.',
+    ]);
+    const blocked = evidencePackOf(job, {
+      ...ledger,
+      cases: [{ ...ledger.cases[0]!, status: 'blocked' }, ledger.cases[1]!],
+    });
+    expect(checkFindings(passed, blocked, { agentMayPass: true })).toEqual([]);
+    const error = Effect.runSync(
+      Effect.flip(
+        Schema.decodeUnknownEffect(Findings)(
+          { ...passed, cases: [{ id: 'login', passed: 'Right page\nSecond line' }] },
+          { errors: 'all' },
+        ),
+      ),
+    );
+    expect(schemaProblems(error.message)).toEqual([
+      'cases[0].passed: Use one line, with no line breaks',
+    ]);
+  });
+
+  it("shows a case the agent passed as passed, the code's status and reason beside it", () => {
+    const judged = judgedLedger(
+      ledger,
+      findings({ cases: [{ id: 'login', passed: 'The check expected the wrong text.' }] }),
+    );
+    expect(
+      judged.cases.map((c) => [c.id, c.status, c.checkStatus, c.agentPassed, c.reason]),
+    ).toEqual([
+      [
+        'login',
+        'passed',
+        'failed',
+        'The check expected the wrong text.',
+        'Step 3 (expectText "Welcome"): The text "Welcome" did not appear.',
+      ],
+      ['home', 'passed', 'passed', undefined, undefined],
+    ]);
+    // A saved passed never touches a case the code passed or could not verify, nor the ledger.
+    const odd = judgedLedger(
+      { ...ledger, cases: [{ ...ledger.cases[0]!, status: 'not_verified' }, ledger.cases[1]!] },
+      findings({
+        cases: [
+          { id: 'login', passed: 'Wrong.' },
+          { id: 'home', passed: 'Wrong.' },
+        ],
+      }),
+    );
+    expect(odd.cases.map((c) => [c.status, c.agentPassed])).toEqual([
+      ['not_verified', undefined],
+      ['passed', undefined],
+    ]);
+    expect(ledger.cases.map((c) => c.status)).toEqual(['failed', 'passed']);
+    expect(agentPasses(undefined).size).toBe(0);
   });
 
   it('rejects text that is too long or blank, and too many items, one line per problem', () => {
