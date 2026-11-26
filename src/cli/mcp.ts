@@ -375,6 +375,9 @@ const StartRunInput = Schema.Struct({
         'Omit for one "page loads" case ' +
         '(loads the URL, passes without an HTTP error, takes a screenshot). Step examples: ' +
         '{"action":"goto","url":"/login"}, ' +
+        '{"action":"goto","url":"/no-such-page","status":404} (for a page that must answer with ' +
+        'an error status, such as a not-found page: that exact status passes, any other fails, ' +
+        '200 included; without status an HTTP error fails the case), ' +
         '{"action":"fill","target":{"label":"Email"},"value":"a@b.co"}, ' +
         '{"action":"click","target":{"role":"button","name":"Sign in"}}, ' +
         '{"action":"hover","target":{"text":"Hi there"}} (moves the pointer over it, for controls ' +
@@ -383,7 +386,7 @@ const StartRunInput = Schema.Struct({
         '{"action":"expectNoText","text":"Acme"} (passes when it does not show as text, image ' +
         'alt text or ARIA label, in the page and its frames, or with frame or target only there), ' +
         '{"action":"expectUrl","includes":"/dashboard"}, {"action":"screenshot","name":"home"}, ' +
-        '{"action":"reload"}, ' +
+        '{"action":"reload"} (also takes status), ' +
         '{"action":"upload","target":{"role":"button","name":"Upload"},"files":[{"path":"fixtures/resume.pdf","about":"A 2-page PDF résumé of a fictional designer"}]}, ' +
         '{"action":"waitFor","target":{"css":".restyling"},"state":"detached"} (state visible, ' +
         'hidden, attached or detached; default visible), ' +

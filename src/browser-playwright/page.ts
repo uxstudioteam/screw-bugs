@@ -378,6 +378,8 @@ interface Load {
   readonly timeoutMs: number;
   /** Unset while it is loading. */
   outcome: { readonly status: number } | { readonly error: string } | 'ignored' | undefined;
+  /** The status its goto or reload expects it to answer with, if any (see `Navigation`). */
+  expected?: number;
 }
 
 /**
@@ -531,6 +533,10 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
     if (outcome === undefined) return { ...base, _tag: 'Unfinished', timeoutMs: load.timeoutMs };
     if (outcome === 'ignored') return undefined;
     if ('error' in outcome) return { ...base, _tag: 'LoadFailed', error: outcome.error };
+    if (load.expected !== undefined)
+      return outcome.status === load.expected
+        ? undefined
+        : { ...base, _tag: 'UnexpectedStatus', status: outcome.status, expected: load.expected };
     return outcome.status >= 400
       ? { ...base, _tag: 'HttpError', status: outcome.status }
       : undefined;
@@ -582,6 +588,17 @@ const watchContext = (context: BrowserContext, page: Page, clock: Clock.Clock) =
       }),
 
     refused: Effect.sync(() => refused),
+
+    /**
+     * Makes the load that `request` (the last of its redirect chain) belongs to expect `status`,
+     * once its goto or reload got it. False when that load is not one of those watched.
+     */
+    expect: (request: Request, status: number) => {
+      const load = loads.get(firstOf(request));
+      if (load === undefined) return false;
+      load.expected = status;
+      return true;
+    },
 
     httpErrors: () => httpErrors,
 
@@ -1957,6 +1974,19 @@ const pageOperations = (
       Effect.orElseSucceed(() => undefined),
     );
 
+  /**
+   * Has the page a goto or reload loaded judged by the status it expects, if it expects one
+   * (see `Navigation`); fails when it loaded no page of its own whose status could be checked.
+   */
+  const expectStatus = (response: Response | null, status: number | undefined, what: string) =>
+    status === undefined || (response !== null && watch.expect(response.request(), status))
+      ? Effect.void
+      : Effect.fail(
+          new PageActionFailed({
+            message: `${what} loaded no new page, so its HTTP status could not be checked.`,
+          }),
+        );
+
   return {
     // The page starts loading when they are called: that is when they acted.
     goto: (url, wait) => {
@@ -1967,7 +1997,10 @@ const pageOperations = (
           isTimeout(error)
             ? `The page did not load within ${seconds(timeout)}.`
             : `Could not open ${url}: ${firstLine(error)}`,
-      ).pipe(Effect.as<ActionTrace>({ afterMs: 0 }));
+      ).pipe(
+        Effect.flatMap((response) => expectStatus(response, wait?.status, `Opening ${url}`)),
+        Effect.as<ActionTrace>({ afterMs: 0 }),
+      );
     },
 
     reload: (wait) => {
@@ -1978,7 +2011,10 @@ const pageOperations = (
           isTimeout(error)
             ? `The page did not reload within ${seconds(timeout)}.`
             : `Could not reload the page: ${firstLine(error)}`,
-      ).pipe(Effect.as<ActionTrace>({ afterMs: 0 }));
+      ).pipe(
+        Effect.flatMap((response) => expectStatus(response, wait?.status, 'Reloading the page')),
+        Effect.as<ActionTrace>({ afterMs: 0 }),
+      );
     },
 
     click: (target, wait) =>

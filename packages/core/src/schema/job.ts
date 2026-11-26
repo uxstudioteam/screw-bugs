@@ -287,6 +287,19 @@ export const ABSENCE_WATCH_MS = 1_000;
 export const SCROLL_BY_MAX = 20_000;
 
 /**
+ * The HTTP status a goto or reload expects its own page to answer with, after redirects, such as
+ * 404 for a not-found page. Anything else fails the step, a 200 included.
+ */
+const expectedStatus = Schema.optionalKey(
+  Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 599 })).annotate({
+    description:
+      'The exact HTTP status this page must answer with (after redirects), such as 404 to ' +
+      'check that a missing page gets a real not-found page. Any other status fails the step, ' +
+      'a 200 included; an expected error status no longer fails it. Omit for any status below 400.',
+  }),
+);
+
+/**
  * One deterministic browser action or check. The vocabulary is deliberately small: the caller
  * (usually a coding agent) decides what to test and writes these; screw-bugs only executes them.
  */
@@ -297,14 +310,20 @@ export const Step = Schema.Union([
       description: 'Absolute URL, or a path resolved against the job URL (such as /login).',
     }),
     timeoutMs: timeoutMs('for the page to load (default 15000)'),
-  }).annotate({ description: 'Open a URL. An HTTP error status (400 or above) fails the case.' }),
+    status: expectedStatus,
+  }).annotate({
+    description:
+      'Open a URL. An HTTP error status (400 or above) fails the case, unless status expects ' +
+      'exactly that one.',
+  }),
   Schema.Struct({
     action: Schema.Literal('reload'),
     timeoutMs: timeoutMs('for the page to load (default 15000)'),
+    status: expectedStatus,
   }).annotate({
     description:
-      'Reload the page. Judged like goto: an HTTP error status fails the case, a page that ' +
-      'cannot load blocks it.',
+      'Reload the page. Judged like goto: an HTTP error status fails the case (unless status ' +
+      'expects exactly that one), a page that cannot load blocks it.',
   }),
   Schema.Struct({
     action: Schema.Literal('click'),

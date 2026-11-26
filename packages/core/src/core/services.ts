@@ -47,6 +47,8 @@ export type LoadProblem = {
   readonly inNewTab: boolean;
 } & (
   | { readonly _tag: 'HttpError'; readonly status: number }
+  /** A goto's or reload's own page, whose step expected `expected` (see `Navigation`). */
+  | { readonly _tag: 'UnexpectedStatus'; readonly status: number; readonly expected: number }
   | { readonly _tag: 'LoadFailed'; readonly error: string }
   | { readonly _tag: 'Unfinished'; readonly timeoutMs: number }
 );
@@ -196,6 +198,18 @@ export interface Wait {
 }
 
 /**
+ * How a goto or reload waits, and the HTTP status its own page (the document it loads, after
+ * redirects; not a later load, nor one in a new tab) must answer with, when the step gives one.
+ * `settle` then judges that page by it alone: that status is fine, any other fails
+ * (`UnexpectedStatus`). A goto or reload that loads no document of its own while one is expected
+ * (a goto to the same page with only another hash) fails with `PageActionFailed`: there is no
+ * status to check.
+ */
+export interface Navigation extends Wait {
+  readonly status?: number | undefined;
+}
+
+/**
  * A file an upload step sends, as checked before the run started: `path` as the job gives it,
  * `absolute` where it really is (links resolved), and its size in bytes.
  */
@@ -216,8 +230,8 @@ export interface BrowserPage {
    * performed. What the documents they load come to is judged by `settle`. Each says when it
    * acted and, for an element, where (see `ActionTrace`).
    */
-  readonly goto: (url: string, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
-  readonly reload: (wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
+  readonly goto: (url: string, wait?: Navigation) => Effect.Effect<ActionTrace, PageActionFailed>;
+  readonly reload: (wait?: Navigation) => Effect.Effect<ActionTrace, PageActionFailed>;
   readonly click: (target: Target, wait?: Wait) => Effect.Effect<ActionTrace, PageActionFailed>;
   /**
    * Moves the mouse over `target` (waiting for it like `click` does, and scrolling it into view),

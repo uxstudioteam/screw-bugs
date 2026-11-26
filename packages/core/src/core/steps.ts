@@ -116,12 +116,16 @@ export const describeFrames = (frames: Frames): string =>
 export const describeTarget = (target: Target): string =>
   describeElement(target) + describeFrames(framesOf(target.frame));
 
+/** Such as ` (expects HTTP 404)`, for a goto or reload that expects a status; else empty. */
+const expecting = (status: number | undefined) =>
+  status === undefined ? '' : ` (expects HTTP ${status})`;
+
 export const describeStep = (step: Step): string => {
   switch (step.action) {
     case 'goto':
-      return `goto ${step.url}`;
+      return `goto ${step.url}${expecting(step.status)}`;
     case 'reload':
-      return 'reload';
+      return `reload${expecting(step.status)}`;
     case 'click':
       return `click ${describeTarget(step.target)}`;
     case 'hover':
@@ -426,6 +430,11 @@ const loadOutcome = (problem: LoadProblem, step: Step): Exclude<StepOutcome, { _
   switch (problem._tag) {
     case 'HttpError':
       return { _tag: 'failed', message: `${subject} returned HTTP ${problem.status}.` };
+    case 'UnexpectedStatus':
+      return {
+        _tag: 'failed',
+        message: `${subject} returned HTTP ${problem.status}, not the expected ${problem.expected}.`,
+      };
     case 'LoadFailed':
       return { _tag: 'blocked', message: `${subject} could not be loaded: ${problem.error}.` };
     case 'Unfinished':
@@ -536,14 +545,14 @@ const runStep = (
       const url = resolveUrl(step.url, jobUrl);
       const scheme = refusedScheme(url);
       return scheme === undefined
-        ? action(page.goto(url, { timeoutMs: step.timeoutMs }))
+        ? action(page.goto(url, { timeoutMs: step.timeoutMs, status: step.status }))
         : Effect.succeed({
             _tag: 'blocked',
             message: `Refused to open a ${scheme} URL; ${ONLY_WEB}.`,
           });
     }
     case 'reload':
-      return action(page.reload({ timeoutMs: step.timeoutMs }));
+      return action(page.reload({ timeoutMs: step.timeoutMs, status: step.status }));
     case 'click':
       // A link is checked before it is followed, rather than after the page has gone there.
       return page.linkUrl(step.target, { timeoutMs: step.timeoutMs }).pipe(

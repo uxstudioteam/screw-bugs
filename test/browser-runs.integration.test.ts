@@ -394,6 +394,25 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                 title: 'A button that does not exist',
                 steps: [{ action: 'click', target: { text: 'Delete everything' } }],
               },
+              {
+                id: 'expected-404',
+                title: 'A missing page answers 404, also when reloaded and after a redirect',
+                steps: [
+                  { action: 'goto', url: '/missing', status: 404 },
+                  { action: 'expectText', text: 'Not found' },
+                  { action: 'reload', status: 404 },
+                  { action: 'goto', url: '/moved', status: 404 },
+                  { action: 'expectText', text: 'Not found' },
+                ],
+              },
+              {
+                id: 'soft-404',
+                title: 'A page that answers 200 where a 404 is expected',
+                steps: [
+                  { action: 'goto', url: '/links', status: 404 },
+                  { action: 'expectText', text: 'Broken' },
+                ],
+              },
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
@@ -407,8 +426,13 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['enter', 'failed'],
             ['fine-links', 'passed'],
             ['no-button', 'blocked'],
+            ['expected-404', 'passed'],
+            ['soft-404', 'failed'],
           ]);
           const reason = (id: string) => ledger.cases.find((c) => c.id === id)?.reason;
+          expect(reason('soft-404')).toBe(
+            'Opening /links: The page returned HTTP 200, not the expected 404.',
+          );
           expect(reason('missing')).toContain('HTTP 404');
           expect(reason('broken-link')).toBe(
             'Clicking the "Broken" link: The page it opened returned HTTP 404.',
