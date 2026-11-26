@@ -17,13 +17,14 @@ from the repository root on an up-to-date `main`.
 
 Every bundle records the screw-bugs version that built it in `generator` (`ReportBundle` in
 `packages/core/src/schema/ledger.ts`; the bundle schema and the renderer are in
-`@screw-bugs/core`, so a local run and Cloud make the same bundle). Screw Bugs Cloud keeps a renderer for each release and shows a shared
-report in two ways:
+`@screw-bugs/core`, so a local run and Cloud make the same bundle). Screw Bugs Cloud keeps a renderer for each release
+from 0.1.10 on (the first with `@screw-bugs/core`) and shows a shared report in two ways:
 
 - `https://reports.screwbugs.dev/<slug>/report` (and `/latest/<slug>/report`): with the newest
-  renderer of the report's line, so a 0.1.2 report shows with 0.1.3 once Cloud has 0.1.3.
-- `https://reports.screwbugs.dev/v0-1-2/<slug>/report`: with the renderer of the release that
-  built it, for good.
+  renderer of the report's line, so a 0.1.10 report shows with 0.1.11 once Cloud has 0.1.11.
+- `https://reports.screwbugs.dev/v0-1-10/<slug>/report`: with the renderer of the release that
+  built it, for good. A report of a release Cloud has no renderer for (0.1.9 and older) shows the
+  not-found page there.
 
 So a renderer must read every bundle of its line, including ones older releases built:
 
