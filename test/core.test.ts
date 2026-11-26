@@ -180,6 +180,71 @@ describe('step executor', () => {
     }),
   );
 
+  it.effect('fails on an HTTP error status a goto does not expect', () =>
+    Effect.gen(function* () {
+      const entry = yield* runSteps([
+        { action: 'goto', url: '/missing' },
+        { action: 'expectText', text: 'Welcome' },
+      ]);
+      expect(entry.status).toBe('failed');
+      expect(entry.step).toBe(1);
+      expect(entry.reason).toBe('Opening /missing: The page returned HTTP 404.');
+    }),
+  );
+
+  it.effect('passes a goto or reload whose page answers with the status it expects', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      const entry = yield* runSteps(
+        [
+          { action: 'goto', url: '/missing', status: 404 },
+          { action: 'expectText', text: 'Welcome' },
+          { action: 'reload', status: 404 },
+          { action: 'expectText', text: 'Welcome' },
+        ],
+        log,
+      );
+      expect(entry.status).toBe('passed');
+      expect(log).toContain('goto https://a.dev/missing');
+      expect(log).toContain('reload');
+    }),
+  );
+
+  it.effect('fails a goto whose page answers with another status than it expects', () =>
+    Effect.gen(function* () {
+      const log: Array<string> = [];
+      // A "soft 404": the not-found page answers 200.
+      const soft = yield* runSteps(
+        [
+          { action: 'goto', url: '/reports', status: 404 },
+          { action: 'expectText', text: 'Welcome' },
+        ],
+        log,
+      );
+      expect(soft.status).toBe('failed');
+      expect(soft.step).toBe(1);
+      expect(soft.reason).toBe(
+        'Opening /reports: The page returned HTTP 200, not the expected 404.',
+      );
+      expect(log.filter((line) => line.startsWith('expectText'))).toEqual([]);
+
+      const other = yield* runSteps([{ action: 'goto', url: '/missing', status: 410 }]);
+      expect(other.reason).toBe(
+        'Opening /missing: The page returned HTTP 404, not the expected 410.',
+      );
+
+      const reload = yield* runSteps([
+        { action: 'goto', url: '/' },
+        { action: 'reload', status: 404 },
+      ]);
+      expect(reload.status).toBe('failed');
+      expect(reload.step).toBe(2);
+      expect(reload.reason).toBe(
+        'Reloading the page: The page returned HTTP 200, not the expected 404.',
+      );
+    }),
+  );
+
   it.effect('fails when a click opens a page with an HTTP error status', () =>
     Effect.gen(function* () {
       const log: Array<string> = [];
@@ -647,6 +712,10 @@ describe('upload, reload and timeoutMs', () => {
       }),
     ).toBe('upload resume.pdf, photo.png to label "Upload"');
     expect(describeStep({ action: 'reload', timeoutMs: 30_000 })).toBe('reload');
+    expect(describeStep({ action: 'reload', status: 503 })).toBe('reload (expects HTTP 503)');
+    expect(describeStep({ action: 'goto', url: '/reports', status: 404 })).toBe(
+      'goto /reports (expects HTTP 404)',
+    );
   });
 
   it.effect('uploads the checked files, records their names and sizes, and shows the target', () =>

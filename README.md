@@ -363,8 +363,8 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 
 | Step           | Fields                                | What it does                                                    |
 | -------------- | ------------------------------------- | --------------------------------------------------------------- |
-| `goto`         | `url`                                 | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
-| `reload`       |                                       | Reload the page; judged like `goto`                             |
+| `goto`         | `url`, `status`?                      | Open a URL; paths resolve against the job URL. HTTP 400+ fails. |
+| `reload`       | `status`?                             | Reload the page; judged like `goto`                             |
 | `click`        | `target`                              | Click an element; a page it opens with HTTP 400+ fails          |
 | `hover`        | `target`                              | Move the pointer over an element, for controls shown on hover   |
 | `fill`         | `target`, `value`                     | Replace the value of an input                                   |
@@ -377,6 +377,15 @@ Chromium: this catches responsive layout and touch problems, not Safari-only bug
 | `waitFor`      | `target`, `state`?                    | Wait until the target is visible, hidden, attached or detached  |
 | `scroll`       | one of `target`, `to`, `by`; `frame`? | Scroll, then screenshot the view                                |
 | `screenshot`   | `name`                                | Save a full-page screenshot as evidence                         |
+
+To test that a page is supposed to answer with an error, such as a real not-found page for an
+unknown path, give `goto` or `reload` the exact HTTP status its page must answer with:
+`{ "action": "goto", "url": "/reports", "status": 404 }`, then check the page as usual
+(`{ "action": "expectText", "text": "Page not found" }`). That page (after redirects; not a later
+load, nor one in a new tab) must then answer with exactly that status: any other fails the step,
+a 200 included (a "soft 404"), such as `Opening /reports: The page returned HTTP 200, not the
+expected 404.` Without `status`, any status below 400 is fine. The report shows it in the step
+(`Go to /reports (expects HTTP 404)`).
 
 Every step that waits (all but `screenshot`) takes an optional `timeoutMs`, from 100 to 180000
 (three minutes): how long to wait for its element, text, URL, state or frame (default 5000), or
@@ -694,7 +703,7 @@ started:
 
 - An HTTP error status (400 or above) fails that step, such as
   `Clicking the "Blog" link: The page it opened returned HTTP 404.` A redirect counts by the page
-  it ends at.
+  it ends at. A `goto` or `reload` with `status` judges its own page by that status alone.
 - A page that could not be loaded at all blocks it
   (`The page it opened in a new tab or window could not be loaded: net::ERR_CONNECTION_REFUSED.`),
   and so does one that did not get its response within 15 seconds

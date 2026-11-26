@@ -143,6 +143,17 @@ describe('schema', () => {
     }),
   );
 
+  it.effect('takes an expected HTTP status on goto and reload only', () =>
+    Effect.gen(function* () {
+      expect(Exit.isSuccess(yield* decodeStep({ action: 'goto', url: '/x', status: 404 }))).toBe(
+        true,
+      );
+      expect(Exit.isSuccess(yield* decodeStep({ action: 'reload', status: 500 }))).toBe(true);
+      for (const status of [404.5, 199, 600, '404'])
+        expect(Exit.isFailure(yield* decodeStep({ action: 'goto', url: '/x', status }))).toBe(true);
+    }),
+  );
+
   it.effect('needs exactly one way of finding a target', () =>
     Effect.gen(function* () {
       const click = (target: unknown) => decodeStep({ action: 'click', target });

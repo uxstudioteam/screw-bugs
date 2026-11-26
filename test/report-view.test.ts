@@ -25,6 +25,7 @@ import {
   RELOAD_MIN_MS,
   reloads,
   reportHeading,
+  stepText,
   urlAt,
   urlTimeline,
 } from '../packages/core/src/report/view.js';
@@ -259,6 +260,16 @@ describe('the player clock and the meta row', () => {
       )(text);
       expect(pkg.repository.url).toBe(`git+${REPO_URL}.git`);
     }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise));
+});
+
+describe('step labels', () => {
+  it('say the HTTP status a goto or reload expects', () => {
+    expect(stepText({ action: 'goto', url: '/reports', status: 404 })).toBe(
+      'Go to /reports (expects HTTP 404)',
+    );
+    expect(stepText({ action: 'goto', url: '/reports' })).toBe('Go to /reports');
+    expect(stepText({ action: 'reload', status: 503 })).toBe('Reload the page (expects HTTP 503)');
+  });
 });
 
 describe('the heading', () => {

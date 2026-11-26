@@ -107,13 +107,17 @@ const waitStateParts: Record<WaitState, string> = {
   detached: ' to be gone from the page',
 };
 
+/** ` (expects HTTP 404)` for a goto or reload that expects a status. */
+const expectsParts = (status: number | undefined): ReadonlyArray<TextPart> =>
+  status === undefined ? [] : [t(` (expects HTTP ${status})`)];
+
 /** A step as a sentence, such as Click button “Sign up”. */
 export const stepParts = (step: Step): ReadonlyArray<TextPart> => {
   switch (step.action) {
     case 'goto':
-      return [t('Go to '), c(step.url)];
+      return [t('Go to '), c(step.url), ...expectsParts(step.status)];
     case 'reload':
-      return [t('Reload the page')];
+      return [t('Reload the page'), ...expectsParts(step.status)];
     case 'click':
       return [t('Click '), ...targetParts(step.target)];
     case 'hover':

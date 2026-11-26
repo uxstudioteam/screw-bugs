@@ -119,13 +119,19 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
   let loads: Array<LoadProblem> = [];
   let refused: Refusal | undefined;
   const statusOf = (to: string) => site.statuses?.[to] ?? 200;
+  /** Records a document load answering `status`, as `settle` would judge it. */
+  const judge = (status: number, inNewTab: boolean, expected: number | undefined) => {
+    if (expected !== undefined) {
+      if (status !== expected)
+        loads.push({ step, inNewTab, _tag: 'UnexpectedStatus', status, expected });
+    } else if (status >= 400) loads.push({ step, inNewTab, _tag: 'HttpError', status });
+  };
   /** Records a document load of `to`, as `settle` would judge it. */
-  const load = (to: string, inNewTab: boolean, never = false) => {
+  const load = (to: string, inNewTab: boolean, never = false, expected?: number) => {
     if (never) loads.push({ step, inNewTab, _tag: 'Unfinished', timeoutMs: 15_000 });
     else if (site.unreachable?.includes(to))
       loads.push({ step, inNewTab, _tag: 'LoadFailed', error: 'net::ERR_CONNECTION_REFUSED' });
-    else if (statusOf(to) >= 400)
-      loads.push({ step, inNewTab, _tag: 'HttpError', status: statusOf(to) });
+    else judge(statusOf(to), inNewTab, expected);
   };
   /** ` (timeout 120000)` when a step gave its own timeout, so tests can see it passed through. */
   const waited = (wait: { readonly timeoutMs?: number | undefined } | undefined) =>
@@ -147,14 +153,13 @@ export const fakePage = (site: FakeSite, log: Array<string> = []): FakePage => {
         if (site.unreachable?.includes(to))
           return Effect.fail(new PageActionFailed({ message: `Could not open ${to}.` }));
         url = to;
-        load(to, false);
+        load(to, false, false, wait?.status);
         return Effect.succeed(loaded);
       }),
     reload: (wait) =>
       Effect.sync(() => {
         log.push(`reload${waited(wait)}`);
-        const status = site.reloadStatus ?? statusOf(url);
-        if (status >= 400) loads.push({ step, inNewTab: false, _tag: 'HttpError', status });
+        judge(site.reloadStatus ?? statusOf(url), false, wait?.status);
         return loaded;
       }),
     click: (target, wait) =>
