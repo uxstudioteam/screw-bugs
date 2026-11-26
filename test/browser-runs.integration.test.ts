@@ -426,6 +426,28 @@ describe.skipIf(!found)('a real run in a real browser', () => {
                 title: 'A 302 with nowhere to go where a 404 is expected',
                 steps: [{ action: 'goto', url: '/stuck-redirect', status: 404 }],
               },
+              {
+                id: 'hash-only',
+                title: 'A goto that only changes the hash has no status to check',
+                steps: [
+                  { action: 'goto', url: '/links' },
+                  { action: 'goto', url: '/links#more', status: 200 },
+                ],
+              },
+              {
+                id: 'later-load',
+                title: 'A later page load is judged as usual, whatever the goto expected',
+                steps: [{ action: 'goto', url: '/goes-missing', status: 200 }],
+              },
+              {
+                id: 'later-tab',
+                title: 'A page opened in a new tab is judged as usual',
+                steps: [
+                  { action: 'goto', url: '/missing', status: 404 },
+                  { action: 'goto', url: '/tabs', status: 200 },
+                  { action: 'click', target: { role: 'link', name: 'Broken tab' } },
+                ],
+              },
             ],
           });
           const ledger = yield* engine.awaitRun(jobId);
@@ -443,8 +465,18 @@ describe.skipIf(!found)('a real run in a real browser', () => {
             ['soft-404', 'failed'],
             ['expected-302', 'passed'],
             ['unexpected-302', 'failed'],
+            ['hash-only', 'blocked'],
+            ['later-load', 'failed'],
+            ['later-tab', 'failed'],
           ]);
           const reason = (id: string) => ledger.cases.find((c) => c.id === id)?.reason;
+          expect(reason('hash-only')).toBe(
+            'Opening /links#more: No new page loaded, so its HTTP status could not be checked.',
+          );
+          expect(reason('later-load')).toBe('Opening /goes-missing: The page returned HTTP 404.');
+          expect(reason('later-tab')).toBe(
+            'Clicking the "Broken tab" link: The page it opened in a new tab or window returned HTTP 404.',
+          );
           expect(reason('unexpected-302')).toBe(
             'Opening /stuck-redirect: The page returned HTTP 302, not the expected 404.',
           );

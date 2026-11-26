@@ -48,6 +48,9 @@ export const pages: Record<string, string> = {
     <script>document.getElementById('who').textContent = document.cookie.includes('who=ada') ? 'Hello Ada' : 'Hello stranger'</script>`,
   // Links to error pages, and things that must not count as one: a hash link, a missing image
   // and a failing fetch.
+  // A page that answers 200, then loads a missing page by its own script.
+  '/goes-missing': `<!doctype html><title>Going</title>
+    <script>location = '/missing'</script>`,
   '/links': `<!doctype html><title>Links</title>
     <a href="/missing">Broken</a> <a href="/moved">Moved</a> <a href="/slow-missing">Slow</a>
     <a href="#more">More</a> <a href="/dashboard">Dashboard</a>
