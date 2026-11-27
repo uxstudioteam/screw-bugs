@@ -611,6 +611,19 @@ describe('reloads on the video', () => {
         ]),
       ],
     });
+    // An address the run cut to its first 300 characters is the same one.
+    const long = `https://notes.dev/?q=${'x'.repeat(400)}`;
+    const cut = reportBundleOf(
+      { ...record, spec: { ...record.spec, url: long } },
+      {
+        ...sameUrl.ledger,
+        cases: sameUrl.ledger.cases.map((c) => ({
+          ...c,
+          facts: { url: long.slice(0, 300), httpErrors: [] },
+        })),
+      },
+    );
+    expect(reloads(cut)).toContainEqual({ session: 1, fromMs: 2_000, toMs: 4_000 });
     expect(reloads(sameUrl)).toEqual([
       // The first case's goto has no address before it; the second's reloads the job's URL.
       { session: 1, fromMs: 2_000, toMs: 4_000 },
