@@ -1,17 +1,16 @@
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { runsDir } from '../store-local/index.js';
-import { isCi } from './environment.js';
 import {
+  detachedServer,
   fileUrl,
   folderOf,
   listen,
-  reportHost,
-  serveEnabled,
-  servesSameRoot,
+  ReportServerLauncher,
   stablePortOf,
-  urlHost,
 } from './report-server.js';
+
+// Shared with the MCP server's `ReportServer`, which uses the same detached server.
+export { LINK_POLL, LINK_WAIT, ReportServerLauncher } from './report-server.js';
 
 /**
  * Report URLs for CLI commands (`run`, `status`, `report`, `findings`, `walkthrough`), which end
@@ -19,9 +18,9 @@ import {
  * `STABLE_PORTS`) is used when one that proves it serves the folder (an MCP server's, or one an
  * earlier command started) is there; otherwise the command starts one in a detached process of its
  * own (`SERVE_REPORTS_COMMAND`), which serves only on that port, with the same code, identity check
- * and secret as the MCP server's, and stops after `IDLE_TIMEOUT` without a request. An MCP server
- * of the project finds it there, reuses it and takes the port over once it stops (see
- * `ReportServer`). The command waits for it at most `LINK_WAIT`, then gives the path instead.
+ * and secret as the MCP server's, and stops after `IDLE_TIMEOUT` without a request. The project's
+ * MCP servers use the same detached server (see `ReportServer`), and start it again while they
+ * run. The command waits for it at most `LINK_WAIT`, then gives the path instead.
  * None in CI, with `SCREW_BUGS_SERVE=0` or on Windows (no secret, so no server can be reused).
  */
 
@@ -30,12 +29,6 @@ export const SERVE_REPORTS_COMMAND = '__serve-reports';
 
 /** How long a detached report server runs without a request before it stops. */
 export const IDLE_TIMEOUT = Duration.hours(2);
-
-/** The longest a CLI command waits to give report URLs, for the server's check and its start. */
-export const LINK_WAIT = Duration.seconds(2);
-
-/** How often a command checks whether the server it started answers yet. */
-export const LINK_POLL = Duration.millis(100);
 
 /**
  * A clock of the last request: `touch` on every request, and `idle` ends once `timeout` has passed
@@ -83,42 +76,6 @@ export const serveDetached = (
     Effect.catch(() => Effect.succeed(false)),
   );
 
-/** Starts a detached report server for a runs folder; the process ID. */
-export class ReportServerLauncher extends Context.Service<
-  ReportServerLauncher,
-  { readonly launch: (root: string) => Effect.Effect<number, unknown> }
->()('screw-bugs/ReportServerLauncher') {
-  /**
-   * Runs `command` with `args`, then the runs folder, as a detached process with no stdio,
-   * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
-   * unreferenced child alone when its scope closes.
-   */
-  static readonly layer = (command: string, args: ReadonlyArray<string>) =>
-    Layer.effect(
-      ReportServerLauncher,
-      Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        return {
-          launch: (root: string) =>
-            spawner
-              .spawn(
-                ChildProcess.make(command, [...args, root], {
-                  cwd: root,
-                  detached: true,
-                  stdin: 'ignore',
-                  stdout: 'ignore',
-                  stderr: 'ignore',
-                }),
-              )
-              .pipe(
-                Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
-                Effect.scoped,
-              ),
-        };
-      }),
-    );
-}
-
 /** Page URLs for CLI output, starting the project's report server when needed (see above). */
 export class ReportLinks extends Context.Service<
   ReportLinks,
@@ -139,29 +96,13 @@ export class ReportLinks extends Context.Service<
     Layer.effect(
       ReportLinks,
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const launcher = yield* ReportServerLauncher;
         const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
         const root = yield* runsDir(projectRoot);
 
-        const findOrStart = Effect.gen(function* () {
-          if (!(yield* serveEnabled) || (yield* isCi)) return undefined;
-          if (!(yield* fs.exists(root))) return undefined;
-          const folder = yield* folderOf(root, options);
-          if (Option.isNone(folder.secret)) return undefined;
-          const secret = folder.secret.value;
-          const port = options.preferredPort ?? stablePortOf(folder.rootId);
-          const base = `http://${urlHost(yield* reportHost)}:${port}`;
-          const answers = servesSameRoot(port, folder.rootId, secret);
-          if (yield* answers) return base;
-          yield* launcher.launch(root);
-          while (!(yield* answers)) yield* Effect.sleep(LINK_POLL);
-          return base;
-        }).pipe(
-          Effect.timeoutOption(options.wait ?? LINK_WAIT),
-          Effect.map(Option.getOrUndefined),
-          Effect.catch(() => Effect.succeed(undefined)),
+        const findOrStart = detachedServer(root, launcher, options).pipe(
+          Effect.map((served) => served?.base),
           Effect.provide(services),
         );
         // Once per command: every page it names is on the same server.

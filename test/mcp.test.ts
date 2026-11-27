@@ -3,6 +3,7 @@ import { InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/se
 import { describe, expect, it, layer } from '@effect/vitest';
 import {
   Clock,
+  ConfigProvider,
   DateTime,
   Deferred,
   type Duration,
@@ -241,6 +242,16 @@ const updateCheckKnowing = (notice: string | undefined): UpdateCheck['Service'] 
   cliNotice: () => Effect.void,
 });
 
+/** The instructions' sentence on serving links again, for a copy whose install is unknown. */
+const SERVE_AGAIN =
+  'Report, walkthrough and live page links are served by screw-bugs over http; if one does not ' +
+  'open, run `npx -y screw-bugs@latest status <job-id>` in the project folder to serve it ' +
+  'again, rather than starting a file server of your own.';
+
+/** The line after a reply's links, on serving them again. */
+const againFor = (jobId: string) =>
+  `If a link doesn't open, run \`npx -y screw-bugs@latest status ${jobId}\` to serve it again.`;
+
 layer(platform)('MCP server', (it) => {
   it.effect('says a newer version is known in its instructions, and nowhere else', () =>
     Effect.gen(function* () {
@@ -252,7 +263,7 @@ layer(platform)('MCP server', (it) => {
         updateCheck: updateCheckKnowing(sentence),
         onInitialize: (response) => (initialized = response),
       });
-      expect(initialized.result.instructions).toBe(sentence);
+      expect(initialized.result.instructions).toBe(`${sentence} ${SERVE_AGAIN}`);
       const response = yield* request('tools/call', {
         name: 'start_run',
         arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
@@ -266,8 +277,25 @@ layer(platform)('MCP server', (it) => {
         updateCheck: updateCheckKnowing(undefined),
         onInitialize: (response) => (plain = response),
       });
-      expect(plain.result.instructions).toBeUndefined();
+      expect(plain.result.instructions).toBe(SERVE_AGAIN);
     }),
+  );
+
+  it.effect(
+    'says how to serve links again in its instructions, unless reports are not served',
+    () =>
+      Effect.gen(function* () {
+        let served: any;
+        yield* connect(ops, undefined, { onInitialize: (response) => (served = response) });
+        expect(served.result.instructions).toBe(SERVE_AGAIN);
+        let off: any;
+        yield* connect(ops, undefined, { onInitialize: (response) => (off = response) }).pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { SCREW_BUGS_SERVE: '0' } })),
+          ),
+        );
+        expect(off.result.instructions).toBeUndefined();
+      }),
   );
 
   it.effect('exposes exactly five tools with one-line descriptions', () =>
@@ -756,12 +784,13 @@ layer(platform)('MCP server', (it) => {
           'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified; watch it step ' +
             'by step in walkthrough.html (the URL below).',
         );
-        expect(lines.slice(-5)).toEqual([
+        expect(lines.slice(-6)).toEqual([
           '/p/.screw-bugs/runs/job-1',
           '/p/.screw-bugs/runs/job-1/ledger.json',
           '/p/.screw-bugs/runs/job-1/evidence.json',
           'http://127.0.0.1:4321/job-1/report.html',
           'http://127.0.0.1:4321/job-1/walkthrough.html',
+          againFor('job-1'),
         ]);
         expect(status).not.toContain('/p/.screw-bugs/runs/job-1/report.html');
         expect(status).not.toContain('/p/.screw-bugs/runs/job-1/walkthrough.html');
@@ -784,7 +813,8 @@ layer(platform)('MCP server', (it) => {
           '/p/.screw-bugs/runs/job-1/findings.json\n' +
             'http://127.0.0.1:4321/job-1/report.html\n' +
             'http://127.0.0.1:4321/job-1/walkthrough.html\n' +
-            '/p/.screw-bugs/runs/job-1/annotated/01-01.png',
+            '/p/.screw-bugs/runs/job-1/annotated/01-01.png\n' +
+            againFor('job-1'),
         );
       }),
   );
@@ -828,7 +858,8 @@ layer(platform)('MCP server', (it) => {
           '0 blocked, 2 not verified; follow it as it runs in live.html (the URL below).\n' +
           '/p/.screw-bugs/runs/job-1\n' +
           '/p/.screw-bugs/runs/job-1/ledger.json\n' +
-          'http://127.0.0.1:4321/job-1/live.html',
+          'http://127.0.0.1:4321/job-1/live.html\n' +
+          againFor('job-1'),
       );
       const noUrl = yield* reply({ urlOf: () => Effect.succeed(undefined) });
       expect(noUrl.split('\n')[0]).toContain('in live.html (the path below).');
@@ -848,6 +879,8 @@ layer(platform)('MCP server', (it) => {
         ),
       ).toBe(true);
       expect(status).not.toContain('http://');
+      // No URL, so nothing to serve again.
+      expect(status).not.toContain("If a link doesn't open");
       expect(status.split('\n')[0]).toContain('in walkthrough.html (the path below).');
     }),
   );
@@ -873,9 +906,10 @@ layer(platform)('MCP server', (it) => {
         'Job job-1 is finished: 1 passed, 1 failed, 0 blocked, 0 not verified.',
       );
       expect(status).not.toContain('walkthrough');
-      expect(status.split('\n').slice(-2)).toEqual([
+      expect(status.split('\n').slice(-3)).toEqual([
         '/p/.screw-bugs/runs/job-1/video/session-1.webm',
         'http://127.0.0.1:4321/job-1/report.html',
+        againFor('job-1'),
       ]);
       const saved = text(
         yield* request('tools/call', {

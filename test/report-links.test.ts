@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeHttpServer, NodeServices } from '@effect/platform-n
 import { expect, layer } from '@effect/vitest';
 import {
   ConfigProvider,
+  Context,
   Duration,
   Effect,
   Exit,
@@ -22,7 +23,12 @@ import {
   ReportServerLauncher,
   serveDetached,
 } from '../src/cli/report-links.js';
-import { folderOf, servesSameRoot, startReportServer } from '../src/cli/report-server.js';
+import {
+  folderOf,
+  ReportServer,
+  servesSameRoot,
+  startReportServer,
+} from '../src/cli/report-server.js';
 import { tempRoot } from './fakes.js';
 
 /** A project with one run that has a report and a walkthrough. */
@@ -315,5 +321,112 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         );
       }),
     ),
+  );
+
+  /**
+   * The MCP server's `ReportServer` for `projectRoot` with `launcher`, built in `scope` (the MCP
+   * process: closing it is the process ending), with exactly the environment `env`.
+   */
+  const mcpServer = (
+    projectRoot: string,
+    launcher: Layer.Layer<ReportServerLauncher>,
+    scope: Scope.Scope,
+    options: {
+      readonly preferredPort: number;
+      readonly windows?: boolean;
+      readonly env?: Record<string, string>;
+    },
+  ) =>
+    Layer.buildWithScope(
+      ReportServer.layer(projectRoot, {
+        preferredPort: options.preferredPort,
+        ...(options.windows === undefined ? {} : { windows: options.windows }),
+      }).pipe(
+        Layer.provide(launcher),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
+      ),
+      scope,
+    ).pipe(Effect.map(Context.get(ReportServer)));
+
+  it.effect('the MCP server gives the detached server’s URLs, which outlive it', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report, walkthrough } = yield* project;
+        const port = yield* freePort;
+        const detached = yield* Scope.make();
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(detached), Effect.asVoid),
+        );
+        const mcp = yield* Scope.make();
+        const server = yield* mcpServer(projectRoot, launcher.layer, mcp, { preferredPort: port });
+        const base = `http://127.0.0.1:${port}`;
+        expect(yield* server.urlOf(report)).toBe(`${base}/job-1/report.html`);
+        expect(yield* server.urlOf(walkthrough)).toBe(`${base}/job-1/walkthrough.html`);
+        expect(launcher.launched).toEqual([runs]);
+        // The MCP server stops or restarts: its links keep working.
+        yield* Scope.close(mcp, Exit.void);
+        expect(yield* fetchText(`${base}/job-1/report.html`)).toBe('<title>report</title>');
+        yield* Scope.close(detached, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('the MCP server starts the detached server again once its port is free', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const all = yield* Scope.make();
+        // The first detached server stops (idle, say) when `first` closes; later ones with `all`.
+        const first = yield* Scope.make();
+        let starts = 0;
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(
+            Effect.forkIn(starts++ === 0 ? first : all),
+            Effect.asVoid,
+          ),
+        );
+        const mcp = yield* Scope.make();
+        const server = yield* mcpServer(projectRoot, launcher.layer, mcp, { preferredPort: port });
+        const url = yield* server.urlOf(report);
+        expect(url).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+        yield* Scope.close(first, Exit.void);
+        expect(yield* fetchText(url!)).toBeUndefined();
+        // Within a takeover interval or two, it serves there again.
+        for (let i = 0; i < 60 && launcher.launched.length < 2; i++) {
+          yield* Effect.sleep('100 millis');
+        }
+        expect(launcher.launched).toEqual([runs, runs]);
+        let page: string | undefined;
+        for (let i = 0; i < 50 && page === undefined; i++) {
+          page = yield* fetchText(url!);
+          if (page === undefined) yield* Effect.sleep('20 millis');
+        }
+        expect(page).toBe('<title>report</title>');
+        yield* Scope.close(mcp, Exit.void);
+        yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('the MCP server serves in its own process in CI and on Windows', () =>
+    Effect.gen(function* () {
+      const { projectRoot, report } = yield* project;
+      const launcher = fakeLauncher(() => Effect.die('must not start'));
+      for (const options of [{ env: { CI: 'true' } }, { windows: true }]) {
+        const mcp = yield* Scope.make();
+        const server = yield* mcpServer(projectRoot, launcher.layer, mcp, {
+          ...options,
+          preferredPort: yield* freePort,
+        });
+        const url = yield* server.urlOf(report);
+        expect(url).toBeDefined();
+        expect(yield* fetchText(url!)).toBe('<title>report</title>');
+        yield* Scope.close(mcp, Exit.void);
+        // Its server ended with it.
+        expect(yield* fetchText(url!)).toBeUndefined();
+      }
+      expect(launcher.launched).toEqual([]);
+    }),
   );
 });

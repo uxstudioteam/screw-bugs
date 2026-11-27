@@ -1,4 +1,5 @@
 import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 // Boundary: NodeHttpServer serves a Node `http.Server`, made here (see `holdingServer`).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import {
@@ -734,8 +735,102 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
  */
 export const TAKEOVER_INTERVAL = Duration.seconds(2);
 
+/** Starts a detached report server for a runs folder; the process ID. */
+export class ReportServerLauncher extends Context.Service<
+  ReportServerLauncher,
+  { readonly launch: (root: string) => Effect.Effect<number, unknown> }
+>()('screw-bugs/ReportServerLauncher') {
+  /**
+   * Runs `command` with `args`, then the runs folder, as a detached process with no stdio,
+   * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
+   * unreferenced child alone when its scope closes.
+   */
+  static readonly layer = (command: string, args: ReadonlyArray<string>) =>
+    Layer.effect(
+      ReportServerLauncher,
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        return {
+          launch: (root: string) =>
+            spawner
+              .spawn(
+                ChildProcess.make(command, [...args, root], {
+                  cwd: root,
+                  detached: true,
+                  stdin: 'ignore',
+                  stdout: 'ignore',
+                  stderr: 'ignore',
+                }),
+              )
+              .pipe(
+                Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+                Effect.scoped,
+              ),
+        };
+      }),
+    );
+}
+
+/** The longest to wait for the detached report server, for its check and its start. */
+export const LINK_WAIT = Duration.seconds(2);
+
+/** How often to check whether a detached server just started answers yet. */
+export const LINK_POLL = Duration.millis(100);
+
 /**
- * Report URLs for a long-lived process (the MCP server). The server starts on first need, on the
+ * The project's detached report server for the runs folder `root` (see `serveDetached`): the one
+ * on the stable port when it passes the identity check, else one `launcher` starts, once it
+ * answers. Its base URL with the port and secret it proved itself with; undefined, starting
+ * nothing, with `SCREW_BUGS_SERVE=0`, in CI, on Windows (no secret, so it could never be reused)
+ * or without the folder; and undefined when none answers within `wait` (`LINK_WAIT`) in all.
+ * `preferredPort` and `windows` are for tests.
+ */
+export const detachedServer = (
+  root: string,
+  launcher: ReportServerLauncher['Service'],
+  options: {
+    readonly preferredPort?: number | undefined;
+    readonly windows?: boolean | undefined;
+    readonly wait?: Duration.Duration | undefined;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    if (!(yield* serveEnabled) || (yield* isCi)) return undefined;
+    if (!(yield* fs.exists(root))) return undefined;
+    const folder = yield* folderOf(
+      root,
+      options.windows === undefined ? {} : { windows: options.windows },
+    );
+    if (Option.isNone(folder.secret)) return undefined;
+    const secret = folder.secret.value;
+    const port = options.preferredPort ?? stablePortOf(folder.rootId);
+    const base = `http://${urlHost(yield* reportHost)}:${port}`;
+    const answers = servesSameRoot(port, folder.rootId, secret);
+    if (!(yield* answers)) {
+      yield* launcher.launch(root);
+      while (!(yield* answers)) yield* Effect.sleep(LINK_POLL);
+    }
+    return { base, port, secret };
+  }).pipe(
+    Effect.timeoutOption(options.wait ?? LINK_WAIT),
+    Effect.map(Option.getOrUndefined),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+
+/**
+ * Report URLs for a long-lived process (the MCP server). With a `ReportServerLauncher` (as in
+ * production), they are on the project's detached report server, the one CLI commands use (see
+ * `detachedServer`): found on the stable port or started there on first need, it outlives this
+ * process, so the links given keep working after the MCP server stops or restarts, until the
+ * server's idle time runs out (`IDLE_TIMEOUT`). While this process runs it checks the port every
+ * `TAKEOVER_INTERVAL` (by trying to bind it, sending no request) and starts the detached server
+ * again when nothing holds it (the server it reused belonged to a process that ended, or stopped
+ * idling), so it lives at least as long as this process. Where there can be no detached server
+ * (`SCREW_BUGS_SERVE=0` aside: in CI and on Windows), or none answers in time, or something else
+ * holds the stable port, it serves in this process, as follows.
+ *
+ * The in-process server starts on first need, on the
  * project's stable port, and lives as long as the process. While this folder's server in another
  * process holds that port, its URL is given instead, and from then on this process tries to take
  * the port over in the background (every `TAKEOVER_INTERVAL`), so when that process ends, this one
@@ -756,7 +851,12 @@ export class ReportServer extends Context.Service<
 >()('screw-bugs/ReportServer') {
   static readonly layer = (
     projectRoot: string,
-    options: { readonly preferredPort?: number | undefined; readonly windows?: boolean } = {},
+    options: {
+      readonly preferredPort?: number | undefined;
+      readonly windows?: boolean;
+      /** For tests: how long to wait for the detached server (`LINK_WAIT`). */
+      readonly wait?: Duration.Duration;
+    } = {},
   ) =>
     Layer.effect(
       ReportServer,
@@ -772,6 +872,7 @@ export class ReportServer extends Context.Service<
         const services = Option.isSome(share)
           ? Context.add(platform, ShareSource, share.value)
           : platform;
+        const launcher = yield* Effect.serviceOption(ReportServerLauncher);
         const lock = yield* Semaphore.make(1);
         /** This process's server on the preferred port, once it has one. */
         let preferred: string | undefined;
@@ -824,9 +925,39 @@ export class ReportServer extends Context.Service<
             }
           }).pipe(Effect.forkIn(scope));
 
+        /** Whether the watch over the detached server's port runs; it starts with its first URL. */
+        let watching = false;
+
+        /**
+         * Starts the detached server again whenever its port is free, so the links given keep
+         * working while this process runs; ends when this process serves there itself, or with
+         * the layer's scope. A free port is found by binding it for a moment.
+         */
+        const watch = (start: ReportServerLauncher['Service'], port: number, secret: Uint8Array) =>
+          Effect.gen(function* () {
+            while (preferred === undefined) {
+              yield* Effect.sleep(TAKEOVER_INTERVAL);
+              const free = yield* Effect.scoped(listen(root, port, secret)).pipe(
+                Effect.as(true),
+                Effect.catch(() => Effect.succeed(false)),
+              );
+              if (free && preferred === undefined) yield* start.launch(root).pipe(Effect.ignore);
+            }
+          }).pipe(Effect.provide(services), Effect.forkIn(scope));
+
         /** Starts or finds a server; one attempt at a time, so calls at once start one. */
         const base = Effect.gen(function* () {
           if (preferred !== undefined) return Option.some(preferred);
+          if (Option.isSome(launcher)) {
+            const detached = yield* detachedServer(root, launcher.value, options);
+            if (detached !== undefined) {
+              if (!watching) {
+                watching = true;
+                yield* watch(launcher.value, detached.port, detached.secret);
+              }
+              return Option.some(detached.base);
+            }
+          }
           // A scope per attempt, kept only when this process ends up serving on the preferred port.
           const attempt = yield* Scope.fork(scope);
           const served = yield* Effect.gen(function* () {

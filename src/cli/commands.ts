@@ -25,6 +25,7 @@ import {
 import { Operations } from './operations.js';
 import { SIGN_IN_IDLE } from './sign-in.js';
 import { ReportLinks } from './report-links.js';
+import { ServeAgain, serveAgainLine } from './serve-again.js';
 import { fileUrl, startReportServer } from './report-server.js';
 import { AGENT_IDS, type Change, DOWNLOAD_NAMES, Setup, type SetupResult } from './setup.js';
 
@@ -135,6 +136,20 @@ const pageLinks = (paths: {
   readonly walkthroughPath: string | undefined;
 }) =>
   Effect.all({ report: pageLink(paths.reportPath), walkthrough: pageLink(paths.walkthroughPath) });
+
+/**
+ * How to serve a job's pages again when their links stop answering (see `ServeAgain`), when any
+ * of `pages` is given as a URL: the `--json` field (`serveAgain`) and, for text output, one stderr
+ * line after it, so a command's stdout stays as it was (`report` and `walkthrough` print one URL).
+ */
+const serveAgainFor = (jobId: string, pages: ReadonlyArray<PageLink | undefined>) =>
+  Effect.gen(function* () {
+    if (!pages.some((page) => page?.kind === 'url')) {
+      return { fields: {}, note: Effect.void };
+    }
+    const command = (yield* ServeAgain).command(jobId);
+    return { fields: { serveAgain: command }, note: Console.error(serveAgainLine(command)) };
+  });
 
 /** The `--json` fields for the links: the URLs, when there are. */
 const urlFields = (links: {
@@ -258,6 +273,7 @@ const run = Command.make(
         );
         const passed = allPassed(judged);
         const links = yield* pageLinks({ reportPath, walkthroughPath });
+        const again = yield* serveAgainFor(jobId, [links.report, links.walkthrough]);
         yield* flags.json
           ? printJson({
               ok: passed,
@@ -266,6 +282,7 @@ const run = Command.make(
               reportPath,
               walkthroughPath,
               ...urlFields(links),
+              ...again.fields,
               cases: caseResults(judged),
               ledger,
             })
@@ -277,7 +294,7 @@ const run = Command.make(
                   `report.html could not be written; try \`screw-bugs report ${jobId}\`.`,
                 ...(links.walkthrough ? [links.walkthrough.link] : []),
               ].join('\n'),
-            );
+            ).pipe(Effect.andThen(again.note));
         if (!passed) return yield* new ExitWith({ code: ExitCode.TestsFailed });
       }),
     ),
@@ -312,6 +329,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
       const links = yield* pageLinks({ reportPath, walkthroughPath });
       // While the run is going: the page to follow it on.
       const live = yield* pageLink(livePath);
+      const again = yield* serveAgainFor(flags.jobId, [links.report, links.walkthrough, live]);
       // A queued or running run gives its ledger.json after its folder, as run_status does.
       const going = ledger.state === 'queued' || ledger.state === 'running';
       const ledgerPath = going ? (yield* Path.Path).join(runDir, 'ledger.json') : undefined;
@@ -331,6 +349,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             ...urlFields(links),
             livePath,
             liveUrl: live?.url,
+            ...again.fields,
           })
         : Console.log(
             [
@@ -347,7 +366,7 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
               ...(links.walkthrough ? [links.walkthrough.link] : []),
               ...(live ? [live.link] : []),
             ].join('\n'),
-          );
+          ).pipe(Effect.andThen(again.note));
     }),
   ),
 ).pipe(Command.withDescription('Show the state and case results of a run'));
@@ -442,15 +461,17 @@ const report = Command.make(
             : Console.log(markdown.trimEnd());
         }
         const links = yield* pageLinks({ reportPath: path, walkthroughPath });
+        const again = yield* serveAgainFor(flags.jobId, [links.report, links.walkthrough]);
         yield* flags.json
           ? printJson({
               ok: true,
               path,
               walkthroughPath,
               ...urlFields(links),
+              ...again.fields,
               cases,
             })
-          : Console.log(links.report?.link ?? path);
+          : Console.log(links.report?.link ?? path).pipe(Effect.andThen(again.note));
       }),
     ),
 ).pipe(
@@ -478,9 +499,10 @@ const walkthrough = Command.make(
         const { path, reportPath } = yield* (yield* Operations).walkthrough(flags.jobId);
         if (flags.serve) return yield* serve(path, flags.port, flags.json);
         const links = yield* pageLinks({ reportPath, walkthroughPath: path });
+        const again = yield* serveAgainFor(flags.jobId, [links.report, links.walkthrough]);
         yield* flags.json
-          ? printJson({ ok: true, path, reportPath, ...urlFields(links) })
-          : Console.log(links.walkthrough?.link ?? path);
+          ? printJson({ ok: true, path, reportPath, ...urlFields(links), ...again.fields })
+          : Console.log(links.walkthrough?.link ?? path).pipe(Effect.andThen(again.note));
       }),
     ),
 ).pipe(
@@ -498,6 +520,7 @@ const findings = Command.make(
         const input = yield* readFindingsFile(flags.file);
         const result = yield* (yield* Operations).submitFindings(flags.jobId, input);
         const links = yield* pageLinks(result);
+        const again = yield* serveAgainFor(result.jobId, [links.report, links.walkthrough]);
         yield* flags.json
           ? printJson({
               ok: true,
@@ -506,6 +529,7 @@ const findings = Command.make(
               reportPath: result.reportPath,
               walkthroughPath: result.walkthroughPath,
               ...urlFields(links),
+              ...again.fields,
               cases: caseResults(result.judged),
               annotated: result.annotated,
               marks: result.marks,
@@ -518,7 +542,7 @@ const findings = Command.make(
                 ...(links.walkthrough ? [links.walkthrough.link] : []),
                 ...result.annotated,
               ].join('\n'),
-            );
+            ).pipe(Effect.andThen(again.note));
       }),
     ),
 ).pipe(
