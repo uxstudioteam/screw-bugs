@@ -1,4 +1,5 @@
 import { menuBarStyles } from './menu-bar.js';
+import { overlayStyles } from './overlay.js';
 import { CROP_WIDE } from './view.js';
 
 /*
@@ -241,7 +242,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .link-said:empty { display: none; }
 .link-said.warn { width: max-content; max-width: min(320px, 100%); white-space: normal; line-height: 1.35; padding: 8px 12px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
-
+${overlayStyles}
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
 .frame { position: relative; display: grid; overflow: hidden; text-decoration: none; container-type: inline-size; background: var(--bg-2); }
@@ -341,6 +342,7 @@ export const fullscreenStyles = /* css */ `/* Fullscreen, in both pages, is the 
 .fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
 .fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
 .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .ov-act { display: none !important; }
 .fs:is(:fullscreen, .focus) .fs-cap code { font-size: 12px; }
 .fs:is(:fullscreen, .focus) .fs-cap .fs-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
 .fs:is(:fullscreen, .focus) .fs-cap .fs-ico svg { display: block; }

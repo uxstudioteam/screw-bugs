@@ -1,13 +1,4 @@
-import { clampBox } from '../core/index.js';
-import {
-  type CaseEntry,
-  type CaseStatus,
-  type ReportBundle,
-  runFiles,
-  type Shot,
-  type Step,
-  type StepAction,
-} from '../schema/index.js';
+import { type CaseEntry, type CaseStatus, type ReportBundle, runFiles } from '../schema/index.js';
 import {
   favicon,
   generatorMeta,
@@ -37,6 +28,17 @@ import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { fullscreenStyles, styles } from './styles.js';
+import { cursorToggle, overlayMarkup, stepData } from './overlay.js';
+
+export {
+  ACTION_LABEL_MAX,
+  actionLabel,
+  BOX_AFTER_MS,
+  BOX_BEFORE_MS,
+  GLIDE_S,
+  stepAction,
+  stepBox,
+} from './overlay.js';
 import {
   type CaseView,
   caseViews,
@@ -46,7 +48,6 @@ import {
   idleStretches,
   reloads,
   stepParts,
-  stepText,
   type StepView,
   statusLabel,
   urlAt,
@@ -61,17 +62,6 @@ import {
  * the report's words. Like the report it loads only its fonts from the network (Google Fonts) and
  * links the video by relative path.
  */
-
-/**
- * How long around the moment a step's element was measured its box is drawn over the video, in
- * ms: a little before (the element was already there while the step waited on it) and after.
- * Outside this the page may have moved on, so no box is drawn.
- */
-export const BOX_BEFORE_MS = 700;
-export const BOX_AFTER_MS = 1200;
-
-/** Seconds the cursor takes, at most, to glide to the next point the mouse pressed. */
-export const GLIDE_S = 0.6;
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
@@ -92,21 +82,9 @@ export const GLIDE_S = 0.6;
  * is remembered as broken on its own (see `PLAYER_JS`). Without script, timecodes open the video
  * file at their time, and every step reads in full contrast.
  *
- * Over the video it also draws, from each step's recorded action (`stepAction`) and only for the
- * session playing, what the mouse and keyboard did: a cursor that shows from the first point the
- * mouse pressed, glides to each next one (eased, over at most `GLIDE_S` before it) and rests
- * there, a ripple where and when it pressed, a ring in place of the step's box around a field
- * typed into (when that box shows: a fill records no time or element of its own), and a short
- * label of the action (the latest one that happened, else the one the cursor is gliding to; the
- * box's own label gives way to it; one whose time was not recorded is labelled while its step
- * plays, and has no cursor or ripple). A hover moves the mouse but records no point (see
- * `StepAction.atMs`), so from when its step starts (any hover step that ran, also one that failed
- * or was blocked, which may have moved the mouse all the same; its row's `data-hv`) the cursor is
- * hidden until the next point the mouse pressed, rather than shown where the mouse no longer is. All of it follows the player's time, so seeking or pausing
- * shows the state at that moment. With less motion preferred, the cursor jumps instead of gliding
- * and there is no ripple. A "Cursor" switch turns it off, remembered like the theme. Nothing is
- * added to the page under test or to the video. A link to a moment (`#t=`, see `PLAYER_JS`) opens
- * the player there, paused, with the step playing then marked.
+ * Over the video it also draws what the mouse and keyboard did, with its "Cursor" switch (see
+ * `OVERLAY_JS`); the box of the step's element gives way to a typing ring or an action's label. A link to a moment (`#t=`, see
+ * `PLAYER_JS`) opens the player there, paused, with the step playing then marked.
  */
 export const WALKTHROUGH_SCRIPT = `(()=>{${PLAYER_JS}
 d.addEventListener('DOMContentLoaded',()=>{
@@ -125,31 +103,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   let on=null,skip=!!skipB,P=null;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   w.classList.add('live');
   const hide=()=>{box.hidden=true};
-  const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};
-  const put=(e,x,y,bw,bh)=>{e.style.left=x+'px';e.style.top=y+'px';if(bw!==undefined){e.style.width=bw+'px';e.style.height=bh+'px'}};
+  const O=pointer('wt',{rows:steps,box,P:()=>P}),geo=O.geo,put=O.put,fx=O.fx;
   const draw=(t,g)=>{if(P.down()!==null||!g||!on||!on.dataset.box||t<Number(on.dataset.b0)||t>Number(on.dataset.b1))return hide();const b=on.dataset.box.split(' ').map(Number);put(box,g.x+b[0]*g.w,g.y+b[1]*g.h,b[2]*g.w,b[3]*g.h);box.querySelector('span').textContent=on.dataset.label||'';box.hidden=false};
-  const C=d.getElementById('wt-cursor'),R=d.getElementById('wt-ripple'),G=d.getElementById('wt-ring'),L=d.getElementById('wt-act'),T=d.getElementById('wt-cursor-on'),ck='screw-bugs-cursor';
-  const nums=x=>x?x.split(' ').map(Number):null;
-  const acts=[...d.querySelectorAll('.wt-step[data-act][data-s]')].map(e=>({s:e.dataset.s,at:e.dataset.at?Number(e.dataset.at):NaN,t0:Number(e.dataset.t),t1:Number(e.dataset.a1),b0:Number(e.dataset.b0),b1:Number(e.dataset.b1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>(a.at>=0?a.at:a.t0)-(b.at>=0?b.at:b.t0));
-  const hv=[...d.querySelectorAll('.wt-step[data-hv][data-s]')].map(e=>({s:e.dataset.s,t0:Number(e.dataset.t)}));
-  let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}
-  const fx=(t,g)=>{
-    C.hidden=R.hidden=G.hidden=L.hidden=true;box.querySelector('span').hidden=false;
-    if(!fon||P.down()!==null||!g)return;
-    const m=still(),mine=acts.filter(a=>a.s===P.cur()),ptr=mine.filter(a=>a.p),xy=p=>[g.x+p[0]*g.w,g.y+p[1]*g.h];
-    let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});
-    const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;
-    if(n&&a){const gw=Math.min(${GLIDE_S},n.at-a.at),q=gw>0?(t-n.at+gw)/gw:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}
-    if(a&&hv.some(x=>x.s===P.cur()&&x.t0>a.at&&x.t0<=t))c=null;
-    if(c){const xy0=xy(c);put(C,xy0[0]-3,xy0[1]-2);C.hidden=false}
-    if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,xy1=xy(a.p);put(R,xy1[0],xy1[1]);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}
-    let f=null,l=null,u=null;
-    for(const x of mine){if(x.k==='fill'&&x.b&&t>=x.b0&&t<=x.b1)f=x;if(x.k==='fill'||!(x.at>=0)?t>=x.t0&&t<=x.t1:t>=x.at&&t<=x.at+1.5)l=x;else if(!u&&x.p&&x.at>t&&x.at-t<=${GLIDE_S})u=x}
-    l=l||u;
-    if(f){const xy2=xy(f.b);put(G,xy2[0],xy2[1],f.b[2]*g.w,f.b[3]*g.h);G.hidden=false;box.hidden=true}
-    if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){const q=xy(l.p);x=q[0]+14;y=q[1]+20}else if(l.b){const q=xy(l.b);x=q[0];y=q[1]+l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}
-    box.querySelector('span').hidden=!L.hidden;
-  };
   const stage=d.querySelector('.wt-stage');
   const cover=()=>{let y=topEdge();if(stage&&getComputedStyle(stage).position==='sticky')y=Math.max(y,stage.getBoundingClientRect().bottom+16);return y};
   const anchor=a=>{const hid=Math.max(0,cover()-panel.getBoundingClientRect().top);panel.scrollTo({top:Math.max(0,a.offsetTop-6-hid),behavior:still()?'auto':'smooth'})};
@@ -161,7 +116,6 @@ d.addEventListener('DOMContentLoaded',()=>{
     const g=geo();draw(t,g);fx(t,g);
   };
   P=player('wt',{tick,full:w,expand:true,inPage:()=>matchMedia('(min-width: 901px)').matches,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
-  if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}P.update()})}
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});
   d.addEventListener('click',e=>{
@@ -263,15 +217,9 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-problems .why { overflow-wrap: anywhere; color: var(--muted); }
 .wt-problems .why a { color: var(--text); }
 
-/* What is drawn over the video: the step's box, the cursor, ripples, typing rings, labels. */
+/* The box of the element a step acted on, drawn over the video (the rest: \`overlayStyles\`). */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
 .wt-box span { position: absolute; left: -2px; top: 100%; margin-top: 9px; font: 500 12px/1.4 var(--sans); color: #fff; background: var(--mark-step); padding: 1px 6px; border-radius: 3px; white-space: nowrap; }
-.wt-cursor, .wt-ripple, .wt-ring, .wt-act { position: absolute; pointer-events: none; }
-.wt-cursor { width: 22px; height: 22px; z-index: 4; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)); }
-.wt-cursor svg { display: block; }
-.wt-ripple { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--mark-step); background: rgba(47, 111, 214, .22); z-index: 3; }
-.wt-ring { border-radius: 4px; box-shadow: 0 0 0 3px var(--mark-step), 0 0 0 7px rgba(47, 111, 214, .28); z-index: 2; }
-.wt-act { z-index: 5; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.45 var(--sans); color: #fff; background: rgba(17, 17, 17, .88); padding: 3px 8px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
 
 /* The scrubber: a thin track, how far it has played in the text's color, and a round head. */
 .wt .track { inset: 12px 0; border-radius: 2px; }
@@ -296,7 +244,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 
 /* Fullscreen (see the shared \`.fs\` styles) leaves out the prompt, the script and the notes; the
    caption takes the place of the label by the cursor. */
-.wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes, .wt-act) { display: none !important; }
+.wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes) { display: none !important; }
 .wt-stage { --fs-top: var(--wt-top); }
 
 /* A run on a phone, on a wide screen: the phone and its controls on the left, the script beside. */
@@ -353,142 +301,6 @@ const pill = (
   >`;
 };
 
-/** The mouse pointer drawn over the video; its tip is at (3, 2) of its 22 × 22 box. */
-const cursorSvg = html`<div class="wt-cursor" id="wt-cursor" hidden>
-  <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-    <path
-      d="M3 2 L3 18.5 L7.2 14.6 L10 20.6 L12.9 19.3 L10.2 13.4 L16 13.4 Z"
-      fill="#fff"
-      stroke="#111"
-      stroke-width="1.4"
-      stroke-linejoin="round"
-    />
-  </svg>
-</div>`;
-
-const fraction = (n: number) => String(Math.round(Math.max(0, Math.min(1, n)) * 10_000) / 10_000);
-
-/**
- * Where the element a step acted on was in the video, as shares of the frame, and when to draw
- * it. Only from the viewport screenshot taken at the step (which is what the video shows), and
- * only when its element was measured on it, and when (`targetAtMs`): the element Playwright
- * acted on, located the same way. Never for a full-page screenshot, which the video does not show.
- */
-export const stepBox = (
-  entry: CaseEntry,
-  step: StepView,
-): { readonly box: string; readonly from: number; readonly to: number } | undefined => {
-  const timing = step.timing;
-  if (timing === undefined) return undefined;
-  const shot = (entry.shots ?? []).findLast(
-    (s: Shot) =>
-      s.kind === 'step' &&
-      s.step === step.index &&
-      !s.fullPage &&
-      s.target !== undefined &&
-      s.targetAtMs !== undefined &&
-      s.width > 0 &&
-      s.height > 0,
-  );
-  if (shot === undefined || shot.target === undefined || shot.targetAtMs === undefined)
-    return undefined;
-  const on = clampBox(shot.target, shot.width, shot.height);
-  if (on === undefined) return undefined;
-  // When the box was measured, not when the image was taken: reading the page's frames and
-  // taking the image come after, and can take seconds. Older runs did not record it: no box.
-  const at = shot.targetAtMs;
-  const from = Math.max(timing.startMs, at - BOX_BEFORE_MS);
-  const to = Math.max(at, Math.min(timing.endMs, at + BOX_AFTER_MS));
-  return {
-    box: [on.x / shot.width, on.y / shot.height, on.width / shot.width, on.height / shot.height]
-      .map(fraction)
-      .join(' '),
-    from,
-    to,
-  };
-};
-
-/** An action's label over the video is cut to this many characters. */
-export const ACTION_LABEL_MAX = 48;
-
-const cut = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
-
-/**
- * What a step did, in a few words for over the video, such as `Click "Save"`, `Type "Ada"` or
- * `Press Enter`: the step's own wording (`stepParts`), with only the element's name or the value.
- */
-export const actionLabel = (step: Step): string => {
-  const parts = stepParts(step);
-  const named = parts.filter((p) => p.kind !== 'text');
-  const quoted = (i: number) => {
-    const part = named.at(i);
-    if (part === undefined) return undefined;
-    return part.kind === 'value' ? `"${cut(part.text, ACTION_LABEL_MAX - 8)}"` : part.text;
-  };
-  const words = (() => {
-    switch (step.action) {
-      case 'click':
-        return quoted(0) === undefined ? undefined : `Click ${quoted(0)}`;
-      case 'hover':
-        return quoted(0) === undefined ? undefined : `Hover ${quoted(0)}`;
-      case 'fill':
-        return step.value === ''
-          ? quoted(0) === undefined
-            ? undefined
-            : `Clear ${quoted(0)}`
-          : `Type ${quoted(-1)}`;
-      case 'upload':
-        return `Upload ${quoted(0)}`;
-      case 'press':
-        return `Press ${step.key}`;
-      case 'reload':
-        return 'Reload';
-      default:
-        return undefined;
-    }
-  })();
-  return cut(words ?? stepText(step), ACTION_LABEL_MAX);
-};
-
-/**
- * An action drawn over the video, as data on its step for the page's script: when it happened
- * (`at`), and as shares of the viewport (which is what the video shows) where the mouse pressed
- * (`pt`, `x y`) and the element (`tb`, `x y width height`). An action whose input was not seen
- * has no time, and so no point: its label shows while its step plays. Nothing from older runs,
- * which did not record actions.
- */
-export const stepAction = (
-  action: StepAction | undefined,
-): { readonly at?: string; readonly pt?: string; readonly tb?: string } | undefined => {
-  if (action === undefined) return undefined;
-  const view = action.viewport;
-  const sized = view !== undefined && view.width > 0 && view.height > 0;
-  const point =
-    sized && action.point !== undefined
-      ? `${fraction(action.point.x / view.width)} ${fraction(action.point.y / view.height)}`
-      : undefined;
-  const on =
-    sized && action.target !== undefined
-      ? clampBox(action.target, view.width, view.height)
-      : undefined;
-  const target =
-    on === undefined || !sized
-      ? undefined
-      : [on.x / view.width, on.y / view.height, on.width / view.width, on.height / view.height]
-          .map(fraction)
-          .join(' ');
-  // A point is drawn only at the time it was pressed.
-  if (action.atMs === undefined) return target !== undefined ? { tb: target } : {};
-  return {
-    at: fragmentSeconds(action.atMs),
-    ...(point !== undefined ? { pt: point } : {}),
-    ...(target !== undefined ? { tb: target } : {}),
-  };
-};
-
-const stepLabel = (step: StepView) => (step.index === 0 ? 'Opening page' : `Step ${step.index}`);
-
 const notRun = { 'not-run': 'not run', unknown: '', done: '', decided: '' } as const;
 
 /** Why the code gave a case its status (`status`: the code's, not one the agent gave). */
@@ -519,36 +331,11 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   const parts = stepParts(step.step);
   const plain = parts.map((p) => p.text).join('');
   const ms = step.timing?.startMs;
-  const timed = ms !== undefined && sessions.has(session);
-  const box = timed ? stepBox(entry, step) : undefined;
-  const acted = timed ? stepAction(step.timing?.action) : undefined;
-  // A fill or a hover records no element of its own (its input is not watched): its ring (a
-  // fill's) and its label are placed by the step's box, when there is one, from the screenshot
-  // taken at the step.
-  const unwatched = step.timing?.action?.kind === 'fill' || step.timing?.action?.kind === 'hover';
-  const action =
-    acted !== undefined && acted.tb === undefined && unwatched && box
-      ? { ...acted, tb: box.box }
-      : acted;
   const decided = step.state === 'decided';
   return html`<li
     class="wt-step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
-    ${timed ? html` data-s="${String(session)}" data-t="${fragmentSeconds(ms)}"` : ''}
-    ${timed && step.step.action === 'hover' ? html` data-hv` : ''}
-    ${
-      box
-        ? html` data-box="${box.box}" data-b0="${fragmentSeconds(box.from)}"
-          data-b1="${fragmentSeconds(box.to)}" data-label="${stepLabel(step)}"`
-        : ''
-    }
-    ${
-      action && step.timing
-        ? html` data-act="${step.timing.action?.kind ?? ''}"${action.at ? html` data-at="${action.at}"` : ''}
-          data-a1="${fragmentSeconds(step.timing.endMs)}" data-al="${actionLabel(step.step)}"
-          ${action.pt ? html` data-pt="${action.pt}"` : ''}${action.tb ? html` data-tb="${action.tb}"` : ''}`
-        : ''
-    }
+    ${stepData(entry, step, sessions)}
   >
     ${pill(sessions, session, ms, plain)}
     <span class="wt-text"
@@ -659,10 +446,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
   const urls = urlTimeline(bundle, views);
   const idle = idleStretches(bundle);
   const overlay = html`<div class="wt-box" id="wt-box" hidden><span></span></div>
-    <div class="wt-ring" id="wt-ring" hidden></div>
-    <div class="wt-ripple" id="wt-ripple" hidden></div>
-    ${cursorSvg}
-    <span class="wt-act" id="wt-act" hidden></span>`;
+    ${overlayMarkup('wt')}`;
   // The step playing now, under the video in fullscreen; the page's script copies its words in.
   const caption = html`<p class="fs-cap" id="wt-cap" hidden></p>`;
   const notes = html`${
@@ -726,12 +510,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
                     style="${`left:${share(g.fromMs, length)};width:${share(g.toMs - g.fromMs, length)}`}"
                   ></span>`,
               ),
-          toggles: html`${idle.length > 0 ? toggleButton('wt-skip', html`Skip<span class="wide"> inactive</span>`, true) : ''}<label
-              class="toggle"
-              id="wt-cursor-toggle"
-              hidden
-              ><input type="checkbox" id="wt-cursor-on" checked /> Cursor</label
-            >`,
+          toggles: html`${idle.length > 0 ? toggleButton('wt-skip', html`Skip<span class="wide"> inactive</span>`, true) : ''}${cursorToggle('wt')}`,
         })}`;
   const page = html`<!doctype html>
     <html lang="en">

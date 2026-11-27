@@ -3,6 +3,7 @@ import type { Assets } from './assets.js';
 import type { IconName } from './icons.js';
 import { html, icon, safeRelative, textParts, type Value } from './markup.js';
 import { THEME_BUTTON_JS } from './menu-bar.js';
+import { OVERLAY_JS, stepData } from './overlay.js';
 import {
   type CaseView,
   displayUrl,
@@ -246,31 +247,28 @@ export const scriptSteps = (view: CaseView): ReadonlyArray<StepView> =>
   view.steps.filter((s) => !checks.has(s.step.action));
 
 /**
- * For a page whose rows do not already say each step (the report's), the fullscreen caption of
- * every step the run did that has a time on a video here, as a template the script reads
- * (`<prefix>-caps`): its icon and words, by its session and time.
+ * For a page whose rows do not carry each step's data (the report's), every step the run did that
+ * has a time on a video here, as a template the script reads (`<prefix>-steps`): its data for
+ * the overlay (`stepData`) and its fullscreen caption, its icon and words.
  */
-export const captionSteps = (
+export const playedSteps = (
   prefix: string,
   views: ReadonlyArray<CaseView>,
   sessions: ReadonlyMap<number, string>,
 ) =>
-  html`<template id="${`${prefix}-caps`}"
-    >${views.flatMap((view) => {
-      const session = view.entry.session ?? 1;
-      if (!sessions.has(session)) return [];
-      return scriptSteps(view).flatMap((step) =>
-        step.timing === undefined
+  html`<template id="${`${prefix}-steps`}"
+    >${views.flatMap((view) =>
+      scriptSteps(view).flatMap((step) => {
+        const data = stepData(view.entry, step, sessions);
+        return data === ''
           ? []
           : [
-              html`<span
-                data-s="${String(session)}"
-                data-t="${fragmentSeconds(step.timing.startMs)}"
+              html`<span ${data}
                 >${captionIcon(step.step)}${textParts(stepParts(step.step))}</span
               >`,
-            ],
-      );
-    })}</template
+            ];
+      }),
+    )}</template
   >`;
 
 /* Lucide's play and pause, filled, like the design's; one shows at a time (`.playing`). */
@@ -450,6 +448,7 @@ const chrome=()=>{
   });
 };
 const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};
+${OVERLAY_JS}
 const caption=(c,x)=>{if(!c)return;c.replaceChildren(...(x?[...x.childNodes].filter(n=>!(n instanceof Element&&n.classList.contains('wt-state'))).map(n=>n.cloneNode(true)):[]));c.hidden=!x};
 const player=(p,o)=>{
   const v=d.getElementById(p+'-video'),fig=v.closest('.player'),note=d.getElementById(p+'-unloaded'),c=d.getElementById(p+'-controls'),url=d.getElementById(p+'-url');

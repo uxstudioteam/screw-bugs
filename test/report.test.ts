@@ -1043,7 +1043,7 @@ describe('investigation report', () => {
     );
     // The caption is in the window, filled from the steps the run did, checks left out.
     expect(page).toMatch(/<div class="screen">[\s\S]*<p class="fs-cap" id="rp-cap" hidden><\/p>/);
-    const caps = /<template id="rp-caps"\s*>([\s\S]*?)<\/template\s*>/.exec(page)?.[1] ?? '';
+    const caps = /<template id="rp-steps"\s*>([\s\S]*?)<\/template\s*>/.exec(page)?.[1] ?? '';
     expect(caps).toMatch(/<span\s+data-s="1"\s+data-t="[\d.]+"/);
     expect(caps).not.toMatch(/>Expect /);
     expect(REPORT_SCRIPT).toContain('if(a!==said){said=a;caption(cap,a)}');

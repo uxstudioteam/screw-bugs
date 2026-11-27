@@ -7,6 +7,7 @@ import {
   WALKTHROUGH_CSP,
 } from '../packages/core/src/report/walkthrough.js';
 import { menuBarStyles } from '../packages/core/src/report/menu-bar.js';
+import { REPORT_SCRIPT } from '../packages/core/src/report/html.js';
 import { sha256, base64 } from '../packages/core/src/report/sha256.js';
 import { TARGET_UNPLACED } from '../src/core/index.js';
 import {
@@ -282,44 +283,43 @@ describe('walkthrough', () => {
   describe('cursor and actions over the video', () => {
     const viewport = { width: 1280, height: 800 };
     const [note, saved] = ledger.cases;
-    const acted = renderWalkthrough(
-      reportBundleOf(job, {
-        ...ledger,
-        cases: [
-          {
-            ...note!,
-            steps: [
-              { index: 1, startMs: 100, endMs: 1500, action: { kind: 'goto', atMs: 100 } },
-              {
-                index: 2,
-                startMs: 1500,
-                endMs: 3000,
-                action: {
-                  kind: 'fill',
-                  atMs: 1620,
-                  target: { x: 128, y: 80, width: 640, height: 40 },
-                  viewport,
-                },
+    const actedBundle = reportBundleOf(job, {
+      ...ledger,
+      cases: [
+        {
+          ...note!,
+          steps: [
+            { index: 1, startMs: 100, endMs: 1500, action: { kind: 'goto', atMs: 100 } },
+            {
+              index: 2,
+              startMs: 1500,
+              endMs: 3000,
+              action: {
+                kind: 'fill',
+                atMs: 1620,
+                target: { x: 128, y: 80, width: 640, height: 40 },
+                viewport,
               },
-              {
-                index: 3,
-                startMs: 3000,
-                endMs: 4000,
-                action: {
-                  kind: 'click',
-                  atMs: 3456,
-                  point: { x: 640, y: 400 },
-                  // Partly off the viewport: kept to the part in it.
-                  target: { x: 600, y: 380, width: 80, height: 840 },
-                  viewport,
-                },
+            },
+            {
+              index: 3,
+              startMs: 3000,
+              endMs: 4000,
+              action: {
+                kind: 'click',
+                atMs: 3456,
+                point: { x: 640, y: 400 },
+                // Partly off the viewport: kept to the part in it.
+                target: { x: 600, y: 380, width: 80, height: 840 },
+                viewport,
               },
-            ],
-          },
-          saved!,
-        ],
-      }),
-    );
+            },
+          ],
+        },
+        saved!,
+      ],
+    });
+    const acted = renderWalkthrough(actedBundle);
 
     it('gives each action its time and, as shares of the viewport, its point and element', () => {
       const click = row(acted, 'note-3');
@@ -440,6 +440,24 @@ describe('walkthrough', () => {
       // Remembered like the theme, and storage that throws is survived.
       expect(WALKTHROUGH_SCRIPT).toContain("try{fon=localStorage.getItem(ck)!=='off'}catch(e){}");
       expect(WALKTHROUGH_SCRIPT).toContain("ck='screw-bugs-cursor'");
+    });
+
+    it("draws the same over the report's video, with the report's own Cursor switch", () => {
+      const report = renderHtmlReport(actedBundle);
+      const steps = /<template id="rp-steps"\s*>([\s\S]*?)<\/template\s*>/.exec(report)?.[1] ?? '';
+      expect(steps).toContain('data-act="click"');
+      expect(steps).toContain('data-at="3.456"');
+      expect(steps).toContain('data-pt="0.5 0.5"');
+      expect(steps).toContain('data-al="Click &quot;Save&quot;"');
+      expect(steps).toContain('data-tb="0.1 0.1 0.5 0.05"');
+      for (const id of ['rp-cursor', 'rp-ripple', 'rp-ring', 'rp-act', 'rp-cursor-toggle'])
+        expect(report).toMatch(new RegExp(`id="${id}"[^>]*hidden`));
+      expect(report).toMatch(/id="rp-cursor-on" checked \/> Cursor<\/label/);
+      // One script for both players, remembered as one setting.
+      expect(REPORT_SCRIPT).toContain("pointer('rp',{rows:caps,P:()=>P})");
+      expect(REPORT_SCRIPT).toContain('ov.fx(t,ov.geo());');
+      expect(REPORT_SCRIPT).toContain("ck='screw-bugs-cursor'");
+      expect(WALKTHROUGH_SCRIPT).toContain("pointer('wt',{rows:steps,box,P:()=>P})");
     });
 
     it('has no action data from an older run that did not record them', () => {
