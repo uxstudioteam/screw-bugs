@@ -138,13 +138,12 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           );
           await page.waitForTimeout(300);
           const still = await page.evaluate<State>(state);
-          // On a wide screen the big play button lays the video out large in the page, plays it
-          // and is gone for good; Escape brings the page back, still playing.
+          // On a wide screen the big play button only plays the video, in place, and is gone for
+          // good: it never lays the page out large.
           await page.setViewportSize({ width: 1280, height: 800 });
           await page.locator('#wt-start').click();
           const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.55);
-          await page.keyboard.press('Escape');
-          const back = await until<State>(page, state, (s) => !s.expanded);
+          const back = await page.evaluate<State>(state);
           // While it plays, a pill seeks there and it plays on.
           await page.locator('a.wt-pill[data-s="2"][data-t="0.1"]').click();
           const sought = await until<State>(page, state, (s) => s.time < 0.5);
@@ -180,7 +179,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         });
         expect(result.still).toMatchObject({ paused: true, start: true });
         expect(result.still.time).toBeCloseTo(0.5, 2);
-        expect(result.playing).toMatchObject({ session: '2', start: false, expanded: true });
+        expect(result.playing).toMatchObject({ session: '2', start: false, expanded: false });
         expect(result.back).toMatchObject({ paused: false, expanded: false });
         expect(result.sought).toMatchObject({ session: '2', paused: false, start: false });
         expect(result.paused).toMatchObject({ paused: true, start: false, expanded: false });

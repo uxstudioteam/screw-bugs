@@ -396,7 +396,7 @@ export const share = (ms: number, of: number | undefined) =>
  * while it is, and `mode` hears whenever it is entered or left), the space bar, a click on the
  * video (plays or pauses it, as the play button does;
  * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
- * video or its big play button first lays it out that way and plays),
+ * video first lays it out that way and plays; the big play button only plays, in place),
  * the URL field (the last address recorded by the time shown; while the time shown is in a reload
  * of the session playing, the class `reloading` crossfades it to "Reloading page", whose icon spins
  * while the video plays, `still` pausing it), session videos (switched with
@@ -460,7 +460,7 @@ const player=(p,o)=>{
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const big=d.getElementById(p+'-start');
-  if(big){big.hidden=false;big.addEventListener('click',()=>{grow();v.play().catch(()=>{})});v.addEventListener('play',()=>big.remove(),{once:true})}
+  if(big){big.hidden=false;big.addEventListener('click',()=>{v.play().catch(()=>{})});v.addEventListener('play',()=>big.remove(),{once:true})}
   const track=()=>tracks.find(t=>t.dataset.s===cur);
   const len=()=>{const t=track(),n=t?Number(t.dataset.total):0;return n>0?n:(isFinite(v.duration)?v.duration:0)};
   const paint=()=>{
