@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-aWhlXy6+GXVGMLTH+HvfUoM1clZCcfYsFqHQ0DCdz/A=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-1PHeOcxQ+QUCTAl7YkikY0Zz/XBXIWMmXodO1M7EZ3k=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -305,6 +305,14 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
 .full .i-out, .full.out .i-full { display: none; }
 .full.out .i-out { display: block; }
+.link-box { position: relative; display: inline-flex; }
+.link { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
+.link:hover { background: var(--subtle-hover); }
+.link .i-copied, .link.copied .i-link { display: none; }
+.link.copied .i-copied { display: block; }
+/* What copying the link did, in a bubble over the button; nothing shows while it is empty. */
+.link-said { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
+.link-said:empty { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
@@ -697,7 +705,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .after { margin-top: 48px; padding-inline: 0; }
   /* The controls on one row, at the phone design's sizes. */
   .rp .line2 { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
-  .rp .play, .rp .full { width: 32px; height: 32px; }
+  .rp .play, .rp .full, .rp .link { width: 32px; height: 32px; }
   .rp .speed button { min-width: 34px; height: 26px; }
   .rp .toggle { gap: 6px; }
   .rp .toggle .knob { width: 30px; height: 18px; }
@@ -819,8 +827,21 @@ const player=(p,o)=>{
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
   d.addEventListener('fullscreenchange',mark);
   d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
+  const first=order[0],sec=t=>String(Math.round(t*100)/100);
+  const wanted=()=>{const q=new URLSearchParams(location.hash.slice(1)),a=q.get('t'),t=Number(a),s=q.get('s')||first;return a!==null&&a.trim()!==''&&isFinite(t)&&t>=0&&srcs.has(s)?{s,t}:null};
+  const jump=()=>{const w=wanted();if(!w)return false;v.pause();if(o.jump)o.jump(w.s,w.t);else load(w.s,w.t,false);return true};
+  addEventListener('hashchange',jump);
+  const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
+  if(lk)lk.addEventListener('click',()=>{
+    const t=v.currentTime,h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
+    try{history.replaceState(history.state,'','#'+h)}catch(x){}
+    const tell=(m,ok)=>{said.textContent=m;lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok?2500:8000)};
+    const ok=()=>tell('Link to '+clock(t)+' copied',true);
+    const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar',false)};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
+  });
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
-  return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+  return {v,load,none,playing,update,len,jump,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
 
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
@@ -878,6 +899,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       lastT=t;
     },
     seek:t=>{lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
+    jump:(s,t)=>{const c=caseAt(s,t);if(c)setCurrent(c,false,true);lastT=t;P.load(s,t,false)},
     ended:()=>{
       if(!cur)return false;
       if(loop&&timed(cur)&&cur.dataset.s===P.cur()){P.load(P.cur(),span(cur)[0],true);return true}
@@ -922,6 +944,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   });
   const first=cards.find(c=>timed(c)&&(!P||P.has(c.dataset.s)))||cards[0];
   if(first){setCurrent(first,false,false);if(timed(first))lastT=span(first)[0]}
+  if(P)P.jump();
 });
 })();</script>
         <div class="rp device-desktop" style="--ar:1.6 / 1;--arw:1.6">

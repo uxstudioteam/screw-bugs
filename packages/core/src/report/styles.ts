@@ -230,6 +230,14 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
 .full .i-out, .full.out .i-full { display: none; }
 .full.out .i-out { display: block; }
+.link-box { position: relative; display: inline-flex; }
+.link { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
+.link:hover { background: var(--subtle-hover); }
+.link .i-copied, .link.copied .i-link { display: none; }
+.link.copied .i-copied { display: block; }
+/* What copying the link did, in a bubble over the button; nothing shows while it is empty. */
+.link-said { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
+.link-said:empty { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */

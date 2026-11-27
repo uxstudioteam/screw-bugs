@@ -19,6 +19,10 @@ All notable changes to screw-bugs are listed here. The format follows
   `JudgedCase` and in `--json`); `ledger.json` and `evidence.json` keep the code's status.
   Cloud: call `submitFindings(jobId, findings, { agentMayPass: true })` for Cloud's own review,
   and have its review prompt give `passed` for a case whose failure was the test's mistake.
+- Links to a moment of a run: `report.html#t=12.5` (and `walkthrough.html#t=12.5`; `&s=2` for a
+  session other than the first) opens the player at that time, paused, with the case (or step)
+  playing then marked. A link button beside fullscreen puts the moment shown in the address bar
+  and copies that link, to share.
 
 ### Changed
 

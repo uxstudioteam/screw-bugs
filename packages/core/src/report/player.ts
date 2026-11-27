@@ -219,6 +219,12 @@ const fullIcon = html`${icon('maximize', { size: 18, strokeWidth: 2.25, classNam
   { size: 18, strokeWidth: 2.25, className: 'i-out' },
 )}`;
 
+/* Copy a link, and copied; one shows at a time (`.copied` once copied). */
+const linkIcons = html`${icon('link', { size: 16, strokeWidth: 2.25, className: 'i-link' })}${icon(
+  'check',
+  { size: 16, strokeWidth: 2.25, className: 'i-copied' },
+)}`;
+
 /** A switch: a button whose state is `aria-pressed`. */
 export const toggleButton = (id: string, label: Value, on: boolean) =>
   html`<button type="button" class="toggle" id="${id}" aria-pressed="${String(on)}">
@@ -285,6 +291,16 @@ export const controlsBlock = (options: {
         )}
       </div>
       ${toggles}
+      <span class="link-box"
+        ><button
+          type="button"
+          class="link"
+          aria-label="Copy a link to this moment"
+          title="Copy a link to this moment"
+        >
+          ${linkIcons}</button
+        ><span class="link-said" role="status"></span
+      ></span>
       <button type="button" class="full" aria-label="Fullscreen">${fullIcon}</button>
     </div>
   </div>`;
@@ -324,7 +340,13 @@ export const share = (ms: number, of: number | undefined) =>
  * playing before, so what is chosen next plays on. A video that failed before the script ran is
  * handled as one that fails later, once `player` has returned and the page has the handle its
  * hooks use. The big play button over the video shows from the start until the video first plays
- * (by whatever control), and never after. Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
+ * (by whatever control), and never after. A link to a moment, `#t=<seconds>` (with `&s=<session>`
+ * for a session other than the first), opens the player there paused, never playing: the page
+ * calls `jump()` once it is set up (it gives whether the address asked for a moment), and a
+ * changed address does the same; the page's `jump(session, seconds)` hook, where it has one, does
+ * the seeking. The link button under the video (`.link`) puts such a link to the time shown in
+ * the address bar and copies it (the Clipboard API in a secure context, else the browser's copy
+ * command; when neither copies, it says to copy the link from the address bar). Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -422,7 +444,20 @@ const player=(p,o)=>{
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
   d.addEventListener('fullscreenchange',mark);
   d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
+  const first=order[0],sec=t=>String(Math.round(t*100)/100);
+  const wanted=()=>{const q=new URLSearchParams(location.hash.slice(1)),a=q.get('t'),t=Number(a),s=q.get('s')||first;return a!==null&&a.trim()!==''&&isFinite(t)&&t>=0&&srcs.has(s)?{s,t}:null};
+  const jump=()=>{const w=wanted();if(!w)return false;v.pause();if(o.jump)o.jump(w.s,w.t);else load(w.s,w.t,false);return true};
+  addEventListener('hashchange',jump);
+  const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
+  if(lk)lk.addEventListener('click',()=>{
+    const t=v.currentTime,h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
+    try{history.replaceState(history.state,'','#'+h)}catch(x){}
+    const tell=(m,ok)=>{said.textContent=m;lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok?2500:8000)};
+    const ok=()=>tell('Link to '+clock(t)+' copied',true);
+    const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar',false)};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
+  });
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
-  return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+  return {v,load,none,playing,update,len,jump,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
 `;
