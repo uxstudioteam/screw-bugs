@@ -1047,9 +1047,10 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   `SCREW_BUGS_SERVE=0` turns it off, and replies then give the paths.
 - **If a link stops opening** (the report server stopped), run the command the reply or output
   gives on its last line, such as `npx -y screw-bugs@latest status <job-id>` in the project
-  folder: it starts the report server again on the same port, so the same links work again. The
-  command matches how screw-bugs is installed (`screw-bugs status …` when installed globally,
-  `pnpm exec screw-bugs status …` as a pnpm dependency, and so on); on Windows it is
+  folder: it starts the report server again on the same port, so the same links work again, and
+  prints the run's links (use those when a link was on another port). The command matches how
+  screw-bugs is installed (`screw-bugs status …` when installed globally,
+  `pnpm exec screw-bugs status …` as a pnpm dependency, and so on); on Windows and in CI it is
   `report <job-id> --serve`. The MCP server's instructions tell agents this too, so they do not
   start a file server of their own.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and

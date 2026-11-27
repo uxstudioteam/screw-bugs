@@ -192,24 +192,27 @@ All code must:
   plays the run step by step (the links below).`).
 - Wherever a reply gives a page as a URL (`run_status`'s report, walkthrough or `live.html`,
   `submit_findings`' report or walkthrough), its last line says how to serve the links again if
-  they stop answering (`ServeAgain`, `src/cli/serve-again.ts`): `If a link doesn't open, run
-  \`<command>\` to serve it again.`The command is`<invocation> status <job-id>`, which starts
-  the detached report server again on the stable port, so the same links work again, and returns
-  at once; on Windows (no detached server) `<invocation> report <job-id> --serve`. The invocation
-  is the one for how this copy was installed (`npx -y screw-bugs@<channel>`for npx or when
-  unsure,`screw-bugs`when global,`npx`/`pnpm exec`/`yarn`/`bunx screw-bugs`for a project
-  dependency,`node <checkout>/bin/screw-bugs.js`for a git checkout). No such line when every
-  page is a path.`start_run` gives no report link, so it has none.
+  they stop answering (`ServeAgain`, `src/cli/serve-again.ts`): ``If a link doesn't open, run
+  `<command>`: it serves the run again and prints its links.`` The command is `<invocation>
+  status <job-id>`, which starts the detached report server again on the stable port, so the
+  links given there work again, returns at once and prints the run's links (a link an MCP server
+  gave on another port, because something else held the stable one, never comes back: the agent
+  uses the one printed). On Windows and in CI (no detached server) it is `<invocation> report
+  <job-id> --serve`. The invocation is the one for how this copy was installed
+  (`npx -y screw-bugs@<channel>` for npx or when unsure, `screw-bugs` when global, `npx`,
+  `pnpm exec`, `yarn` or `bunx` then `screw-bugs` for a project dependency,
+  `node <checkout>/bin/screw-bugs.js` for a git checkout). No such line when every page is a
+  path. `start_run` gives no report link, so it has none.
 - The server's `instructions` (sent once, when a session connects) are, in this order: one
-  sentence when the update-check cache already knows a newer version: `screw-bugs <latest> is
-  available (you have <current>). To update, run \`<command>\` (ask the user first), then restart
-  the MCP server.`The command is the exact one for how this copy was installed (global npm or
+  sentence when the update-check cache already knows a newer version: ``screw-bugs <latest> is
+  available (you have <current>). To update, run `<command>` (ask the user first), then restart
+  the MCP server.`` The command is the exact one for how this copy was installed (global npm or
   pnpm, a project dependency with its package manager, a git checkout; for npx, the MCP config's
-  command`npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates. Then,
-  unless `SCREW_BUGS_SERVE=0`, one sentence on serving links again, with the command above for
-  `<job-id>`: `Report, walkthrough and live page links are served by screw-bugs over http; if one
-  does not open, run \`<command>\` in the project folder to serve it again, rather than starting
-  a file server of your own.`
+  command `npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates.
+  Then, unless `SCREW_BUGS_SERVE=0`, one sentence on serving links again, with the command above
+  for `<job-id>`: ``Report, walkthrough and live page links are served by screw-bugs over http;
+  if one does not open, run `<command>` in the project folder, which serves the run again and
+  prints its links, rather than starting a file server of your own.``
 - `submit_findings` replies with one sentence (when the findings mark cases failed or passed, it gives the
   counts they make: `with them it is 0 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not
   verified; `), at most one more about highlights that could not be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.

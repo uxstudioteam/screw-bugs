@@ -1092,7 +1092,7 @@ layer(NodeServices.layer)('cli', (it) => {
       const jobId = /^Job (\S+) /.exec(lines[0]!)![1]!;
       // After the links, on stderr: how to serve them again, for how this copy is installed.
       const again = `npx -y screw-bugs@latest status ${jobId}`;
-      const againLine = `If a link doesn't open, run \`${again}\` to serve it again.`;
+      const againLine = `If a link doesn't open, run \`${again}\`: it serves the run again and prints its links.`;
       expect(errors).toEqual([againLine]);
       const dir = path.join(runs, jobId);
       const reportUrl = `${base}/${jobId}/report.html`;

@@ -40,7 +40,7 @@ describe('serve again command', () => {
     );
     expect(serveAgainCommand('screw-bugs', 'job-1', true)).toBe('screw-bugs report job-1 --serve');
     expect(serveAgainLine('screw-bugs status job-1')).toBe(
-      "If a link doesn't open, run `screw-bugs status job-1` to serve it again.",
+      "If a link doesn't open, run `screw-bugs status job-1`: it serves the run again and prints its links.",
     );
   });
 });
