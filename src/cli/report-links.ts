@@ -29,7 +29,7 @@ import {
 export const SERVE_REPORTS_COMMAND = '__serve-reports';
 
 /** How long a detached report server runs without a request before it stops. */
-export const IDLE_TIMEOUT = Duration.minutes(30);
+export const IDLE_TIMEOUT = Duration.hours(2);
 
 /** The longest a CLI command waits to give report URLs, for the server's check and its start. */
 export const LINK_WAIT = Duration.seconds(2);

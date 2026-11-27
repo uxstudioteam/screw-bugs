@@ -39,6 +39,9 @@ All notable changes to screw-bugs are listed here. The format follows
   onto a second row when the switch shows. Both pages share the overlay's code (`overlay.ts`).
 - The walkthrough's big play button only plays the video, in place; it no longer opens the page
   in fullscreen on a wide screen. A click on the video itself still does.
+- The report server a CLI command starts in the background (when no MCP server's is up) keeps
+  serving for 2 hours without a request before it stops, not 30 minutes, so report and walkthrough
+  links stay open longer, such as on another device on the tailnet.
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address
   (one inside iframes). Before, the video went blank there with the address unchanged and the

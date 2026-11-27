@@ -1046,7 +1046,7 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
   a running run's `live.html` (`liveUrl` beside `livePath`). They use the
   project's report server when one is up (an MCP server's, say); otherwise they start one in the
-  background, which keeps serving after the command ends and stops on its own after 30 minutes
+  background, which keeps serving after the command ends and stops on its own after 2 hours
   without a request (an MCP server of the project then takes its port over). A command waits at
   most 2 seconds for it, then prints paths. They print paths, starting nothing, with
   `SCREW_BUGS_SERVE=0`, in CI (`CI=true`) and on Windows.
