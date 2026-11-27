@@ -546,18 +546,18 @@ describe('walkthrough', () => {
       /\.wt:is\(:fullscreen, \.focus\) :is\([^)]*\.wt-panel[^)]*\) \{ display: none !important; \}/,
     );
     // The caption is in the window, empty until the script copies the playing step's words in.
-    expect(page).toMatch(/<div class="screen">[\s\S]*<p class="wt-cap" id="wt-cap" hidden><\/p>/);
+    expect(page).toMatch(/<div class="screen">[\s\S]*<p class="fs-cap" id="wt-cap" hidden><\/p>/);
     expect(WALKTHROUGH_SCRIPT).toContain('on=a;say(a);');
     // Screen readers get the caption too, in place of the hidden script.
-    expect(page).not.toMatch(/class="wt-cap"[^>]*aria-hidden/);
+    expect(page).not.toMatch(/class="fs-cap"[^>]*aria-hidden/);
     // An expanded script's smaller video never holds the video small in fullscreen.
     expect(page).not.toMatch(/\.wt\.expanded \.wt-stage/);
     expect(page.match(/\.expanded:not\(:fullscreen, \.focus\) \.wt-stage \{/g)).toHaveLength(4);
     // A step that gives the page input has its icon, shown only in the caption.
     expect(page).toMatch(
-      /<span class="wt-ico"><svg\s+class="icon"[^>]*>[\s\S]*?<\/svg><\/span>Click /,
+      /<span class="fs-ico"><svg\s+class="icon"[^>]*>[\s\S]*?<\/svg><\/span>Click /,
     );
-    expect(page).toContain('.wt-ico { display: none; }');
+    expect(page).toContain('.fs-cap, .fs-ico { display: none; }');
     // Its button turns into "Exit fullscreen" while it is.
     expect(page).toContain('class="icon i-out"');
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");
@@ -580,9 +580,11 @@ describe('walkthrough', () => {
     expect(WALKTHROUGH_SCRIPT).toContain('else if(inPage())focus(true);');
     expect(WALKTHROUGH_SCRIPT).toContain("e.key==='Escape'");
     // The same layout either way; only real fullscreen scrolls inside the element.
-    expect(page).toContain('.wt:is(:fullscreen, .focus) .wt-main { display: block;');
-    expect(page).toContain('.wt:fullscreen { overflow: auto; }');
-    expect(page).not.toMatch(/\.wt:fullscreen [.:]/);
+    expect(page).toContain('<div class="wt fs device-desktop"');
+    expect(page).toContain('<main class="wt-main fs-main">');
+    expect(page).toContain('.fs:is(:fullscreen, .focus) .fs-main { display: block;');
+    expect(page).toContain('.fs:fullscreen { overflow: auto; }');
+    expect(page).not.toMatch(/\.(wt|fs):fullscreen [.:]/);
   });
 
   it('without video still lists the steps and the error, with times that cannot be played', () => {

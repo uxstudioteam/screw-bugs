@@ -28,6 +28,11 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Changed
 
+- The report's fullscreen button now opens the walkthrough's fullscreen, not only the video: the
+  whole page, with the top bar, the video as large as fits with its address over it and the step
+  playing now as a caption under it, and the controls ("Loop case" and "Skip inactive" too); the
+  cases are left out. On a wide screen it stays in the browser's window, and Escape leaves it,
+  back at the case that is playing. Both pages share its styles (`fullscreenStyles`).
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address
   (one inside iframes). Before, the video went blank there with the address unchanged and the

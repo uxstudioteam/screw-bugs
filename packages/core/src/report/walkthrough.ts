@@ -22,8 +22,10 @@ import {
   webFonts,
 } from './markup.js';
 import {
+  captionIcon,
   controlsBlock,
   PLAYER_JS,
+  scriptSteps,
   playableSessions,
   playerWindow,
   shapeStyle,
@@ -31,11 +33,10 @@ import {
   toggleButton,
   videoFixPrompt,
 } from './player.js';
-import type { IconName } from './icons.js';
 import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
-import { styles } from './styles.js';
+import { fullscreenStyles, styles } from './styles.js';
 import {
   type CaseView,
   caseViews,
@@ -117,7 +118,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(window.ResizeObserver)new ResizeObserver(refit).observe(d.body);
   const v=d.getElementById('wt-video');if(!v)return;
   const w=d.querySelector('.wt'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),cap=d.getElementById('wt-cap');
-  const say=a=>{const x=a&&a.querySelector('.wt-text');cap.replaceChildren(...(x?[...x.childNodes].filter(n=>!(n instanceof Element&&n.classList.contains('wt-state'))).map(n=>n.cloneNode(true)):[]));cap.hidden=!x};
+  const say=a=>caption(cap,a&&a.querySelector('.wt-text'));
   const steps=[...d.querySelectorAll('.wt-step[data-t]')];
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   const skipB=d.getElementById('wt-skip'),expB=d.getElementById('wt-expand');
@@ -293,35 +294,10 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .wt-main { padding-top: 80px; }
 }
 
-/* Fullscreen is the whole page: the top bar, the video in a dark card as big as fits, its address
-   over it and the step playing now as a caption across its foot, then the controls. The prompt,
-   the script and the notes stay out; the caption takes the place of the label by the cursor. On a
-   wide screen it is \`.focus\`: the same layout in the browser's window, never its whole screen. */
-.wt-cap { display: none; }
-.wt:fullscreen { overflow: auto; }
-.wt:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
+/* Fullscreen (see the shared \`.fs\` styles) leaves out the prompt, the script and the notes; the
+   caption takes the place of the label by the cursor. */
 .wt:is(:fullscreen, .focus) > .prompt, .wt:is(:fullscreen, .focus) :is(.alert, .wt-panel, .wt-problems, .wt-notes, .wt-act) { display: none !important; }
-.wt:is(:fullscreen, .focus) .wt-main { display: block; padding: 0 24px; }
-.wt:is(:fullscreen, .focus) .wt-stage { --fit-top: var(--wt-top, var(--bar)); --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; padding: 0; background: none; }
-.wt:is(:fullscreen, .focus) .wt-stage::after { display: none; }
-.wt:is(:fullscreen, .focus) .wt-stage .player { padding: 0; background: none; }
-.wt:is(:fullscreen, .focus) .window { padding: 0 0 58px; border-radius: 12px; border-color: var(--video-edge); background: var(--video); box-shadow: none; }
-.wt:is(:fullscreen, .focus) .screen { border-radius: 0; }
-.wt:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
-.wt:is(:fullscreen, .focus) .dots { display: none; }
-.wt:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
-.wt:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
-.wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.wt:is(:fullscreen, .focus) .wt-cap code { font-size: 12px; }
-.wt-ico { display: none; }
-.wt:is(:fullscreen, .focus) .wt-cap .wt-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
-.wt:is(:fullscreen, .focus) .wt-cap .wt-ico svg { display: block; }
-.wt:is(:fullscreen, .focus) .player.broken .wt-cap { display: none; }
-.wt:is(:fullscreen, .focus) .wt-stage .controls { width: min(810px, 100%); }
-@media (max-width: 900px) {
-  .wt:is(:fullscreen, .focus) .wt-main { padding: 0 12px; }
-  .wt:is(:fullscreen, .focus) .wt-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
-}
+.wt-stage { --fs-top: var(--wt-top); }
 
 /* A run on a phone, on a wide screen: the phone and its controls on the left, the script beside. */
 @media (min-width: 901px) {
@@ -537,19 +513,6 @@ const agentWhy = (view: CaseView) =>
         >
       </p>`;
 
-/**
- * The input a step gives the page, as an icon by its words in the fullscreen caption: a left
- * click, a pointer moved over something, typing, a key or the mouse wheel. Steps that only look
- * or wait have none.
- */
-const stepIcon: Partial<Record<Step['action'], IconName>> = {
-  click: 'mouse-left',
-  hover: 'mouse-pointer-2',
-  fill: 'text-cursor',
-  press: 'keyboard',
-  scroll: 'mouse',
-};
-
 const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
   const session = sessionOf(entry);
@@ -568,7 +531,6 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
       ? { ...acted, tb: box.box }
       : acted;
   const decided = step.state === 'decided';
-  const kind = stepIcon[step.step.action];
   return html`<li
     class="wt-step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
@@ -590,7 +552,7 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   >
     ${pill(sessions, session, ms, plain)}
     <span class="wt-text"
-      >${kind ? html`<span class="wt-ico">${icon(kind, { size: 20 })}</span>` : ''}${textParts(parts)}${
+      >${captionIcon(step.step)}${textParts(parts)}${
         step.implicit
           ? html` <span class="wt-state">(added: every case starts at the job URL)</span>`
           : ''
@@ -599,21 +561,6 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
     ${decided && entry.reason ? why(entry, view.checkStatus) : ''}
   </li>`;
 };
-
-/** Steps that only check the page, left out of the walkthrough's script, even one that decided its case. */
-const checks: ReadonlySet<Step['action']> = new Set([
-  'expectText',
-  'expectNoText',
-  'expectUrl',
-  'expectLink',
-]);
-
-/**
- * The steps the walkthrough lists: what the run did. A case a check decided says why under its
- * title instead, and in the cases that did not pass.
- */
-const scriptSteps = (view: CaseView): ReadonlyArray<StepView> =>
-  view.steps.filter((s) => !checks.has(s.step.action));
 
 const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<number, string>) => {
   const { entry } = view;
@@ -717,7 +664,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
     ${cursorSvg}
     <span class="wt-act" id="wt-act" hidden></span>`;
   // The step playing now, under the video in fullscreen; the page's script copies its words in.
-  const caption = html`<p class="wt-cap" id="wt-cap" hidden></p>`;
+  const caption = html`<p class="fs-cap" id="wt-cap" hidden></p>`;
   const notes = html`${
     first !== undefined && !timed
       ? html`<li>This run recorded no step times, so the steps cannot be played from here.</li>`
@@ -797,12 +744,12 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
         ${favicon} ${webFonts}
         <title>${`Walkthrough · screw-bugs ${bundle.jobId}`}</title>
         <style>
-          ${new Markup(styles + walkthroughStyles)}
+          ${new Markup(styles + walkthroughStyles + fullscreenStyles)}
         </style>
       </head>
       <body>
         ${scriptTag}
-        <div class="${`wt device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
+        <div class="${`wt fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
           ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false)}
           ${promptBlock(spec.instructions)}
           ${
@@ -812,8 +759,8 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
                 </div>`
               : ''
           }
-          <main class="wt-main">
-            <div class="wt-stage">
+          <main class="wt-main fs-main">
+            <div class="wt-stage fs-stage">
               ${stage}
               <ul class="wt-notes">
                 ${notes}
