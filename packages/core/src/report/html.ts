@@ -93,7 +93,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * before; errors can come before the script runs, so it also looks for images that already
  * failed. A screenshot is a button, never a link: it opens only in the viewer, never in a tab.
  * A link to a moment (`#t=`, see `PLAYER_JS`) opens the player there, paused, with the case at
- * that moment current and scrolled to.
+ * that moment current and scrolled to at once (no smooth scroll); scrolling makes no other case
+ * current, and so seeks nowhere else, until the reader scrolls, presses a key or points.
  * Without script: the video has its own controls and timecodes open the video at their time.
  */
 export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
@@ -107,7 +108,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,lastT=0,P=null,sr=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -122,7 +123,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
     const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
-  const toCard=c=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:still()?'auto':'smooth'})};
+  const toCard=(c,now)=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
     if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
@@ -131,7 +132,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   };
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const onScroll=()=>{
-    if(Date.now()<lock)return;const vis=shown();if(!vis.length)return;
+    if(pin||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
     const L=line();let pick=vis[0];for(const c of vis){if(c.getBoundingClientRect().top<=L)pick=c}
     const last=vis[vis.length-1];if(innerHeight+scrollY>=r.scrollHeight-2&&last.getBoundingClientRect().bottom<=innerHeight)pick=last;
     if(pick!==cur)setCurrent(pick,true,false);
@@ -152,7 +153,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       lastT=t;
     },
     seek:t=>{lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
-    jump:(s,t)=>{const c=caseAt(s,t);if(c)setCurrent(c,false,true);lastT=t;P.load(s,t,false)},
+    jump:(s,t)=>{const c=caseAt(s,t);pin=true;if(c){setCurrent(c,false,false);toCard(c,true)}lastT=t;P.load(s,t,false)},
     ended:()=>{
       if(!cur)return false;
       if(loop&&timed(cur)&&cur.dataset.s===P.cur()){P.load(P.cur(),span(cur)[0],true);return true}
@@ -198,6 +199,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const first=cards.find(c=>timed(c)&&(!P||P.has(c.dataset.s)))||cards[0];
   if(first){setCurrent(first,false,false);if(timed(first))lastT=span(first)[0]}
   if(P)P.jump();
+  ['wheel','touchstart','keydown','pointerdown'].forEach(n=>addEventListener(n,()=>{pin=false},{passive:true,capture:true}));
 });
 })();`;
 

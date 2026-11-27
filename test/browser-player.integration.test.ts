@@ -762,4 +762,75 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    'report: a link to a moment far down the cases stays at that moment, never at the start of its case',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 3500),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        // Forty cases of 80 ms: the report scrolls thousands of pixels to the 33rd, longer than a smooth
+        // scroll takes to pass the hold on scroll detection.
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: Array.from({ length: 40 }, (_, i) => ({
+            ...caseIn(`c${i}`, `Case ${i}`, 1),
+            startMs: i * 80,
+            endMs: (i + 1) * 80,
+            steps: [{ index: 0, startMs: i * 80, endMs: (i + 1) * 80 }],
+          })),
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+        const state = `(() => {
+          const v = document.getElementById('rp-video');
+          return { t: v.currentTime, paused: v.paused, ready: v.readyState, y: scrollY,
+            title: document.querySelector('#rp-now .np-title').textContent };
+        })()`;
+        interface State {
+          readonly t: number;
+          readonly paused: boolean;
+          readonly ready: number;
+          readonly y: number;
+          readonly title: string;
+        }
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 600 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}#t=2.6`);
+          await until<State>(page, state, (s) => s.ready > 0 && Math.abs(s.t - 2.6) < 0.05);
+          // Long enough for a smooth scroll past the cases before it, and for late layout.
+          await page.waitForTimeout(1500);
+          // The page scrolling by itself, not the reader (a smooth scroll still going, or images
+          // loading above), moves the cards under the reading line: still nothing else plays.
+          await page.evaluate(`scrollBy(0, -400)`);
+          await page.waitForTimeout(500);
+          const settled = await page.evaluate<State>(state);
+          // The reader scrolling again makes the case at the reading line current, as before.
+          await page.mouse.move(900, 300);
+          await page.mouse.wheel(0, -5000);
+          const scrolled = await until<State>(page, state, (s) => s.title === 'Case 0');
+          return { errors, settled, scrolled };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.settled).toMatchObject({ paused: true, title: 'Case 32' });
+        expect(result.settled.t).toBeCloseTo(2.6, 1);
+        expect(result.settled.y).toBeGreaterThan(2000);
+        expect(result.scrolled.t).toBeLessThan(0.2);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });
