@@ -648,4 +648,117 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    'both players: a link to a moment opens there paused, and the link button gives one',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        const video = yield* recorded(browser, path.join(dir, 'raw'), 3000);
+        for (const n of [1, 2])
+          yield* fs.copyFile(video, path.join(dir, 'video', `session-${n}.webm`));
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [1, 2].map((n) => ({
+            number: n,
+            startedAt: '2026-11-03T10:15:01.000Z',
+            video: `video/session-${n}.webm`,
+          })),
+          cases: [
+            { ...caseIn('a', 'First', 1), endMs: 1200 },
+            {
+              ...caseIn('b', 'Second', 1),
+              startMs: 1200,
+              endMs: 2800,
+              steps: [{ index: 0, startMs: 1300, endMs: 2700 }],
+            },
+            caseIn('c', 'Third', 2),
+          ],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const bundle = reportBundleOf(job(cases), ledger);
+        const report = path.join(dir, 'report.html');
+        const walkthrough = path.join(dir, 'walkthrough.html');
+        yield* fs.writeFileString(report, renderHtmlReport(bundle));
+        yield* fs.writeFileString(walkthrough, renderWalkthrough(bundle));
+        const state = (p: string) => `(() => {
+          const v = document.getElementById('${p}-video');
+          return {
+            t: v.currentTime, paused: v.paused, session: v.dataset.session, ready: v.readyState,
+            big: !!document.getElementById('${p}-start'),
+            title: (document.querySelector('#rp-now .np-title') || {}).textContent,
+            step: (document.querySelector('.wt-step[aria-current]') || {}).dataset?.t,
+            hash: location.hash,
+            said: document.querySelector('#${p}-controls .link-said').textContent,
+          };
+        })()`;
+        interface State {
+          readonly t: number;
+          readonly paused: boolean;
+          readonly session: string;
+          readonly ready: number;
+          readonly big: boolean;
+          readonly title?: string;
+          readonly step?: string;
+          readonly hash: string;
+          readonly said: string;
+        }
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          // The report, at 2 s: the second case's moment, paused, its big play button still there.
+          await page.goto(`file://${report}#t=2`);
+          const opened = await until<State>(
+            page,
+            state('rp'),
+            (s) => s.ready > 0 && Math.abs(s.t - 2) < 0.05,
+          );
+          await page.waitForTimeout(500);
+          const still = await page.evaluate<State>(state('rp'));
+          // Another moment, in the second session, from the address: there too, still paused.
+          await page.evaluate(`location.hash = 't=0.5&s=2'`);
+          const moved = await until<State>(
+            page,
+            state('rp'),
+            (s) => s.session === '2' && Math.abs(s.t - 0.5) < 0.05,
+          );
+          // The link button puts the moment shown in the address and copies it.
+          await page.evaluate(`document.getElementById('rp-video').currentTime = 0.75`);
+          await until<State>(page, state('rp'), (s) => Math.abs(s.t - 0.75) < 0.05);
+          await page.locator('#rp-controls .link').click();
+          const linked = await until<State>(page, state('rp'), (s) => s.said !== '');
+          // The walkthrough, at 1.5 s of the first session: that step marked, paused.
+          await page.goto(`file://${walkthrough}#t=1.5`);
+          const walked = await until<State>(
+            page,
+            state('wt'),
+            (s) => s.ready > 0 && Math.abs(s.t - 1.5) < 0.05 && s.step !== undefined,
+          );
+          // No moment asked for: each starts at its start, as before.
+          await page.goto('about:blank');
+          await page.goto(`file://${walkthrough}#t=`);
+          const plain = await until<State>(page, state('wt'), (s) => s.ready > 0);
+          return { errors, opened, still, moved, linked, walked, plain };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.opened).toMatchObject({ paused: true, big: true, title: 'Second' });
+        expect(result.still).toMatchObject({ paused: true, big: true });
+        expect(result.still.t).toBeCloseTo(2, 1);
+        expect(result.moved).toMatchObject({ paused: true, title: 'Third' });
+        expect(result.linked.hash).toBe('#t=0.75&s=2');
+        expect(result.linked.said).toMatch(
+          /^(Link to 0:00 copied|Copy the link from the address bar)$/,
+        );
+        expect(result.walked).toMatchObject({ paused: true, big: true, step: '1.3', session: '1' });
+        expect(result.plain.t).toBeLessThan(0.2);
+        expect(result.plain.paused).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
 });

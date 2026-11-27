@@ -92,6 +92,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * keys, Esc, focus back where it was). A screenshot that cannot load says so in its figure, as
  * before; errors can come before the script runs, so it also looks for images that already
  * failed. A screenshot is a button, never a link: it opens only in the viewer, never in a tab.
+ * A link to a moment (`#t=`, see `PLAYER_JS`) opens the player there, paused, with the case at
+ * that moment current and scrolled to.
  * Without script: the video has its own controls and timecodes open the video at their time.
  */
 export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
@@ -150,6 +152,7 @@ d.addEventListener('DOMContentLoaded',()=>{
       lastT=t;
     },
     seek:t=>{lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
+    jump:(s,t)=>{const c=caseAt(s,t);if(c)setCurrent(c,false,true);lastT=t;P.load(s,t,false)},
     ended:()=>{
       if(!cur)return false;
       if(loop&&timed(cur)&&cur.dataset.s===P.cur()){P.load(P.cur(),span(cur)[0],true);return true}
@@ -194,6 +197,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   });
   const first=cards.find(c=>timed(c)&&(!P||P.has(c.dataset.s)))||cards[0];
   if(first){setCurrent(first,false,false);if(timed(first))lastT=span(first)[0]}
+  if(P)P.jump();
 });
 })();`;
 
@@ -531,7 +535,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .after { margin-top: 48px; padding-inline: 0; }
   /* The controls on one row, at the phone design's sizes. */
   .rp .line2 { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
-  .rp .play, .rp .full { width: 32px; height: 32px; }
+  .rp .play, .rp .full, .rp .link { width: 32px; height: 32px; }
   .rp .speed button { min-width: 34px; height: 26px; }
   .rp .toggle { gap: 6px; }
   .rp .toggle .knob { width: 30px; height: 18px; }

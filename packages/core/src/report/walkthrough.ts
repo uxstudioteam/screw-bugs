@@ -104,7 +104,8 @@ export const GLIDE_S = 0.6;
  * hidden until the next point the mouse pressed, rather than shown where the mouse no longer is. All of it follows the player's time, so seeking or pausing
  * shows the state at that moment. With less motion preferred, the cursor jumps instead of gliding
  * and there is no ripple. A "Cursor" switch turns it off, remembered like the theme. Nothing is
- * added to the page under test or to the video.
+ * added to the page under test or to the video. A link to a moment (`#t=`, see `PLAYER_JS`) opens
+ * the player there, paused, with the step playing then marked.
  */
 export const WALKTHROUGH_SCRIPT = `(()=>{${PLAYER_JS}
 d.addEventListener('DOMContentLoaded',()=>{
@@ -169,7 +170,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(fig.getBoundingClientRect().bottom<topEdge())fig.scrollIntoView({block:'start',behavior:still()?'auto':'smooth'});
     P.load(a.dataset.s,Number(a.dataset.t),P.playing());
   });
-  P.update();
+  if(!P.jump())P.update();
 });
 })();`;
 
@@ -346,7 +347,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
   .wt-step { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; min-height: 46px; padding: 6px 8px; font: var(--t-body); }
   .wt.live .wt-step.on { font: var(--t-heading-sm); }
   .wt-pill { min-width: 58px; padding: 6px; }
-  .play, .full { width: 44px; height: 44px; }
+  .play, .full, .link { width: 44px; height: 44px; }
   .speed button { height: 38px; }
   .wt.live .wt-script { max-height: 48vh; }
 }
