@@ -759,17 +759,25 @@ export interface Reload {
 
 /**
  * Where each reload step that ran is on its session's video, for the players' URL field to say
- * "Reloading page": from the step's start until it ended, and at least `RELOAD_MIN_MS`. Only
- * reload steps: a goto, or a click or a key that loads a page, is not marked.
+ * "Reloading page": from the step's start until it ended, and at least `RELOAD_MIN_MS`. A goto
+ * to the address the URL field shows as it starts (`urlTimeline`) loads the same page again, as
+ * the goto every case starts with does on an app that stays at one address, so it is marked too;
+ * a goto elsewhere is not (its address changes), nor one with no address before it, nor a click
+ * or a key that loads a page.
  */
 export const reloads = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView> = caseViews(bundle),
-): ReadonlyArray<Reload> =>
-  views
+): ReadonlyArray<Reload> => {
+  const timeline = urlTimeline(bundle, views);
+  const reloaded = (entry: CaseEntry, step: Step, startMs: number) =>
+    step.action === 'reload' ||
+    (step.action === 'goto' &&
+      urlAt(timeline, sessionNumber(entry), startMs) === resolved(step.url, bundle.spec.url));
+  return views
     .flatMap(({ entry, steps }) =>
       steps.flatMap(({ step, timing }): ReadonlyArray<Reload> =>
-        step.action === 'reload' && timing !== undefined
+        timing !== undefined && reloaded(entry, step, timing.startMs)
           ? [
               {
                 session: sessionNumber(entry),
@@ -781,6 +789,7 @@ export const reloads = (
       ),
     )
     .toSorted((a, b) => a.session - b.session || a.fromMs - b.fromMs);
+};
 
 /** A stretch of a session's video in which nothing happened: what "Skip inactive" jumps over. */
 export interface IdleStretch {

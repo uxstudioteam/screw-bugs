@@ -284,9 +284,12 @@ All code must:
   Measuring never changes the video, a status or what the run did; when it fails there is no
   `still`.
 - In both players the window's URL field says "Reloading page" (a spinning icon, crossfaded with
-  the address) while what plays is in a reload step that ran (`reloads`): from its start until it
-  ended, and at least `RELOAD_MIN_MS` (1.5 s); never for a goto, nor for a click or a key that
-  loads a page. "Skip inactive" never skips that time (`idleStretches`).
+  the address) while what plays is in a reload step that ran (`reloads`), or in a goto that ran
+  to the address the field shows as it starts (`urlTimeline`, resolved URLs; such as the goto
+  every case starts with on an app that stays at one address): from its start until it ended,
+  and at least `RELOAD_MIN_MS` (1.5 s); never for a goto elsewhere or with no address before it,
+  nor for a click or a key that loads a page. "Skip inactive" never skips that time
+  (`idleStretches`).
 - `walkthrough.html` (the video with its steps as a clickable script; checks are left out, and a case a check
   decided says why under its title) is written with
   `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just
