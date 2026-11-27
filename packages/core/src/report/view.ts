@@ -747,6 +747,12 @@ export const urlAt = (
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
 
+/**
+ * The most of an address the run records about a page (its `facts.url`, a frame's URL): a longer
+ * one is cut to its start.
+ */
+const RECORDED_URL_MAX = 300;
+
 /** The least time the players' URL field says "Reloading page" for, so a quick reload can be read. */
 export const RELOAD_MIN_MS = 1500;
 
@@ -770,10 +776,16 @@ export const reloads = (
   views: ReadonlyArray<CaseView> = caseViews(bundle),
 ): ReadonlyArray<Reload> => {
   const timeline = urlTimeline(bundle, views);
-  const reloaded = (entry: CaseEntry, step: Step, startMs: number) =>
-    step.action === 'reload' ||
-    (step.action === 'goto' &&
-      urlAt(timeline, sessionNumber(entry), startMs) === resolved(step.url, bundle.spec.url));
+  const reloaded = (entry: CaseEntry, step: Step, startMs: number) => {
+    if (step.action === 'reload') return true;
+    if (step.action !== 'goto') return false;
+    const shown = urlAt(timeline, sessionNumber(entry), startMs);
+    const url = resolved(step.url, bundle.spec.url);
+    return (
+      shown === url ||
+      (shown?.length === RECORDED_URL_MAX && url.length > shown.length && url.startsWith(shown))
+    );
+  };
   return views
     .flatMap(({ entry, steps }) =>
       steps.flatMap(({ step, timing }): ReadonlyArray<Reload> =>
