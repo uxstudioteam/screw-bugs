@@ -144,9 +144,16 @@ const waitUntil = (done: () => boolean) =>
 /** Captures what a command prints with `Console.log`; the last line is what it printed last. */
 const capturing = () => {
   const printed: Array<string> = [];
-  const capture = { ...console, log: (...args: Array<unknown>) => printed.push(args.join(' ')) };
+  /** What went to stderr. */
+  const errors: Array<string> = [];
+  const capture = {
+    ...console,
+    log: (...args: Array<unknown>) => printed.push(args.join(' ')),
+    error: (...args: Array<unknown>) => errors.push(args.join(' ')),
+  };
   return {
     printed,
+    errors,
     run: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(Effect.provideService(Console.Console, capture)),
   };
@@ -1074,7 +1081,7 @@ layer(NodeServices.layer)('cli', (it) => {
           Layer.succeed(ReportServerLauncher, { launch: () => Effect.die('must not start') }),
         ),
       );
-      const { printed, run } = capturing();
+      const { printed, errors, run } = capturing();
       const printedBy = (args: ReadonlyArray<string>) =>
         run(exitCodeIn(root, args, { links })).pipe(
           Effect.map((code) => ({ code, out: printed.at(-1)! })),
@@ -1083,6 +1090,10 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(ran.code).toBe(ExitCode.TestsFailed);
       const lines = ran.out.split('\n');
       const jobId = /^Job (\S+) /.exec(lines[0]!)![1]!;
+      // After the links, on stderr: how to serve them again, for how this copy is installed.
+      const again = `npx -y screw-bugs@latest status ${jobId}`;
+      const againLine = `If a link doesn't open, run \`${again}\` to serve it again.`;
+      expect(errors).toEqual([againLine]);
       const dir = path.join(runs, jobId);
       const reportUrl = `${base}/${jobId}/report.html`;
       const walkthroughUrl = `${base}/${jobId}/walkthrough.html`;
@@ -1095,15 +1106,20 @@ layer(NodeServices.layer)('cli', (it) => {
         /\(the URL below\)\.$/,
       );
       expect(status.slice(-2)).toEqual([reportUrl, walkthroughUrl]);
+      expect(errors.at(-1)).toBe(againLine);
       expect(yield* printedBy(['report', jobId])).toEqual({ code: ExitCode.Ok, out: reportUrl });
+      expect(errors).toHaveLength(3);
       expect(JSON.parse((yield* printedBy(['report', jobId, '--json'])).out)).toEqual({
         ok: true,
         path: path.join(dir, 'report.html'),
         walkthroughPath: path.join(dir, 'walkthrough.html'),
         reportUrl,
         walkthroughUrl,
+        serveAgain: again,
         cases: [{ id: 'hello', status: 'failed', checkStatus: 'failed' }],
       });
+      // Nothing on stderr with --json.
+      expect(errors).toHaveLength(3);
       expect(yield* printedBy(['walkthrough', jobId])).toEqual({
         code: ExitCode.Ok,
         out: walkthroughUrl,
@@ -1120,6 +1136,7 @@ layer(NodeServices.layer)('cli', (it) => {
         reportUrl,
         walkthroughUrl,
       ]);
+      expect(errors).toEqual(Array.from({ length: 5 }, () => againLine));
       // The page answers there.
       const page = yield* HttpClient.get(walkthroughUrl).pipe(
         Effect.flatMap((response) => response.text),
@@ -1175,6 +1192,7 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(json).toMatchObject({
         livePath: path.join(runs, jobId, 'live.html'),
         liveUrl,
+        serveAgain: `npx -y screw-bugs@latest status ${jobId}`,
       });
       expect(json.reportUrl).toBeUndefined();
       // The report server serves it as it serves the other report files.

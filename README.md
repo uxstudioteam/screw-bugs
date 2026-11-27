@@ -1038,18 +1038,30 @@ Browsers built into coding tools, such as Cursor's browser or the browser pane o
 desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. Use a URL instead:
 
 - From an agent, `run_status` (and `submit_findings`) give the report's URL (and the
-  walkthrough's, or while the run is going, its `live.html`'s) in place of its path. The MCP server starts a small local server for this the first time it has a report to give,
-  and keeps it for as long as it runs; one per MCP server. `SCREW_BUGS_SERVE=0` turns it off, and
-  replies then give the paths.
+  walkthrough's, or while the run is going, its `live.html`'s) in place of its path. The first
+  time it has a page to give, the MCP server starts the project's report server in the background
+  (the same one the CLI uses, below), or uses the one already there. That server is a process of
+  its own, so the links keep working after the MCP server stops or restarts, until 2 hours pass
+  without a request; while the MCP server runs, it starts the server again whenever it stopped. In
+  CI and on Windows the MCP server serves the pages itself instead, for as long as it runs.
+  `SCREW_BUGS_SERVE=0` turns it off, and replies then give the paths.
+- **If a link stops opening** (the report server stopped), run the command the reply or output
+  gives on its last line, such as `npx -y screw-bugs@latest status <job-id>` in the project
+  folder: it starts the report server again on the same port, so the same links work again. The
+  command matches how screw-bugs is installed (`screw-bugs status …` when installed globally,
+  `pnpm exec screw-bugs status …` as a pnpm dependency, and so on); on Windows it is
+  `report <job-id> --serve`. The MCP server's instructions tell agents this too, so they do not
+  start a file server of their own.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
   `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
   a running run's `live.html` (`liveUrl` beside `livePath`). They use the
   project's report server when one is up (an MCP server's, say); otherwise they start one in the
   background, which keeps serving after the command ends and stops on its own after 2 hours
-  without a request (an MCP server of the project then takes its port over). A command waits at
+  without a request. A command waits at
   most 2 seconds for it, then prints paths. They print paths, starting nothing, with
-  `SCREW_BUGS_SERVE=0`, in CI (`CI=true`) and on Windows.
+  `SCREW_BUGS_SERVE=0`, in CI (`CI=true`) and on Windows. When they print a URL, one more line on
+  stderr says how to serve it again (with `--json`, `serveAgain` holds the command).
 - From a terminal, `screw-bugs report <job-id> --serve` (or `walkthrough <job-id> --serve`) writes
   the report as `report` does, prints its URL (or the walkthrough's) and serves until Ctrl+C (which exits with 130, like any interrupted command). With
   `--json` it prints `{ "url": "...", "ok": true, "path": "...", "reused": false }`.
@@ -1088,12 +1100,14 @@ command prints paths.
   or anything that cannot prove it), the server tries the port once or twice more (its holder may
   just have been stopping), then takes a free port, whose links last as long as it runs.
 - An MCP server that is not on the project's port tries it again each time it gives a URL. Once it
-  is free, it serves there too and gives that URL from then on; a free-port server it started
-  keeps running, so links it gave before still work.
-- An MCP server that gave out another MCP server's URL also tries the port every 2 seconds in the
-  background, and serves there as soon as that one ends. So the project's report server lives as
-  long as any of its MCP servers that gave links to it, even when the one that started it (say, a
-  subagent's) is gone.
+  is free, it starts the background server there (or, in CI and on Windows, serves there itself)
+  and gives that URL from then on; a free-port server it started keeps running, so links it gave
+  before still work.
+- An MCP server that gave out the project's port's URL checks every 2 seconds in the background
+  whether the port is still held, and starts the background server there again as soon as it is
+  free. So the project's report server lives at least as long as any of its MCP servers that gave
+  links to it, even when the one that started it (say, a subagent's) is gone, and 2 hours past
+  the last of them.
 - `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
   free one).
 

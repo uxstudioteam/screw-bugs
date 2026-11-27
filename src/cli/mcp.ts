@@ -31,6 +31,7 @@ import {
 } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { ReportServer } from './report-server.js';
+import { ServeAgain } from './serve-again.js';
 import { UpdateCheck } from './update-check.js';
 
 /*
@@ -551,8 +552,12 @@ export const makeMcpServer = Effect.gen(function* () {
   const { name, version } = yield* PackageInfo;
   const reportServer = yield* Effect.serviceOption(ReportServer);
   const updateCheck = yield* Effect.serviceOption(UpdateCheck);
-  // Sent once, when a session connects: only a newer version already known from the cache.
-  const instructions = Option.isSome(updateCheck) ? yield* updateCheck.value.notice : undefined;
+  const serveAgain = yield* ServeAgain;
+  // Sent once, when a session connects: a newer version already known from the cache, and how to
+  // serve report links again when they stop answering.
+  const notice = Option.isSome(updateCheck) ? yield* updateCheck.value.notice : undefined;
+  const instructions =
+    [notice, yield* serveAgain.instruction].filter((s) => s !== undefined).join(' ') || undefined;
   /**
    * A page's URL on the local report server (for in-tool browsers, which cannot open file://
    * pages, and whose file viewers do not play the page's video), or its path when there is none.
@@ -582,6 +587,7 @@ export const makeMcpServer = Effect.gen(function* () {
       Effect.map(([report, walkthrough]) => ({
         links: [report, walkthrough].flatMap((page) => (page ? [page.link] : [])),
         walkthrough: walkthrough?.kind,
+        anyUrl: report?.kind === 'url' || walkthrough?.kind === 'url',
       })),
     );
   // Boundary: the MCP SDK calls tools through promises. Each call runs with the services this
@@ -665,6 +671,8 @@ export const makeMcpServer = Effect.gen(function* () {
             ...report.links,
             // While the run is going: the page to follow it on.
             ...(live ? [live.link] : []),
+            // How to bring the links back when they stop answering.
+            ...(report.anyUrl || live?.kind === 'url' ? [serveAgain.line(ledger.jobId)] : []),
           ]),
       ),
   );
@@ -690,6 +698,7 @@ export const makeMcpServer = Effect.gen(function* () {
             result.path,
             ...report.links,
             ...result.annotated,
+            ...(report.anyUrl ? [serveAgain.line(result.jobId)] : []),
           ]),
       ),
   );

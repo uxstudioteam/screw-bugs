@@ -42,6 +42,19 @@ All notable changes to screw-bugs are listed here. The format follows
 - The report server a CLI command starts in the background (when no MCP server's is up) keeps
   serving for 2 hours without a request before it stops, not 30 minutes, so report and walkthrough
   links stay open longer, such as on another device on the tailnet.
+- The MCP server's report links outlive the MCP server. It now uses the same background report
+  server as the CLI (started on the project's port when none is there), instead of serving in its
+  own process, so the links in `run_status` and `submit_findings` replies keep working after the
+  MCP server stops or restarts, until 2 hours pass without a request. While it runs it starts that
+  server again whenever it stopped. In CI and on Windows, where there is no background server, it
+  still serves in its own process.
+- Every report, walkthrough or live page link comes with how to serve it again if it stops
+  opening: the last line of `run_status` and `submit_findings` replies, and a stderr line after
+  the output of `run`, `status`, `report`, `walkthrough` and `findings` (`--json`: `serveAgain`),
+  such as ``If a link doesn't open, run `npx -y screw-bugs@latest status <job-id>` to serve it
+  again.`` The command matches how screw-bugs is installed; it starts the report server again on
+  the same port, so the same links work. The MCP server's instructions say this too, so agents
+  run it instead of starting a file server of their own.
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address
   (one inside iframes). Before, the video went blank there with the address unchanged and the

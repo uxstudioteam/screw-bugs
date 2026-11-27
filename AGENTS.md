@@ -21,7 +21,7 @@ All code must:
   (`FileSystem` has none), zlib's `inflateSync` for the PNG frames of `stillVideo`
   (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
-  and `process.execPath` for the CLI's detached report server in `src/cli/app.ts` and for
+  and `process.execPath` for the detached report server in `src/cli/app.ts` and for
   Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`;
   `NodeHttpServer` serves a Node server). Functions that run inside the page under test
@@ -72,7 +72,7 @@ All code must:
   instruction. Then one line per missing or incomplete video; then the paths (run folder,
   `ledger.json`, `evidence.json`, the video only when the run has no walkthrough (the
   walkthrough plays it), then the report, then the walkthrough when the run has one, each as its
-  URL, see below). Never
+  URL, see below), then, when a page is a URL, the line on serving it again (below). Never
   instructions, summary, DOM, snapshots or logs. The full pack is `evidence.json`.
 - `run_status` (and `screw-bugs status`) for a queued or running run: the counts sentence, which
   for a running run with a `progress` says where it is (`Job … is running case 2 of 3
@@ -125,7 +125,18 @@ All code must:
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
-  starts on first need, one per MCP process; `SCREW_BUGS_SERVE=0` turns it off. It binds
+  starts on first need; `SCREW_BUGS_SERVE=0` turns it off. It is the project's detached report
+  server, the CLI's (see the CLI section; `ReportServer` with a `ReportServerLauncher`,
+  `detachedServer`), not one in the MCP process, so the links an MCP server gave keep working after
+  it stops or restarts, until that server's `IDLE_TIMEOUT` (2 hours without a request): the one on
+  the stable port when it passes the identity check, else one it starts there, waiting for it at
+  most `LINK_WAIT`. While the MCP server runs it checks that port every `TAKEOVER_INTERVAL` by
+  binding it for a moment (no request, so it never keeps the server from idling) and starts the
+  detached server again when the port is free, so the server lives at least as long as any of the
+  project's MCP servers that gave links to it. Only where there is no detached server (in CI, on
+  Windows), or none answers in time, or something else holds the stable port, does the MCP server
+  serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
+  file like the others). It binds
   `SCREW_BUGS_REPORT_HOST` (unset: the machine's tailnet host when Tailscale is running, as for
   `tailnet` below but silent, never in CI (`CI=true`), else 127.0.0.1; `127.0.0.1` turns the
   tailnet off; one address or a name such as the machine's
@@ -141,11 +152,10 @@ All code must:
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
   HMAC-SHA256 of the nonce, the folder's hash and its port under the project's private secret
   (`.screw-bugs/report-server.secret`, mode 0600); anything else means a free port (after retrying
-  the stable one). The MCP server tries the stable port again on later calls and moves there when
-  it is free, keeping any free-port server running so links already given keep working. One that
-  gave out another process's server URL also keeps trying to take the stable port over in the
-  background (`TAKEOVER_INTERVAL`, ending with its scope), so the server lives as long as any of
-  the project's MCP servers that gave links to it. On
+  the stable one). An MCP server serving in its own process tries the stable port again on later
+  calls and moves there when it is free, keeping any free-port server running so links already
+  given keep working. One that gave out another process's server URL also keeps trying to take
+  the stable port over in the background (`TAKEOVER_INTERVAL`, ending with its scope). On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
 - The Share button (both pages; shown only when the page came over `http:`, as from a report
@@ -180,12 +190,26 @@ All code must:
   same way (its URL, else its path), when the run has one, and the reply's sentence names it as
   where to watch the run (`submit_findings`: `…; the report now shows them, and walkthrough.html
   plays the run step by step (the links below).`).
-- The server's `instructions` (sent once, when a session connects) are empty, except for one
+- Wherever a reply gives a page as a URL (`run_status`'s report, walkthrough or `live.html`,
+  `submit_findings`' report or walkthrough), its last line says how to serve the links again if
+  they stop answering (`ServeAgain`, `src/cli/serve-again.ts`): `If a link doesn't open, run
+  \`<command>\` to serve it again.`The command is`<invocation> status <job-id>`, which starts
+  the detached report server again on the stable port, so the same links work again, and returns
+  at once; on Windows (no detached server) `<invocation> report <job-id> --serve`. The invocation
+  is the one for how this copy was installed (`npx -y screw-bugs@<channel>`for npx or when
+  unsure,`screw-bugs`when global,`npx`/`pnpm exec`/`yarn`/`bunx screw-bugs`for a project
+  dependency,`node <checkout>/bin/screw-bugs.js`for a git checkout). No such line when every
+  page is a path.`start_run` gives no report link, so it has none.
+- The server's `instructions` (sent once, when a session connects) are, in this order: one
   sentence when the update-check cache already knows a newer version: `screw-bugs <latest> is
   available (you have <current>). To update, run \`<command>\` (ask the user first), then restart
   the MCP server.`The command is the exact one for how this copy was installed (global npm or
   pnpm, a project dependency with its package manager, a git checkout; for npx, the MCP config's
-  command`npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates.
+  command`npx -y screw-bugs@latest mcp`), npm's when unsure. No tool reply mentions updates. Then,
+  unless `SCREW_BUGS_SERVE=0`, one sentence on serving links again, with the command above for
+  `<job-id>`: `Report, walkthrough and live page links are served by screw-bugs over http; if one
+  does not open, run \`<command>\` in the project folder to serve it again, rather than starting
+  a file server of your own.`
 - `submit_findings` replies with one sentence (when the findings mark cases failed or passed, it gives the
   counts they make: `with them it is 0 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not
   verified; `), at most one more about highlights that could not be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
@@ -434,11 +458,15 @@ All code must:
   command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
   detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
-  command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; an MCP server
-  reuses it and takes the port over when it stops. The command waits for it at most `LINK_WAIT`
+  command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
+  MCP servers use the same server and start it again while they run (see the MCP contract). The
+  command waits for it at most `LINK_WAIT`
   (2 s) in all, then gives the path. Paths only, starting nothing, with `SCREW_BUGS_SERVE=0`, in CI
   (`CI=true`) and on Windows (no secret, so it could never be reused). `report --serve` and
-  `walkthrough --serve` are unchanged. `--format markdown` starts nothing.
+  `walkthrough --serve` are unchanged. `--format markdown` starts nothing. When any page is given
+  as a URL (`status`: also `live.html`), the command writes the MCP replies' line on serving it
+  again to stderr after its output, so stdout stays as it was (`report` and `walkthrough` print
+  one URL); `--json` gives the command as `serveAgain` instead.
 - The update check asks `https://registry.npmjs.org/<name>/latest` (3 s timeout) in the
   background, never delaying the MCP server's start or a command's output: on every start when the
   last check that got an answer is 24 hours old, and in a running MCP server daily, or an hour
