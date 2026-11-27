@@ -1048,7 +1048,7 @@ describe('investigation report', () => {
     expect(caps).not.toMatch(/>Expect /);
     expect(REPORT_SCRIPT).toContain('if(a!==said){said=a;caption(cap,a)}');
     // Scrolling never picks a case while fullscreen hides them; leaving shows the case playing.
-    expect(REPORT_SCRIPT).toContain('if(fs||Date.now()<lock)return;');
+    expect(REPORT_SCRIPT).toContain('if(fs||pin||Date.now()<lock)return;');
     expect(REPORT_SCRIPT).toContain('if(cur&&cur!==was.c)toCard(cur)');
   });
 
