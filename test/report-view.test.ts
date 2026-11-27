@@ -624,6 +624,42 @@ describe('reloads on the video', () => {
       },
     );
     expect(reloads(cut)).toContainEqual({ session: 1, fromMs: 2_000, toMs: 4_000 });
+    // A full address of exactly 300 characters (a screenshot's) is not cut: a goto to a longer
+    // one that starts with it goes elsewhere.
+    const exact = `https://notes.dev/?q=${'x'.repeat(300 - 'https://notes.dev/?q='.length)}`;
+    const elsewhere = reportBundleOf(
+      {
+        ...record,
+        spec: {
+          ...record.spec,
+          cases: [
+            {
+              id: 'one',
+              title: 'One',
+              steps: [
+                { action: 'goto', url: exact },
+                { action: 'goto', url: `${exact}&other=1` },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        ...sameUrl.ledger,
+        cases: [
+          {
+            ...sameUrl.ledger.cases[0]!,
+            id: 'one',
+            steps: [
+              { index: 1, startMs: 0, endMs: 900 },
+              { index: 2, startMs: 1_000, endMs: 1_300 },
+            ],
+          },
+        ],
+      },
+    );
+    expect(exact).toHaveLength(300);
+    expect(reloads(elsewhere)).toEqual([]);
     expect(reloads(sameUrl)).toEqual([
       // The first case's goto has no address before it; the second's reloads the job's URL.
       { session: 1, fromMs: 2_000, toMs: 4_000 },

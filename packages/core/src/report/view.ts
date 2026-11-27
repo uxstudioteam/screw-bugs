@@ -697,11 +697,19 @@ export const caseSpans = (bundle: ReportBundle): ReadonlyMap<string, CaseSpan> =
   return spans;
 };
 
+/**
+ * The most of an address the run records about a page (its `facts.url`, a frame's URL): a longer
+ * one is cut to its start.
+ */
+const RECORDED_URL_MAX = 300;
+
 /** An address the page was known to be at, from a moment of a session's video on. */
 export interface UrlPoint {
   readonly session: number;
   readonly ms: number;
   readonly url: string;
+  /** The page's recorded address (`facts.url`) at its full `RECORDED_URL_MAX`: maybe only its start. */
+  readonly cut?: true;
 }
 
 const resolved = (url: string, base: string) =>
@@ -733,7 +741,14 @@ export const urlTimeline = (
           : [];
       }),
       ...(entry.facts?.url && entry.endMs !== undefined
-        ? [{ session, ms: entry.endMs, url: entry.facts.url }]
+        ? [
+            {
+              session,
+              ms: entry.endMs,
+              url: entry.facts.url,
+              ...(entry.facts.url.length >= RECORDED_URL_MAX ? { cut: true as const } : {}),
+            },
+          ]
         : []),
     ];
   });
@@ -746,12 +761,6 @@ export const urlAt = (
   session: number,
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
-
-/**
- * The most of an address the run records about a page (its `facts.url`, a frame's URL): a longer
- * one is cut to its start.
- */
-const RECORDED_URL_MAX = 300;
 
 /** The least time the players' URL field says "Reloading page" for, so a quick reload can be read. */
 export const RELOAD_MIN_MS = 1500;
@@ -779,12 +788,14 @@ export const reloads = (
   const reloaded = (entry: CaseEntry, step: Step, startMs: number) => {
     if (step.action === 'reload') return true;
     if (step.action !== 'goto') return false;
-    const shown = urlAt(timeline, sessionNumber(entry), startMs);
+    const session = sessionNumber(entry);
+    const before = timeline.filter((p) => p.session === session && p.ms <= startMs);
+    const shown = before.at(-1);
     const url = resolved(step.url, bundle.spec.url);
-    return (
-      shown === url ||
-      (shown?.length === RECORDED_URL_MAX && url.length > shown.length && url.startsWith(shown))
-    );
+    if (shown === undefined || !shown.cut) return shown?.url === url;
+    // An address cut to its start: the same page only when the last full one before it is this
+    // goto's and starts the same; otherwise the full address is not known.
+    return before.findLast((p) => !p.cut)?.url === url && url.startsWith(shown.url);
   };
   return views
     .flatMap(({ entry, steps }) =>
