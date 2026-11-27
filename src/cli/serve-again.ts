@@ -7,6 +7,7 @@ import {
   shellWord,
 } from './install-method.js';
 import { PackageInfo } from './package-info.js';
+import { isCi } from './environment.js';
 import { noProofs, serveEnabled } from './report-server.js';
 import { UpdateCheck } from './update-check.js';
 
@@ -16,9 +17,12 @@ import { UpdateCheck } from './update-check.js';
  * and the MCP server's instructions, so an agent runs this instead of a file server of its own.
  *
  * It is `screw-bugs status <job-id>`, which starts the project's detached report server again on
- * its stable port, so the links already given work again, and returns at once. On Windows there is
- * no detached server (see `noProofs`), so it is `report <job-id> --serve`, which serves in the
- * foreground until stopped (and writes the report again first).
+ * its stable port, so the links already given there work again, returns at once and prints the
+ * run's links: a link an MCP server gave on another port (something else held the stable one)
+ * never comes back, so the line says to use the links the command prints. On Windows and in CI
+ * there is no detached server (see `noProofs`, `detachedServer`), so it is `report <job-id>
+ * --serve`, which serves in the foreground until stopped (and writes the report again first) and
+ * prints the report's link.
  */
 
 /** How to run this copy of screw-bugs from the project folder, for how it was installed. */
@@ -54,17 +58,20 @@ const RUN_DEPENDENCY: Readonly<Record<PackageManager, string>> = {
   bun: 'bunx',
 };
 
-/** The command that serves a job's pages again (see above); `job` is one shell word already. */
-const commandFor = (invocation: string, job: string, windows: boolean): string =>
-  windows ? `${invocation} report ${job} --serve` : `${invocation} status ${job}`;
+/**
+ * The command that serves a job's pages again (see above); `job` is one shell word already.
+ * `foreground`: there is no detached server (Windows, CI).
+ */
+const commandFor = (invocation: string, job: string, foreground: boolean): string =>
+  foreground ? `${invocation} report ${job} --serve` : `${invocation} status ${job}`;
 
 /** The command that serves a job's pages again (see above). */
-export const serveAgainCommand = (invocation: string, jobId: string, windows: boolean): string =>
-  commandFor(invocation, shellWord(jobId), windows);
+export const serveAgainCommand = (invocation: string, jobId: string, foreground: boolean): string =>
+  commandFor(invocation, shellWord(jobId), foreground);
 
-/** The line beside the links: `If a link doesn't open, run \`<command>\` to serve it again.` */
+/** The line beside the links (see above). */
 export const serveAgainLine = (command: string): string =>
-  `If a link doesn't open, run \`${command}\` to serve it again.`;
+  `If a link doesn't open, run \`${command}\`: it serves the run again and prints its links.`;
 
 /**
  * How this process gives the command: from `PackageInfo` and `UpdateCheck`'s install method (the
@@ -84,7 +91,8 @@ export const ServeAgain = Effect.gen(function* () {
     onSome: (c) => c.install,
   });
   const invocation = invocationFor(install, name, channel, path);
-  const windows = yield* noProofs();
+  // No detached server there: the run is served in the foreground.
+  const windows = (yield* noProofs()) || (yield* isCi);
   return {
     /** The command for `jobId`. */
     command: (jobId: string) => serveAgainCommand(invocation, jobId, windows),
@@ -98,7 +106,8 @@ export const ServeAgain = Effect.gen(function* () {
       enabled
         ? 'Report, walkthrough and live page links are served by screw-bugs over http; if one ' +
           `does not open, run \`${commandFor(invocation, '<job-id>', windows)}\` in the ` +
-          'project folder to serve it again, rather than starting a file server of your own.'
+          'project folder, which serves the run again and prints its links, rather than starting ' +
+          'a file server of your own.'
         : undefined,
     ),
   };

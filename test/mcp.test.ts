@@ -187,10 +187,13 @@ const connect = (
     readonly onInitialize?: (response: any) => void;
     /** Gets every notification the server sends. */
     readonly onNotification?: (notification: any) => void;
+    /** Exactly these environment variables, whatever the test process's (CI sets `CI`). */
+    readonly env?: Record<string, string>;
   } = {},
 ) =>
   Effect.gen(function* () {
     const server = yield* makeMcpServer.pipe(
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
       Effect.provideService(Operations, with_),
       reportServer ? Effect.provideService(ReportServer, reportServer) : (self) => self,
       options.updateCheck
@@ -245,12 +248,13 @@ const updateCheckKnowing = (notice: string | undefined): UpdateCheck['Service'] 
 /** The instructions' sentence on serving links again, for a copy whose install is unknown. */
 const SERVE_AGAIN =
   'Report, walkthrough and live page links are served by screw-bugs over http; if one does not ' +
-  'open, run `npx -y screw-bugs@latest status <job-id>` in the project folder to serve it ' +
-  'again, rather than starting a file server of your own.';
+  'open, run `npx -y screw-bugs@latest status <job-id>` in the project folder, which serves the ' +
+  'run again and prints its links, rather than starting a file server of your own.';
 
 /** The line after a reply's links, on serving them again. */
 const againFor = (jobId: string) =>
-  `If a link doesn't open, run \`npx -y screw-bugs@latest status ${jobId}\` to serve it again.`;
+  `If a link doesn't open, run \`npx -y screw-bugs@latest status ${jobId}\`: it serves the run ` +
+  'again and prints its links.';
 
 layer(platform)('MCP server', (it) => {
   it.effect('says a newer version is known in its instructions, and nowhere else', () =>
@@ -288,12 +292,20 @@ layer(platform)('MCP server', (it) => {
         let served: any;
         yield* connect(ops, undefined, { onInitialize: (response) => (served = response) });
         expect(served.result.instructions).toBe(SERVE_AGAIN);
-        let off: any;
-        yield* connect(ops, undefined, { onInitialize: (response) => (off = response) }).pipe(
-          Effect.provide(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { SCREW_BUGS_SERVE: '0' } })),
-          ),
+        // In CI there is no detached report server: the run is served in the foreground.
+        let ci: any;
+        yield* connect(ops, undefined, {
+          onInitialize: (response) => (ci = response),
+          env: { CI: 'true' },
+        });
+        expect(ci.result.instructions).toContain(
+          'run `npx -y screw-bugs@latest report <job-id> --serve` in the project folder',
         );
+        let off: any;
+        yield* connect(ops, undefined, {
+          onInitialize: (response) => (off = response),
+          env: { SCREW_BUGS_SERVE: '0' },
+        });
         expect(off.result.instructions).toBeUndefined();
       }),
   );
