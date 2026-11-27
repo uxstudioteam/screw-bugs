@@ -847,6 +847,11 @@ export class ReportServer extends Context.Service<
   {
     /** The URL of a file in the runs folder, starting the server if needed. */
     readonly urlOf: (file: string) => Effect.Effect<string | undefined>;
+    /**
+     * Whether the URLs `urlOf` gave last are on the detached report server (so `status` brings
+     * them back once it stopped), not this process's own; missing means they are.
+     */
+    readonly detached?: Effect.Effect<boolean>;
   }
 >()('screw-bugs/ReportServer') {
   static readonly layer = (
@@ -927,6 +932,8 @@ export class ReportServer extends Context.Service<
 
         /** Whether the watch over the detached server's port runs; it starts with its first URL. */
         let watching = false;
+        /** Whether the last URL given is the detached server's. */
+        let onDetached = false;
 
         /**
          * Starts the detached server again whenever its port is free, so the links given keep
@@ -947,6 +954,7 @@ export class ReportServer extends Context.Service<
 
         /** Starts or finds a server; one attempt at a time, so calls at once start one. */
         const base = Effect.gen(function* () {
+          onDetached = false;
           if (preferred !== undefined) return Option.some(preferred);
           if (Option.isSome(launcher)) {
             const detached = yield* detachedServer(root, launcher.value, options);
@@ -955,6 +963,7 @@ export class ReportServer extends Context.Service<
                 watching = true;
                 yield* watch(launcher.value, detached.port, detached.secret);
               }
+              onDetached = true;
               return Option.some(detached.base);
             }
           }
@@ -980,6 +989,7 @@ export class ReportServer extends Context.Service<
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
         return {
+          detached: Effect.sync(() => onDetached),
           urlOf: (file: string) =>
             base.pipe(
               Effect.map(

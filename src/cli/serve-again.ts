@@ -96,8 +96,12 @@ export const ServeAgain = Effect.gen(function* () {
   return {
     /** The command for `jobId`. */
     command: (jobId: string) => serveAgainCommand(invocation, jobId, windows),
-    /** The line for `jobId`. */
-    line: (jobId: string) => serveAgainLine(serveAgainCommand(invocation, jobId, windows)),
+    /**
+     * The line for `jobId`. `foreground`: the links are not on the detached server (by default:
+     * on Windows and in CI, where there is none), so the command is `report --serve`.
+     */
+    line: (jobId: string, foreground: boolean = windows) =>
+      serveAgainLine(serveAgainCommand(invocation, jobId, foreground)),
     /**
      * The MCP server's instructions' sentence, or undefined when reports are not served
      * (`SCREW_BUGS_SERVE=0`).
