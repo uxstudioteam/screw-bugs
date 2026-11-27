@@ -434,7 +434,7 @@ All code must:
   command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
   detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
-  command gives paths) and stops after `IDLE_TIMEOUT` (30 minutes) without a request; an MCP server
+  command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; an MCP server
   reuses it and takes the port over when it stops. The command waits for it at most `LINK_WAIT`
   (2 s) in all, then gives the path. Paths only, starting nothing, with `SCREW_BUGS_SERVE=0`, in CI
   (`CI=true`) and on Windows (no secret, so it could never be reused). `report --serve` and

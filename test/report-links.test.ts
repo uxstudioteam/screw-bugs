@@ -117,12 +117,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     Effect.gen(function* () {
       const timer = yield* makeIdleTimer(IDLE_TIMEOUT);
       const idle = yield* Effect.forkChild(timer.idle);
-      yield* TestClock.adjust(Duration.minutes(20));
+      const twoThirds = Duration.times(IDLE_TIMEOUT, 2 / 3);
+      yield* TestClock.adjust(twoThirds);
       yield* timer.touch;
-      yield* TestClock.adjust(Duration.minutes(20));
-      // 40 minutes in, but only 20 since the last request.
+      yield* TestClock.adjust(twoThirds);
+      // Past IDLE_TIMEOUT in all, but only two thirds of it since the last request.
       expect(idle.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust(Duration.minutes(10));
+      yield* TestClock.adjust(Duration.times(IDLE_TIMEOUT, 1 / 3));
       expect(Exit.isSuccess(yield* Fiber.await(idle))).toBe(true);
     }),
   );
@@ -142,9 +143,10 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(page).toBe('<title>report</title>');
       expect(yield* answers(runs, port)).toBe(true);
       // Each request (the identity check too) restarts the idle time.
-      yield* TestClock.adjust(Duration.minutes(29));
+      const almost = Duration.subtract(IDLE_TIMEOUT, Duration.minutes(1));
+      yield* TestClock.adjust(almost);
       expect(yield* fetchText(url)).toBe('<title>report</title>');
-      yield* TestClock.adjust(Duration.minutes(29));
+      yield* TestClock.adjust(almost);
       expect(served.pollUnsafe()).toBeUndefined();
       yield* TestClock.adjust(Duration.minutes(2));
       expect(yield* Fiber.join(served)).toBe(true);
