@@ -187,6 +187,18 @@ describe('asset base URL', () => {
     );
   });
 
+  it("leaves out the link button's warning that a link to a moment opens only where it is served", () => {
+    const plain = pages();
+    const hosted = pages({ assetBaseUrl });
+    for (const page of [plain.report, plain.walkthrough]) {
+      expect(page.match(/class="link"\s+data-local/g)).toHaveLength(1);
+    }
+    for (const page of [hosted.report, hosted.walkthrough]) {
+      expect(page).toContain('class="link"');
+      expect(page).not.toMatch(/class="link"\s+data-local/);
+    }
+  });
+
   it('links every file of the run under it, and the other page relatively', () => {
     const hosted = pages({ assetBaseUrl });
     for (const page of [hosted.report, hosted.walkthrough]) {
