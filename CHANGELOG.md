@@ -37,6 +37,8 @@ All notable changes to screw-bugs are listed here. The format follows
   does: the cursor, click ripples, typing rings and action labels, with a "Cursor" switch beside
   "Skip inactive" (remembered as one setting with the walkthrough's). On a phone the controls wrap
   onto a second row when the switch shows. Both pages share the overlay's code (`overlay.ts`).
+- The walkthrough's big play button only plays the video, in place; it no longer opens the page
+  in fullscreen on a wide screen. A click on the video itself still does.
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address
   (one inside iframes). Before, the video went blank there with the address unchanged and the

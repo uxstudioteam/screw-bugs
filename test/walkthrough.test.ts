@@ -581,12 +581,12 @@ describe('walkthrough', () => {
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");
   });
 
-  it('lays the video out large when it is clicked on a wide screen, then plays and pauses it', () => {
+  it('lays the video out large when it is clicked on a wide screen, then plays and pauses it; the big play button only plays', () => {
     expect(WALKTHROUGH_SCRIPT).toContain('expand:true,');
     expect(WALKTHROUGH_SCRIPT).toContain(
       "v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});",
     );
-    expect(WALKTHROUGH_SCRIPT).toContain("big.addEventListener('click',()=>{grow();v.play()");
+    expect(WALKTHROUGH_SCRIPT).toContain("big.addEventListener('click',()=>{v.play()");
     // Only by the screen's width: a phone without fullscreen keeps its script on a click.
     expect(WALKTHROUGH_SCRIPT).toContain('const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||');
     expect(page).toMatch(/\.screen video \{[^}]*cursor: pointer;/);
