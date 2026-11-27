@@ -873,9 +873,27 @@ layer(platform)('MCP server', (it) => {
           'http://127.0.0.1:4321/job-1/live.html\n' +
           againFor('job-1'),
       );
+      // Served by this process (not the detached server): `report --serve` cannot serve a running
+      // run, so no line for live.html alone.
+      expect(yield* reply({ ...reportServer, detached: Effect.succeed(false) })).not.toContain(
+        "If a link doesn't open",
+      );
       const noUrl = yield* reply({ urlOf: () => Effect.succeed(undefined) });
       expect(noUrl.split('\n')[0]).toContain('in live.html (the path below).');
       expect(noUrl.split('\n').at(-1)).toBe('/p/.screw-bugs/runs/job-1/live.html');
+    }),
+  );
+
+  it.effect('links served by the MCP process itself are served again with report --serve', () =>
+    Effect.gen(function* () {
+      const request = yield* connect(ops, { ...reportServer, detached: Effect.succeed(false) });
+      const status = text(
+        yield* request('tools/call', { name: 'run_status', arguments: { jobId: 'job-1' } }),
+      );
+      expect(status.split('\n').at(-1)).toBe(
+        "If a link doesn't open, run `npx -y screw-bugs@latest report job-1 --serve`: it serves " +
+          'the run again and prints its links.',
+      );
     }),
   );
 

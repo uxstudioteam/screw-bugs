@@ -197,8 +197,12 @@ All code must:
   status <job-id>`, which starts the detached report server again on the stable port, so the
   links given there work again, returns at once and prints the run's links (a link an MCP server
   gave on another port, because something else held the stable one, never comes back: the agent
-  uses the one printed). On Windows and in CI (no detached server) it is `<invocation> report
-  <job-id> --serve`. The invocation is the one for how this copy was installed
+  uses the one printed). When the links are not on the detached server (`ReportServer.detached`:
+  the MCP server serves them itself, in CI, on Windows, or because something else holds the
+  stable port) it is `<invocation> report <job-id> --serve`, which serves on the stable port or a
+  free one; that cannot serve a run still going, so a reply whose only URL is such a run's
+  `live.html` has no line. The instructions' sentence uses `report --serve` on Windows and in
+  CI. The invocation is the one for how this copy was installed
   (`npx -y screw-bugs@<channel>` for npx or when unsure, `screw-bugs` when global, `npx`,
   `pnpm exec`, `yarn` or `bunx` then `screw-bugs` for a project dependency,
   `node <checkout>/bin/screw-bugs.js` for a git checkout). No such line when every page is a

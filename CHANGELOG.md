@@ -53,8 +53,9 @@ All notable changes to screw-bugs are listed here. The format follows
   the output of `run`, `status`, `report`, `walkthrough` and `findings` (`--json`: `serveAgain`),
   such as ``If a link doesn't open, run `npx -y screw-bugs@latest status <job-id>`: it serves
   the run again and prints its links.`` The command matches how screw-bugs is installed; it starts
-  the report server again on the same port, so the same links work (`report <job-id> --serve` on
-  Windows and in CI). The MCP server's instructions say this too, so agents
+  the report server again on the same port, so the same links work (`report <job-id> --serve`
+  where the MCP server serves the links itself: on Windows, in CI, or when another program holds
+  the project's port). The MCP server's instructions say this too, so agents
   run it instead of starting a file server of their own.
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address

@@ -363,6 +363,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         expect(yield* server.urlOf(report)).toBe(`${base}/job-1/report.html`);
         expect(yield* server.urlOf(walkthrough)).toBe(`${base}/job-1/walkthrough.html`);
         expect(launcher.launched).toEqual([runs]);
+        expect(yield* server.detached!).toBe(true);
         // The MCP server stops or restarts: its links keep working.
         yield* Scope.close(mcp, Exit.void);
         expect(yield* fetchText(`${base}/job-1/report.html`)).toBe('<title>report</title>');
@@ -421,6 +422,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         });
         const url = yield* server.urlOf(report);
         expect(url).toBeDefined();
+        expect(yield* server.detached!).toBe(false);
         expect(yield* fetchText(url!)).toBe('<title>report</title>');
         yield* Scope.close(mcp, Exit.void);
         // Its server ended with it.

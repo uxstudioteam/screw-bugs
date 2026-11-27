@@ -578,6 +578,15 @@ export const makeMcpServer = Effect.gen(function* () {
                 ),
               ),
         });
+  /**
+   * Whether the links just given are not on the detached report server (it serves in this process:
+   * in CI, on Windows, or the stable port is someone else's), so serving them again needs
+   * `report --serve`.
+   */
+  const foregroundLinks = Option.match(reportServer, {
+    onNone: () => Effect.succeed(false),
+    onSome: (server) => Effect.map(server.detached ?? Effect.succeed(true), (on) => !on),
+  });
   /** The report's link, then the walkthrough's, and how the walkthrough is given. */
   const reportLinks = (paths: {
     readonly reportPath: string | undefined;
@@ -647,16 +656,20 @@ export const makeMcpServer = Effect.gen(function* () {
     },
     ({ jobId, waitSeconds }) =>
       run(
-        ops
-          .runStatus(jobId, { waitSeconds })
-          .pipe(
-            Effect.flatMap((status) =>
-              Effect.all({ report: reportLinks(status), live: pageLink(status.livePath) }).pipe(
-                Effect.map(({ report, live }) => ({ ...status, report, live })),
-              ),
+        ops.runStatus(jobId, { waitSeconds }).pipe(
+          Effect.flatMap((status) =>
+            Effect.all({ report: reportLinks(status), live: pageLink(status.livePath) }).pipe(
+              Effect.bind('foreground', () => foregroundLinks),
+              Effect.map(({ report, live, foreground }) => ({
+                ...status,
+                report,
+                live,
+                foreground,
+              })),
             ),
           ),
-        ({ ledger, judged, runDir, report, live, evidence, evidencePath }) =>
+        ),
+        ({ ledger, judged, runDir, report, live, evidence, evidencePath, foreground }) =>
           reply(formatStatus(judged, evidence, report.walkthrough, live?.kind), [
             runDir,
             path.join(runDir, LEDGER_FILE),
@@ -671,8 +684,11 @@ export const makeMcpServer = Effect.gen(function* () {
             ...report.links,
             // While the run is going: the page to follow it on.
             ...(live ? [live.link] : []),
-            // How to bring the links back when they stop answering.
-            ...(report.anyUrl || live?.kind === 'url' ? [serveAgain.line(ledger.jobId)] : []),
+            // How to bring the links back when they stop answering. `report --serve` (links not
+            // on the detached server) cannot serve a running run, so none for live.html alone.
+            ...(report.anyUrl || (live?.kind === 'url' && !foreground)
+              ? [serveAgain.line(ledger.jobId, foreground)]
+              : []),
           ]),
       ),
   );
@@ -690,15 +706,17 @@ export const makeMcpServer = Effect.gen(function* () {
           .submitFindings(jobId, findings)
           .pipe(
             Effect.flatMap((result) =>
-              reportLinks(result).pipe(Effect.map((report) => ({ result, report }))),
+              Effect.all({ report: reportLinks(result), foreground: foregroundLinks }).pipe(
+                Effect.map(({ report, foreground }) => ({ result, report, foreground })),
+              ),
             ),
           ),
-        ({ result, report }) =>
+        ({ result, report, foreground }) =>
           reply(formatFindings(result, report.walkthrough), [
             result.path,
             ...report.links,
             ...result.annotated,
-            ...(report.anyUrl ? [serveAgain.line(result.jobId)] : []),
+            ...(report.anyUrl ? [serveAgain.line(result.jobId, foreground)] : []),
           ]),
       ),
   );

@@ -1050,8 +1050,9 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   folder: it starts the report server again on the same port, so the same links work again, and
   prints the run's links (use those when a link was on another port). The command matches how
   screw-bugs is installed (`screw-bugs status …` when installed globally,
-  `pnpm exec screw-bugs status …` as a pnpm dependency, and so on); on Windows and in CI it is
-  `report <job-id> --serve`. The MCP server's instructions tell agents this too, so they do not
+  `pnpm exec screw-bugs status …` as a pnpm dependency, and so on). When the MCP server serves the
+  links itself (on Windows, in CI, or when another program holds the project's port), it is
+  `report <job-id> --serve` instead, which serves the run on a free port if it has to. The MCP server's instructions tell agents this too, so they do not
   start a file server of their own.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
