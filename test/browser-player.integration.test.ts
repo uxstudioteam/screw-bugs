@@ -752,8 +752,9 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.still.t).toBeCloseTo(2, 1);
         expect(result.moved).toMatchObject({ paused: true, title: 'Third' });
         expect(result.linked.hash).toBe('#t=0.75&s=2');
+        // A local page warns that the link opens only here (a file: on this computer).
         expect(result.linked.said).toMatch(
-          /^(Link to 0:00 copied|Copy the link from the address bar)$/,
+          /^(Link to 0:00 copied\.|Copy the link from the address bar\.) It opens only on this computer\.$/,
         );
         expect(result.walked).toMatchObject({ paused: true, big: true, step: '1.3', session: '1' });
         expect(result.plain.t).toBeLessThan(0.2);

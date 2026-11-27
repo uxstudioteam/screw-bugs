@@ -22,7 +22,9 @@ All notable changes to screw-bugs are listed here. The format follows
 - Links to a moment of a run: `report.html#t=12.5` (and `walkthrough.html#t=12.5`; `&s=2` for a
   session other than the first) opens the player at that time, paused, with the case (or step)
   playing then marked. A link button beside fullscreen puts the moment shown in the address bar
-  and copies that link, to share.
+  and copies that link, to share. On a local page (not one Cloud hosts) it warns that the link
+  opens only on this computer, or only on devices that reach the report server while it runs, and
+  points to Share to put the run on Screw Bugs Cloud for others.
 
 ### Changed
 

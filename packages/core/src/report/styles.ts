@@ -238,6 +238,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 /* What copying the link did, in a bubble over the button; nothing shows while it is empty. */
 .link-said { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
 .link-said:empty { display: none; }
+.link-said.warn { width: max-content; max-width: min(300px, calc(100vw - 32px)); white-space: normal; line-height: 1.35; padding: 8px 12px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */

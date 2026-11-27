@@ -1126,6 +1126,7 @@ const playerBlock = (
       sessions: playable,
       progress: false,
       label: 'Seek in the recording; each segment is a case',
+      local: !hosted,
       marks: (session, length) =>
         views
           .flatMap((view) => {

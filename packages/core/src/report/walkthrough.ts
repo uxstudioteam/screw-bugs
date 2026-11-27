@@ -766,6 +766,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
           sessions: playable,
           progress: true,
           label: 'Seek in the recording',
+          local: options?.assetBaseUrl === undefined,
           marks: (session, length) =>
             idle
               .filter((g) => g.session === session)

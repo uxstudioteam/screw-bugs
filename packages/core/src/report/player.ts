@@ -245,6 +245,11 @@ export const controlsBlock = (options: {
   readonly progress: boolean;
   readonly toggles: Value;
   readonly label: string;
+  /**
+   * Whether the page is a local one (not hosted, as Cloud hosts its own): a link to a moment of it
+   * opens only where it is served, which the link button says when it copies one.
+   */
+  readonly local: boolean;
 }) => {
   const { prefix, bundle, sessions, marks, progress, toggles } = options;
   const first = sessions[0];
@@ -295,6 +300,7 @@ export const controlsBlock = (options: {
         ><button
           type="button"
           class="link"
+          ${options.local ? html`data-local` : ''}
           aria-label="Copy a link to this moment"
           title="Copy a link to this moment"
         >
@@ -346,7 +352,11 @@ export const share = (ms: number, of: number | undefined) =>
  * changed address does the same; the page's `jump(session, seconds)` hook, where it has one, does
  * the seeking. The link button under the video (`.link`) puts such a link to the time shown in
  * the address bar and copies it (the Clipboard API in a secure context, else the browser's copy
- * command; when neither copies, it says to copy the link from the address bar). Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
+ * command; when neither copies, it says to copy the link from the address bar). On a local page
+ * (`data-local`, every page not hosted) it also warns that the link opens only where the page is
+ * served (only on this computer for a file or a loopback address, else only on devices that reach
+ * its host while its report server runs), and, where the Share button shows, to share the run on
+ * Screw Bugs Cloud for others. Plain ES2020; no backslashes, so it reads the same in the TypeScript source.
  */
 export const PLAYER_JS = `const d=document,r=d.documentElement,K='screw-bugs-theme';
 const still=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -452,9 +462,11 @@ const player=(p,o)=>{
   if(lk)lk.addEventListener('click',()=>{
     const t=v.currentTime,h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
     try{history.replaceState(history.state,'','#'+h)}catch(x){}
-    const tell=(m,ok)=>{said.textContent=m;lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok?2500:8000)};
-    const ok=()=>tell('Link to '+clock(t)+' copied',true);
-    const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar',false)};
+    const hn=location.hostname,here=location.protocol==='file:'||hn==='localhost'||hn==='[::1]'||hn.startsWith('127.'),cloud=!!d.querySelector('a.share-btn:not([hidden])');
+    const warn=lk.hasAttribute('data-local')?(here?' It opens only on this computer.':' It opens only on devices that reach '+location.host+', while its report server runs.')+(cloud?' To share it with others, use Share to put the run on Screw Bugs Cloud.':''):'';
+    const tell=(m,ok)=>{said.textContent=m+warn;said.classList.toggle('warn',!!warn);lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok&&!warn?2500:10000)};
+    const ok=()=>tell('Link to '+clock(t)+' copied.',true);
+    const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar.',false)};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
   });
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
