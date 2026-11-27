@@ -242,6 +242,7 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .link-said.warn { width: max-content; max-width: min(320px, 100%); white-space: normal; line-height: 1.35; padding: 8px 12px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
+
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
 .frame { position: relative; display: grid; overflow: hidden; text-decoration: none; container-type: inline-size; background: var(--bg-2); }
 /* A frame that opens the viewer is a button, so a screenshot never opens in a tab. */
@@ -314,4 +315,39 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
   .mk-switch, .controls { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+`;
+
+/**
+ * Fullscreen, in both pages (see below). Each page adds it after its own styles, so that it wins
+ * over the page's layout of the player at the same specificity.
+ */
+export const fullscreenStyles = /* css */ `/* Fullscreen, in both pages, is the whole page (\`.fs\`), not only the video: the top bar, the
+   video in a dark card as big as fits below where its stage starts (\`--fs-top\`, set by the
+   page's script), its address over it and the step playing now as a caption across its foot
+   (\`.fs-cap\`, with the icon of the input it gave, \`.fs-ico\`), then the controls. Each page
+   leaves out the rest of itself. On a wide screen it is \`.focus\`: the same layout in the
+   browser's window, never its whole screen (see \`PLAYER_JS\`). */
+.fs-cap, .fs-ico { display: none; }
+.fs:fullscreen { overflow: auto; }
+.fs:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
+.fs:is(:fullscreen, .focus) .fs-main { display: block; padding: 0 24px; }
+.fs:is(:fullscreen, .focus) .fs-stage { --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; max-width: none; max-height: calc(100dvh - var(--fs-top, var(--bar)) - var(--fit-gap)); margin: 0; padding: 0; background: none; }
+.fs:is(:fullscreen, .focus) .fs-stage::after { display: none; }
+.fs:is(:fullscreen, .focus) .fs-stage .player { padding: 0; background: none; }
+.fs:is(:fullscreen, .focus) .window { padding: 0 0 58px; border-radius: 12px; border-color: var(--video-edge); background: var(--video); box-shadow: none; }
+.fs:is(:fullscreen, .focus) .screen { border-radius: 0; }
+.fs:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .dots { display: none; }
+.fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+.fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
+.fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .fs-cap code { font-size: 12px; }
+.fs:is(:fullscreen, .focus) .fs-cap .fs-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
+.fs:is(:fullscreen, .focus) .fs-cap .fs-ico svg { display: block; }
+.fs:is(:fullscreen, .focus) .player.broken .fs-cap { display: none; }
+.fs:is(:fullscreen, .focus) .fs-stage .controls { width: min(810px, 100%); }
+@media (max-width: 900px) {
+  .fs:is(:fullscreen, .focus) .fs-main { padding: 0 12px; }
+  .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
+}
 `;

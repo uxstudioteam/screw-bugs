@@ -362,6 +362,110 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    "report: fullscreen lays the page out as the walkthrough's, and leaves with Escape",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 2000),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            {
+              number: 1,
+              startedAt: '2026-11-03T10:15:01.000Z',
+              video: 'video/session-1.webm',
+            },
+          ],
+          cases: [
+            caseIn('a', 'First', 1),
+            {
+              ...caseIn('b', 'Second', 1),
+              startMs: 1000,
+              endMs: 1900,
+              steps: [{ index: 0, startMs: 1000, endMs: 1900 }],
+            },
+          ],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+        interface State {
+          readonly focus: boolean;
+          readonly cases: boolean;
+          readonly controls: boolean;
+          readonly videoWidth: number;
+          readonly caption: string;
+          readonly label: string;
+          readonly title: string;
+        }
+        const state = `(() => {
+          const shown = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 };
+          const cap = document.getElementById('rp-cap');
+          return {
+            focus: document.querySelector('.rp').classList.contains('focus'),
+            cases: shown('.rp-right'),
+            controls: shown('#rp-loop') && shown('#rp-controls .play'),
+            videoWidth: Math.round(document.getElementById('rp-video').getBoundingClientRect().width),
+            caption: shown('#rp-cap') ? cap.textContent.trim() : '',
+            label: document.querySelector('#rp-controls .full').getAttribute('aria-label'),
+            title: document.querySelector('#rp-now .np-title').textContent,
+          };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({
+            viewport: { width: 1280, height: 800 },
+          });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          const before = await page.evaluate<State>(state);
+          await page.locator('#rp-controls .full').click();
+          // The step playing now is the caption under the video.
+          const focused = await until<State>(page, state, (s) => s.focus && s.caption !== '');
+          // Scrolling while the cases are hidden never picks one.
+          await page.evaluate(`window.dispatchEvent(new Event('scroll'))`);
+          await page.waitForTimeout(100);
+          const scrolled = await page.evaluate<State>(state);
+          await page.keyboard.press('Escape');
+          const left = await until<State>(page, state, (s) => !s.focus);
+          return { errors, before, focused, scrolled, left };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.before).toMatchObject({
+          focus: false,
+          cases: true,
+          caption: '',
+          label: 'Fullscreen',
+        });
+        expect(result.focused).toMatchObject({
+          cases: false,
+          controls: true,
+          caption: 'Go to https://example.test/',
+          label: 'Exit fullscreen',
+          title: 'First',
+        });
+        // As the walkthrough's: the video takes the page's width, not its column's.
+        expect(result.focused.videoWidth).toBeGreaterThan(result.before.videoWidth);
+        expect(result.scrolled.title).toBe('First');
+        expect(result.left).toMatchObject({
+          cases: true,
+          caption: '',
+          label: 'Fullscreen',
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'report: a looped case never skips past its own end',
     () =>
       Effect.gen(function* () {

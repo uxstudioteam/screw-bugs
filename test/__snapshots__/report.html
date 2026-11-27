@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-MiJQxP0oKgru9Rxg7ajPWM2AJBJzBuhxBOI5Kr/Ue4I=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-aftc+e9O4J4zXS9XVbRGbWS4vuhhwYflkULlaRLPawo=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -267,7 +267,7 @@ figure { margin: 0; }
 .novideo { margin: 0; padding: 18px 20px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--bg-2); color: var(--muted); }
 
 /* Controls: time · scrubber · length; then play, speed, a toggle and fullscreen. */
-.controls { position: relative; display: grid; gap: 10px; margin: 14px auto 0; }
+.controls { display: grid; gap: 10px; margin: 14px auto 0; }
 .line1 { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; font: var(--t-mono); color: var(--text); }
 .line1 .total { color: var(--muted); text-align: right; }
 .scrub { position: relative; height: 28px; cursor: pointer; touch-action: none; }
@@ -280,7 +280,7 @@ figure { margin: 0; }
 .seg.off { opacity: .35; }
 .seg.on { outline: 2px solid var(--accent); outline-offset: 2px; }
 .head { position: absolute; top: 4px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.line2 { display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap; }
+.line2 { display: flex; justify-content: center; align-items: center; gap: 14px; flex-wrap: wrap; }
 /* Buttons, toggle groups and switches with shadcn/ui's states (hover, focus ring, pressed),
    in the design's shapes and colors. */
 .play { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); cursor: pointer; }
@@ -305,17 +305,8 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full:hover { background: var(--subtle-hover); }
 .full .i-out, .full.out .i-full { display: none; }
 .full.out .i-out { display: block; }
-.link-box { display: inline-flex; }
-.link { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
-.link:hover { background: var(--subtle-hover); }
-.link .i-copied, .link.copied .i-link { display: none; }
-.link.copied .i-copied { display: block; }
-/* What copying the link did, in a bubble centred over the controls (the button can be anywhere
-   in a wrapped row); nothing shows while it is empty. */
-.link-said { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
-.link-said:empty { display: none; }
-.link-said.warn { width: max-content; max-width: min(320px, 100%); white-space: normal; line-height: 1.35; padding: 8px 12px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
+
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
 .frame { position: relative; display: grid; overflow: hidden; text-decoration: none; container-type: inline-size; background: var(--bg-2); }
@@ -707,7 +698,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .after { margin-top: 48px; padding-inline: 0; }
   /* The controls on one row, at the phone design's sizes. */
   .rp .line2 { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
-  .rp .play, .rp .full, .rp .link { width: 32px; height: 32px; }
+  .rp .play, .rp .full { width: 32px; height: 32px; }
   .rp .speed button { min-width: 34px; height: 26px; }
   .rp .toggle { gap: 6px; }
   .rp .toggle .knob { width: 30px; height: 18px; }
@@ -722,6 +713,40 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
    not run across the whole window; narrower windows give them all of their width. */
 @media (min-width: 641px) and (max-width: 900px) {
   .rp-right { max-width: 440px; margin: 0 auto; }
+}
+/* Fullscreen (see the shared `.fs` styles) is the player alone: the cases, the case playing now
+   and the video notes stay out, the caption under the video saying the step playing now. */
+.rp:is(:fullscreen, .focus) :is(.rp-right, .nowplaying, .video-notes) { display: none !important; }
+.rp:is(:fullscreen, .focus) .rp-left { position: static; padding: 0; border: 0; background: none; }
+.rp-sticky { --fs-top: var(--rp-top); }
+/* Fullscreen, in both pages, is the whole page (`.fs`), not only the video: the top bar, the
+   video in a dark card as big as fits below where its stage starts (`--fs-top`, set by the
+   page's script), its address over it and the step playing now as a caption across its foot
+   (`.fs-cap`, with the icon of the input it gave, `.fs-ico`), then the controls. Each page
+   leaves out the rest of itself. On a wide screen it is `.focus`: the same layout in the
+   browser's window, never its whole screen (see `PLAYER_JS`). */
+.fs-cap, .fs-ico { display: none; }
+.fs:fullscreen { overflow: auto; }
+.fs:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
+.fs:is(:fullscreen, .focus) .fs-main { display: block; padding: 0 24px; }
+.fs:is(:fullscreen, .focus) .fs-stage { --fit-gap: 20px; --win-cap: 100cqw; --win-h: 60px; --win-w: 2px; --player-pad: 0px; --player-cap: none; position: static; width: 100%; max-width: none; max-height: calc(100dvh - var(--fs-top, var(--bar)) - var(--fit-gap)); margin: 0; padding: 0; background: none; }
+.fs:is(:fullscreen, .focus) .fs-stage::after { display: none; }
+.fs:is(:fullscreen, .focus) .fs-stage .player { padding: 0; background: none; }
+.fs:is(:fullscreen, .focus) .window { padding: 0 0 58px; border-radius: 12px; border-color: var(--video-edge); background: var(--video); box-shadow: none; }
+.fs:is(:fullscreen, .focus) .screen { border-radius: 0; }
+.fs:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .dots { display: none; }
+.fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+.fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
+.fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .fs-cap code { font-size: 12px; }
+.fs:is(:fullscreen, .focus) .fs-cap .fs-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
+.fs:is(:fullscreen, .focus) .fs-cap .fs-ico svg { display: block; }
+.fs:is(:fullscreen, .focus) .player.broken .fs-cap { display: none; }
+.fs:is(:fullscreen, .focus) .fs-stage .controls { width: min(810px, 100%); }
+@media (max-width: 900px) {
+  .fs:is(:fullscreen, .focus) .fs-main { padding: 0 12px; }
+  .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
 }
 
         </style>
@@ -758,6 +783,7 @@ const chrome=()=>{
   });
 };
 const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};
+const caption=(c,x)=>{if(!c)return;c.replaceChildren(...(x?[...x.childNodes].filter(n=>!(n instanceof Element&&n.classList.contains('wt-state'))).map(n=>n.cloneNode(true)):[]));c.hidden=!x};
 const player=(p,o)=>{
   const v=d.getElementById(p+'-video'),fig=v.closest('.player'),note=d.getElementById(p+'-unloaded'),c=d.getElementById(p+'-controls'),url=d.getElementById(p+'-url');
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
@@ -822,30 +848,15 @@ const player=(p,o)=>{
   });
   const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
   const api=!!(d.fullscreenEnabled&&screen.requestFullscreen),inPage=()=>!!o.inPage&&(o.inPage()||!api);
-  const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()};
+  const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');if(o.mode)o.mode(f);update()};
   let back=0;const focus=on=>{if(on)back=scrollY;screen.classList.toggle('focus',on);scrollTo({top:on?0:back,behavior:'auto'});mark()};
   const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
   d.addEventListener('fullscreenchange',mark);
   d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
-  const first=order[0],sec=t=>String(Math.round(t*100)/100);
-  const wanted=()=>{const q=new URLSearchParams(location.hash.slice(1)),a=q.get('t'),t=Number(a),s=q.get('s')||first;return a!==null&&a.trim()!==''&&isFinite(t)&&t>=0&&srcs.has(s)?{s,t}:null};
-  const jump=()=>{const w=wanted();if(!w)return false;v.pause();if(o.jump)o.jump(w.s,w.t);else load(w.s,w.t,false);return true};
-  addEventListener('hashchange',jump);
-  const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
-  if(lk)lk.addEventListener('click',()=>{
-    const t=v.currentTime,h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
-    try{history.replaceState(history.state,'','#'+h)}catch(x){}
-    const hn=location.hostname,here=location.protocol==='file:'||hn==='localhost'||hn==='[::1]'||hn.startsWith('127.'),cloud=!!d.querySelector('a.share-btn:not([hidden])');
-    const warn=lk.hasAttribute('data-local')?(here?' It opens only on this computer.':' It opens only on devices that reach '+location.host+', while its report server runs.')+(cloud?' To share it with others, use Share to put the run on Screw Bugs Cloud.':''):'';
-    const tell=(m,ok)=>{said.textContent=m+warn;said.classList.toggle('warn',!!warn);lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok&&!warn?2500:10000)};
-    const ok=()=>tell('Link to '+clock(t)+' copied.',true);
-    const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar.',false)};
-    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
-  });
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
-  return {v,load,none,playing,update,len,jump,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
+  return {v,load,none,playing,update,len,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
 
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
@@ -858,7 +869,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,lastT=0,P=null,sr=0,fs=null,said=null;
+  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-caps')||{}).content||{children:[]}).children];
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -873,7 +885,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
     const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
-  const toCard=(c,now)=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
+  const toCard=c=>{if(fs)return;lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
     if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
@@ -882,7 +894,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   };
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const onScroll=()=>{
-    if(pin||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
+    if(fs||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
     const L=line();let pick=vis[0];for(const c of vis){if(c.getBoundingClientRect().top<=L)pick=c}
     const last=vis[vis.length-1];if(innerHeight+scrollY>=r.scrollHeight-2&&last.getBoundingClientRect().bottom<=innerHeight)pick=last;
     if(pick!==cur)setCurrent(pick,true,false);
@@ -893,8 +905,10 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
-    broken:paintNow,fine:paintNow,
+    broken:paintNow,fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
+    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}requestAnimationFrame(fit)},
     tick:t=>{
+      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
@@ -903,7 +917,6 @@ d.addEventListener('DOMContentLoaded',()=>{
       lastT=t;
     },
     seek:t=>{lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
-    jump:(s,t)=>{const c=caseAt(s,t);pin=true;if(c){setCurrent(c,false,false);toCard(c,true)}lastT=t;P.load(s,t,false)},
     ended:()=>{
       if(!cur)return false;
       if(loop&&timed(cur)&&cur.dataset.s===P.cur()){P.load(P.cur(),span(cur)[0],true);return true}
@@ -948,11 +961,9 @@ d.addEventListener('DOMContentLoaded',()=>{
   });
   const first=cards.find(c=>timed(c)&&(!P||P.has(c.dataset.s)))||cards[0];
   if(first){setCurrent(first,false,false);if(timed(first))lastT=span(first)[0]}
-  if(P)P.jump();
-  ['wheel','touchstart','keydown','pointerdown'].forEach(n=>addEventListener(n,()=>{pin=false},{passive:true,capture:true}));
 });
 })();</script>
-        <div class="rp device-desktop" style="--ar:1.6 / 1;--arw:1.6">
+        <div class="rp fs device-desktop" style="--ar:1.6 / 1;--arw:1.6">
           <header class="menubar with-mid solid lean">
     <a class="brand capsule" href="https://screwbugs.dev" target="_blank" rel="noopener noreferrer"
       ><picture class="bug bug-light"
@@ -990,9 +1001,9 @@ d.addEventListener('DOMContentLoaded',()=>{
     ><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></svg><span class="share-word">Share</span></a
   ></nav>
   </header>
-          <main class="rp-main">
+          <main class="rp-main fs-main">
             <div class="rp-left">
-              <div class="rp-sticky">
+              <div class="rp-sticky fs-stage">
                 <p class="novideo" role="note">
         <strong>This run has no video</strong>, so its cases cannot be played. Their results and
         screenshots are all here.

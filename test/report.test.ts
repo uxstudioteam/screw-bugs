@@ -1024,6 +1024,34 @@ describe('investigation report', () => {
     expect(busy).not.toContain('id="rp-skip"');
   });
 
+  it('goes fullscreen as the walkthrough does: the whole page, the step playing now under the video', () => {
+    // The page, not only the video, with the walkthrough's layout (the shared \`.fs\` styles).
+    expect(page).toContain('<div class="rp fs device-desktop"');
+    expect(page).toContain('<main class="rp-main fs-main">');
+    expect(page).toContain('<div class="rp-sticky fs-stage">');
+    expect(REPORT_SCRIPT).toContain("full:d.querySelector('.rp'),");
+    expect(page).toContain('.fs:is(:fullscreen, .focus) .fs-main { display: block;');
+    expect(page.indexOf('.fs-cap, .fs-ico { display: none; }')).toBeGreaterThan(
+      page.indexOf('.rp-sticky .controls { width: 100%; }'),
+    );
+    // On a wide screen in the browser's window, as the walkthrough's.
+    expect(REPORT_SCRIPT).toContain("inPage:()=>matchMedia('(min-width: 901px)').matches,");
+    expect(WALKTHROUGH_SCRIPT).toContain("inPage:()=>matchMedia('(min-width: 901px)').matches,");
+    // The cases and the case playing now stay out; the controls (Loop case, Skip inactive) stay.
+    expect(page).toContain(
+      '.rp:is(:fullscreen, .focus) :is(.rp-right, .nowplaying, .video-notes) { display: none !important; }',
+    );
+    // The caption is in the window, filled from the steps the run did, checks left out.
+    expect(page).toMatch(/<div class="screen">[\s\S]*<p class="fs-cap" id="rp-cap" hidden><\/p>/);
+    const caps = /<template id="rp-caps"\s*>([\s\S]*?)<\/template\s*>/.exec(page)?.[1] ?? '';
+    expect(caps).toMatch(/<span\s+data-s="1"\s+data-t="[\d.]+"/);
+    expect(caps).not.toMatch(/>Expect /);
+    expect(REPORT_SCRIPT).toContain('if(a!==said){said=a;caption(cap,a)}');
+    // Scrolling never picks a case while fullscreen hides them; leaving shows the case playing.
+    expect(REPORT_SCRIPT).toContain('if(fs||Date.now()<lock)return;');
+    expect(REPORT_SCRIPT).toContain('if(cur&&cur!==was.c)toCard(cur)');
+  });
+
   it('puts what was not tested next to the counts, and never says all passed then', () => {
     const allPassed: CaseLedger = {
       ...recorded,

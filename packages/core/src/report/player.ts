@@ -1,12 +1,16 @@
-import type { ReportBundle } from '../schema/index.js';
+import type { ReportBundle, Step } from '../schema/index.js';
 import type { Assets } from './assets.js';
-import { html, icon, safeRelative, type Value } from './markup.js';
+import type { IconName } from './icons.js';
+import { html, icon, safeRelative, textParts, type Value } from './markup.js';
 import { THEME_BUTTON_JS } from './menu-bar.js';
 import {
+  type CaseView,
   displayUrl,
   formatClock,
   fragmentSeconds,
   sessionLength,
+  stepParts,
+  type StepView,
   type Reload,
   type UrlPoint,
 } from './view.js';
@@ -207,6 +211,68 @@ export const playerWindow = (options: {
   </figure>`;
 };
 
+/**
+ * The input a step gives the page, as an icon by its words in the fullscreen caption: a left
+ * click, a pointer moved over something, typing, a key or the mouse wheel. Steps that only look
+ * or wait have none.
+ */
+const stepIcon: Partial<Record<Step['action'], IconName>> = {
+  click: 'mouse-left',
+  hover: 'mouse-pointer-2',
+  fill: 'text-cursor',
+  press: 'keyboard',
+  scroll: 'mouse',
+};
+
+/** A step's icon for the fullscreen caption (`.fs-ico`, shown only there), or nothing. */
+export const captionIcon = (step: Step) => {
+  const kind = stepIcon[step.action];
+  return kind ? html`<span class="fs-ico">${icon(kind, { size: 20 })}</span>` : '';
+};
+
+/** Steps that only check the page: left out of the walkthrough's script and of the caption. */
+const checks: ReadonlySet<Step['action']> = new Set([
+  'expectText',
+  'expectNoText',
+  'expectUrl',
+  'expectLink',
+]);
+
+/**
+ * The steps the walkthrough lists and the fullscreen caption names: what the run did. A case a
+ * check decided says why in its own place instead.
+ */
+export const scriptSteps = (view: CaseView): ReadonlyArray<StepView> =>
+  view.steps.filter((s) => !checks.has(s.step.action));
+
+/**
+ * For a page whose rows do not already say each step (the report's), the fullscreen caption of
+ * every step the run did that has a time on a video here, as a template the script reads
+ * (`<prefix>-caps`): its icon and words, by its session and time.
+ */
+export const captionSteps = (
+  prefix: string,
+  views: ReadonlyArray<CaseView>,
+  sessions: ReadonlyMap<number, string>,
+) =>
+  html`<template id="${`${prefix}-caps`}"
+    >${views.flatMap((view) => {
+      const session = view.entry.session ?? 1;
+      if (!sessions.has(session)) return [];
+      return scriptSteps(view).flatMap((step) =>
+        step.timing === undefined
+          ? []
+          : [
+              html`<span
+                data-s="${String(session)}"
+                data-t="${fragmentSeconds(step.timing.startMs)}"
+                >${captionIcon(step.step)}${textParts(stepParts(step.step))}</span
+              >`,
+            ],
+      );
+    })}</template
+  >`;
+
 /* Lucide's play and pause, filled, like the design's; one shows at a time (`.playing`). */
 const playIcons = html`${icon('play', { size: 16, filled: true, className: 'i-play' })}${icon(
   'pause',
@@ -329,7 +395,8 @@ export const share = (ms: number, of: number | undefined) =>
  * of the element `full` names; where `inPage()` says so, or the browser has no fullscreen, that
  * element gets the class `focus` instead, the page laying itself out as fullscreen would without
  * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
- * while it is), the space bar, a click on the video (plays or pauses it, as the play button does;
+ * while it is, and `mode` hears whenever it is entered or left), the space bar, a click on the
+ * video (plays or pauses it, as the play button does;
  * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
  * video or its big play button first lays it out that way and plays),
  * the URL field (the last address recorded by the time shown; while the time shown is in a reload
@@ -383,6 +450,7 @@ const chrome=()=>{
   });
 };
 const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};
+const caption=(c,x)=>{if(!c)return;c.replaceChildren(...(x?[...x.childNodes].filter(n=>!(n instanceof Element&&n.classList.contains('wt-state'))).map(n=>n.cloneNode(true)):[]));c.hidden=!x};
 const player=(p,o)=>{
   const v=d.getElementById(p+'-video'),fig=v.closest('.player'),note=d.getElementById(p+'-unloaded'),c=d.getElementById(p+'-controls'),url=d.getElementById(p+'-url');
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
@@ -447,7 +515,7 @@ const player=(p,o)=>{
   });
   const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
   const api=!!(d.fullscreenEnabled&&screen.requestFullscreen),inPage=()=>!!o.inPage&&(o.inPage()||!api);
-  const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');update()};
+  const mark=()=>{const f=d.fullscreenElement===screen||screen.classList.contains('focus');full.classList.toggle('out',f);full.setAttribute('aria-label',f?'Exit fullscreen':'Fullscreen');if(o.mode)o.mode(f);update()};
   let back=0;const focus=on=>{if(on)back=scrollY;screen.classList.toggle('focus',on);scrollTo({top:on?0:back,behavior:'auto'});mark()};
   const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;

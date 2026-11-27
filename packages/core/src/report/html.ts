@@ -15,6 +15,7 @@ import {
   webFonts,
 } from './markup.js';
 import {
+  captionSteps,
   controlsBlock,
   type Playable,
   PLAYER_JS,
@@ -29,7 +30,7 @@ import { renderLivePage } from './live.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, evidenceShot, viewerShot } from './shots.js';
-import { styles } from './styles.js';
+import { fullscreenStyles, styles } from './styles.js';
 import {
   cardShots,
   type CaseShot,
@@ -108,7 +109,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0,fs=null,said=null;
+  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-caps')||{}).content||{children:[]}).children];
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -123,7 +125,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
     const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
-  const toCard=(c,now)=>{lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
+  const toCard=(c,now)=>{if(fs)return;lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
     if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
@@ -132,7 +134,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   };
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const onScroll=()=>{
-    if(pin||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
+    if(fs||pin||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
     const L=line();let pick=vis[0];for(const c of vis){if(c.getBoundingClientRect().top<=L)pick=c}
     const last=vis[vis.length-1];if(innerHeight+scrollY>=r.scrollHeight-2&&last.getBoundingClientRect().bottom<=innerHeight)pick=last;
     if(pick!==cur)setCurrent(pick,true,false);
@@ -143,8 +145,10 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
-    broken:paintNow,fine:paintNow,
+    broken:paintNow,fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
+    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}requestAnimationFrame(fit)},
     tick:t=>{
+      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
@@ -553,6 +557,11 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 @media (min-width: 641px) and (max-width: 900px) {
   .rp-right { max-width: 440px; margin: 0 auto; }
 }
+/* Fullscreen (see the shared \`.fs\` styles) is the player alone: the cases, the case playing now
+   and the video notes stay out, the caption under the video saying the step playing now. */
+.rp:is(:fullscreen, .focus) :is(.rp-right, .nowplaying, .video-notes) { display: none !important; }
+.rp:is(:fullscreen, .focus) .rp-left { position: static; padding: 0; border: 0; background: none; }
+.rp-sticky { --fs-top: var(--rp-top); }
 `;
 
 const caseAnchor = (id: string) => `case-${id}`;
@@ -1120,6 +1129,8 @@ const playerBlock = (
       reloads: reloads(bundle, views),
       none: html`<strong>This case has no video</strong>, so it cannot be played. Its result and
         screenshots are in its card.`,
+      // The step playing now, under the video in fullscreen; the page's script copies its words in.
+      below: html`<p class="fs-cap" id="rp-cap" hidden></p>`,
       ...(hosted ? {} : { fixPrompt: videoFixPrompt(bundle.jobId) }),
     })}
     ${controlsBlock({
@@ -1175,7 +1186,7 @@ const playerBlock = (
         ></span
       >
     </div>
-    ${notes}`;
+    ${captionSteps('rp', views, sessions)} ${notes}`;
 };
 
 const videoSummary = (bundle: ReportBundle, assets: Assets) => {
@@ -1341,16 +1352,16 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles)}
+          ${new Markup(styles + reportStyles + fullscreenStyles)}
         </style>
       </head>
       <body>
         ${scriptTag}
-        <div class="${`rp device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
+        <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
           ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, 'lean')}
-          <main class="rp-main">
+          <main class="rp-main fs-main">
             <div class="rp-left">
-              <div class="rp-sticky">
+              <div class="rp-sticky fs-stage">
                 ${playerBlock(bundle, views, spans, playable, options?.assetBaseUrl !== undefined)}
               </div>
             </div>
