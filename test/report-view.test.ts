@@ -554,6 +554,71 @@ describe('reloads on the video', () => {
     expect(reloads(bundle)).toEqual([]);
   });
 
+  it('marks a goto to the address the page is already at, as the goto every case starts with', () => {
+    // An app that stays at one address: each case after the first starts by going to the job's
+    // URL again (added), and one goes elsewhere on its own.
+    const record: JobRecord = {
+      ...job,
+      spec: {
+        ...job.spec,
+        cases: [
+          { id: 'one', title: 'One', steps: [{ action: 'click', target: { text: 'A' } }] },
+          { id: 'two', title: 'Two', steps: [{ action: 'click', target: { text: 'B' } }] },
+          {
+            id: 'three',
+            title: 'Three',
+            steps: [
+              { action: 'goto', url: '/work' },
+              { action: 'goto', url: 'https://notes.dev/work' },
+            ],
+          },
+        ],
+      },
+    };
+    const at = (
+      id: string,
+      startMs: number,
+      steps: NonNullable<CaseLedger['cases'][number]['steps']>,
+    ) => ({
+      id,
+      title: id,
+      status: 'passed' as const,
+      session: 1,
+      startMs,
+      endMs: steps.at(-1)!.endMs,
+      steps,
+      evidence: [],
+      facts: {
+        url: id === 'three' ? 'https://notes.dev/work' : 'https://notes.dev/',
+        httpErrors: [],
+      },
+    });
+    const sameUrl = reportBundleOf(record, {
+      ...ledger,
+      sessions: [{ ...ledger.sessions![0]!, videoDurationMs: 20_000 }],
+      cases: [
+        at('one', 0, [
+          { index: 0, startMs: 0, endMs: 900 },
+          { index: 1, startMs: 900, endMs: 1_200 },
+        ]),
+        at('two', 2_000, [
+          { index: 0, startMs: 2_000, endMs: 4_000 },
+          { index: 1, startMs: 4_000, endMs: 4_300 },
+        ]),
+        at('three', 5_000, [
+          { index: 1, startMs: 5_000, endMs: 5_400 },
+          { index: 2, startMs: 6_000, endMs: 6_300 },
+        ]),
+      ],
+    });
+    expect(reloads(sameUrl)).toEqual([
+      // The first case's goto has no address before it; the second's reloads the job's URL.
+      { session: 1, fromMs: 2_000, toMs: 4_000 },
+      // `/work` from the job's URL goes elsewhere; the absolute one to the same address reloads.
+      { session: 1, fromMs: 6_000, toMs: 6_000 + RELOAD_MIN_MS },
+    ]);
+  });
+
   it('never skips the time a reload is marked', () => {
     // An older run: the gap after the quick reload's step (3.5 s to 6 s) would be skipped; with
     // the reload marked until 4.5 s, what is left is too short.

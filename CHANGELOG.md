@@ -20,6 +20,14 @@ All notable changes to screw-bugs are listed here. The format follows
   Cloud: call `submitFindings(jobId, findings, { agentMayPass: true })` for Cloud's own review,
   and have its review prompt give `passed` for a case whose failure was the test's mistake.
 
+### Changed
+
+- The players' "Reloading page" address bar also shows while a goto loads the address the page
+  is already at, such as the goto every case starts with on an app that stays at one address
+  (one inside iframes). Before, the video went blank there with the address unchanged and the
+  next step's label already showing, so it looked as if that step had reloaded the page. A goto
+  to another address is still not marked: its address changes.
+
 ## [0.1.12] - 2026-11-26
 
 ### Added

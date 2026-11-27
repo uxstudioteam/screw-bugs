@@ -446,7 +446,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
-    'both players: the URL field says "Reloading page" through a reload, never through a goto',
+    'both players: the URL field says "Reloading page" through a reload, never through a first goto',
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
