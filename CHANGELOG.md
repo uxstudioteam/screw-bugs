@@ -33,6 +33,10 @@ All notable changes to screw-bugs are listed here. The format follows
   playing now as a caption under it, and the controls ("Loop case" and "Skip inactive" too); the
   cases are left out. On a wide screen it stays in the browser's window, and Escape leaves it,
   back at the case that is playing. Both pages share its styles (`fullscreenStyles`).
+- The report's player draws what the mouse and keyboard did over the video, as the walkthrough's
+  does: the cursor, click ripples, typing rings and action labels, with a "Cursor" switch beside
+  "Skip inactive" (remembered as one setting with the walkthrough's). On a phone the controls wrap
+  onto a second row when the switch shows. Both pages share the overlay's code (`overlay.ts`).
 - The players' "Reloading page" address bar also shows while a goto loads the address the page
   is already at, such as the goto every case starts with on an app that stays at one address
   (one inside iframes). Before, the video went blank there with the address unchanged and the

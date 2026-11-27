@@ -15,9 +15,9 @@ import {
   webFonts,
 } from './markup.js';
 import {
-  captionSteps,
   controlsBlock,
   type Playable,
+  playedSteps,
   PLAYER_JS,
   playableSessions,
   playerWindow,
@@ -31,6 +31,7 @@ import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, evidenceShot, viewerShot } from './shots.js';
 import { fullscreenStyles, styles } from './styles.js';
+import { cursorToggle, overlayMarkup } from './overlay.js';
 import {
   cardShots,
   type CaseShot,
@@ -96,6 +97,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * A link to a moment (`#t=`, see `PLAYER_JS`) opens the player there, paused, with the case at
  * that moment current and scrolled to at once (no smooth scroll); scrolling makes no other case
  * current, and so seeks nowhere else, until the reader scrolls, presses a key or points.
+ * Over the video it draws what the mouse and keyboard did, as the walkthrough does, with a "Cursor"
+ * switch (see `OVERLAY_JS`), from the steps' data in the `rp-steps` template, which also gives the
+ * fullscreen caption.
  * Without script: the video has its own controls and timecodes open the video at their time.
  */
 export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
@@ -110,7 +114,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0,fs=null,said=null;
-  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-caps')||{}).content||{children:[]}).children];
+  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-steps')||{}).content||{children:[]}).children];
+  const ov=d.getElementById('rp-video')?pointer('rp',{rows:caps,P:()=>P}):null;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -145,10 +150,10 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
-    broken:paintNow,fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
+    broken:()=>{paintNow();ov.fx(0,null)},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
     mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}requestAnimationFrame(fit)},
     tick:t=>{
-      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}
+      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
@@ -547,10 +552,17 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp .toggle .knob { width: 30px; height: 18px; }
   .rp .toggle .knob::after { width: 12px; height: 12px; }
   .rp .toggle[aria-pressed="true"] .knob::after { left: 15px; }
+  .rp label.toggle input { width: 30px; height: 18px; }
+  .rp label.toggle input::after { width: 12px; height: 12px; }
+  .rp label.toggle input:checked::after { left: 15px; }
 }
-/* Narrower than the phone design, the controls wrap rather than run off the screen. */
+/* Narrower than the phone design, or with the "Cursor" switch too, the controls wrap rather than
+   run off the screen. */
 @media (max-width: 379px) {
   .rp .line2 { flex-wrap: wrap; justify-content: center; gap: 8px; }
+}
+@media (max-width: 640px) {
+  .rp .line2:has(#rp-cursor-toggle:not([hidden])) { flex-wrap: wrap; justify-content: center; gap: 8px 12px; }
 }
 /* Between a small window and the two columns, the cases as wide as the player, so their lines do
    not run across the whole window; narrower windows give them all of their width. */
@@ -1131,6 +1143,7 @@ const playerBlock = (
         screenshots are in its card.`,
       // The step playing now, under the video in fullscreen; the page's script copies its words in.
       below: html`<p class="fs-cap" id="rp-cap" hidden></p>`,
+      overlay: overlayMarkup('rp'),
       ...(hosted ? {} : { fixPrompt: videoFixPrompt(bundle.jobId) }),
     })}
     ${controlsBlock({
@@ -1171,7 +1184,7 @@ const playerBlock = (
         idle.length > 0
           ? toggleButton('rp-skip', html`Skip<span class="wide"> inactive</span>`, true)
           : ''
-      }`,
+      }${cursorToggle('rp')}`,
     })}
     <div class="nowplaying" id="rp-now" aria-live="polite">
       <span class="np-st">${firstEntry ? statusIcon(firstEntry.status) : ''}</span>
@@ -1186,7 +1199,7 @@ const playerBlock = (
         ></span
       >
     </div>
-    ${captionSteps('rp', views, sessions)} ${notes}`;
+    ${playedSteps('rp', views, sessions)} ${notes}`;
 };
 
 const videoSummary = (bundle: ReportBundle, assets: Assets) => {

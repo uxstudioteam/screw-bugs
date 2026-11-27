@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-aftc+e9O4J4zXS9XVbRGbWS4vuhhwYflkULlaRLPawo=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-OJ5KFDAbS6mO+b8hHkNGn+gDSwdS/PFcOFZhnZOeJGM=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -306,6 +306,14 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .full .i-out, .full.out .i-full { display: none; }
 .full.out .i-out { display: block; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
+
+/* Over the video: the cursor, ripples, typing rings and action labels (see overlay.ts). */
+.ov-cursor, .ov-ripple, .ov-ring, .ov-act { position: absolute; pointer-events: none; }
+.ov-cursor { width: 22px; height: 22px; z-index: 4; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .5)); }
+.ov-cursor svg { display: block; }
+.ov-ripple { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--mark-step); background: rgba(47, 111, 214, .22); z-index: 3; }
+.ov-ring { border-radius: 4px; box-shadow: 0 0 0 3px var(--mark-step), 0 0 0 7px rgba(47, 111, 214, .28); z-index: 2; }
+.ov-act { z-index: 5; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.45 var(--sans); color: #fff; background: rgba(17, 17, 17, .88); padding: 3px 8px; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
 
 
 /* Screenshots: a frame per image, the agent's marks and step boxes drawn over it by code. */
@@ -704,10 +712,17 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .rp .toggle .knob { width: 30px; height: 18px; }
   .rp .toggle .knob::after { width: 12px; height: 12px; }
   .rp .toggle[aria-pressed="true"] .knob::after { left: 15px; }
+  .rp label.toggle input { width: 30px; height: 18px; }
+  .rp label.toggle input::after { width: 12px; height: 12px; }
+  .rp label.toggle input:checked::after { left: 15px; }
 }
-/* Narrower than the phone design, the controls wrap rather than run off the screen. */
+/* Narrower than the phone design, or with the "Cursor" switch too, the controls wrap rather than
+   run off the screen. */
 @media (max-width: 379px) {
   .rp .line2 { flex-wrap: wrap; justify-content: center; gap: 8px; }
+}
+@media (max-width: 640px) {
+  .rp .line2:has(#rp-cursor-toggle:not([hidden])) { flex-wrap: wrap; justify-content: center; gap: 8px 12px; }
 }
 /* Between a small window and the two columns, the cases as wide as the player, so their lines do
    not run across the whole window; narrower windows give them all of their width. */
@@ -739,6 +754,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
 .fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
 .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.fs:is(:fullscreen, .focus) .ov-act { display: none !important; }
 .fs:is(:fullscreen, .focus) .fs-cap code { font-size: 12px; }
 .fs:is(:fullscreen, .focus) .fs-cap .fs-ico { display: inline-block; margin-right: 10px; vertical-align: -4px; color: var(--muted); }
 .fs:is(:fullscreen, .focus) .fs-cap .fs-ico svg { display: block; }
@@ -783,6 +799,35 @@ const chrome=()=>{
   });
 };
 const bare=u=>{const i=u.indexOf('://');return i<0?u:u.slice(i+3)};
+const pointer=(p,o)=>{
+  const v=d.getElementById(p+'-video'),box=o.box||null,lab=box&&box.querySelector('span');
+  const C=d.getElementById(p+'-cursor'),R=d.getElementById(p+'-ripple'),G=d.getElementById(p+'-ring'),L=d.getElementById(p+'-act'),T=d.getElementById(p+'-cursor-on'),ck='screw-bugs-cursor';
+  const geo=()=>{const vw=v.videoWidth,vh=v.videoHeight,cw=v.clientWidth,ch=v.clientHeight;if(!vw||!vh||!cw||!ch)return null;const s=Math.min(cw/vw,ch/vh);return{x:v.offsetLeft+(cw-vw*s)/2,y:v.offsetTop+(ch-vh*s)/2,w:vw*s,h:vh*s}};
+  const put=(e,x,y,bw,bh)=>{e.style.left=x+'px';e.style.top=y+'px';if(bw!==undefined){e.style.width=bw+'px';e.style.height=bh+'px'}};
+  const nums=x=>x?x.split(' ').map(Number):null;
+  const acts=o.rows.filter(e=>e.dataset.act&&e.dataset.s).map(e=>({s:e.dataset.s,at:e.dataset.at?Number(e.dataset.at):NaN,t0:Number(e.dataset.t),t1:Number(e.dataset.a1),b0:Number(e.dataset.b0),b1:Number(e.dataset.b1),k:e.dataset.act,p:nums(e.dataset.pt),b:nums(e.dataset.tb),l:e.dataset.al||''})).sort((a,b)=>(a.at>=0?a.at:a.t0)-(b.at>=0?b.at:b.t0));
+  const hv=o.rows.filter(e=>e.hasAttribute('data-hv')&&e.dataset.s).map(e=>({s:e.dataset.s,t0:Number(e.dataset.t)}));
+  let fon=true;try{fon=localStorage.getItem(ck)!=='off'}catch(e){}
+  const fx=(t,g)=>{
+    C.hidden=R.hidden=G.hidden=L.hidden=true;if(lab)lab.hidden=false;
+    const P=o.P();if(!fon||!P||P.down()!==null||!g)return;
+    const m=still(),mine=acts.filter(a=>a.s===P.cur()),ptr=mine.filter(a=>a.p),xy=p=>[g.x+p[0]*g.w,g.y+p[1]*g.h];
+    let i=-1;ptr.forEach((a,j)=>{if(a.at<=t)i=j});
+    const a=ptr[i],n=ptr[i+1];let c=a?a.p:null;
+    if(n&&a){const gw=Math.min(0.6,n.at-a.at),q=gw>0?(t-n.at+gw)/gw:1;if(q>=0){const e=q<.5?4*q*q*q:1-Math.pow(2-2*q,3)/2;c=!m&&q<1?[a.p[0]+(n.p[0]-a.p[0])*e,a.p[1]+(n.p[1]-a.p[1])*e]:n.p}}
+    if(a&&hv.some(x=>x.s===P.cur()&&x.t0>a.at&&x.t0<=t))c=null;
+    if(c){const xy0=xy(c);put(C,xy0[0]-3,xy0[1]-2);C.hidden=false}
+    if(a&&!m&&t-a.at<.6){const q=(t-a.at)/.6,xy1=xy(a.p);put(R,xy1[0],xy1[1]);R.style.transform='translate(-50%,-50%) scale('+(.35+q*1.3)+')';R.style.opacity=String(1-q);R.hidden=false}
+    let f=null,l=null,u=null;
+    for(const x of mine){if(x.k==='fill'&&x.b&&t>=x.b0&&t<=x.b1)f=x;if(x.k==='fill'||!(x.at>=0)?t>=x.t0&&t<=x.t1:t>=x.at&&t<=x.at+1.5)l=x;else if(!u&&x.p&&x.at>t&&x.at-t<=0.6)u=x}
+    l=l||u;
+    if(f){const xy2=xy(f.b);put(G,xy2[0],xy2[1],f.b[2]*g.w,f.b[3]*g.h);G.hidden=false;if(box)box.hidden=true}
+    if(l&&l.l){L.textContent=l.l;L.hidden=false;let x=g.x+10,y=g.y+10;if(l.p){const q=xy(l.p);x=q[0]+14;y=q[1]+20}else if(l.b){const q=xy(l.b);x=q[0];y=q[1]+l.b[3]*g.h+10}if(y+L.offsetHeight>g.y+g.h-4)y=l.b?g.y+l.b[1]*g.h-L.offsetHeight-10:g.y+g.h-L.offsetHeight-4;put(L,Math.max(g.x+4,Math.min(x,g.x+g.w-L.offsetWidth-4)),Math.max(g.y+4,y))}
+    if(lab)lab.hidden=!L.hidden;
+  };
+  if(T&&acts.length){T.checked=fon;T.closest('label').hidden=false;T.addEventListener('change',()=>{fon=T.checked;try{localStorage.setItem(ck,fon?'on':'off')}catch(e){}const P=o.P();if(P)P.update()})}
+  return {fx,geo,put};
+};
 const caption=(c,x)=>{if(!c)return;c.replaceChildren(...(x?[...x.childNodes].filter(n=>!(n instanceof Element&&n.classList.contains('wt-state'))).map(n=>n.cloneNode(true)):[]));c.hidden=!x};
 const player=(p,o)=>{
   const v=d.getElementById(p+'-video'),fig=v.closest('.player'),note=d.getElementById(p+'-unloaded'),c=d.getElementById(p+'-controls'),url=d.getElementById(p+'-url');
@@ -870,7 +915,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
   const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,lastT=0,P=null,sr=0,fs=null,said=null;
-  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-caps')||{}).content||{children:[]}).children];
+  const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-steps')||{}).content||{children:[]}).children];
+  const ov=d.getElementById('rp-video')?pointer('rp',{rows:caps,P:()=>P}):null;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
@@ -905,10 +951,10 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
   addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
   if(d.getElementById('rp-video'))P=player('rp',{
-    broken:paintNow,fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
+    broken:()=>{paintNow();ov.fx(0,null)},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
     mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}requestAnimationFrame(fit)},
     tick:t=>{
-      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}
+      let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}

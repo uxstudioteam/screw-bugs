@@ -300,7 +300,9 @@ All code must:
   Its cursor, click ripples, typing rings and action labels are an overlay drawn by its script
   from each step's recorded action (`StepTiming.action`: kind, time on the video's clock, the
   mouse point in viewport CSS pixels, the viewport size; never typed text), following the
-  player's time. The video and screenshots are never altered for it. A click's (and a
+  player's time; the report's player draws the same overlay (`overlay.ts`), with its own
+  "Cursor" switch, remembered as one setting with the walkthrough's. The video and screenshots
+  are never altered for it. A click's (and a
   file-chooser upload's) point and time, and a key's time, are taken from the trusted
   `pointerdown`/`mousedown` or `keydown` the browser actually dispatched to the page for it, seen
   by listeners in a CDP isolated world (Chromium only): page scripts cannot see them, their
