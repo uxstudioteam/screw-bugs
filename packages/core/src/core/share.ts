@@ -104,6 +104,10 @@ const PARAM_MARKS = ['?', '&', '#', '%3F', '%26', '%23'];
 /** What ends a parameter's name, also percent-encoded. */
 const EQUALS = ['=', '%3D'];
 
+/** What starts a parameter, and ends its name, written plainly. */
+const PLAIN_MARKS = ['?', '&', '#'];
+const PLAIN_EQUALS = ['='];
+
 /** What ends a parameter's value written plainly, and percent-encoded too after an encoded `=`. */
 const VALUE_ENDS = { plain: ['&', '#'], encoded: ['&', '#', '%26', '%23'] } as const;
 
@@ -136,18 +140,27 @@ const hideSecretParams = (text: string): string => {
       at++;
       continue;
     }
-    // The name: up to `=`, or no parameter here at whitespace or another mark.
+    // The name: up to `=`, or no parameter here at whitespace or another mark. After a plain
+    // mark, the name is decoded as a URL decodes it, so only plain `=`, `?`, `&` and `#` end it
+    // (`?token%26hint=…` is one name); after an encoded one, encoded ones end it too.
+    const plain = mark.length === 1;
     const nameAt = at + mark.length;
     let end = nameAt;
     let equals: string | undefined;
     while (end < text.length) {
-      equals = tokenAt(text, end, EQUALS);
-      if (equals !== undefined || WHITESPACE.test(text[end]!) || tokenAt(text, end, PARAM_MARKS))
+      equals = tokenAt(text, end, plain ? PLAIN_EQUALS : EQUALS);
+      if (
+        equals !== undefined ||
+        WHITESPACE.test(text[end]!) ||
+        tokenAt(text, end, plain ? PLAIN_MARKS : PARAM_MARKS)
+      )
         break;
       end++;
     }
     if (equals === undefined || end === nameAt || !secretName(text.slice(nameAt, end))) {
-      at = end;
+      // Marks inside this name or its value are looked at too: they may start one of a URL
+      // encoded in it.
+      at = nameAt;
       continue;
     }
     const valueAt = end + equals.length;
@@ -243,16 +256,18 @@ const authorityAt = (
   at: number,
 ): { readonly at: number; readonly encoded: boolean } | undefined => {
   const scheme = tokenAt(text, at, WEB_SCHEMES);
-  if (scheme !== undefined && (at === 0 || !/[A-Za-z0-9+.-]/.test(text[at - 1]!))) {
-    const slashes = slashesAt(text, at + scheme.length);
-    return { at: slashes.end, encoded: slashes.encoded };
-  }
-  if (tokenAt(text, at, SLASHES) === undefined) return undefined;
+  const slash = tokenAt(text, at, SLASHES);
+  if (scheme === undefined && slash === undefined) return undefined;
+  // A URL starts here only at the text's start or after a boundary (`/docs/http:x@y` is a path).
   const after =
     at === 0 ||
     BEFORE_AUTHORITY.test(text[at - 1]!) ||
     (at >= 3 && tokenAt(text, at - 3, ENCODED_BEFORE_AUTHORITY) !== undefined);
   if (!after) return undefined;
+  if (scheme !== undefined) {
+    const slashes = slashesAt(text, at + scheme.length);
+    return { at: slashes.end, encoded: slashes.encoded };
+  }
   const slashes = slashesAt(text, at);
   return slashes.count >= 2 ? { at: slashes.end, encoded: slashes.encoded } : undefined;
 };
