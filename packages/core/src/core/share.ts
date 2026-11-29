@@ -84,6 +84,19 @@ const URL_END = /[.,;:!?)\]}'"`>]+$/;
 /** A string that is a URL and nothing else, scrubbed whole. */
 const WHOLE_URL = /^https?:\/\/\S+$/i;
 
+/**
+ * A URL relative to the page, as a job's `goto` and the reasons that quote it give them: a path
+ * (`/…`, `./…`, `../…`, or `//host/…`), or a bare query or fragment, up to whitespace.
+ */
+const RELATIVE_URL = /^(?:\.{0,2}\/|\?|#)\S*$/;
+
+/**
+ * Relative URLs inside text: a path (`/`, `./`, `../` or `//` first) with a query or fragment,
+ * at the start or after whitespace or an opening bracket or quote, so a path inside an absolute
+ * URL never counts. The same punctuation rule as `URL_IN_TEXT`.
+ */
+const RELATIVE_IN_TEXT = /(^|[\s([{<"'`])(\.{0,2}\/[^\s?#]*[?#]\S*)/g;
+
 /** `params` with the values of secret-looking names hidden, in place and order; or undefined. */
 const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
   let changed = false;
@@ -95,17 +108,50 @@ const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
   return changed ? new URLSearchParams(entries) : undefined;
 };
 
+/** A relative URL's parts: what comes before its query, its query and its fragment (no `?`, `#`). */
+const relativeParts = (url: string) => {
+  const hashAt = url.indexOf('#');
+  const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  return {
+    path: queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt),
+    query: queryAt === -1 ? undefined : beforeHash.slice(queryAt + 1),
+    fragment: hashAt === -1 ? undefined : url.slice(hashAt + 1),
+  };
+};
+
+/** A relative URL scrubbed as `scrubUrl` scrubs an absolute one; unchanged when it has nothing. */
+const scrubRelative = (url: string): string => {
+  // Protocol-relative (`//user:pw@host/…`): as an absolute URL, which can hold credentials.
+  if (url.startsWith('//')) {
+    const absolute = scrubUrl(`http:${url}`);
+    return absolute === `http:${url}` ? url : absolute.slice('http:'.length);
+  }
+  const { path, query, fragment } = relativeParts(url);
+  const hiddenQuery = query === undefined ? undefined : hideParams(new URLSearchParams(query));
+  const hiddenFragment =
+    fragment === undefined || !fragment.includes('=')
+      ? undefined
+      : hideParams(new URLSearchParams(fragment));
+  if (hiddenQuery === undefined && hiddenFragment === undefined) return url;
+  return (
+    path +
+    (query === undefined ? '' : `?${hiddenQuery?.toString() ?? query}`) +
+    (fragment === undefined ? '' : `#${hiddenFragment?.toString() ?? fragment}`)
+  );
+};
+
 /**
  * `url` without what may be a secret: a user name and password, and the values of query and
- * fragment parameters with secret-looking names (`?token=hidden`). Unchanged, byte for byte, when
- * it has none, or does not parse.
+ * fragment parameters with secret-looking names (`?token=hidden`), also in a URL relative to the
+ * page (`/reset?code=hidden`). Unchanged, byte for byte, when it has none, or does not parse.
  */
 export const scrubUrl = (url: string): string => {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return url;
+    return RELATIVE_URL.test(url) ? scrubRelative(url) : url;
   }
   let changed = false;
   if (parsed.username !== '' || parsed.password !== '') {
@@ -129,34 +175,54 @@ export const scrubUrl = (url: string): string => {
   return changed ? parsed.href : url;
 };
 
+/** Whether `query` and `fragment` end with the value of a secret-looking parameter. */
+const lastIsSecret = (query: string | undefined, fragment: string | undefined): boolean => {
+  const params =
+    fragment !== undefined
+      ? fragment.includes('=')
+        ? new URLSearchParams(fragment)
+        : undefined
+      : new URLSearchParams(query ?? '');
+  const last = params === undefined ? undefined : [...params.keys()].at(-1);
+  return last !== undefined && SECRET_PARAM.test(last);
+};
+
 /** Whether `url` ends with the value of a secret-looking parameter (of its fragment, else query). */
 const endsWithSecret = (url: string): boolean => {
+  if (url.startsWith('/') || url.startsWith('.')) {
+    const { query, fragment } = relativeParts(url);
+    return lastIsSecret(query, fragment);
+  }
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return false;
   }
-  const params =
-    parsed.hash !== ''
-      ? parsed.hash.includes('=')
-        ? new URLSearchParams(parsed.hash.slice(1))
-        : undefined
-      : new URLSearchParams(parsed.search);
-  const last = params === undefined ? undefined : [...params.keys()].at(-1);
-  return last !== undefined && SECRET_PARAM.test(last);
+  return lastIsSecret(
+    parsed.search.slice(1),
+    parsed.hash === '' ? undefined : parsed.hash.slice(1),
+  );
 };
 
-/** `text` with every URL in it scrubbed (`scrubUrl`). */
+/** A URL found in text, scrubbed with the punctuation rule of `URL_IN_TEXT`. */
+const scrubFound = (found: string): string => {
+  const end = URL_END.exec(found)?.[0] ?? '';
+  const url = found.slice(0, found.length - end.length);
+  if (end === '' || !endsWithSecret(url)) return scrubUrl(url) + end;
+  return scrubUrl(found);
+};
+
+/** `text` with every URL in it scrubbed (`scrubUrl`), absolute or relative to the page. */
 export const scrubText = (text: string): string =>
-  WHOLE_URL.test(text)
+  WHOLE_URL.test(text) || RELATIVE_URL.test(text)
     ? scrubUrl(text)
-    : text.replace(URL_IN_TEXT, (found) => {
-        const end = URL_END.exec(found)?.[0] ?? '';
-        const url = found.slice(0, found.length - end.length);
-        if (end === '' || !endsWithSecret(url)) return scrubUrl(url) + end;
-        return scrubUrl(found);
-      });
+    : text
+        .replace(URL_IN_TEXT, scrubFound)
+        .replace(
+          RELATIVE_IN_TEXT,
+          (_, before: string, found: string) => before + scrubFound(found),
+        );
 
 /** Every string in `value` (a JSON value), scrubbed (`scrubText`). */
 const scrubStrings = (value: unknown): unknown => {

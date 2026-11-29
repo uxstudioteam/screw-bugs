@@ -1191,7 +1191,8 @@ MCP server has no share tool.
 Before uploading, the server takes out what it can tell is a secret: what was typed into a field
 named like a password, code, PIN, token, key or card number (shown as `hidden`), and the user name,
 password and secret-looking parameters (`token`, `key`, `code`, `session`, `sig`, …) of every URL
-in the report. It cannot tell a secret in a URL's path or in free text, or one typed into a field
+in the report, also of one relative to the page (a `goto` to `/reset?code=…`, and the reasons that
+quote it). It cannot tell a secret in a URL's path or in free text, or one typed into a field
 named like any other, and it never changes the screenshots or video: check what they show before
 you share.
 

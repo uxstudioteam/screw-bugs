@@ -436,6 +436,13 @@ layer(NodeServices.layer)('cli', (it) => {
         `Shared run ${shareJob.jobId} on Screw Bugs Cloud: anyone with the link can open it until 2026-11-18 00:00 UTC.\nhttps://reports.screwbugs.dev/abc/`,
       );
 
+      // A ticket starting with `-` (base64url), given as a separate word as Cloud's command does.
+      const dashed = yield* fakeCloud();
+      const dash = `-v${TICKET.slice(2)}`;
+      const withDash = yield* share([dir, '--ticket', dash, '--api', dashed.origin, '--json']);
+      expect(withDash.code).toBe(ExitCode.Ok);
+      expect(dashed.received[0]?.auth).toBe(`Bearer ${dash}`);
+
       // A ticket Cloud does not take: one sentence, exit ShareFailed.
       const expired = yield* fakeCloud('unknown-ticket');
       const refused = yield* share([dir, '--ticket', TICKET, '--api', expired.origin, '--json']);

@@ -5,6 +5,7 @@ import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
 import { ShareFailed } from '../src/cli/share.js';
 import {
+  joinTicket,
   locateRun,
   ProjectShares,
   sharedSentence,
@@ -196,6 +197,18 @@ describe('what share says', () => {
     expect(limit).toMatchObject({ reason: 'cloud_refused', message: 'You have 50 live shares.' });
     const changed = shareFailure(new ShareFailed({ message: 'x changed.' }), cloud);
     expect(changed).toMatchObject({ reason: 'share_failed', message: 'x changed.', details: {} });
+  });
+
+  it("joins share's --ticket with its value, which may start with -", () => {
+    expect(joinTicket(['share', 'r', '--ticket', '-vT', '--json'])).toEqual([
+      'share',
+      'r',
+      '--ticket=-vT',
+      '--json',
+    ]);
+    expect(joinTicket(['share', 'r', '--ticket=-vT'])).toEqual(['share', 'r', '--ticket=-vT']);
+    expect(joinTicket(['share', 'r', '--ticket'])).toEqual(['share', 'r', '--ticket']);
+    expect(joinTicket(['run', '--ticket', '-v'])).toEqual(['run', '--ticket', '-v']);
   });
 
   it('says how long the link lasts', () => {
