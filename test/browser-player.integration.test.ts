@@ -412,6 +412,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           readonly caption: string;
           readonly label: string;
           readonly title: string;
+          readonly fits: boolean;
         }
         const state = `(() => {
           const shown = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 };
@@ -424,6 +425,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             caption: shown('#rp-cap') ? cap.textContent.trim() : '',
             label: document.querySelector('#rp-controls .full').getAttribute('aria-label'),
             title: document.querySelector('#rp-now .np-title').textContent,
+            fits: document.getElementById('rp-controls').getBoundingClientRect().bottom <= innerHeight,
           };
         })()`;
         const result = yield* Effect.tryPromise(async () => {
@@ -458,6 +460,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.focused).toMatchObject({
           cases: false,
           controls: true,
+          // The video and its controls fit the screen: the player shrinks to leave them room.
+          fits: true,
           caption: 'Go to https://example.test/',
           label: 'Exit fullscreen',
           title: 'First',
@@ -470,6 +474,74 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           caption: '',
           label: 'Fullscreen',
         });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'report: the space bar or the card opens the closed player, which Esc closes again',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 2000),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [caseIn('a', 'First', 1)],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
+        interface State {
+          readonly open: boolean;
+          readonly paused: boolean;
+          readonly focus: string;
+        }
+        const state = `(() => ({
+          open: !document.getElementById('report-player').classList.contains('closed'),
+          paused: document.getElementById('rp-video').paused,
+          focus: document.activeElement ? document.activeElement.className + '#' + document.activeElement.id : '',
+        }))()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
+          const fresh = await page.evaluate<State>(state);
+          // The space bar never plays the video behind the closed card: it opens it, and plays.
+          await page.keyboard.press(' ');
+          const spaced = await until<State>(page, state, (s) => s.open && !s.paused);
+          await page.keyboard.press('Escape');
+          const closed = await until<State>(page, state, (s) => !s.open);
+          // From the keyboard, the card's own button: focus goes to the player's play button.
+          await page.locator('#rp-open').focus();
+          await page.keyboard.press('Enter');
+          const entered = await until<State>(page, state, (s) => s.open);
+          await page.keyboard.press('Escape');
+          const again = await until<State>(page, state, (s) => !s.open);
+          return { errors, fresh, spaced, closed, entered, again };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.fresh).toMatchObject({ open: false, paused: true });
+        expect(result.spaced.focus).toMatch(/^play/);
+        expect(result.closed).toMatchObject({
+          open: false,
+          paused: true,
+          focus: 'rp-open#rp-open',
+        });
+        expect(result.entered.focus).toMatch(/^play/);
+        expect(result.again).toMatchObject({ open: false, paused: true });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
