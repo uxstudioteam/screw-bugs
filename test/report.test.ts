@@ -455,6 +455,10 @@ describe('HTML report', () => {
     expect(page).toContain(
       '.rp-stage.fit:not(.closed) .rp-sticky { --player-cap: calc(80dvh - var(--pb-ctl, 90px)); }',
     );
+    // Fullscreen lifts the caps: it sizes the player itself.
+    expect(page).toContain(
+      '.rp:is(:fullscreen, .focus) .rp-stage.fit .rp-sticky { --player-cap: none; }',
+    );
     expect(page).toContain('.rp-stage.fit:not(.closed) .rp-right { contain: size; }');
     expect(page).toContain(
       '.rp-stage.fit .rp-list { height: 100%; overflow-y: auto; overscroll-behavior: contain; }',
