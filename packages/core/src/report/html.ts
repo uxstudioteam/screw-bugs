@@ -199,7 +199,8 @@ d.addEventListener('DOMContentLoaded',()=>{
   });
   if(stage&&P&&openB){
     stage.classList.add('closed');openB.hidden=false;if(closeB)closeB.hidden=false;
-    const go=()=>{open();P.v.play().catch(()=>{})};
+    const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
+    d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
     stage.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')){e.preventDefault();close()}});
@@ -326,12 +327,14 @@ const reportStyles = /* css */ `
    on the left and the cases' cards on the right, in a list exactly as tall as the player block,
    which scrolls on its own (\`contain: size\` keeps it from making the row taller); narrower, the
    list under the player, as tall as the view leaves (\`--pb-h\` is the player block's height, set
-   by the page's script). Without script it is open, with every card in full. */
+   by the page's script). Without script it is open, with every card in full. In fullscreen the
+   stage has a \`max-height\` (see \`.fs\`): the player, the only part that shrinks, gives up the
+   room, so the video and its controls fit the screen. */
 .rp-stage { margin-top: 48px; }
 .rp-left { min-width: 0; }
-.rp-sticky { --win-cap: 100cqw; container-type: inline-size; }
+.rp-sticky { --win-cap: 100cqw; display: flex; flex-direction: column; container-type: inline-size; }
 .rp-sticky > * { flex: none; }
-.rp-sticky > .player { height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
+.rp-sticky > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
 .rp-sticky > .player.broken { height: auto; container-type: normal; }
 .rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .rp-sticky .controls { width: 100%; }
