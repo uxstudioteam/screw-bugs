@@ -47,12 +47,17 @@ export const CreatedShare = Schema.Struct({
 });
 export type CreatedShare = typeof CreatedShare.Type;
 
-/** Cloud's reply once every file is stored: the link to give out, and the share's own page. */
+/**
+ * Cloud's reply once every file is stored: the link to give out, and the share's own page.
+ * `permanent` when the link does not expire (an admin's, or on the Cloud plan), whatever
+ * `expiresAt` says.
+ */
 export const CompletedShare = Schema.Struct({
   slug: Schema.String,
   url: Schema.String,
   resultUrl: Schema.String,
   expiresAt: Schema.String,
+  permanent: Schema.optionalKey(Schema.Boolean),
 });
 export type CompletedShare = typeof CompletedShare.Type;
 

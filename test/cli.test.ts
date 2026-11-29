@@ -29,8 +29,18 @@ import { PlaywrightDownloads, Setup } from '../src/cli/setup.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { RunningBuild } from '../src/cli/build-info.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
+import { ProjectShares } from '../src/cli/share-ticket.js';
+import {
+  fakeCloud,
+  job as shareJob,
+  ledger as shareLedger,
+  PNG,
+  TICKET,
+  VIDEO,
+} from './share-fixture.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
 import {
+  AppVersion,
   type Browser,
   Engine,
   HEARTBEAT_STALE_MS,
@@ -74,6 +84,15 @@ const testApp = (
     Layer.provideMerge(
       Operations.layer(root).pipe(
         options.links ? Layer.merge(options.links) : (self) => self,
+        // `share`'s runs: those of this project, read by its engine.
+        Layer.merge(
+          Layer.effect(
+            ProjectShares,
+            Engine.use((engine) =>
+              Effect.succeed({ projectRoot: root, bundle: (_project, id) => engine.bundle(id) }),
+            ),
+          ),
+        ),
         options.updateCheck
           ? Layer.provideMerge(Layer.succeed(UpdateCheck, options.updateCheck))
           : (self) => self,
@@ -85,6 +104,8 @@ const testApp = (
             AccountBookLocal(root),
             NotifierSilent,
             options.renderer ?? ReportRendererHtml,
+            // The version runs record, which a share needs to name its renderer on Cloud.
+            Layer.succeed(AppVersion, '0.1.0'),
           ),
         ),
         Layer.provideMerge(PackageInfo.layer),
@@ -219,7 +240,7 @@ layer(NodeServices.layer)('cli', (it) => {
 
       // A command that fails keeps its exit code too.
       calls.length = 0;
-      const stub = yield* Effect.forkChild(cli(['share', '--json']));
+      const stub = yield* Effect.forkChild(cli(['analytics', 'on', '--json']));
       yield* waitUntil(() => calls.includes('check started'));
       yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
       yield* TestClock.adjust(Duration.seconds(3));
@@ -247,7 +268,7 @@ layer(NodeServices.layer)('cli', (it) => {
       const { run } = capturing();
       const stub = yield* Effect.forkChild(
         run(
-          runCli(['share', '--json']).pipe(
+          runCli(['analytics', 'on', '--json']).pipe(
             Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
             Effect.provideService(
               ConfigProvider.ConfigProvider,
@@ -363,9 +384,86 @@ layer(NodeServices.layer)('cli', (it) => {
 
   it.effect('stubs exit with the not-implemented code', () =>
     Effect.gen(function* () {
-      for (const command of ['share']) {
-        expect(yield* exitCodeOf([command, '--json'])).toBe(ExitCode.NotImplemented);
+      for (const setting of ['on', 'off']) {
+        expect(yield* exitCodeOf(['analytics', setting, '--json'])).toBe(ExitCode.NotImplemented);
       }
+    }),
+  );
+
+  it.effect('share uploads an ended run with a ticket and prints its link', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const dir = path.join(root, '.screw-bugs', 'runs', shareJob.jobId);
+      yield* fs.makeDirectory(path.join(dir, 'evidence', '01'), { recursive: true });
+      yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+      yield* writeText(path.join(dir, 'job.json'), JSON.stringify(shareJob));
+      yield* writeText(path.join(dir, 'ledger.json'), JSON.stringify(shareLedger));
+      yield* fs.writeFile(path.join(dir, 'evidence', '01', '01-step4-failed.png'), PNG);
+      yield* fs.writeFile(path.join(dir, 'video', 'session-1.webm'), VIDEO);
+      const share = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+        Effect.gen(function* () {
+          const { printed, errors, run } = capturing();
+          const code = yield* run(exitCodeIn(root, ['share', ...args], { env }));
+          return { code, printed: printed.join('\n'), errors: errors.join('\n') };
+        });
+
+      const cloud = yield* fakeCloud();
+      const shared = yield* share([dir, '--ticket', TICKET, '--api', cloud.origin, '--json']);
+      expect(shared.code).toBe(ExitCode.Ok);
+      expect(JSON.parse(shared.printed)).toEqual({
+        ok: true,
+        jobId: shareJob.jobId,
+        url: 'https://reports.screwbugs.dev/abc/',
+        resultUrl: `${cloud.origin}/shares/abc`,
+        slug: 'abc',
+        expiresAt: '2026-11-18T00:00:00.000Z',
+      });
+      expect(cloud.received.at(-1)?.path).toBe('/api/shares/abc/complete');
+      // The bundle went up scrubbed, with its version for Cloud's renderer.
+      const body = cloud.received[0]!.body as { generator: unknown; bundle: unknown };
+      expect(body.generator).toEqual({ name: 'screw-bugs', version: expect.any(String) });
+      expect(JSON.stringify(body.bundle)).not.toContain('hunter2');
+
+      // By job ID, from the project; SCREW_BUGS_CLOUD_URL is the default Cloud.
+      const again = yield* fakeCloud();
+      const text = yield* share([shareJob.jobId, '--ticket', TICKET], {
+        SCREW_BUGS_CLOUD_URL: again.origin,
+      });
+      expect(text.code).toBe(ExitCode.Ok);
+      expect(text.printed).toBe(
+        `Shared run ${shareJob.jobId} on Screw Bugs Cloud: anyone with the link can open it until 2026-11-18 00:00 UTC.\nhttps://reports.screwbugs.dev/abc/`,
+      );
+
+      // A ticket Cloud does not take: one sentence, exit ShareFailed.
+      const expired = yield* fakeCloud('unknown-ticket');
+      const refused = yield* share([dir, '--ticket', TICKET, '--api', expired.origin, '--json']);
+      expect(refused.code).toBe(ExitCode.ShareFailed);
+      expect(JSON.parse(refused.printed)).toMatchObject({
+        ok: false,
+        error: { reason: 'ticket_rejected', exitCode: ExitCode.ShareFailed, status: 401 },
+      });
+      const limit = yield* fakeCloud('refuse');
+      const atLimit = yield* share([dir, '--ticket', TICKET, '--api', limit.origin]);
+      expect(atLimit.code).toBe(ExitCode.ShareFailed);
+      expect(atLimit.errors).toBe('screw-bugs: You can share 10 reports a day.');
+
+      // Bad flags and runs send nothing.
+      const unused = yield* fakeCloud();
+      for (const [args, reason] of [
+        [[dir, '--ticket', 'short', '--api', unused.origin], 'usage'],
+        [[dir, '--ticket', TICKET, '--api', 'http://example.com'], 'usage'],
+        [[dir, '--ticket', TICKET, '--api', 'not a url'], 'usage'],
+        [[path.join(root, 'nope'), '--ticket', TICKET, '--api', unused.origin], 'run_not_found'],
+        [[root, '--ticket', TICKET, '--api', unused.origin], 'not_a_run_folder'],
+      ] as const) {
+        const result = yield* share([...args, '--json']);
+        expect(result.code).toBe(ExitCode.Usage);
+        expect(JSON.parse(result.printed).error.reason).toBe(reason);
+      }
+      expect(yield* share([dir, '--api', unused.origin])).toMatchObject({ code: ExitCode.Usage });
+      expect(unused.received).toEqual([]);
     }),
   );
 

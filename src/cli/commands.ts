@@ -1,3 +1,4 @@
+import { NodeHttpClient } from '@effect/platform-node';
 import { Console, Data, Duration, Effect, Option, Path, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import {
@@ -7,6 +8,7 @@ import {
   JobSpec,
   type JudgedLedger,
   judgedLedger,
+  ShareTicket,
   summaryOf,
 } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
@@ -28,6 +30,8 @@ import { ReportLinks } from './report-links.js';
 import { ServeAgain, serveAgainLine } from './serve-again.js';
 import { fileUrl, startReportServer } from './report-server.js';
 import { AGENT_IDS, type Change, DOWNLOAD_NAMES, Setup, type SetupResult } from './setup.js';
+import { cloudOrigin, originOf } from './share.js';
+import { locateRun, ProjectShares, sharedSentence, shareWithTicket } from './share-ticket.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -62,11 +66,6 @@ const handle =
 
 const usage = (message: string) =>
   Effect.fail(new Failure({ code: ExitCode.Usage, reason: 'usage', message }));
-
-const stub = (name: string, description: string) =>
-  Command.make(name, { json }, (flags) =>
-    handle(flags.json)(Effect.fail(notImplemented(name))),
-  ).pipe(Command.withDescription(description));
 
 const formatDoctorHuman = (report: DoctorReport): string =>
   report.checks
@@ -898,6 +897,67 @@ const schema = Command.make(
   ),
 );
 
+const share = Command.make(
+  'share',
+  {
+    json,
+    run: Argument.String('run').pipe(
+      Argument.withDescription(
+        "The run folder (<project>/.screw-bugs/runs/<job-id>), or a job ID of this project's runs",
+      ),
+    ),
+    ticket: Flag.String('ticket').pipe(
+      Flag.withDescription(
+        "The upload ticket Screw Bugs Cloud's MCP tool create_upload_ticket gave (43 characters, for one share within 30 minutes)",
+      ),
+    ),
+    api: Flag.String('api').pipe(
+      Flag.withDescription(
+        "The Screw Bugs Cloud the ticket is from: the ticket's api (default: SCREW_BUGS_CLOUD_URL, else https://screwbugs.dev)",
+      ),
+      Flag.optional,
+    ),
+  },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const ticket = Schema.decodeUnknownOption(ShareTicket)(flags.ticket.trim());
+        if (Option.isNone(ticket))
+          return yield* usage(
+            "--ticket must be the 43-character ticket Screw Bugs Cloud's create_upload_ticket gave.",
+          );
+        const cloud = Option.isSome(flags.api)
+          ? originOf(flags.api.value.trim())
+          : yield* cloudOrigin.pipe(Effect.orElseSucceed(() => undefined));
+        if (cloud === undefined)
+          return yield* usage(
+            Option.isSome(flags.api)
+              ? `--api must be the origin of a Screw Bugs Cloud, such as https://screwbugs.dev (http: only on this machine), not ${flags.api.value}.`
+              : 'SCREW_BUGS_CLOUD_URL must be the origin of a Screw Bugs Cloud, such as https://screwbugs.dev (http: only on this machine).',
+          );
+        const location = yield* locateRun(flags.run, (yield* ProjectShares).projectRoot);
+        const completed = yield* shareWithTicket({ location, ticket: ticket.value, cloud }).pipe(
+          Effect.provide(NodeHttpClient.layerNodeHttp),
+        );
+        yield* flags.json
+          ? printJson({
+              ok: true,
+              jobId: location.jobId,
+              url: completed.url,
+              resultUrl: completed.resultUrl,
+              slug: completed.slug,
+              expiresAt: completed.expiresAt,
+              ...(completed.permanent === undefined ? {} : { permanent: completed.permanent }),
+            })
+          : Console.log([sharedSentence(location.jobId, completed), completed.url].join('\n'));
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    "Share an ended run on Screw Bugs Cloud with an upload ticket from Cloud's MCP tool create_upload_ticket: scrubs it here as the report's Share button does, uploads it and prints the report link",
+  ),
+);
+
 const mcp = Command.make('mcp', {}, () => serveMcp).pipe(
   Command.withDescription('Serve the screw-bugs MCP server over stdio, for coding agents'),
 );
@@ -935,7 +995,7 @@ export const root = Command.make('screw-bugs').pipe(
     walkthrough,
     findings,
     schema,
-    stub('share', 'Share a report through Screw Bugs Cloud'),
+    share,
     runs,
     analytics,
   ]),

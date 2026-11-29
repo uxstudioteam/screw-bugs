@@ -6,8 +6,8 @@ screw-bugs has no AI of its own and never calls a model. Your coding agent (or y
 test and writes the cases as structured steps. screw-bugs runs them in a real headless browser,
 saves screenshots, and reports a status for each case.
 
-> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts` and `runs`
-> work. `answer`, `share` and `analytics on|off` exit with code 5 and say they are not implemented
+> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts`, `share` and
+> `runs` work. `answer` and `analytics on|off` exit with code 5 and say they are not implemented
 > yet.
 
 ## Install
@@ -835,7 +835,7 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 | `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough            |
 | `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run              |
 | `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
-| `share <job-id>`                               | Share a report through Screw Bugs Cloud                 |
+| `share <run> --ticket <ticket> [--api <url>]`  | Share a run on Screw Bugs Cloud with an agent's ticket  |
 | `runs`                                         | List recent runs                                        |
 | `analytics`                                    | Show whether analytics are on (off by default)          |
 
@@ -1167,8 +1167,26 @@ starts only from a click in a page of the same server. Where the browser does no
 click came from (it says so only to 127.0.0.1 and localhost), Share first asks "Share this run on
 Screw Bugs Cloud?", and only that page's button, posted from the same server, starts it. The
 share's pages never show inside another site's page, the ticket goes only to the Cloud the
-server was set up with, and a ticket works once, for the share it was made for. The `share`
-command is not implemented; there is no agent or CLI path.
+server was set up with, and a ticket works once, for the share it was made for.
+
+An agent you connected to Screw Bugs Cloud's MCP server (`https://screwbugs.dev/mcp`, which you
+sign in to and allow on its consent screen) can share a run too. It asks Cloud's
+`create_upload_ticket` tool for a ticket (Cloud checks your limits then; the ticket works once,
+within 30 minutes, in your account) and runs, in the project folder:
+
+```sh
+npx screw-bugs share .screw-bugs/runs/<job-id> --ticket <ticket>
+```
+
+`<run>` is the run folder, or a job ID of the project's runs; `--api <url>` names another Cloud
+than `SCREW_BUGS_CLOUD_URL`'s (the ticket's `api`, such as a staging Cloud or
+`http://localhost:3021`). The command scrubs and uploads the run exactly as the Share button does
+(screenshots stay PNG, with no browser page to make them smaller), and prints one sentence on how
+long the link lasts, then the report's link (`--json`: `url`, `resultUrl`, `slug`, `expiresAt` and
+`permanent` when the link does not expire). Only an ended run is shared. When Cloud does not take
+the ticket (expired, already used, or from another Cloud) or the share (one of your limits), or
+cannot be reached, it says why in one sentence and exits with code 10; nothing is shared. The local
+MCP server has no share tool.
 
 Before uploading, the server takes out what it can tell is a secret: what was typed into a field
 named like a password, code, PIN, token, key or card number (shown as `hidden`), and the user name,

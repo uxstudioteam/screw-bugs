@@ -176,7 +176,8 @@ All code must:
   the secret every `interval` seconds (an unreachable Cloud or a 5xx is tried again, a 4xx ends
   it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
-  (`scrubBundle`). No agent, MCP or CLI path shares; `share` stays unimplemented.
+  (`scrubBundle`). The local MCP server never shares (no tool for it); the one other path is
+  `screw-bugs share` (CLI section), with a ticket from Cloud's own MCP server.
   Up to `UPLOAD_CONCURRENCY` files go up at a time. The upload's page (`renderSharePage` with
   `follow`, the same script) follows the upload live and shows the file going up. Before the share
   starts on Cloud, that page re-encodes the PNG screenshots the ledger describes as WebP at their
@@ -454,6 +455,18 @@ All code must:
   <text>]` opens a live view, prints its link (to stderr with `--json`) and waits until the person
   saves (exit 0) or cancels or leaves it (`SignInNeeded`, 9); never in CI. `accounts remove
   <label>` removes one and its session.
+- `screw-bugs share <run> --ticket <ticket> [--api <url>]` (`src/cli/share-ticket.ts`) shares an
+  ended run with an upload ticket an agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's
+  upload protocol, section 1c): the person connected that agent to Cloud and allowed it there, and
+  Cloud checked their limits when it gave the ticket. `<run>` is a run folder
+  (`<project>/.screw-bugs/runs/<job-id>`, by its real path, of any project, read by that project's
+  engine: `ProjectShares`) or a job ID of this project's runs. The upload is the Share button's own
+  `uploadShare` (the same `scrubBundle`, files and checks; screenshots stay PNG, there being no
+  page to encode them), to `--api` (an origin `originOf` allows; default `cloudOrigin`). It prints
+  one sentence on how long the link lasts, then Cloud's `url` (`--json`: `url`, `resultUrl`,
+  `slug`, `expiresAt`, `permanent`). A failure is one sentence: Cloud's 401 (expired, done or
+  another Cloud's ticket), `ticket_used`, Cloud's own `message` for any other refusal (a limit),
+  or why it could not be reached (`ShareFailed`, 10); a bad flag or run is `Usage` (2).
 - `screw-bugs walkthrough <job-id> [--serve] [--port N]` rewrites only the walkthrough, not the report;
   `--serve` shares `report --serve`'s code and port.
 - Wherever a command's output gives the report or walkthrough (`run`, `status`, `report`,

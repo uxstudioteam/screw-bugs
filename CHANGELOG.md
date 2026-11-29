@@ -8,6 +8,17 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- `screw-bugs share <run> --ticket <ticket> [--api <url>]` shares an ended run on Screw Bugs Cloud
+  with an upload ticket an agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's upload
+  protocol, section 1c). `<run>` is the run folder (`.screw-bugs/runs/<job-id>`, of any project) or
+  a job ID of this project's runs. It scrubs and uploads the run with the Share button's own code,
+  prints how long the link lasts and the report's link (`--json`: `url`, `resultUrl`, `slug`,
+  `expiresAt`, `permanent`), and says in one sentence why when Cloud does not take the ticket or
+  the share, or cannot be reached (new exit code 10, `ShareFailed`). `--api` defaults to
+  `SCREW_BUGS_CLOUD_URL`, else `https://screwbugs.dev`.
+  Cloud: when `create_upload_ticket`'s `api` is not `https://screwbugs.dev`, add `--api <api>` to
+  its `command`, or the CLI sends the ticket to screwbugs.dev, which does not know it.
+
 - Opt-in: an agent's review may turn a case the checks failed or blocked into a pass, when the
   failure came from the test itself (a wrong target, check or expectation) and the evidence shows
   the site did what the case's `success` says. A case's findings take `passed`, one line saying

@@ -32,6 +32,12 @@ export const ExitCode = {
    * the command (CLI) for a person to sign in; then start the run again.
    */
   SignInNeeded: 9,
+  /**
+   * `share` did not put the run on screw-bugs Cloud: Cloud did not take the ticket (expired,
+   * already used, from another Cloud), refused the share (a limit), or could not be reached. The
+   * message says which, in one sentence; nothing was shared.
+   */
+  ShareFailed: 10,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**
