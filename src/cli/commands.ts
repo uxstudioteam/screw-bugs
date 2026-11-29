@@ -6,10 +6,13 @@ import {
   type DoctorReport,
   Findings,
   JobSpec,
+  JobTrigger,
   type JudgedLedger,
   judgedLedger,
   ShareTicket,
   summaryOf,
+  askedOf,
+  triggerName,
 } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
 import { readFindingsFile, readSpecFile } from './config.js';
@@ -216,9 +219,25 @@ const run = Command.make(
       ),
       Flag.optional,
     ),
-    instructions: Flag.String('instructions').pipe(
+    trigger: Flag.ChoiceWithValue('trigger', [
+      ['github', 'github'],
+      ['slack', 'slack'],
+      ['local-agent', 'local-agent'],
+    ] as const).pipe(
       Flag.withDescription(
-        "The user's original request in their own words; recorded and shown in the report, never interpreted (overrides instructions in --spec)",
+        'Where the request came from: github (a comment), slack (a message) or local-agent (the user asked their coding agent); every job needs one, here or as trigger.source in --spec',
+      ),
+      Flag.optional,
+    ),
+    prompt: Flag.String('prompt').pipe(
+      Flag.withDescription(
+        "The request in the requester's own words, verbatim when possible; shown at the top of the report, never interpreted (overrides trigger.prompt in --spec)",
+      ),
+      Flag.optional,
+    ),
+    triggerUrl: Flag.String('trigger-url').pipe(
+      Flag.withDescription(
+        'Link to the GitHub comment or Slack message the request came from, which the report links to (overrides trigger.url in --spec)',
       ),
       Flag.optional,
     ),
@@ -240,7 +259,11 @@ const run = Command.make(
             url: Option.getOrUndefined(flags.url),
             device: Option.getOrUndefined(flags.device),
             title: Option.getOrUndefined(flags.title),
-            instructions: Option.getOrUndefined(flags.instructions),
+            trigger: {
+              source: Option.getOrUndefined(flags.trigger),
+              prompt: Option.getOrUndefined(flags.prompt),
+              url: Option.getOrUndefined(flags.triggerUrl),
+            },
             summary: Option.getOrUndefined(flags.summary),
           },
           { requireConfig: yield* isNonInteractive },
@@ -323,7 +346,8 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
         evidence,
         evidencePath,
       } = yield* (yield* Operations).runStatus(flags.jobId);
-      const { instructions, title } = job.spec;
+      const { title } = job.spec;
+      const asked = askedOf(job.spec);
       const summary = summaryOf(job.spec);
       const links = yield* pageLinks({ reportPath, walkthroughPath });
       // While the run is going: the page to follow it on.
@@ -337,7 +361,8 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             ok: true,
             title,
             summary,
-            instructions,
+            ...(job.spec.trigger !== undefined ? { trigger: job.spec.trigger } : {}),
+            ...(job.spec.instructions !== undefined ? { instructions: job.spec.instructions } : {}),
             cases: caseResults(judged),
             ledger,
             evidence,
@@ -354,7 +379,11 @@ const status = Command.make('status', { json, jobId: Argument.String('job-id') }
             [
               ...(title?.trim() ? [`Title: ${oneLine(title)}`] : []),
               `Summary: ${oneLine(summary.text)}`,
-              ...(instructions?.trim() ? [`Asked: ${oneLine(instructions)}`] : []),
+              ...(asked
+                ? [
+                    `Asked${asked.source ? ` (${triggerName[asked.source]})` : ''}: ${oneLine(asked.prompt)}`,
+                  ]
+                : []),
               countsSentence(judged, links.walkthrough?.kind, live?.kind),
               ...(ledger.error ? [ledger.error] : []),
               ...formatEvidence(judged, evidence),
@@ -843,8 +872,9 @@ const accounts = accountsList.pipe(
 );
 
 /**
- * A `--spec` file as `run` reads it: `run` fills in `version` itself, and the URL may come from
- * `--url` or `baseUrl` in screw-bugs.json instead, so neither is required here.
+ * A `--spec` file as `run` reads it: `run` fills in `version` itself, the URL may come from
+ * `--url` or `baseUrl` in screw-bugs.json instead and the trigger from `--trigger` and `--prompt`,
+ * so none of them is required here.
  */
 const SpecFile = Schema.Struct({
   ...JobSpec.fields,
@@ -853,6 +883,14 @@ const SpecFile = Schema.Struct({
     JobSpec.fields.url.annotate({
       description:
         'http or https URL of the app to test. Optional here when run gets --url, or screw-bugs.json has baseUrl.',
+    }),
+  ),
+  trigger: Schema.optionalKey(
+    JobTrigger.annotate({
+      description:
+        'What started this run: where the request came from ("github", "slack" or ' +
+        '"local-agent") and the request itself, verbatim. Every job needs one: here, or from ' +
+        "run's --trigger and --prompt (which replace its parts).",
     }),
   ),
 });

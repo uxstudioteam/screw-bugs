@@ -56,6 +56,9 @@ import {
   tempRoot,
 } from './fakes.js';
 
+/** What started a job, as every start_run gives it. */
+const asked = { source: 'local-agent', prompt: 'Check the home page.' } as const;
+
 const started: Array<unknown> = [];
 
 const statusLedger: CaseLedger = {
@@ -270,7 +273,7 @@ layer(platform)('MCP server', (it) => {
       expect(initialized.result.instructions).toBe(`${sentence} ${SERVE_AGAIN}`);
       const response = yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.', trigger: asked },
       });
       expect(text(response)).toBe(
         'Started job job-1; check it with run_status.\n/p/.screw-bugs/runs/job-1',
@@ -333,7 +336,7 @@ layer(platform)('MCP server', (it) => {
       const request = yield* connect();
       const response = yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.', trigger: asked },
       });
       expect(text(response)).toBe(
         'Started job job-1; check it with run_status.\n/p/.screw-bugs/runs/job-1',
@@ -347,6 +350,7 @@ layer(platform)('MCP server', (it) => {
       const job = {
         url: 'https://a.dev',
         summary: 'The home page greets visitors.',
+        trigger: asked,
         cases: [{ id: 'home', title: 'Home', steps: [{ action: 'expectText', text: 'Hello' }] }],
       };
       yield* request('tools/call', { name: 'start_run', arguments: job });
@@ -354,23 +358,27 @@ layer(platform)('MCP server', (it) => {
     }),
   );
 
-  it.effect('start_run records summary and instructions without echoing them in the reply', () =>
+  it.effect('start_run records summary and trigger without echoing them in the reply', () =>
     Effect.gen(function* () {
       const request = yield* connect();
-      const instructions = 'make sure a new user can sign up';
+      const trigger = {
+        source: 'slack',
+        prompt: 'make sure a new user can sign up',
+        url: 'https://acme.slack.com/archives/C1/p1',
+      };
       const summary = 'A new user can sign up and lands on the dashboard.';
       const response = yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary, instructions },
+        arguments: { url: 'https://a.dev', summary, trigger },
       });
       expect(response.result.isError).toBeFalsy();
-      expect(started.at(-1)).toEqual({ url: 'https://a.dev', summary, instructions });
-      expect(text(response)).not.toContain(instructions);
+      expect(started.at(-1)).toEqual({ url: 'https://a.dev', summary, trigger });
+      expect(text(response)).not.toContain(trigger.prompt);
       expect(text(response)).not.toContain(summary);
     }),
   );
 
-  it.effect('start_run needs a summary but not instructions', () =>
+  it.effect('start_run needs a summary and a trigger', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const count = started.length;
@@ -380,33 +388,60 @@ layer(platform)('MCP server', (it) => {
       ] as const) {
         const response = yield* request('tools/call', {
           name: 'start_run',
-          arguments: { url: 'https://a.dev', ...(summary === undefined ? {} : { summary }) },
+          arguments: {
+            url: 'https://a.dev',
+            trigger: asked,
+            ...(summary === undefined ? {} : { summary }),
+          },
         });
         expect(response.result.isError).toBe(true);
         expect(text(response)).toBe(
           `Input validation error: Invalid arguments for tool start_run: summary: ${problem}`,
         );
       }
+      for (const trigger of [
+        undefined,
+        { source: 'email', prompt: 'Check it.' },
+        { source: 'slack', prompt: ' ' },
+        { source: 'github', prompt: 'Check it.', url: 'file:///etc/passwd' },
+      ]) {
+        const response = yield* request('tools/call', {
+          name: 'start_run',
+          arguments: {
+            url: 'https://a.dev',
+            summary: 'Loads.',
+            ...(trigger === undefined ? {} : { trigger }),
+          },
+        });
+        expect(response.result.isError).toBe(true);
+        expect(text(response)).toContain('trigger');
+      }
       expect(started.length).toBe(count);
       const response = yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.', trigger: asked },
       });
       expect(response.result.isError).toBeFalsy();
     }),
   );
 
-  it.effect('tells the agent what to pass as summary, instructions and title', () =>
+  it.effect('tells the agent what to pass as summary, trigger and title', () =>
     Effect.gen(function* () {
       const request = yield* connect();
       const { result } = yield* request('tools/list');
       const schema = result.tools.find((t: any) => t.name === 'start_run').inputSchema;
       expect(schema.properties.summary.type).toBe('string');
       expect(schema.properties.summary.description).toContain('high-level summary');
-      expect(schema.properties.instructions.type).toBe('string');
-      expect(schema.properties.instructions.description).toContain("user's request");
+      expect(schema.properties.trigger.description).toContain('What started this run');
+      expect(schema.properties.trigger.properties.source.enum).toEqual([
+        'github',
+        'slack',
+        'local-agent',
+      ]);
+      expect(schema.properties.trigger.required).toEqual(['source', 'prompt']);
+      expect(schema.properties.instructions).toBeUndefined();
       expect(schema.required).toContain('summary');
-      expect(schema.required).not.toContain('instructions');
+      expect(schema.required).toContain('trigger');
       expect(schema.properties.title.type).toBe('string');
       expect(schema.properties.title.description).toContain('report heading');
       expect(schema.required).not.toContain('title');
@@ -967,7 +1002,7 @@ layer(platform)('MCP server', (it) => {
       });
       const response = yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary: 'The home page loads.' },
+        arguments: { url: 'https://a.dev', summary: 'The home page loads.', trigger: asked },
       });
       expect(text(response)).not.toContain('http://127.0.0.1');
       expect(asked).toBe(0);
@@ -1128,6 +1163,7 @@ layer(platform)('MCP server', (it) => {
           arguments: {
             url: 'https://a.dev/',
             summary: 'A résumé upload generates a portfolio.',
+            trigger: asked,
             cases: [
               {
                 id: 'upload',
@@ -1165,6 +1201,7 @@ layer(platform)('MCP server', (it) => {
           arguments: {
             url: 'https://a.dev/',
             summary: 'Uploads work.',
+            trigger: asked,
             cases: [
               {
                 id: 'up',
@@ -1218,6 +1255,7 @@ layer(platform)('MCP server', (it) => {
           arguments: {
             url: 'http://localhost:3000/billing',
             summary: 'A trial user sees the upgrade banner.',
+            trigger: asked,
             account: { label: 'trial-user', about: 'On a 14-day trial, no card' },
           },
         });
@@ -1331,6 +1369,7 @@ layer(platform)('MCP server', (it) => {
   const trialJob = {
     url: 'http://localhost:3000/billing',
     summary: 'A trial user sees the upgrade banner.',
+    trigger: asked,
     account: { label: 'trial-user', about: 'On a 14-day trial, no card' },
   };
 
@@ -1362,7 +1401,7 @@ layer(platform)('MCP server', (it) => {
       for (const waitSeconds of [-1, 601, 1.5]) {
         const response = yield* request('tools/call', {
           name: 'start_run',
-          arguments: { url: 'https://a.dev', summary: 'Loads.', waitSeconds },
+          arguments: { url: 'https://a.dev', summary: 'Loads.', trigger: asked, waitSeconds },
         });
         expect(response.result.isError).toBe(true);
       }
@@ -1370,9 +1409,9 @@ layer(platform)('MCP server', (it) => {
       started.length = 0;
       yield* request('tools/call', {
         name: 'start_run',
-        arguments: { url: 'https://a.dev', summary: 'Loads.', waitSeconds: 30 },
+        arguments: { url: 'https://a.dev', summary: 'Loads.', trigger: asked, waitSeconds: 30 },
       });
-      expect(started).toEqual([{ url: 'https://a.dev', summary: 'Loads.' }]);
+      expect(started).toEqual([{ url: 'https://a.dev', summary: 'Loads.', trigger: asked }]);
     }),
   );
 
@@ -1652,6 +1691,7 @@ layer(platform)('MCP server', (it) => {
           {
             spec: {
               url: "http://localhost:3000/it's",
+              trigger: asked,
               account: { label: 'trial-user', about: 'On a trial' },
             },
           },
@@ -1687,7 +1727,7 @@ layer(platform)('MCP server', (it) => {
         const request = yield* connect(yield* Operations);
         const response = yield* request('tools/call', {
           name: 'start_run',
-          arguments: { url: 'https://a.dev/', summary: 'The home page loads.' },
+          arguments: { url: 'https://a.dev/', summary: 'The home page loads.', trigger: asked },
         });
         expect(response.result.isError).toBe(true);
         expect(text(response)).toBe(
@@ -1725,7 +1765,7 @@ layer(platform)('MCP server', (it) => {
           request('tools/call', { name: 'run_status', arguments: { jobId } }).pipe(
             Effect.map(text),
           );
-        const start = { spec: { url: 'https://a.dev/' } };
+        const start = { spec: { url: 'https://a.dev/', trigger: asked } };
 
         const done = yield* real.startRun(start, { requireConfig: false });
         yield* real.awaitRun(done.jobId);

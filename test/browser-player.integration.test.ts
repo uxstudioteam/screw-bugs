@@ -56,6 +56,12 @@ const until = async <S>(page: Page, state: string, check: (s: S) => boolean) => 
   }
 };
 
+/**
+ * Opens the report's player in place without playing it (its video card starts closed, and its
+ * play button also plays), for tests of what the open player does.
+ */
+const openPlayer = `document.getElementById('report-player').classList.remove('closed')`;
+
 describe.skipIf(!found)('the report and walkthrough players in a real browser', () => {
   it.live(
     'walkthrough: a video that failed before the script ran is handled, and others still play',
@@ -248,8 +254,9 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await page.goto(`file://${file}`);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           const fresh = await page.evaluate<State>(state);
-          const big = await page.locator('#rp-start').isVisible();
-          await page.locator('#rp-controls .play').click();
+          // Closed, the video card's own play button shows; it opens the player and plays.
+          const big = await page.locator('#rp-open').isVisible();
+          await page.locator('#rp-open').click();
           const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.2);
           await page.locator('.case[data-id="c2"] .case-go').click();
           const stopped = await until<State>(page, state, (s) => s.paused && s.none);
@@ -265,7 +272,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           return { errors, fresh, big, playing, stopped, later, again };
         });
         expect(result.errors).toEqual([]);
-        // The big play button shows until the video first plays, by any control.
+        // The big play button is there until the video first plays, by any control.
         expect(result.fresh).toMatchObject({ paused: true, start: true });
         expect(result.big).toBe(true);
         expect(result.playing.start).toBe(false);
@@ -336,6 +343,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           page.on('pageerror', (e) => errors.push(e.message));
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
+          await page.evaluate(openPlayer);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           const pressed = await page.locator('#rp-skip').getAttribute('aria-pressed');
           await page.locator('#rp-controls .play').click();
@@ -426,6 +434,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           page.on('pageerror', (e) => errors.push(e.message));
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
+          await page.evaluate(openPlayer);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           const before = await page.evaluate<State>(state);
           await page.locator('#rp-controls .full').click();
@@ -511,6 +520,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           page.on('pageerror', (e) => errors.push(e.message));
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}`);
+          await page.evaluate(openPlayer);
           await until<number>(page, `document.getElementById('rp-video').readyState`, (n) => n > 0);
           // "Loop case" starts off; turn it on.
           await page.locator('#rp-loop').click();
@@ -866,7 +876,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
-    'report: a link to a moment far down the cases stays at that moment, never at the start of its case',
+    'report: a link to a moment far down the cases opens the player there, its card scrolled into the list',
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -878,8 +888,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           yield* recorded(browser, path.join(dir, 'raw'), 3500),
           path.join(dir, 'video', 'session-1.webm'),
         );
-        // Forty cases of 80 ms: the report scrolls thousands of pixels to the 33rd, longer than a smooth
-        // scroll takes to pass the hold on scroll detection.
+        // Forty cases of 80 ms: the list scrolls thousands of pixels to the 33rd.
         const ledger: CaseLedger = {
           jobId: job([]).jobId,
           state: 'finished',
@@ -898,14 +907,21 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         yield* fs.writeFileString(file, renderHtmlReport(reportBundleOf(job(cases), ledger)));
         const state = `(() => {
           const v = document.getElementById('rp-video');
-          return { t: v.currentTime, paused: v.paused, ready: v.readyState, y: scrollY,
+          const list = document.getElementById('rp-list').getBoundingClientRect();
+          const card = document.getElementById('case-c32').getBoundingClientRect();
+          return { t: v.currentTime, paused: v.paused, ready: v.readyState,
+            open: !document.getElementById('report-player').classList.contains('closed'),
+            listed: document.getElementById('rp-list').scrollTop,
+            inView: card.top >= list.top - 1 && card.bottom <= list.bottom + 1,
             title: document.querySelector('#rp-now .np-title').textContent };
         })()`;
         interface State {
           readonly t: number;
           readonly paused: boolean;
           readonly ready: number;
-          readonly y: number;
+          readonly open: boolean;
+          readonly listed: number;
+          readonly inView: boolean;
           readonly title: string;
         }
         const result = yield* Effect.tryPromise(async () => {
@@ -915,24 +931,27 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await withoutGoogleFonts(page);
           await page.goto(`file://${file}#t=2.6`);
           await until<State>(page, state, (s) => s.ready > 0 && Math.abs(s.t - 2.6) < 0.05);
-          // Long enough for a smooth scroll past the cases before it, and for late layout.
-          await page.waitForTimeout(1500);
-          // The page scrolling by itself, not the reader (a smooth scroll still going, or images
-          // loading above), moves the cards under the reading line: still nothing else plays.
-          await page.evaluate(`scrollBy(0, -400)`);
-          await page.waitForTimeout(500);
+          // Long enough for late layout.
+          await page.waitForTimeout(1000);
           const settled = await page.evaluate<State>(state);
-          // The reader scrolling again makes the case at the reading line current, as before.
-          await page.mouse.move(900, 300);
+          // Scrolling the page never picks another case: the player plays what it plays.
+          await page.mouse.move(640, 100);
           await page.mouse.wheel(0, -5000);
-          const scrolled = await until<State>(page, state, (s) => s.title === 'Case 0');
+          await page.waitForTimeout(500);
+          const scrolled = await page.evaluate<State>(state);
           return { errors, settled, scrolled };
         });
         expect(result.errors).toEqual([]);
-        expect(result.settled).toMatchObject({ paused: true, title: 'Case 32' });
+        expect(result.settled).toMatchObject({
+          open: true,
+          paused: true,
+          title: 'Case 32',
+          inView: true,
+        });
         expect(result.settled.t).toBeCloseTo(2.6, 1);
-        expect(result.settled.y).toBeGreaterThan(2000);
-        expect(result.scrolled.t).toBeLessThan(0.2);
+        expect(result.settled.listed).toBeGreaterThan(2000);
+        expect(result.scrolled).toMatchObject({ paused: true, title: 'Case 32' });
+        expect(result.scrolled.t).toBeCloseTo(2.6, 1);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

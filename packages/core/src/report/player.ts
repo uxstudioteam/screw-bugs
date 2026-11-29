@@ -308,6 +308,8 @@ export const controlsBlock = (options: {
   /** Whether a track shows how far the video has played (the walkthrough's). */
   readonly progress: boolean;
   readonly toggles: Value;
+  /** At the end of the second line, after fullscreen (the report's collapse button). */
+  readonly end?: Value;
   readonly label: string;
   /**
    * Whether the page is a local one (not hosted, as Cloud hosts its own): a link to a moment of it
@@ -371,7 +373,9 @@ export const controlsBlock = (options: {
           ${linkIcons}</button
         ><span class="link-said" role="status"></span
       ></span>
-      <button type="button" class="full" aria-label="Fullscreen">${fullIcon}</button>
+      <button type="button" class="full" aria-label="Fullscreen">${fullIcon}</button>${
+        options.end ?? ''
+      }
     </div>
   </div>`;
 };

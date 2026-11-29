@@ -15,6 +15,7 @@ import {
   type EvidencePack,
   Findings,
   JobAccount,
+  JobTrigger,
   type JudgedCase,
   type JudgedLedger,
   type PlacedMark,
@@ -378,13 +379,13 @@ const StartRunInput = Schema.Struct({
         'Example: "Checkout on mobile".',
     }),
   ),
-  instructions: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        "The user's request in their own words; pass it verbatim if there was one. " +
-        'Example: "make sure signup still works after my refactor".',
-    }),
-  ),
+  trigger: JobTrigger.annotate({
+    description:
+      'What started this run: where the request came from and the request itself, verbatim. ' +
+      'Examples: {"source":"local-agent","prompt":"make sure signup still works after my refactor"} ' +
+      '(the user asked you directly); {"source":"slack","prompt":"<the message>","url":"<link to ' +
+      'the message>"}; {"source":"github","prompt":"<the comment>","url":"<link to the comment>"}.',
+  }),
   cases: Schema.optionalKey(
     Schema.Array(CaseSpec).annotate({
       description:

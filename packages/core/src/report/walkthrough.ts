@@ -1,4 +1,10 @@
-import { type CaseEntry, type CaseStatus, type ReportBundle, runFiles } from '../schema/index.js';
+import {
+  askedOf,
+  type CaseEntry,
+  type CaseStatus,
+  type ReportBundle,
+  runFiles,
+} from '../schema/index.js';
 import {
   favicon,
   generatorMeta,
@@ -530,7 +536,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
         ${scriptTag}
         <div class="${`wt fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
           ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false)}
-          ${promptBlock(spec.instructions)}
+          ${promptBlock(askedOf(spec)?.prompt)}
           ${
             ledger.error
               ? html`<div class="alert" role="note">

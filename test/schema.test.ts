@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Schema } from 'effect';
 import {
+  askedOf,
   CaseLedger,
   CaseStatus,
   casesOf,
@@ -261,6 +262,7 @@ describe('schema', () => {
       const job = {
         version: 1,
         url: 'https://a.dev',
+        trigger: { source: 'local-agent', prompt: 'Check login.' },
         cases: [
           { id: 'Login', title: 'A', steps: [step] },
           { id: 'login', title: 'B', steps: [step] },
@@ -282,6 +284,7 @@ describe('schema', () => {
         Schema.decodeUnknownEffect(NewJobSpec)({
           version: 1,
           url: 'https://a.dev',
+          trigger: { source: 'local-agent', prompt: 'Check the names.' },
           cases: ['CON', 'nul.txt', 'COM1', 'lpt1', 'a.'].map((id) => ({
             id,
             title: id,
@@ -291,6 +294,50 @@ describe('schema', () => {
       );
       expect(Exit.isSuccess(exit)).toBe(true);
     }),
+  );
+
+  it.effect(
+    'needs a trigger on a new job, from GitHub, Slack or a local agent, but reads old jobs without',
+    () =>
+      Effect.gen(function* () {
+        const base = { version: 1, url: 'https://a.dev' };
+        const decodeNew = (job: unknown) =>
+          Effect.exit(Schema.decodeUnknownEffect(NewJobSpec)(job));
+        expect(String(yield* decodeNew(base))).toContain('trigger');
+        for (const source of ['github', 'slack', 'local-agent'])
+          expect(
+            Exit.isSuccess(yield* decodeNew({ ...base, trigger: { source, prompt: 'Check it.' } })),
+          ).toBe(true);
+        expect(
+          Exit.isSuccess(
+            yield* decodeNew({
+              ...base,
+              trigger: {
+                source: 'github',
+                prompt: 'Check it.',
+                url: 'https://github.com/a/b/pull/1',
+              },
+            }),
+          ),
+        ).toBe(true);
+        for (const trigger of [
+          { source: 'email', prompt: 'Check it.' },
+          { source: 'slack', prompt: '  ' },
+          { source: 'slack' },
+          { source: 'slack', prompt: 'Check it.', url: 'javascript:alert(1)' },
+        ])
+          expect(Exit.isFailure(yield* decodeNew({ ...base, trigger }))).toBe(true);
+        // Runs recorded before triggers still read, with their request in `instructions`.
+        const old = yield* Schema.decodeUnknownEffect(JobSpec)({ ...base, instructions: ' Hi ' });
+        expect(askedOf(old)).toEqual({ prompt: 'Hi' });
+        expect(askedOf({ ...old, instructions: ' ' })).toBeUndefined();
+        expect(
+          askedOf({
+            ...old,
+            trigger: { source: 'slack', prompt: 'From Slack', url: 'https://s.dev/1' },
+          }),
+        ).toEqual({ prompt: 'From Slack', source: 'slack', url: 'https://s.dev/1' });
+      }),
   );
 
   it('gives a job without cases one "page loads" case', () => {

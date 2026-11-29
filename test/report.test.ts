@@ -431,26 +431,48 @@ describe('HTML report', () => {
     expect(page).toContain('image-rendering: pixelated');
   });
 
-  it('fits the player, its controls and the case playing now on screen together, wherever they are', () => {
-    // A column no taller than the view below its top (where it sticks, or where the script says it
-    // is while it has not got there), in which only the player shrinks, its window to the space left
-    // at the recording's shape: no height of the parts below is assumed anywhere.
-    expect(page).toMatch(
-      /\.rp-sticky \{[^}]*display: flex; flex-direction: column; max-height: calc\(100dvh - max\(var\(--rp-top, 0px\), var\(--stuck\)\) - var\(--fit-gap\)\);[^}]*container-type: inline-size;/,
+  it('opens the player in place: beside it a list of the cases as tall as the player block', () => {
+    // Closed at first by the script, as a video card under Tests; open without script.
+    expect(page).toMatch(/<section class="rp-stage" id="report-player" aria-label="Report video">/);
+    expect(page.indexOf('id="tests"')).toBeLessThan(page.indexOf('id="report-player"'));
+    expect(page.indexOf('id="report-player"')).toBeLessThan(page.indexOf('class="after"'));
+    expect(REPORT_SCRIPT).toContain("stage.classList.add('closed');openB.hidden=false;");
+    const played = renderHtmlReport(written);
+    expect(played).toMatch(
+      /<button\s+type="button"\s+class="rp-open"\s+id="rp-open"\s+aria-label="Play report video"\s+hidden/,
     );
-    expect(page).toContain('.rp-sticky > * { flex: none; }');
-    expect(page).toMatch(
-      /\.rp-sticky > \.player \{ flex: 0 1 auto; min-height: 0;[^}]*container-type: size;/,
+    expect(played).toContain('<p class="rp-watch" aria-hidden="true">watch the report</p>');
+    // A run with no video has no card to open: its cards show in full.
+    expect(page).not.toContain('class="rp-watch"');
+    expect(page).toContain('.rp-stage.closed :is(.rp-right, .controls, .nowplaying, .big-play');
+    // Not a popup: the player on the left, the list beside it, exactly as tall as the player
+    // block (its size contained), scrolling on its own.
+    expect(page).not.toMatch(/<dialog[^>]*rp-stage/);
+    expect(page).toContain(
+      '.rp-stage:not(.closed) { display: grid; grid-template-columns: 548px minmax(0, 561px); gap: 32px; width: 1141px;',
     );
+    expect(page).toContain('.rp-stage.fit:not(.closed) .rp-right { contain: size; }');
+    expect(page).toContain(
+      '.rp-stage.fit .rp-list { height: 100%; overflow-y: auto; overscroll-behavior: contain; }',
+    );
+    // Narrower, the list under the player, as tall as the view leaves under the top bar.
+    expect(page).toContain(
+      '.rp-stage.fit .rp-right { height: calc(100dvh - var(--bar) - var(--pb-h, 0px) - 36px);',
+    );
+    expect(REPORT_SCRIPT).toContain("stage.style.setProperty('--pb-h',");
+    expect(page).toMatch(
+      /<div class="rp-list" id="rp-list" role="region" aria-label="Tests" tabindex="0">/,
+    );
+    // A collapse button at the end of the controls, and Esc, close it again.
+    expect(played).toMatch(/class="rp-close"\s+id="rp-close"\s+aria-label="Close the player"/);
+    expect(REPORT_SCRIPT).toContain("if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()");
+    // The player's window keeps the recording's shape.
     expect(page).toContain(
       '.rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }',
     );
-    expect(page).not.toMatch(/100vh - var\(--bar\) - 2[45]0px/);
-    expect(REPORT_SCRIPT).toContain("stk.style.setProperty('--rp-top',");
-    expect(REPORT_SCRIPT).toContain('new ResizeObserver(fit).observe(head)');
   });
 
-  it('keeps the top bar on top and fades the cases where they go under it or out of view', () => {
+  it('keeps the top bar on top and fades the list of cases only where cards are cut off', () => {
     expect(page).toMatch(/\.menubar \{ position: sticky; top: 0; z-index: 10;/);
     expect(page).toContain('.menubar.solid { background: var(--bg); }');
     expect(page).toMatch(/<header class="menubar with-mid solid lean">/);
@@ -458,17 +480,101 @@ describe('HTML report', () => {
     expect(page).toContain('--bar: 56px;');
     expect(page).toContain('@media (min-width: 768px) { :root { --bar: 72px; } }');
     expect(page).toContain('.menubar { height: 72px; padding: 0 32px; }');
-    expect(page).toMatch(
-      /\.rp-sticky \{ --stuck: calc\(var\(--bar\) \+ 20px\);[^}]*position: sticky; top: var\(--stuck\);/,
+    expect(page).toContain('<div class="rp-fade top" aria-hidden="true"></div>');
+    expect(page).toContain('<div class="rp-fade bottom" aria-hidden="true"></div>');
+    expect(page).toMatch(/\.rp-fade \{[^}]*height: 64px; opacity: 0; pointer-events: none;/);
+    expect(REPORT_SCRIPT).toContain(
+      'const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;',
     );
-    expect(page).toMatch(
-      /\.rp-right::before, \.rp-right::after \{[^}]*position: sticky;[^}]*pointer-events: none;/,
-    );
-    expect(page).toContain('.rp-right::before { top: var(--bar);');
-    expect(page).toContain('.rp-right::after { bottom: 0;');
-    // The cases column is no scroll container of its own: the current case follows the window.
-    expect(page).not.toMatch(/\.rp-right \{[^}]*overflow/);
     expect(REPORT_SCRIPT).toContain('topEdge()');
+  });
+
+  it('shows what started the run, its link, and the whole request on demand', () => {
+    const triggered = renderHtmlReport(
+      reportBundleOf(
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            trigger: {
+              source: 'slack',
+              prompt: 'check  signup\nafter my refactor',
+              url: 'https://acme.slack.com/archives/C1/p1',
+            },
+          },
+        },
+        recorded,
+      ),
+    );
+    const row = triggered.slice(
+      triggered.indexOf('id="trigger"'),
+      triggered.indexOf('id="issues"'),
+    );
+    expect(triggered.indexOf('id="verdict"')).toBeLessThan(triggered.indexOf('id="trigger"'));
+    expect(row).toContain('<span class="trig-name">Slack comment</span>');
+    expect(row).toContain('fill="#36c5f0"');
+    expect(row).toMatch(
+      /class="trig-ext"\s+href="https:\/\/acme\.slack\.com\/archives\/C1\/p1"\s+target="_blank"\s+rel="noopener noreferrer"\s+aria-label="Open Slack comment"/,
+    );
+    expect(row).toContain('<span class="trig-text">check signup after my refactor</span>');
+    expect(row).toMatch(/aria-expanded="false"\s+aria-controls="trig-full"/);
+    expect(row).toContain(
+      '<p class="trig-full" id="trig-full" hidden>check  signup\nafter my refactor</p>',
+    );
+    expect(REPORT_SCRIPT).toContain("box.classList.toggle('open',o);if(full)full.hidden=!o");
+    // Run details say it too.
+    const details = triggered.slice(triggered.indexOf('id="details"'));
+    expect(details).toMatch(
+      /<dt>Started from<\/dt>\s*<dd><a href="https:\/\/acme\.slack\.com[^"]*"[^>]*\s*>Slack comment<\/a\s*><\/dd>/,
+    );
+    // A local agent's has no link; an older run shows its request as "Asked"; none, no row.
+    const local = renderHtmlReport(
+      reportBundleOf(
+        { ...job, spec: { ...job.spec, trigger: { source: 'local-agent', prompt: 'Check it.' } } },
+        recorded,
+      ),
+    );
+    expect(local).toContain('<span class="trig-name">Local agent</span>');
+    expect(local).not.toContain('class="trig-ext"');
+    const older = renderHtmlReport(
+      reportBundleOf({ ...job, spec: { ...job.spec, instructions: 'Old request.' } }, recorded),
+    );
+    expect(older).toContain('<span class="trig-name">Asked</span>');
+    const none = renderHtmlReport(
+      reportBundleOf({ ...job, spec: { version: 1, url: job.spec.url } }, recorded),
+    );
+    expect(none).not.toContain('id="trigger"');
+  });
+
+  it('lists the tests compactly, each row opening the player at its case', () => {
+    const tests = page.slice(page.indexOf('id="tests"'), page.indexOf('id="report-player"'));
+    expect(page).toContain('<section class="block tests v4i" id="tests"');
+    expect(tests).toMatch(/<p class="t-sum">/);
+    expect(tests).toMatch(/<a\s+class="t-row s-passed"\s+href="#case-signup"\s+data-case="signup"/);
+    expect(REPORT_SCRIPT).toContain(
+      "setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false)",
+    );
+    expect(page).toContain(':is(.case, .t-row).on .time { background: var(--accent);');
+  });
+
+  it('floats the walkthrough at the bottom right, sliding away on a phone as the page scrolls down', () => {
+    const floating = renderHtmlReport({
+      ...written,
+      files: { ...written.files, walkthrough: 'walkthrough.html' },
+    });
+    expect(floating).toMatch(
+      /<a class="wt-float" href="walkthrough\.html" aria-label="Watch the walkthrough">/,
+    );
+    expect(page).not.toContain('class="wt-float"');
+    expect(page).toContain('.wt-float { position: fixed; right: 24px; bottom: 24px;');
+    expect(floating).toContain('<span class="narrow">Walkthrough</span>');
+    // Its picture is a screenshot: the page loads one video at a time.
+    const float = floating.slice(floating.indexOf('<a class="wt-float"'));
+    expect(float.slice(0, float.indexOf('</a>'))).not.toContain('<video');
+    expect(float.slice(0, float.indexOf('</a>'))).toMatch(
+      /<img src="evidence\/[^"]+\.png" alt="" loading="lazy"/,
+    );
+    expect(REPORT_SCRIPT).toContain("fl.classList.add('away')");
   });
 
   it('computes SHA-256 like node:crypto', () => {
@@ -745,7 +851,7 @@ describe('investigation report', () => {
 
   it('leads with the agent headline under the code counts, and says whose is which in Run details', () => {
     expect(page).toMatch(
-      /<span class="counts">1 of 3 cases passed[^<]*<\/span>\s*<\/p>\s*<\/header>\s*<p class="verdict" id="verdict">Signup works, but a taken email gets no error at all\.<\/p>/,
+      /<\/header>\s*<p class="verdict" id="verdict">Signup works, but a taken email gets no error at all\.<\/p>/,
     );
     const details = page.slice(page.indexOf('id="details"'));
     expect(details).toMatch(
@@ -1039,7 +1145,7 @@ describe('investigation report', () => {
     expect(WALKTHROUGH_SCRIPT).toContain("inPage:()=>matchMedia('(min-width: 901px)').matches,");
     // The cases and the case playing now stay out; the controls (Loop case, Skip inactive) stay.
     expect(page).toContain(
-      '.rp:is(:fullscreen, .focus) :is(.rp-right, .nowplaying, .video-notes) { display: none !important; }',
+      '.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }',
     );
     // The caption is in the window, filled from the steps the run did, checks left out.
     expect(page).toMatch(/<div class="screen">[\s\S]*<p class="fs-cap" id="rp-cap" hidden><\/p>/);
@@ -1047,12 +1153,12 @@ describe('investigation report', () => {
     expect(caps).toMatch(/<span\s+data-s="1"\s+data-t="[\d.]+"/);
     expect(caps).not.toMatch(/>Expect /);
     expect(REPORT_SCRIPT).toContain('if(a!==said){said=a;caption(cap,a)}');
-    // Scrolling never picks a case while fullscreen hides them; leaving shows the case playing.
-    expect(REPORT_SCRIPT).toContain('if(fs||pin||Date.now()<lock)return;');
+    // The list never scrolls while fullscreen hides it; leaving shows the case playing.
+    expect(REPORT_SCRIPT).toContain('if(fs||!list||!isOpen()||!list.clientHeight)return;');
     expect(REPORT_SCRIPT).toContain('if(cur&&cur!==was.c)toCard(cur)');
   });
 
-  it('puts what was not tested next to the counts, and never says all passed then', () => {
+  it('counts what was not tested in its fold, and never says all passed then', () => {
     const allPassed: CaseLedger = {
       ...recorded,
       cases: recorded.cases.map((c) => ({ ...c, status: 'passed' as const })),
@@ -1069,7 +1175,7 @@ describe('investigation report', () => {
         },
       }),
     );
-    expect(gaps).toMatch(/<span class="counts">3 of 3 cases passed · 3 areas not tested<\/span>/);
+    expect(gaps).toMatch(/<\/span>3 passed<\/span>/);
     expect(gaps).not.toContain('All 3 cases passed');
     const block = gaps.slice(gaps.indexOf('id="not-tested"'), gaps.indexOf('id="next"'));
     // Its own fold, "What I didn't check", the first one after the tests, closed.
@@ -1082,7 +1188,7 @@ describe('investigation report', () => {
     );
     // Without any, a run whose cases all passed says so, as before.
     const none = renderHtmlReport(reportBundleOf(job, allPassed, { findings }));
-    expect(none).toMatch(/<span class="counts">All 3 cases passed/);
+    expect(none).toMatch(/<\/span>3 passed<\/span>/);
     expect(none).not.toContain('id="not-tested"');
     // One area is one.
     const one = renderHtmlReport(
@@ -1090,7 +1196,7 @@ describe('investigation report', () => {
         findings: { ...findings, notTested: [{ what: 'Billing', why: 'Out of scope.' }] },
       }),
     );
-    expect(one).toContain('3 of 3 cases passed · 1 area not tested');
+    expect(one).toMatch(/What I didn't check <span class="n">\(1\)<\/span>/);
     // The PR summary says the same, and lists them as the agent's.
     const markdown = renderPrSummary(
       reportBundleOf(job, allPassed, {
@@ -1135,10 +1241,10 @@ describe('investigation report', () => {
     expect(plain).not.toContain('class="issues"');
     expect(plain).not.toContain('class="fix-first"');
     expect(plain).not.toMatch(/agent's write-up/i);
-    // The verdict is the code's counts, and the line above it is made from the counts alone.
-    expect(plain).toMatch(
-      /<span class="counts">1 failed, 1 not verified, 1 passed\.<\/span>[^]*?<p class="verdict" id="verdict">1 of 3 cases passed<\/p>/,
-    );
+    // The verdict is the code's counts, and Tests counts each status.
+    expect(plain).toContain('<p class="verdict" id="verdict">1 of 3 cases passed</p>');
+    for (const count of ['1 passed', '1 failed', '1 not verified'])
+      expect(plain).toContain(`</span>${count}</span>`);
     expect(plain).toContain('The agent has not submitted a write-up for this run.');
     expect(plain).toContain('src="video/session-1.webm#t=0"');
   });
@@ -1799,12 +1905,12 @@ describe('report typography', () => {
     expect(all).toMatch(
       /\.block > h2 \{[^}]*font: var\(--t-section\); letter-spacing: var\(--ls-section\)/,
     );
-    // Bold issue titles, semibold test titles and fold rows, the counts and the evidence's step in
-    // italics (Geist has none: only those two may be slanted by the browser).
+    // Bold issue titles, semibold test titles and fold rows, the evidence's step in italics (Geist
+    // has none: only it may be slanted by the browser).
     expect(all).toMatch(/\.issue-title \{[^}]*font: 700 16px\/22px/);
     expect(all).toMatch(/\.case-head h3 \{[^}]*font: 600 16px\/20px/);
     expect(all).toMatch(/\.after h2 \{[^}]*font: 600 16px\/20px/);
-    expect(all).toContain('.rp-meta .counts, .ev .ev-case { font-synthesis: style; }');
+    expect(all).toContain('.ev .ev-case { font-synthesis: style; }');
     expect(all).toContain('font-synthesis: none;');
     expect(all).not.toContain('text-transform: uppercase');
   });
@@ -1839,8 +1945,8 @@ describe("a case the agent's findings mark passed", () => {
     expect(card).not.toContain('<p class="reason">');
   });
 
-  it('counts it as passed at the top, says the agent decided it, and lists no issue for it', () => {
-    expect(page).toContain('2 of 3 cases passed');
+  it('counts it as passed in Tests, says the agent decided it, and lists no issue for it', () => {
+    expect(page).toMatch(/2 passed \(1 by the agent(&#39;|&#x27;|')s review\)/);
     expect(page).toMatch(/1 marked passed by the agent(&#39;|&#x27;|')s review/);
     expect(page).not.toContain('id="issue-taken"');
   });
@@ -1870,7 +1976,7 @@ describe("a case the agent's findings mark passed", () => {
     const plain = renderHtmlReport(
       reportBundleOf(job, ledger, { findings: { headline: 'x', fixes: [], cases: [] } }),
     );
-    expect(plain).toContain('1 of 3 cases passed');
+    expect(plain).toContain('</span>1 passed</span>');
     expect(plain).not.toMatch(/by the agent(&#39;|&#x27;|')s review/);
   });
 });
@@ -1899,8 +2005,9 @@ describe("a case the agent's findings mark failed", () => {
     expect(card).toContain('Checks passed');
   });
 
-  it('counts it as failed at the top, and says the agent decided it', () => {
-    expect(page).toContain('0 of 3 cases passed');
+  it('counts it as failed in Tests, and says the agent decided it', () => {
+    expect(page).not.toContain('</span>1 passed</span>');
+    expect(page).toMatch(/2 failed \(1 by the agent(&#39;|&#x27;|')s review\)/);
     expect(page).toMatch(/1 marked failed by the agent(&#39;|&#x27;|')s review/);
     expect(page).not.toContain('data-filter');
   });
@@ -1915,7 +2022,7 @@ describe("a case the agent's findings mark failed", () => {
         },
       }),
     );
-    expect(listed).toContain('1 of 3 cases passed');
+    expect(listed).toContain('</span>1 passed</span>');
     expect(listed).not.toContain("Agent's verdict");
   });
 
