@@ -85,9 +85,16 @@ const hasAt = (text: string, at: number, token: string): boolean =>
     ? text[at] === token
     : text.slice(at, at + token.length).toUpperCase() === token);
 
-/** The first of `tokens` that `text` has at `at`, or undefined. */
-const tokenAt = (text: string, at: number, tokens: ReadonlyArray<string>): string | undefined =>
-  tokens.find((token) => hasAt(text, at, token));
+/**
+ * The first of `tokens` (written in upper case) that `text` has at `at`, in any case, or
+ * undefined. Only a token whose first character is there is compared.
+ */
+const tokenAt = (text: string, at: number, tokens: ReadonlyArray<string>): string | undefined => {
+  const first = text[at];
+  return tokens.find(
+    (token) => (token[0] === first || token[0] === first?.toUpperCase()) && hasAt(text, at, token),
+  );
+};
 
 const WHITESPACE = /\s/;
 
@@ -171,6 +178,54 @@ const BEFORE_AUTHORITY = /[:=\s"'`([{<,]/;
  */
 const HOST_END = /[\s/?#"`<>[\]{}|\\^]/;
 
+/** After encoded slashes, `HOST_END` and `/?#` percent-encoded (`%22` for `"`, and so on). */
+const ENCODED_HOST_END = [
+  '%2F',
+  '%3F',
+  '%23',
+  '%22',
+  '%60',
+  '%3C',
+  '%3E',
+  '%5B',
+  '%5D',
+  '%7B',
+  '%7D',
+  '%7C',
+  '%5C',
+  '%5E',
+];
+
+/** `http:` or `https:`, as a word, which a browser reads with any slashes after it, or none. */
+const WEB_SCHEMES = ['HTTPS:', 'HTTP:'];
+
+/**
+ * Where a host (and the user info before it) starts if a URL's authority starts at `at`, and
+ * whether its slashes were percent-encoded: after `//` or `%2F%2F` at the start, or after a
+ * scheme's `:`, `=`, whitespace, a quote, bracket or comma, `%3A` or `%3D`; or after `http:` or
+ * `https:` and any run of `/` and `\`, as browsers read `https:/user:pw@host` and
+ * `https:////user:pw@host`.
+ */
+const authorityAt = (
+  text: string,
+  at: number,
+): { readonly at: number; readonly encoded: boolean } | undefined => {
+  const scheme = tokenAt(text, at, WEB_SCHEMES);
+  if (scheme !== undefined && (at === 0 || !/[A-Za-z0-9+.-]/.test(text[at - 1]!))) {
+    let host = at + scheme.length;
+    while (host < text.length && (text[host] === '/' || text[host] === '\\')) host++;
+    return { at: host, encoded: false };
+  }
+  const encoded = hasAt(text, at, '%2F%2F');
+  const slashes = encoded ? 6 : hasAt(text, at, '//') ? 2 : 0;
+  const starts =
+    slashes > 0 &&
+    (at === 0 ||
+      BEFORE_AUTHORITY.test(text[at - 1]!) ||
+      (at >= 3 && (hasAt(text, at - 3, '%3A') || hasAt(text, at - 3, '%3D'))));
+  return starts ? { at: at + slashes, encoded } : undefined;
+};
+
 /**
  * `text` without the user name and password of any URL in it (`https://user:pw@host` gives
  * `https://host`, `//user:pw@host` gives `//host`), also with any of it percent-encoded once
@@ -185,31 +240,25 @@ const hideCredentials = (text: string): string => {
   let copied = 0;
   let at = 0;
   while (at < text.length) {
-    const encoded = hasAt(text, at, '%2F%2F');
-    const slashes = encoded ? 6 : hasAt(text, at, '//') ? 2 : 0;
-    const starts =
-      slashes > 0 &&
-      (at === 0 ||
-        BEFORE_AUTHORITY.test(text[at - 1]!) ||
-        (at >= 3 && (hasAt(text, at - 3, '%3A') || hasAt(text, at - 3, '%3D'))));
-    if (!starts) {
+    const hostAt = authorityAt(text, at);
+    if (hostAt === undefined) {
       at++;
       continue;
     }
-    const hostAt = at + slashes;
-    let end = hostAt;
+    const encoded = hostAt.encoded;
+    let end = hostAt.at;
     let userEnd: number | undefined;
     while (
       end < text.length &&
       !HOST_END.test(text[end]!) &&
-      !(encoded && tokenAt(text, end, ['%2F', '%3F', '%23']))
+      !(encoded && tokenAt(text, end, ENCODED_HOST_END))
     ) {
       if (text[end] === '@') userEnd = end + 1;
       else if (hasAt(text, end, '%40')) userEnd = end + 3;
       end++;
     }
     if (userEnd !== undefined) {
-      scrubbed += text.slice(copied, hostAt);
+      scrubbed += text.slice(copied, hostAt.at);
       copied = userEnd;
     }
     at = Math.max(end, at + 1);
