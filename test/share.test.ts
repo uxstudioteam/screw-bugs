@@ -123,8 +123,13 @@ describe('what a share holds', () => {
     // Nothing to hide: byte for byte, also where URLSearchParams would write it otherwise.
     for (const same of ['/x?q=a+b%20c&lang=en', '/a/b', '#section', '#fff', '//a.dev/x?lang=en'])
       expect(scrubUrl(same)).toBe(same);
-    // Not a URL: a word, a file path, a sentence.
-    for (const other of ['token=1', 'evidence/01/x.png?token=1', 'a /x?token=1'])
+    // Relative to the page's own folder, as a goto may be (`reset?code=…`), and inside other text
+    // without spaces.
+    expect(scrubUrl('reset?code=abc&lang=en')).toBe(`reset?code=${HIDDEN}&lang=en`);
+    expect(scrubUrl('url=/reset?code=abc')).toBe(`url=/reset?code=${HIDDEN}`);
+    expect(scrubUrl('//user:pw@a.dev/x')).toBe('//a.dev/x');
+    // Not a URL, or nothing to hide: a word, a sentence, a selector.
+    for (const other of ['token=1', 'a /x?token=1', '#main', 'input[name="otp"]', '//note'])
       expect(scrubUrl(other)).toBe(other);
     expect(scrubText('/?token=s3cr3t')).toBe(`/?token=${HIDDEN}`);
     // In a sentence, as a reason quotes a goto: hidden whole, with punctuation after a secret.
@@ -138,8 +143,25 @@ describe('what a share holds', () => {
     expect(scrubText('See https://a.dev/x?token=1 and /y?key=2 now')).toBe(
       `See https://a.dev/x?token=${HIDDEN} and /y?key=${HIDDEN} now`,
     );
-    // Paths and other text without parameters stay as they are.
-    for (const same of ['Opened /home and then ./docs/a.md.', 'a/b?token=1', 'Is it /x?'])
+    // A bare query, a path relative to the folder, after `=`, and credentials without a query.
+    expect(
+      scrubText('Looking for "Welcome" after opening ?token=s3cr3t: The text did not appear.'),
+    ).toBe(`Looking for "Welcome" after opening ?token=${HIDDEN} The text did not appear.`);
+    expect(scrubText('after opening reset?code=s3cr3t: no')).toBe(
+      `after opening reset?code=${HIDDEN} no`,
+    );
+    expect(scrubText('Got url=/reset?code=s3cr3t back')).toBe(`Got url=/reset?code=${HIDDEN} back`);
+    expect(scrubText('See //user:password@example.com/path now')).toBe(
+      'See //example.com/path now',
+    );
+    // Text without parameters, or none that look secret, stays as it is.
+    for (const same of [
+      'Opened /home and then ./docs/a.md.',
+      'Is it /x? Yes.',
+      'See https://a.dev/x?lang=en, then /y?page=2.',
+      'Clicked #main and a[href="/x?lang=en"].',
+      'Is 2+2=4? Sure, a=b.',
+    ])
       expect(scrubText(same)).toBe(same);
   });
 

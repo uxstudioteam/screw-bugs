@@ -85,17 +85,21 @@ const URL_END = /[.,;:!?)\]}'"`>]+$/;
 const WHOLE_URL = /^https?:\/\/\S+$/i;
 
 /**
- * A URL relative to the page, as a job's `goto` and the reasons that quote it give them: a path
- * (`/…`, `./…`, `../…`, or `//host/…`), or a bare query or fragment, up to whitespace.
+ * A URL relative to the page, as a job's `goto` and the reasons that quote it give them: up to
+ * whitespace, either protocol-relative (`//host/…`) or with a query or fragment (`/reset?code=…`,
+ * `reset?code=…`, `./x#token=…`, a bare `?…` or `#…`). Only its secret-looking parameters change.
  */
-const RELATIVE_URL = /^(?:\.{0,2}\/|\?|#)\S*$/;
+const RELATIVE_URL = /^(?:\/\/\S*|[^\s?#]*[?#]\S*)$/;
 
 /**
- * Relative URLs inside text: a path (`/`, `./`, `../` or `//` first) with a query or fragment,
- * at the start or after whitespace or an opening bracket or quote, so a path inside an absolute
- * URL never counts. The same punctuation rule as `URL_IN_TEXT`.
+ * Relative URLs inside text, at the start or after whitespace or an opening bracket or quote:
+ * anything up to whitespace with a parameter in its query or fragment (`opening /reset?code=…`,
+ * `url=/reset?code=…`, `opening ?token=…`), or protocol-relative with credentials
+ * (`//user:pw@host/…`). An absolute URL found again here is already scrubbed and stays as it is.
+ * The same punctuation rule as `URL_IN_TEXT`.
  */
-const RELATIVE_IN_TEXT = /(^|[\s([{<"'`])(\.{0,2}\/[^\s?#]*[?#]\S*)/g;
+const RELATIVE_IN_TEXT =
+  /(^|[\s([{<"'`])([^\s?#()[\]{}<>"'`]*(?:\?[^\s=#]*=|#[^\s=]*=)\S*|\/\/[^\s/?#]*@\S*)/g;
 
 /** `params` with the values of secret-looking names hidden, in place and order; or undefined. */
 const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
@@ -189,15 +193,12 @@ const lastIsSecret = (query: string | undefined, fragment: string | undefined): 
 
 /** Whether `url` ends with the value of a secret-looking parameter (of its fragment, else query). */
 const endsWithSecret = (url: string): boolean => {
-  if (url.startsWith('/') || url.startsWith('.')) {
-    const { query, fragment } = relativeParts(url);
-    return lastIsSecret(query, fragment);
-  }
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return false;
+    const { query, fragment } = relativeParts(url);
+    return lastIsSecret(query, fragment);
   }
   return lastIsSecret(
     parsed.search.slice(1),
