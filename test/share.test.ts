@@ -129,7 +129,7 @@ describe('what a share holds', () => {
     expect(scrubUrl('url=/reset?code=abc')).toBe(`url=/reset?code=${HIDDEN}`);
     expect(scrubUrl('//user:pw@a.dev/x')).toBe('//a.dev/x');
     // Not a URL, or nothing to hide: a word, a sentence, a selector.
-    for (const other of ['token=1', 'a /x?token=1', '#main', 'input[name="otp"]', '//note'])
+    for (const other of ['token=1', 'a /x?lang=1', '#main', 'input[name="otp"]', '//note'])
       expect(scrubUrl(other)).toBe(other);
     expect(scrubText('/?token=s3cr3t')).toBe(`/?token=${HIDDEN}`);
     // In a sentence, as a reason quotes a goto: hidden whole, with punctuation after a secret.
@@ -164,8 +164,25 @@ describe('what a share holds', () => {
       `See /reset?lang#token=${HIDDEN} now`,
     );
     expect(scrubText('Examples: ["/x?lang=en","/reset?token=s3cr3t"]')).toBe(
-      `Examples: ["/x?lang=en","/reset?token=${HIDDEN}"]`,
+      // The secret's value runs to whitespace: the quote and bracket after it go with it.
+      `Examples: ["/x?lang=en","/reset?token=${HIDDEN}`,
     );
+    // Credentials of a protocol-relative URL after other text, in markdown or HTML.
+    for (const [text, scrubbed] of [
+      ['url=//user:pw@a.dev/x?token=foo', `url=//a.dev/x?token=${HIDDEN}`],
+      ['See [link](//user:pw@a.dev/path) now', 'See [link](//a.dev/path) now'],
+      ['<a href=//user:pw@a.dev/path>link</a>', '<a href=//a.dev/path>link</a>'],
+    ] as const)
+      expect(scrubText(text)).toBe(scrubbed);
+    // A secret holding a comma or a quote is hidden whole.
+    expect(scrubText('/?token=abc,s3cr3t')).toBe(`/?token=${HIDDEN}`);
+    expect(scrubText("/?token=abc's3cr3t")).toBe(`/?token=${HIDDEN}`);
+    // Markdown links side by side, with no space between them.
+    expect(scrubText('See [a](/x?lang=en);[b](/y?token=s3cr3t) now')).toBe(
+      `See [a](/x?lang=en);[b](/y?token=${HIDDEN} now`,
+    );
+    // A name written percent-encoded.
+    expect(scrubText('/x?api%5Fkey=k&lang=en')).toBe(`/x?api%5Fkey=${HIDDEN}&lang=en`);
     // A secret holding a bracket is hidden whole, as in an absolute URL.
     expect(scrubText('Opened /x?token=abc)def then')).toBe(`Opened /x?token=${HIDDEN} then`);
     // Scrubbing again changes nothing.
