@@ -465,7 +465,13 @@ describe('HTML report', () => {
     );
     // A collapse button at the end of the controls, and Esc, close it again.
     expect(played).toMatch(/class="rp-close"\s+id="rp-close"\s+aria-label="Close the player"/);
-    expect(REPORT_SCRIPT).toContain("if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()");
+    expect(REPORT_SCRIPT).toContain(
+      "d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()",
+    );
+    // Narrower, the player gives up height so the list keeps its least under it.
+    expect(page).toContain(
+      '.rp-stage.fit .rp-sticky { --player-cap: max(140px, calc(100dvh - var(--bar) - 36px - 160px - var(--pb-rest, 150px))); }',
+    );
     // The player's window keeps the recording's shape.
     expect(page).toContain(
       '.rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }',

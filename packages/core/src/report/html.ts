@@ -164,7 +164,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
-  const fitList=()=>{if(stage&&left)stage.style.setProperty('--pb-h',Math.round(left.getBoundingClientRect().height)+'px');fadeOf()};
+  const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl)stage.style.setProperty('--pb-rest',Math.round(h-pl.getBoundingClientRect().height)+'px')}fadeOf()};
   if(stage){stage.classList.add('fit');fitList();addEventListener('resize',fitList);if(window.ResizeObserver){new ResizeObserver(fitList).observe(left);if(list)new ResizeObserver(fadeOf).observe(list)}}
   if(list)list.addEventListener('scroll',fadeOf,{passive:true});
   const reveal=()=>{const b=topEdge(),y=stage.getBoundingClientRect();if(!wide()||y.top<b||y.bottom>innerHeight)scrollTo({top:Math.max(0,y.top+scrollY-b-(wide()?24:12)),behavior:still()?'auto':'smooth'})};
@@ -203,7 +203,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
-    stage.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')){e.preventDefault();close()}});
+    d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
   const tg=d.querySelector('.trig-more');
   if(tg){const box=tg.closest('.trig'),full=d.getElementById(tg.getAttribute('aria-controls'));tg.hidden=false;box.classList.add('js');
@@ -369,8 +369,11 @@ const reportStyles = /* css */ `
 }
 @media (max-width: 1205px) {
   .rp-right { margin-top: 12px; }
-  .rp-stage.fit .rp-right { height: calc(100dvh - var(--bar) - var(--pb-h, 0px) - 36px); min-height: 220px; }
-  .device-mobile .rp-sticky { --player-cap: calc(55dvh - var(--bar)); }
+  .rp-stage.fit .rp-right { height: calc(100dvh - var(--bar) - var(--pb-h, 0px) - 36px); min-height: 160px; }
+  /* The player no taller than leaves the list its least height under it: the view under the top
+     bar, less the margins, the list's least and what the player block has besides the player
+     (\`--pb-rest\`, its controls and the case playing now, set by the page's script). */
+  .rp-stage.fit .rp-sticky { --player-cap: max(140px, calc(100dvh - var(--bar) - 36px - 160px - var(--pb-rest, 150px))); }
   .rp-fade { right: 0; }
 }
 .nowplaying { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 16px 0 0; padding: 8px 14px; border: 1px solid var(--border); border-radius: 26px; background: var(--panel); }

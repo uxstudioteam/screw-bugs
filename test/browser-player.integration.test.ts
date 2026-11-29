@@ -530,7 +530,26 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           const entered = await until<State>(page, state, (s) => s.open);
           await page.keyboard.press('Escape');
           const again = await until<State>(page, state, (s) => !s.open);
-          return { errors, fresh, spaced, closed, entered, again };
+          // A Tests row opens it too; Esc closes it with focus still on the row.
+          await page.locator('.t-row').first().focus();
+          await page.keyboard.press('Enter');
+          await until<State>(page, state, (s) => s.open);
+          await page.keyboard.press('Escape');
+          const fromRow = await until<State>(page, state, (s) => !s.open);
+          // On a short window the player and its list fit under the top bar together.
+          await page.setViewportSize({ width: 1024, height: 600 });
+          await page.locator('#rp-open').click();
+          await until<State>(page, state, (s) => s.open);
+          await page.waitForTimeout(800);
+          const fit = await page.evaluate<{
+            top: number;
+            bottom: number;
+            bar: number;
+            view: number;
+          }>(
+            `(() => { const s = document.getElementById('report-player').getBoundingClientRect(); return { top: s.top, bottom: s.bottom, bar: document.querySelector('.menubar').getBoundingClientRect().bottom, view: innerHeight }; })()`,
+          );
+          return { errors, fresh, spaced, closed, entered, again, fromRow, fit };
         });
         expect(result.errors).toEqual([]);
         expect(result.fresh).toMatchObject({ open: false, paused: true });
@@ -542,6 +561,9 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         });
         expect(result.entered.focus).toMatch(/^play/);
         expect(result.again).toMatchObject({ open: false, paused: true });
+        expect(result.fromRow).toMatchObject({ open: false, paused: true });
+        expect(result.fit.top).toBeGreaterThanOrEqual(result.fit.bar);
+        expect(result.fit.bottom).toBeLessThanOrEqual(result.fit.view);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
