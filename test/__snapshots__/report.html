@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-v/6+6OnTEYvi1waUZvYeImdGq9Qc4QeHv1bpHok1dHY=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-4u26PnouzF5lA+eecDMv60S/fCGv/xD+Alsvv70Ig2s=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -459,7 +459,7 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .t-title { flex: 1; min-width: 0; font: var(--t-body-tight); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The report's player. Closed, it is a video card under Tests: the window with a play button over
-   the video and "watch the report" under it. Open, it plays in place: on a wide window the player
+   the video and "Watch the report" under it. Open, it plays in place: on a wide window the player
    on the left and the cases' cards on the right, in a list exactly as tall as the player block,
    which scrolls on its own (`contain: size` keeps it from making the row taller); narrower, the
    list under the player, as tall as the view leaves (`--pb-h` is the player block's height, set
@@ -499,7 +499,11 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .rp-fade.bottom { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
 .rp-fade.on { opacity: 1; }
 @media (min-width: 1206px) {
-  .rp-stage:not(.closed) { display: grid; grid-template-columns: 548px minmax(0, 561px); gap: 32px; width: 1141px; margin-left: calc((100% - 1141px) / 2); align-items: stretch; }
+  /* The block keeps its width; the player takes all of it the list (400 px and its scrollbar's
+     gutter) leaves, as tall as its shape makes it but, with its controls, at most 80% of the view
+     (`--pb-ctl`, the controls under the player, set by the page's script). */
+  .rp-stage:not(.closed) { display: grid; grid-template-columns: minmax(0, 1fr) 412px; gap: 32px; width: 1141px; margin-left: calc((100% - 1141px) / 2); align-items: stretch; }
+  .rp-stage.fit:not(.closed) .rp-sticky { --player-cap: calc(80dvh - var(--pb-ctl, 90px)); }
   .rp-stage.fit:not(.closed) .rp-right { contain: size; }
   .rp-stage.fit .rp-list { padding-right: 12px; }
 }
@@ -1061,7 +1065,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
-  const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl)stage.style.setProperty('--pb-rest',Math.round(h-pl.getBoundingClientRect().height)+'px')}fadeOf()};
+  const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl){const pr=pl.getBoundingClientRect(),ct=d.getElementById('rp-controls');stage.style.setProperty('--pb-rest',Math.round(h-pr.height)+'px');if(ct&&!ct.hidden)stage.style.setProperty('--pb-ctl',Math.round(ct.getBoundingClientRect().bottom-pr.bottom)+'px')}}fadeOf()};
   if(stage){stage.classList.add('fit');fitList();addEventListener('resize',fitList);if(window.ResizeObserver){new ResizeObserver(fitList).observe(left);if(list)new ResizeObserver(fadeOf).observe(list)}}
   if(list)list.addEventListener('scroll',fadeOf,{passive:true});
   const reveal=()=>{const b=topEdge(),y=stage.getBoundingClientRect();if(!wide()||y.top<b||y.bottom>innerHeight)scrollTo({top:Math.max(0,y.top+scrollY-b-(wide()?24:12)),behavior:still()?'auto':'smooth'})};

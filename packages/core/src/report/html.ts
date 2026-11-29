@@ -164,7 +164,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
-  const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl)stage.style.setProperty('--pb-rest',Math.round(h-pl.getBoundingClientRect().height)+'px')}fadeOf()};
+  const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl){const pr=pl.getBoundingClientRect(),ct=d.getElementById('rp-controls');stage.style.setProperty('--pb-rest',Math.round(h-pr.height)+'px');if(ct&&!ct.hidden)stage.style.setProperty('--pb-ctl',Math.round(ct.getBoundingClientRect().bottom-pr.bottom)+'px')}}fadeOf()};
   if(stage){stage.classList.add('fit');fitList();addEventListener('resize',fitList);if(window.ResizeObserver){new ResizeObserver(fitList).observe(left);if(list)new ResizeObserver(fadeOf).observe(list)}}
   if(list)list.addEventListener('scroll',fadeOf,{passive:true});
   const reveal=()=>{const b=topEdge(),y=stage.getBoundingClientRect();if(!wide()||y.top<b||y.bottom>innerHeight)scrollTo({top:Math.max(0,y.top+scrollY-b-(wide()?24:12)),behavior:still()?'auto':'smooth'})};
@@ -323,7 +323,7 @@ const reportStyles = /* css */ `
 .t-title { flex: 1; min-width: 0; font: var(--t-body-tight); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The report's player. Closed, it is a video card under Tests: the window with a play button over
-   the video and "watch the report" under it. Open, it plays in place: on a wide window the player
+   the video and "Watch the report" under it. Open, it plays in place: on a wide window the player
    on the left and the cases' cards on the right, in a list exactly as tall as the player block,
    which scrolls on its own (\`contain: size\` keeps it from making the row taller); narrower, the
    list under the player, as tall as the view leaves (\`--pb-h\` is the player block's height, set
@@ -363,7 +363,11 @@ const reportStyles = /* css */ `
 .rp-fade.bottom { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
 .rp-fade.on { opacity: 1; }
 @media (min-width: 1206px) {
-  .rp-stage:not(.closed) { display: grid; grid-template-columns: 548px minmax(0, 561px); gap: 32px; width: 1141px; margin-left: calc((100% - 1141px) / 2); align-items: stretch; }
+  /* The block keeps its width; the player takes all of it the list (400 px and its scrollbar's
+     gutter) leaves, as tall as its shape makes it but, with its controls, at most 80% of the view
+     (\`--pb-ctl\`, the controls under the player, set by the page's script). */
+  .rp-stage:not(.closed) { display: grid; grid-template-columns: minmax(0, 1fr) 412px; gap: 32px; width: 1141px; margin-left: calc((100% - 1141px) / 2); align-items: stretch; }
+  .rp-stage.fit:not(.closed) .rp-sticky { --player-cap: calc(80dvh - var(--pb-ctl, 90px)); }
   .rp-stage.fit:not(.closed) .rp-right { contain: size; }
   .rp-stage.fit .rp-list { padding-right: 12px; }
 }
@@ -1466,7 +1470,7 @@ const stageBlock = (
   html`<section class="rp-stage" id="report-player" aria-label="Report video">
     <div class="rp-left">
       <div class="rp-sticky fs-stage">${playerBlock(bundle, views, spans, playable, hosted)}</div>
-      ${playable.length > 0 ? html`<p class="rp-watch" aria-hidden="true">watch the report</p>` : ''}
+      ${playable.length > 0 ? html`<p class="rp-watch" aria-hidden="true">Watch the report</p>` : ''}
     </div>
     <div class="rp-right">
       <div class="rp-list" id="rp-list" role="region" aria-label="Tests" tabindex="0">
@@ -1496,7 +1500,7 @@ const walkthroughFloat = (href: string, views: ReadonlyArray<CaseView>, assets: 
         ></span
       ></span
     ><span class="wt-f-label" aria-hidden="true"
-      ><span class="wide">watch the walkthrough</span><span class="narrow">Walkthrough</span></span
+      ><span class="wide">Watch the walkthrough</span><span class="narrow">Walkthrough</span></span
     >
   </a>`;
 };
