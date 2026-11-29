@@ -79,27 +79,30 @@ const SECRET_PARAM =
  * hidden whole (and the prose loses that punctuation).
  */
 const URL_IN_TEXT = /\bhttps?:\/\/\S+/gi;
-const URL_END = /[.,;:!?)\]}'"`>]+$/;
+
+/** What may end a URL in prose (see `URL_IN_TEXT`). */
+const URL_END_CHARS: ReadonlySet<string> = new Set('.,;:!?)]}\'"`>');
 
 /** A string that is a URL and nothing else, scrubbed whole. */
 const WHOLE_URL = /^https?:\/\/\S+$/i;
 
 /**
- * A URL relative to the page, as a job's `goto` and the reasons that quote it give them: up to
- * whitespace, either protocol-relative (`//host/…`) or with a query or fragment (`/reset?code=…`,
- * `reset?code=…`, `./x#token=…`, a bare `?…` or `#…`). Only its secret-looking parameters change.
+ * Whether `url` may be a URL relative to the page, as a job's `goto` and the reasons that quote it
+ * give them: no whitespace, and either protocol-relative (`//host/…`) or with a query or fragment
+ * (`/reset?code=…`, `reset?code=…`, `./x#token=…`, a bare `?…` or `#…`). Only its secret-looking
+ * parameters and credentials ever change.
  */
-const RELATIVE_URL = /^(?:\/\/\S*|[^\s?#]*[?#]\S*)$/;
+const isRelativeUrl = (url: string): boolean =>
+  !/\s/.test(url) && (url.startsWith('//') || url.includes('?') || url.includes('#'));
 
 /**
- * Relative URLs inside text, at the start or after whitespace or an opening bracket or quote:
- * anything up to whitespace with a parameter in its query or fragment (`opening /reset?code=…`,
- * `url=/reset?code=…`, `opening ?token=…`), or protocol-relative with credentials
- * (`//user:pw@host/…`). An absolute URL found again here is already scrubbed and stays as it is.
- * The same punctuation rule as `URL_IN_TEXT`.
+ * Where text splits into the pieces a relative URL is looked for in: whitespace, quotes and
+ * commas, which end a URL in prose, JSON or a list (`["/x?lang=en","/y?token=…"]` is two).
+ * Brackets stay in a piece, as in an absolute URL found in text: a secret may hold one, and the
+ * punctuation rule of `URL_IN_TEXT` takes them off its end. Captured, so the pieces join back
+ * into the text as it was.
  */
-const RELATIVE_IN_TEXT =
-  /(^|[\s([{<"'`])([^\s?#()[\]{}<>"'`]*(?:\?[^\s=#]*=|#[^\s=]*=)\S*|\/\/[^\s/?#]*@\S*)/g;
+const PIECE_BREAKS = /([\s"'`,]+)/;
 
 /** `params` with the values of secret-looking names hidden, in place and order; or undefined. */
 const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
@@ -155,7 +158,7 @@ export const scrubUrl = (url: string): string => {
   try {
     parsed = new URL(url);
   } catch {
-    return RELATIVE_URL.test(url) ? scrubRelative(url) : url;
+    return isRelativeUrl(url) ? scrubRelative(url) : url;
   }
   let changed = false;
   if (parsed.username !== '' || parsed.password !== '') {
@@ -206,24 +209,45 @@ const endsWithSecret = (url: string): boolean => {
   );
 };
 
+/** The punctuation `found` ends with (see `URL_IN_TEXT`), found from its end in one pass. */
+const urlEnd = (found: string): string => {
+  let at = found.length;
+  while (at > 0 && URL_END_CHARS.has(found[at - 1]!)) at--;
+  return found.slice(at);
+};
+
 /** A URL found in text, scrubbed with the punctuation rule of `URL_IN_TEXT`. */
 const scrubFound = (found: string): string => {
-  const end = URL_END.exec(found)?.[0] ?? '';
+  const end = urlEnd(found);
   const url = found.slice(0, found.length - end.length);
   if (end === '' || !endsWithSecret(url)) return scrubUrl(url) + end;
   return scrubUrl(found);
 };
 
-/** `text` with every URL in it scrubbed (`scrubUrl`), absolute or relative to the page. */
-export const scrubText = (text: string): string =>
-  WHOLE_URL.test(text) || RELATIVE_URL.test(text)
-    ? scrubUrl(text)
-    : text
-        .replace(URL_IN_TEXT, scrubFound)
-        .replace(
-          RELATIVE_IN_TEXT,
-          (_, before: string, found: string) => before + scrubFound(found),
-        );
+/**
+ * `text` with every URL in it scrubbed (`scrubUrl`): absolute ones first, wherever they are, then
+ * relative ones, each piece of the text (`PIECE_BREAKS`) that may be one (`url=/reset?code=…`,
+ * `opening ?token=…`, `//user:pw@host/…`). An absolute URL met again as a piece is already
+ * scrubbed and stays as it is. Linear in the text's length.
+ */
+export const scrubText = (text: string): string => {
+  if (WHOLE_URL.test(text)) return scrubUrl(text);
+  return text
+    .replace(URL_IN_TEXT, scrubFound)
+    .split(PIECE_BREAKS)
+    .map((piece, index) =>
+      // Odd pieces are the breaks between them.
+      index % 2 === 1 ||
+      !(
+        piece.includes('?') ||
+        piece.includes('#') ||
+        (piece.startsWith('//') && piece.includes('@'))
+      )
+        ? piece
+        : scrubFound(piece),
+    )
+    .join('');
+};
 
 /** Every string in `value` (a JSON value), scrubbed (`scrubText`). */
 const scrubStrings = (value: unknown): unknown => {

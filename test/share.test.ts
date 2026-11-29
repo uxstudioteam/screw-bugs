@@ -154,6 +154,26 @@ describe('what a share holds', () => {
     expect(scrubText('See //user:password@example.com/path now')).toBe(
       'See //example.com/path now',
     );
+    // Credentials of an absolute URL inside other text, as in `url=…` or JSON.
+    expect(scrubText('url=https://user:pw@a.dev/x?lang=en')).toBe('url=https://a.dev/x?lang=en');
+    expect(scrubText('{"url":"https://user:pw@a.dev/x?lang=en"}')).toBe(
+      '{"url":"https://a.dev/x?lang=en"}',
+    );
+    // A fragment after a query without a value, and URLs side by side in a list.
+    expect(scrubText('See /reset?lang#token=s3cr3t now')).toBe(
+      `See /reset?lang#token=${HIDDEN} now`,
+    );
+    expect(scrubText('Examples: ["/x?lang=en","/reset?token=s3cr3t"]')).toBe(
+      `Examples: ["/x?lang=en","/reset?token=${HIDDEN}"]`,
+    );
+    // A secret holding a bracket is hidden whole, as in an absolute URL.
+    expect(scrubText('Opened /x?token=abc)def then')).toBe(`Opened /x?token=${HIDDEN} then`);
+    // Scrubbing again changes nothing.
+    for (const text of [
+      'See https://u:p@a.dev/x?token=1). Then /y?code=2: done',
+      'after opening ?token=s3cr3t: no',
+    ])
+      expect(scrubText(scrubText(text))).toBe(scrubText(text));
     // Text without parameters, or none that look secret, stays as it is.
     for (const same of [
       'Opened /home and then ./docs/a.md.',
@@ -163,6 +183,17 @@ describe('what a share holds', () => {
       'Is 2+2=4? Sure, a=b.',
     ])
       expect(scrubText(same)).toBe(same);
+  });
+
+  it('scrubs long text in time linear in its length', () => {
+    // Inputs that made the regular expressions retry from every position.
+    // At 50,000 repeats those took seconds; linear, it is a few milliseconds.
+    for (const unit of ['#a(', '?a(', '!', '/x?a=1.', '//a@', '#a"']) {
+      const text = `See ${unit.repeat(50_000)} now`;
+      const start = performance.now();
+      scrubText(text);
+      expect(performance.now() - start).toBeLessThan(1_000);
+    }
   });
 
   it('hides a relative goto and the reasons that quote it', () => {
