@@ -1,10 +1,11 @@
 /*
- * Brand logos, inline so the pages stay one file: GitHub's mark beside the top bar's GitHub link,
- * and Chrome's beside a run's Chrome or Chromium in the meta row. From SVGL
- * (https://svgl.app/library/chrome.svg, github_light.svg and github_dark.svg), minified: each
- * path's data as given, without the files' sizes, and the dark mark's `scale(64)` folded into
- * its view box. The logos are their owners' trademarks (GitHub, Inc. and Google LLC), shown only
- * to name what they stand for. Decorative: the words beside them say the same.
+ * Brand logos, inline so the pages stay one file: GitHub's mark beside the top bar's GitHub link
+ * and a GitHub trigger, Slack's beside a Slack trigger, and Chrome's beside a run's Chrome or
+ * Chromium in the meta row. From SVGL (https://svgl.app/library/chrome.svg, slack.svg,
+ * github_light.svg and github_dark.svg), minified: each path's data as given, without the files'
+ * sizes, and the dark mark's `scale(64)` folded into its view box. The logos are their owners'
+ * trademarks (GitHub, Inc., Slack Technologies, LLC and Google LLC), shown only to name what they
+ * stand for. Decorative: the words beside them say the same.
  */
 
 /** GitHub's mark in dark ink, for the light theme (SVGL's `github_light.svg`). */
@@ -19,6 +20,20 @@ const GITHUB_ON_DARK =
 
 /** GitHub's mark, one per theme; the styles show the one of the page's theme. */
 export const GITHUB_MARK = GITHUB_ON_LIGHT + GITHUB_ON_DARK;
+
+/** GitHub's mark at `size` pixels, one per theme. */
+export const githubMark = (size: number) =>
+  GITHUB_MARK.replaceAll('width="14" height="14"', `width="${size}" height="${size}"`);
+
+/** Slack's logo, in its own colors in both themes. */
+export const slackLogo = (size: number) =>
+  `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 2447.6 2452.5" aria-hidden="true">` +
+  '<g clip-rule="evenodd" fill-rule="evenodd">' +
+  '<path fill="#36c5f0" d="m897.4 0c-135.3.1-244.8 109.9-244.7 245.2-.1 135.3 109.5 245.1 244.8 245.2h244.8v-245.1c.1-135.3-109.5-245.1-244.9-245.3.1 0 .1 0 0 0m0 654h-652.6c-135.3.1-244.9 109.9-244.8 245.2-.2 135.3 109.4 245.1 244.7 245.3h652.7c135.3-.1 244.9-109.9 244.8-245.2.1-135.4-109.5-245.2-244.8-245.3z"/>' +
+  '<path fill="#2eb67d" d="m2447.6 899.2c.1-135.3-109.5-245.1-244.8-245.2-135.3.1-244.9 109.9-244.8 245.2v245.3h244.8c135.3-.1 244.9-109.9 244.8-245.3zm-652.7 0v-654c.1-135.2-109.4-245-244.7-245.2-135.3.1-244.9 109.9-244.8 245.2v654c-.2 135.3 109.4 245.1 244.7 245.3 135.3-.1 244.9-109.9 244.8-245.3z"/>' +
+  '<path fill="#ecb22e" d="m1550.1 2452.5c135.3-.1 244.9-109.9 244.8-245.2.1-135.3-109.5-245.1-244.8-245.2h-244.8v245.2c-.1 135.2 109.5 245 244.8 245.2zm0-654.1h652.7c135.3-.1 244.9-109.9 244.8-245.2.2-135.3-109.4-245.1-244.7-245.3h-652.7c-135.3.1-244.9 109.9-244.8 245.2-.1 135.4 109.4 245.2 244.7 245.3z"/>' +
+  '<path fill="#e01e5a" d="m0 1553.2c-.1 135.3 109.5 245.1 244.8 245.2 135.3-.1 244.9-109.9 244.8-245.2v-245.2h-244.8c-135.3.1-244.9 109.9-244.8 245.2zm652.7 0v654c-.2 135.3 109.4 245.1 244.7 245.3 135.3-.1 244.9-109.9 244.8-245.2v-653.9c.2-135.3-109.4-245.1-244.7-245.3-135.4 0-244.9 109.8-244.8 245.1 0 0 0 .1 0 0"/>' +
+  '</g></svg>';
 
 /** Chrome's logo, in its own colors in both themes. */
 export const CHROME_LOGO =

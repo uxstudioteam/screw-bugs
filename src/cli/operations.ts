@@ -96,11 +96,33 @@ export interface StartRunInput {
   readonly device?: Device | undefined;
   /** Overrides the spec's title. */
   readonly title?: string | undefined;
-  /** Overrides the spec's instructions. */
-  readonly instructions?: string | undefined;
+  /** Overrides the parts of the spec's trigger it gives (source, prompt, url). */
+  readonly trigger?:
+    | {
+        readonly source?: string | undefined;
+        readonly prompt?: string | undefined;
+        readonly url?: string | undefined;
+      }
+    | undefined;
   /** Overrides the spec's summary. */
   readonly summary?: string | undefined;
 }
+
+/**
+ * The job's trigger: the spec's, with what the caller gave beside it (flags) in place of its parts.
+ * Nothing when neither has one, so the job's schema says a trigger is missing.
+ */
+const triggerOf = (
+  spec: object,
+  given: StartRunInput['trigger'],
+): { readonly trigger?: unknown } => {
+  const fromSpec = Predicate.hasProperty(spec, 'trigger') ? spec.trigger : undefined;
+  const parts = Object.fromEntries(
+    Object.entries(given ?? {}).filter(([, value]) => value !== undefined),
+  );
+  if (Object.keys(parts).length === 0) return fromSpec === undefined ? {} : { trigger: fromSpec };
+  return { trigger: { ...(Predicate.isObject(fromSpec) ? fromSpec : {}), ...parts } };
+};
 
 export interface AnswerInput {
   readonly jobId: string;
@@ -765,7 +787,7 @@ export class Operations extends Context.Service<
                 url,
                 ...(input.device ? { device: input.device } : {}),
                 ...(input.title !== undefined ? { title: input.title } : {}),
-                ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+                ...triggerOf(fromSpec, input.trigger),
                 ...(input.summary !== undefined ? { summary: input.summary } : {}),
               }).pipe(Effect.mapError(invalidInput));
               // Every run is recorded as video; nothing starts without the means to record it.

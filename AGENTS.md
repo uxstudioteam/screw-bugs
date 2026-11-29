@@ -298,14 +298,23 @@ All code must:
   the same rules as `report`). Read paths (`status`, `run_status`) never write or remove it; for a
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
-- `report.html` (`renderHtmlReport`) is the player, large, on one side (on a phone, pinned at the
-  top with the header) and on the other the run's title, its length and counts, the verdict, then
-  Issues (every fix of the findings, most severe first, numbered, and every failed case no fix
-  names), then Tests (every case's card), then three folds, each closed: "What I didn't check"
-  (every blocked or not verified case with its reason, and every `notTested` area, linked to its
-  `caseId`), What to test next, and Run details (also what was asked, the device and browser, and
-  whose is which: code's statuses, the agent's write-up). Nothing that went wrong lives only in a
-  case's card.
+- `report.html` (`renderHtmlReport`) is one centred column (549 px on a desktop): the run's
+  title, its length and device, the verdict, what started it (its `trigger`: where from, its link,
+  the request on one line that expands; for an older run its `instructions` as "Asked"; nothing
+  when it has neither), then Issues (every fix of the findings, most severe first, numbered, and
+  every failed case no fix names), then Tests (the counts per status, with how many the agent's
+  review decided, and one compact row per case with its times), then the report's player, then
+  three folds, each closed: "What I didn't check" (every blocked or not verified case with its
+  reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details
+  (also what was asked and where from, the device and browser, and whose is which: code's
+  statuses, the agent's write-up). The player starts closed, as a video card ("watch the
+  report"); its play button, a Tests row, a case link, a timecode or a `#t=` link opens it in
+  place, never as a popup: on a wide window the player on the left and every case's card beside it,
+  in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
+  the player, the two together as tall as the view under the top bar. Its collapse button (and
+  Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
+  has one, also floats at the bottom right (on a phone it slides away while the page scrolls
+  down). Nothing that went wrong lives only in a case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
   video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
   still on the session (`Session.still`, `stillStretches`), cut at the video's end

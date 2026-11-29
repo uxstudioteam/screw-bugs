@@ -1,6 +1,13 @@
 import { Layer } from 'effect';
 import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
-import { isWebUrl, type ReportBundle, runFiles } from '../schema/index.js';
+import {
+  askedOf,
+  isWebUrl,
+  type ReportBundle,
+  runFiles,
+  type TriggerSource,
+  triggerName,
+} from '../schema/index.js';
 import { type Assets, assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import {
   favicon,
@@ -27,6 +34,7 @@ import {
   videoFixPrompt,
 } from './player.js';
 import { renderLivePage } from './live.js';
+import { githubMark, slackLogo } from './logos.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, evidenceShot, viewerShot } from './shots.js';
@@ -41,6 +49,7 @@ import {
   type CaseView,
   caseViews,
   checksNote,
+  countWords,
   browserWords,
   durationOf,
   evaluationOf,
@@ -56,6 +65,7 @@ import {
   severityLabel,
   severityRank,
   type StepState,
+  statuses,
   statusLabel,
   stepParts,
   uploadNotes,
@@ -67,40 +77,52 @@ import {
 import { renderWalkthrough } from './walkthrough.js';
 
 /*
- * The report: one page, one player. The player large on one side; on the other, the run's title,
- * what was asked and the run in a line, the verdict, then the issues (the agent's fixes with their
- * evidence side by side, and failed cases no fix names), what was not checked (cases that could
- * not finish, and areas no case covered), and one card per case under "Tests". Scrolling the cases
- * drives the player: the case at the reading line is the current one, and the player plays it (in
- * a loop only when the reader turns "Loop case" on; it is off at first). Statuses come from the ledger, except that the agent's
+ * The report: one page, one centred column. The run's title, how long it ran and on what device,
+ * the verdict, what started the run (its trigger, else the request it was given), then the issues
+ * (the agent's fixes with their evidence side by side, and failed cases no fix names), the tests
+ * as one compact list, the report's player as a video card that opens in place (the player, and
+ * beside it, or under it on a narrower window, one card per case in a list of its own), and the
+ * folds: what was not checked (cases that could not finish, and areas no case covered), what to
+ * test next and the run's details. The walkthrough floats at the bottom right. Statuses come from
+ * the ledger, except that the agent's
  * write-up may mark a case failed, or (where its submit allowed it) passed (`judgedCase`), which
  * the card labels as the agent's verdict beside the code's result; the write-up fills its own slots and is labelled as its own.
  */
 
 /**
  * The page's one script, allowed by its hash in the Content Security Policy. On top of the shared
- * player (see `PLAYER_JS`): the player's column learns where its top is (`--rp-top`) as the page
- * scrolls, resizes or its heading changes, so the player, its controls and the case playing now
- * fit on screen together wherever they are; the case at the reading line (30% down the view under the sticky top
- * bar, or just under the pinned player and its fade on a narrow screen) becomes current as the reader scrolls, and the player jumps to it (looping it with "Loop case" on)
- * (a case with no video to play stops the player, which says so in the video's place); a click
- * on a case, a scrubber segment or a case link makes that case current (scrolling it to the line,
- * with scroll detection held off for 700 ms meanwhile); with "Loop case" off (as it starts) the
- * current case follows the playhead. With "Skip inactive" on (as the walkthrough's, and remembered with it), it
- * jumps over the stretches where nothing happened (`idleStretches`) while it plays; a stretch that
- * runs past the end of the case being looped starts the case again instead. A timecode seeks the player there, playing on only when it was playing (one in a case card, an issue or a case that could not finish makes its case current without scrolling the page).
+ * player (see `PLAYER_JS`): the report's player starts closed, as a video card under the Tests list
+ * (`.rp-stage.closed`): its play button, its label or a case link (a Tests row, "Steps and
+ * details", a case a missing area names), a timecode or a link to a moment (`#t=`, see
+ * `PLAYER_JS`) opens it in place, never as a popup. Open, the player sits on the left and the cases'
+ * cards beside it, in a list as tall as the player block that scrolls on its own (on a narrower
+ * window the list goes under the player, as tall as what the view has left under it, and the page
+ * scrolls so the player's top is just under the top bar); fades at the list's top and bottom show
+ * only where cards are cut off. Its collapse button (and Esc, with focus in it) closes it again,
+ * pausing the video. The case playing is current: its card and Tests row are marked, its scrubber
+ * segment outlined, and the list scrolls it into view (only as far as needed). A click on a case's
+ * card, a Tests row, a scrubber segment or a case link makes that case current (a Tests row also
+ * plays it); with "Loop case" off (as it starts) the current case follows the playhead, with it on
+ * the player plays the case in a loop. With "Skip inactive" on (as the walkthrough's, and
+ * remembered with it), it jumps over the stretches where nothing happened (`idleStretches`) while
+ * it plays; a stretch that runs past the end of the case being looped starts the case again
+ * instead. A timecode seeks the player there, playing on only when it was playing.
+ * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
+ * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
+ * loading its first frames is at 0:00.
+ * The trigger's chevron (or a click on its row) shows the whole request. On a narrow screen the
+ * floating walkthrough slides away while the page scrolls down and comes back as it scrolls up or
+ * reaches the end.
  * Screenshots open in a modal viewer (its previous and next buttons only where there is one) that steps through the shots of their case or
  * issue (arrow
  * keys, Esc, focus back where it was). A screenshot that cannot load says so in its figure, as
  * before; errors can come before the script runs, so it also looks for images that already
  * failed. A screenshot is a button, never a link: it opens only in the viewer, never in a tab.
- * A link to a moment (`#t=`, see `PLAYER_JS`) opens the player there, paused, with the case at
- * that moment current and scrolled to at once (no smooth scroll); scrolling makes no other case
- * current, and so seeks nowhere else, until the reader scrolls, presses a key or points.
  * Over the video it draws what the mouse and keyboard did, as the walkthrough does, with a "Cursor"
  * switch (see `OVERLAY_JS`), from the steps' data in the `rp-steps` template, which also gives the
  * fullscreen caption.
- * Without script: the video has its own controls and timecodes open the video at their time.
+ * Without script: the player is open, the video has its own controls, the cases' cards follow it in
+ * full, and timecodes open the video at their time.
  */
 export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
@@ -109,17 +131,19 @@ d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.match
 addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
-  const cards=[...d.querySelectorAll('.case[data-i]')],segs=[...d.querySelectorAll('.seg[data-case]')];
-  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer');
+  const cards=[...d.querySelectorAll('.case[data-i]')],segs=[...d.querySelectorAll('.seg[data-case]')],rows=[...d.querySelectorAll('.t-row[data-case]')];
+  const stage=d.getElementById('report-player'),left=stage&&stage.querySelector('.rp-left'),list=d.getElementById('rp-list'),fades=[...d.querySelectorAll('.rp-fade')];
+  const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer'),openB=d.getElementById('rp-open'),closeB=d.getElementById('rp-close');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lock=0,pin=false,lastT=0,P=null,sr=0,fs=null,said=null;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lastT=0,P=null,fs=null,said=null,hold=null,holdAt=0;
   const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-steps')||{}).content||{children:[]}).children];
   const ov=d.getElementById('rp-video')?pointer('rp',{rows:caps,P:()=>P}):null;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
   const span=c=>[Number(c.dataset.t0),Number(c.dataset.t1)];
   const shown=()=>cards.filter(c=>!c.hidden);
-  const line=()=>{const b=topEdge();if(matchMedia('(max-width: 900px)').matches){const s=d.querySelector('.rp-left');return s?s.getBoundingClientRect().bottom+24:b+120}return Math.round(b+(innerHeight-b)*0.3)};
+  const wide=()=>matchMedia('(min-width: 1206px)').matches;
+  const isOpen=()=>!!stage&&!stage.classList.contains('closed');
   const playable=c=>timed(c)&&!!P&&P.has(c.dataset.s);
   const chip=c=>{if(!playable(c)||P.down()!==null)return '';const s=span(c);return (loop?'Looping ':'Playing ')+clock(s[0])+dash+clock(s[1])};
   const paintNow=()=>{
@@ -130,39 +154,42 @@ d.addEventListener('DOMContentLoaded',()=>{
     np.querySelector('.np-status').textContent=cur.dataset.label+': ';
     const ch=np.querySelector('.np-chip'),t=chip(cur);ch.querySelector('span').textContent=t||'No video';ch.classList.toggle('none',!t);
   };
-  const toCard=(c,now)=>{if(fs)return;lock=Date.now()+700;const y=c.getBoundingClientRect().top+scrollY-line()+2;scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
+  const toCard=(c,now)=>{if(fs||!list||!isOpen()||!list.clientHeight)return;const lr=list.getBoundingClientRect(),cr=c.getBoundingClientRect();let y=null;if(cr.top<lr.top)y=list.scrollTop+cr.top-lr.top;else if(cr.bottom>lr.bottom)y=list.scrollTop+Math.min(cr.top-lr.top,cr.bottom-lr.bottom);if(y!==null)list.scrollTo({top:Math.max(0,y),behavior:now||still()?'auto':'smooth'})};
   const setCurrent=(c,seek,scroll)=>{
     if(!c)return;
-    if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));paintNow()}
-    if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;P.load(c.dataset.s,a,P.playing())}else P.none()}
+    if(c!==cur){if(cur){cur.classList.remove('on');cur.removeAttribute('aria-current')}cur=c;c.classList.add('on');c.setAttribute('aria-current','true');segs.forEach(x=>x.classList.toggle('on',x.dataset.case===c.dataset.id));rows.forEach(x=>{const on=x.dataset.case===c.dataset.id;x.classList.toggle('on',on);if(on)x.setAttribute('aria-current','true');else x.removeAttribute('aria-current')});paintNow()}
+    if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;to(c.dataset.s,a,seek==='play'||P.playing())}else P.none()}
     if(scroll)toCard(c);
   };
+  const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
-  const onScroll=()=>{
-    if(fs||pin||Date.now()<lock)return;const vis=shown();if(!vis.length)return;
-    const L=line();let pick=vis[0];for(const c of vis){if(c.getBoundingClientRect().top<=L)pick=c}
-    const last=vis[vis.length-1];if(innerHeight+scrollY>=r.scrollHeight-2&&last.getBoundingClientRect().bottom<=innerHeight)pick=last;
-    if(pick!==cur)setCurrent(pick,true,false);
+  const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
+  const fitList=()=>{if(stage&&left)stage.style.setProperty('--pb-h',Math.round(left.getBoundingClientRect().height)+'px');fadeOf()};
+  if(stage){stage.classList.add('fit');fitList();addEventListener('resize',fitList);if(window.ResizeObserver){new ResizeObserver(fitList).observe(left);if(list)new ResizeObserver(fadeOf).observe(list)}}
+  if(list)list.addEventListener('scroll',fadeOf,{passive:true});
+  const reveal=()=>{const b=topEdge(),y=stage.getBoundingClientRect();if(!wide()||y.top<b||y.bottom>innerHeight)scrollTo({top:Math.max(0,y.top+scrollY-b-(wide()?24:12)),behavior:still()?'auto':'smooth'})};
+  const open=()=>{
+    if(!stage||isOpen())return;
+    const w=stage.querySelector('.window'),a=w&&w.getBoundingClientRect(),rt=stage.querySelector('.rp-right');
+    stage.classList.remove('closed');fitList();
+    if(a&&w.animate&&!still()){const b=w.getBoundingClientRect();w.animate([{transformOrigin:'0 0',transform:'translate('+(a.left-b.left)+'px,'+(a.top-b.top)+'px) scale('+(a.width/b.width)+')'},{transformOrigin:'0 0',transform:'none'}],{duration:450,easing:'cubic-bezier(.23,1,.32,1)'});if(rt&&rt.animate)rt.animate([{opacity:0,transform:'translateX(24px)'},{opacity:1,transform:'none'}],{duration:350,delay:120,easing:'cubic-bezier(.23,1,.32,1)',fill:'backwards'})}
+    if(cur)toCard(cur,true);reveal();
   };
-  const stk=d.querySelector('.rp-sticky'),head=d.querySelector('.rp-head');
-  const fit=()=>{if(stk)stk.style.setProperty('--rp-top',Math.round(stk.getBoundingClientRect().top)+'px')};
-  fit();addEventListener('resize',fit);addEventListener('load',fit);
-  if(head&&window.ResizeObserver)new ResizeObserver(fit).observe(head);
-  addEventListener('scroll',()=>{if(!sr)sr=requestAnimationFrame(()=>{sr=0;fit();onScroll()})},{passive:true});
+  const close=()=>{if(!isOpen()||!openB)return;if(fs){const f=d.querySelector('#rp-controls .full');if(f)f.click()}if(P)P.v.pause();stage.classList.add('closed');openB.focus({preventScroll:true});const y=stage.getBoundingClientRect().top,b=topEdge();if(y<b)scrollTo({top:Math.max(0,y+scrollY-b-24),behavior:'auto'})};
   if(d.getElementById('rp-video'))P=player('rp',{
-    broken:()=>{paintNow();ov.fx(0,null)},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
-    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}requestAnimationFrame(fit)},
+    broken:()=>{paintNow();ov.fx(0,null);if(stage)stage.classList.remove('closed')},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
+    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}},
     tick:t=>{
       let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
-      if(!cur||P.down()!==null||P.v.seeking)return;const s=P.cur();
+      if(!cur||P.down()!==null||P.v.seeking)return;if(hold!==null){if(Math.abs(t-hold)>0.05&&Date.now()-holdAt<2000)return;hold=null}const s=P.cur();
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
       if(skip&&!P.v.paused){const gap=idle.find(g=>g.s===s&&t>=g.a&&t<g.b-0.05);if(gap){let to=gap.b;if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0];lastT=to;P.v.currentTime=to;return}}
       if(!loop){const c=caseAt(s,t);if(c&&c!==cur)setCurrent(c,false,true)}
       lastT=t;
     },
-    seek:t=>{lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
-    jump:(s,t)=>{const c=caseAt(s,t);pin=true;if(c){setCurrent(c,false,false);toCard(c,true)}lastT=t;P.load(s,t,false)},
+    seek:t=>{hold=null;lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
+    jump:(s,t)=>{open();const c=caseAt(s,t);if(c){setCurrent(c,false,false);const go=()=>{if(cur===c)toCard(c,true)};go();requestAnimationFrame(go);if(d.readyState!=='complete')addEventListener('load',go,{once:true})}lastT=t;to(s,t,false)},
     ended:()=>{
       if(!cur)return false;
       if(loop&&timed(cur)&&cur.dataset.s===P.cur()){P.load(P.cur(),span(cur)[0],true);return true}
@@ -170,13 +197,26 @@ d.addEventListener('DOMContentLoaded',()=>{
       return false;
     },
   });
+  if(stage&&P&&openB){
+    stage.classList.add('closed');openB.hidden=false;if(closeB)closeB.hidden=false;
+    const go=()=>{open();P.v.play().catch(()=>{})};
+    openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
+    if(closeB)closeB.addEventListener('click',close);
+    stage.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')){e.preventDefault();close()}});
+  }
+  const tg=d.querySelector('.trig-more');
+  if(tg){const box=tg.closest('.trig'),full=d.getElementById(tg.getAttribute('aria-controls'));tg.hidden=false;box.classList.add('js');
+    tg.addEventListener('click',()=>{const o=tg.getAttribute('aria-expanded')!=='true';tg.setAttribute('aria-expanded',String(o));box.classList.toggle('open',o);if(full)full.hidden=!o});
+    box.querySelector('.trig-row').addEventListener('click',e=>{if(!(e.target instanceof Element)||e.target.closest('a,button'))return;tg.click()})}
+  const fl=d.querySelector('.wt-float');
+  if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;
   const q=s=>dlg.querySelector(s);
-  const list=c=>{const t=c&&c.querySelector('template.shots');return t?[...t.content.children]:[]};
+  const shotsOf=c=>{const t=c&&c.querySelector('template.shots');return t?[...t.content.children]:[]};
   const showShot=()=>{
-    const l=list(vCase),f=l[vIdx];if(!f)return;
+    const l=shotsOf(vCase),f=l[vIdx];if(!f)return;
     const c=f.cloneNode(true),lg=c.querySelector('.mk-legend'),tm=c.querySelector('figcaption .tc');c.querySelectorAll('.mk-toggle').forEach(x=>x.remove());
     q('.v-body').replaceChildren(c);q('.v-legend').replaceChildren(...(lg?[lg]:[]));q('.v-time').replaceChildren(...(tm?[tm]:[]));
     const st=vCase.dataset.label;q('.v-st').textContent=st?st+', ':'';
@@ -187,7 +227,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   };
   if(dlg){
     q('.v-prev').addEventListener('click',()=>{if(vIdx>0){vIdx--;showShot()}});
-    q('.v-next').addEventListener('click',()=>{if(vIdx<list(vCase).length-1){vIdx++;showShot()}});
+    q('.v-next').addEventListener('click',()=>{if(vIdx<shotsOf(vCase).length-1){vIdx++;showShot()}});
     q('.v-close').addEventListener('click',()=>dlg.close());
     dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
     dlg.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){e.preventDefault();q('.v-prev').click()}else if(e.key==='ArrowRight'){e.preventDefault();q('.v-next').click()}});
@@ -196,19 +236,18 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();if(c&&!c.hidden)setCurrent(c,false,!tc.closest('.case,.issue,.skip'));lastT=at;P.load(s,at,P.playing());return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();open();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,P.playing());return}
     const go=t.closest('a[href^="#case-"]');
-    if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();toCard(c);setCurrent(c,true,false);return}
+    if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();open();setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false);toCard(c,true);return}
     const shot=t.closest('[data-shot]');
     if(shot&&dlg&&dlg.showModal){e.preventDefault();opener=shot;vCase=shot.closest('.case,.issue');vIdx=Number(shot.dataset.shot)||0;showShot();dlg.showModal();q('.v-close').focus();return}
     const c=t.closest('.case[data-i]');
     if(!c||t.closest('a,summary,details,input,label')||(t.closest('button')&&!t.closest('.case-go')))return;
-    toCard(c);setCurrent(c,true,false);
+    setCurrent(c,true,true);
   });
   const first=cards.find(c=>timed(c)&&(!P||P.has(c.dataset.s)))||cards[0];
   if(first){setCurrent(first,false,false);if(timed(first))lastT=span(first)[0]}
   if(P)P.jump();
-  ['wheel','touchstart','keydown','pointerdown'].forEach(n=>addEventListener(n,()=>{pin=false},{passive:true,capture:true}));
 });
 })();`;
 
@@ -229,45 +268,108 @@ export const reportCsp = (assetOrigin?: string): string =>
   contentPolicy(cspHash(REPORT_SCRIPT), assetOrigin);
 
 const reportStyles = /* css */ `
-.rp { max-width: 1440px; margin: 0 auto; padding-bottom: 96px; }
-/* The summary: the run's title, how long it ran and its counts, then the verdict. */
+/* One centred column holds the report (549 px wide on a desktop); only the open player is wider. */
+.rp { padding-bottom: 96px; }
+.rp-main { padding: 28px 32px 0; }
+.rp-col { max-width: 549px; margin: 0 auto; }
+/* The summary: the run's title, how long it ran and on what device, then the verdict. */
 .rp-head h1 { margin: 0; max-width: 440px; font: 700 32px/40px var(--sans); letter-spacing: -1px; color: var(--text); overflow-wrap: anywhere; }
-.rp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
+.rp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
 .chip.dur { height: 29px; padding: 0 13px; background: var(--chip); color: var(--text); }
 .chip.dur .icon { width: 14px; height: 14px; color: var(--muted); }
-.rp-meta .counts { font: italic 400 16px/20px var(--sans); letter-spacing: -0.3px; color: var(--muted); }
-/* Geist has no italic face: these two lines may have theirs slanted by the browser. */
-.rp-meta .counts, .ev .ev-case { font-synthesis: style; }
-.verdict { margin: 24px 0 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
+.rp-meta .dev { display: inline-flex; align-items: center; gap: 6px; font: var(--t-small); color: var(--muted); }
+/* Geist has no italic face: this line may have its slant made by the browser. */
+.ev .ev-case { font-synthesis: style; }
+.verdict { margin: 20px 0 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .alert { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); color: var(--text); overflow-wrap: anywhere; }
 .alert strong { color: var(--fail-text); }
 
-/* The player gets the room: the side column is as narrow as the old report's (430px), so the video is as large on a desktop as it was there. */
-.rp-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 430px); gap: 42px; align-items: start; padding: 28px 32px 0; }
-.rp-left { align-self: stretch; }
-/* The player, its controls and the case playing now fit on screen together wherever they are: a
-   column no taller than the view below its top (\`--rp-top\`, set by the page's script as it
-   scrolls; without script, where it sticks) less \`--fit-gap\`. Everything in it keeps its own
-   height but the player, which shrinks to what is left; its window then fits that space, at the
-   recording's shape (\`--win-h\` and \`--win-w\` are what the window adds around the screen).
-   \`--win-cap\` is the widest the window may be; \`--player-cap\` the tallest the player may be. */
-/* Over the case segments, an inactive stretch dims the segment under it. */
-.rp-sticky .idle { background: color-mix(in srgb, var(--bg) 55%, transparent); pointer-events: none; }
-.rp-sticky { --stuck: calc(var(--bar) + 20px); --fit-gap: 20px; --win-cap: 100cqw; position: sticky; top: var(--stuck); display: flex; flex-direction: column; max-height: calc(100dvh - max(var(--rp-top, 0px), var(--stuck)) - var(--fit-gap)); container-type: inline-size; }
+/* What started the run: one row (where from, its link, the request on one line, a chevron), which
+   grows to show the whole request. */
+.trig { margin: 24px 0 0; border: 1px solid var(--trig-border); border-radius: 10px; background: var(--bg); }
+.trig-row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 8px 0 16px; }
+.trig.js .trig-row { cursor: pointer; }
+.trig-ico { display: grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text); }
+.trig-ico .logo { width: 18px; height: 18px; }
+.trig-name { flex: none; font: 600 16px/20px var(--sans); letter-spacing: -0.3px; color: var(--text); white-space: nowrap; }
+.trig-ext { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-left: -2px; border-radius: 4px; color: var(--muted); }
+.trig-ext:hover { color: var(--text); }
+.trig-text { flex: 1; min-width: 0; margin-left: 4px; font: var(--t-body); color: var(--body-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trig-more { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
+.trig-more:hover { background: var(--subtle-hover); }
+.trig-more .icon { transition: transform .2s var(--ease-out); }
+.trig.open .trig-more .icon { transform: rotate(90deg); }
+.trig.open .trig-text { visibility: hidden; }
+.trig-full { margin: 0; padding: 0 16px 14px 42px; font: var(--t-body); color: var(--body-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Status icons in the summary parts (Issues' heading, Tests' counts and list): passed green, a
+   problem red, each with its mark in the theme's color. */
+.v4i .st.s-passed { background: var(--ok); color: var(--ok-mark); }
+.v4i .st:is(.s-failed, .s-blocked) { background: var(--bad); color: var(--bad-mark); }
+.v4i .st.s-not_verified { background: transparent; color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
+
+/* Tests: the counts, then one row per case in one card; a row opens the player at its case. */
+.tests > h2 { margin-bottom: 12px; }
+.t-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 16px; font: var(--t-small); color: var(--muted); }
+.t-n { display: inline-flex; align-items: center; gap: 6px; }
+.t-sum .st { width: 16px; height: 16px; }
+.t-sum .st svg { width: 10px; height: 10px; }
+.t-list { margin: 0; padding: 0; list-style: none; border-radius: 16px; background: var(--card); overflow: hidden; }
+.t-list li + li { border-top: 1px solid var(--divider); }
+.t-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; color: var(--text); text-decoration: none; }
+.t-row:hover .t-title { text-decoration: underline; text-underline-offset: 3px; }
+.t-row:focus-visible { border-radius: 0; box-shadow: inset 0 0 0 3px var(--ring-soft); }
+.t-title { flex: 1; min-width: 0; font: var(--t-body-tight); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The report's player. Closed, it is a video card under Tests: the window with a play button over
+   the video and "watch the report" under it. Open, it plays in place: on a wide window the player
+   on the left and the cases' cards on the right, in a list exactly as tall as the player block,
+   which scrolls on its own (\`contain: size\` keeps it from making the row taller); narrower, the
+   list under the player, as tall as the view leaves (\`--pb-h\` is the player block's height, set
+   by the page's script). Without script it is open, with every card in full. */
+.rp-stage { margin-top: 48px; }
+.rp-left { min-width: 0; }
+.rp-sticky { --win-cap: 100cqw; container-type: inline-size; }
 .rp-sticky > * { flex: none; }
-.rp-sticky > .player { flex: 0 1 auto; min-height: 0; height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
+.rp-sticky > .player { height: calc((var(--win-cap) - var(--win-w)) / var(--arw, 1.6) + var(--win-h)); max-height: var(--player-cap, none); container-type: size; }
 .rp-sticky > .player.broken { height: auto; container-type: normal; }
 .rp-sticky .window { width: min(var(--win-cap), calc((100cqh - var(--win-h)) * var(--arw, 1.6) + var(--win-w))); margin: 0 auto; }
 .rp-sticky .controls { width: 100%; }
 .device-mobile .rp-sticky { --win-cap: min(360px, 100cqw); }
-/* The cases column scrolls with the page (the current case follows the window's scroll). Where it
-   goes under the top bar, and where it runs on past the bottom of the view, it fades out. Each fade
-   is the column's own first or last \`--fade\` of space, kept empty and sticky: at rest it lies over
-   nothing, so a fade shows only where content is cut off, in any browser. Clicks go through. */
-.rp-right { --fade: 32px; margin-top: calc(-1 * var(--fade)); }
-.rp-right::before, .rp-right::after { content: ""; display: block; position: sticky; z-index: 1; height: var(--fade); pointer-events: none; }
-.rp-right::before { top: var(--bar); background: linear-gradient(var(--bg), transparent); }
-.rp-right::after { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
+/* Over the case segments, an inactive stretch dims the segment under it. */
+.rp-sticky .idle { background: color-mix(in srgb, var(--bg) 55%, transparent); pointer-events: none; }
+.rp-watch { display: none; margin: 12px 0 0; text-align: center; font: 600 12px/16px var(--sans); color: var(--ink); cursor: pointer; }
+.rp-open { display: none; position: absolute; inset: 0; z-index: 8; place-items: center; padding: 0; border: 0; border-radius: 0; background: none; color: #fff; cursor: pointer; }
+.rp-open span { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgba(0, 0, 0, .62); box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 6px 24px rgba(0, 0, 0, .35); transition: transform .15s ease, background-color .15s ease; }
+.rp-open svg { width: 26px; height: 26px; margin-left: 4px; }
+.rp-open:hover span { background: rgba(0, 0, 0, .78); transform: scale(1.06); }
+.rp-open:focus-visible { box-shadow: none; }
+.rp-open:focus-visible span { box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), var(--focus); }
+.rp-stage.closed :is(.rp-right, .controls, .nowplaying, .big-play, [class^="ov-"]) { display: none !important; }
+.rp-stage.closed .rp-open { display: grid; }
+.rp-stage.closed .rp-watch { display: block; }
+.rp-close { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--subtle); color: var(--text); cursor: pointer; }
+.rp-close:hover { background: var(--subtle-hover); }
+.rp-right { position: relative; min-width: 0; }
+.rp-list { display: grid; align-content: start; gap: 12px; }
+.rp-stage.fit .rp-list { height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.rp-list:focus-visible { border-radius: 12px; }
+/* The fades over the list's ends, shown only where cards are cut off; decorative. */
+.rp-fade { position: absolute; left: 0; right: 12px; z-index: 1; height: 64px; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+.rp-fade.top { top: 0; background: linear-gradient(var(--bg), transparent); }
+.rp-fade.bottom { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
+.rp-fade.on { opacity: 1; }
+@media (min-width: 1206px) {
+  .rp-stage:not(.closed) { display: grid; grid-template-columns: 548px minmax(0, 561px); gap: 32px; width: 1141px; margin-left: calc((100% - 1141px) / 2); align-items: stretch; }
+  .rp-stage.fit:not(.closed) .rp-right { contain: size; }
+  .rp-stage.fit .rp-list { padding-right: 12px; }
+}
+@media (max-width: 1205px) {
+  .rp-right { margin-top: 12px; }
+  .rp-stage.fit .rp-right { height: calc(100dvh - var(--bar) - var(--pb-h, 0px) - 36px); min-height: 220px; }
+  .device-mobile .rp-sticky { --player-cap: calc(55dvh - var(--bar)); }
+  .rp-fade { right: 0; }
+}
 .nowplaying { display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 16px 0 0; padding: 8px 14px; border: 1px solid var(--border); border-radius: 26px; background: var(--panel); }
 .np-n { font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 .np-title { flex: 1; min-width: 0; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -276,9 +378,27 @@ const reportStyles = /* css */ `
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
+/* The walkthrough, floating at the bottom right: its first frame in a small window, a play button
+   and its name. It stays while the player is open; on a phone it slides away as the page scrolls
+   down (the page's script). */
+.wt-float { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: grid; justify-items: center; gap: 10px; width: 211px; padding: 12px; border: 1px solid var(--float-border); border-radius: 14px; background: var(--float-bg); box-shadow: var(--float-shadow); color: var(--ink); text-decoration: none; transition: transform .3s var(--ease-out), opacity .2s ease; }
+.wt-float.away { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+.wt-f-win { display: block; width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--subtle); }
+.wt-f-bar { display: flex; align-items: center; gap: 3px; height: 12px; padding: 0 6px; }
+.wt-f-bar i { width: 4px; height: 4px; border-radius: 50%; background: #ff5f57; }
+.wt-f-bar i:nth-child(2) { background: #febc2e; }
+.wt-f-bar i:nth-child(3) { background: #28c840; }
+.wt-f-screen { position: relative; display: block; aspect-ratio: 187 / 117; background: var(--video); }
+.wt-f-screen img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.wt-f-play { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 6px 24px rgba(0, 0, 0, .35); transition: background-color .15s ease; }
+.wt-f-play svg { width: 26px; height: 26px; margin-left: 4px; }
+.wt-float:hover .wt-f-play { background: rgba(0, 0, 0, .78); }
+.wt-f-label { font: 600 12px/16px var(--sans); }
+.wt-f-label .narrow { display: none; }
+
 .by { margin: 6px 0 0; font: var(--t-mono); color: var(--header); }
-/* The right column's sections, Issues and Tests: the looser two things are, the wider the gap. */
-.block { margin-top: 64px; }
+/* The column's sections, Issues and Tests, 48 px apart. */
+.block { margin-top: 48px; }
 .block > h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font: var(--t-section); letter-spacing: var(--ls-section); color: var(--text); }
 /* A section's count: in brackets, at the heading's size, quieter than its name. */
 .block > h2 .n { font-weight: 400; color: var(--muted); }
@@ -322,8 +442,6 @@ const reportStyles = /* css */ `
 .nt .why { color: var(--muted); }
 .nt .because { display: block; margin-top: 2px; font: var(--t-small); }
 
-.cases { display: grid; gap: 16px; }
-.cases > h2 { margin-bottom: 0; }
 .case { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 16px; border: 1px solid var(--subtle); border-radius: 12px; background: var(--bg); cursor: pointer; scroll-margin-top: 20px; transition: border-color var(--ease); }
 .case:not(.on):hover { border-color: var(--border); }
 .case.on { border-color: var(--accent-border); }
@@ -355,9 +473,9 @@ const reportStyles = /* css */ `
 .case-go:focus-visible { outline: 2px solid transparent; border-radius: 4px; box-shadow: var(--focus); }
 .case-head .st-label { margin-left: 12px; font: 500 12px/16px var(--sans); letter-spacing: -0.2px; }
 .time { flex: none; }
-.case.on .time { background: var(--accent); color: var(--on-accent); font: var(--t-mono-strong); }
+:is(.case, .t-row).on .time { background: var(--accent); color: var(--on-accent); font: var(--t-mono-strong); }
 .eq { display: none; gap: 2px; align-items: flex-end; height: 10px; }
-.case.on .eq { display: inline-flex; }
+:is(.case, .t-row).on .eq { display: inline-flex; }
 .eq i { width: 2px; height: 100%; background: currentColor; animation: eq 0.9s ease-in-out infinite; }
 .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
 @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
@@ -428,9 +546,9 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .observed { margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; }
 .observed h4 { margin-top: 0; }
 
-/* The folds under the tests: What I didn't check, What to test next and Run details, 48 px rows
+/* The folds under the player: What I didn't check, What to test next and Run details, 48 px rows
    between thin lines, each closed until opened. */
-.after { margin-top: 64px; font: var(--t-body); }
+.after { margin-top: 48px; font: var(--t-body); }
 .after h2 { margin: 0; font: 600 16px/20px var(--sans); letter-spacing: -0.3px; color: var(--text); }
 .after h2 .n { font-weight: inherit; }
 .fold { border-top: 1px solid var(--subtle); }
@@ -499,41 +617,41 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 
 @media (max-width: 900px) {
   .rp { padding-bottom: 48px; }
+  .rp-main { padding: 16px 12px 0; }
   .stack { width: 92px; height: 60px; margin: 0; }
   .stack img { width: 84px; height: 53px; }
   .stack img.behind { right: 8px; bottom: 7px; }
   .stack.st-actual, .stack.st-actual img:not(.behind) { width: 88px; height: 56px; }
   .stack-n { right: 4px; bottom: 3px; min-width: 28px; height: 19px; padding: 0 6px; font: 400 12px/19px var(--sans); }
-  .rp-main { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 0 0; }
-  /* The player no wider than on a phone, centered: in a window wider than a phone, a full-width
-     player would be pinned so tall that little room is left to read the cases under it. */
-  .rp-sticky { max-width: 416px; margin: 0 auto; }
-  /* The header and the player stay put; only what is under them scrolls, past a thin line. */
-  .rp-left { position: sticky; top: var(--bar); z-index: 2; background: var(--bg); padding: 4px 12px 12px; border-bottom: 1px solid var(--subtle); }
-  .rp-main { --fade: 0px; }
-  .rp-right { margin-top: 0; padding: 24px 12px 0; }
-  .rp-right::before, .rp-right::after { display: none; }
-  /* Pinned with its padding under the top bar, the player about two fifths of the view high. */
-  .rp-sticky { position: static; --stuck: calc(var(--bar) + 4px); --fit-gap: 12px; --player-cap: calc(42vh - var(--bar) / 2 + var(--win-h)); }
-  .device-mobile .rp-sticky { --win-cap: min(180px, 100cqw); --player-cap: calc(30vh - var(--bar) / 2 + var(--win-h)); }
-  .rp-sticky .window { box-shadow: none; }
-  /* The case playing now on two lines: its number and title, then what is playing. */
-  .nowplaying { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 4px 10px; min-height: 0; margin-top: 12px; padding: 10px 12px; border-radius: 10px; }
-  .np-title { font: 400 16px/22px var(--sans); }
-  .nowplaying .np-chip { grid-column: 2 / -1; justify-self: start; height: 20px; padding: 0 8px; }
-  .video-notes { display: none; }
-  .rp-head, .verdict, .block > h2, .after { padding-inline: 4px; }
+  /* Text 16 px from the screen's edges, boxes 12 px. */
+  .rp-head, .verdict, .block > h2, .t-sum, .after { padding-inline: 4px; }
   .rp-head h1 { font: 700 24px/30px var(--sans); letter-spacing: -0.3px; }
   .chip.dur { height: 24px; padding: 0 10px; }
   .verdict { max-width: none; font: 400 16px/22px var(--sans); }
-  .block { margin-top: 48px; }
+  .trig-row { min-height: 42px; padding: 0 7px 0 14px; }
+  .trig-more { width: 28px; height: 28px; }
+  .trig-full { padding: 0 14px 12px 40px; }
+  .block, .rp-stage { margin-top: 32px; }
   .block > h2 { margin-bottom: 12px; font: 700 24px/30px var(--sans); }
   .block > h2 .st { width: 20px; height: 20px; }
-  .issue-list, .cases { gap: 12px; }
+  .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
   .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px; }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
+  /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
+  .t-list { border-radius: 12px; }
+  .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
+  .t-title { white-space: normal; overflow: visible; }
+  .t-row .time { grid-column: 2; justify-self: start; }
+  .rp-open span { width: 52px; height: 52px; }
+  .rp-open svg { width: 22px; height: 22px; margin-left: 3px; }
+  .rp-sticky .window { box-shadow: none; }
+  .rp-fade { height: 56px; }
+  /* The case playing now on two lines: its number and title, then what is playing. */
+  .nowplaying { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 4px 10px; min-height: 0; margin-top: 12px; padding: 10px 12px; border-radius: 10px; }
+  .np-title { font: 400 16px/22px var(--sans); }
+  .nowplaying .np-chip { grid-column: 2 / -1; justify-self: start; height: 20px; padding: 0 8px; }
   .case { gap: 0 12px; }
   .case-head { gap: 8px; }
   .case-head .st { width: 20px; height: 20px; margin-top: 0; }
@@ -543,10 +661,17 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-more { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
-  .after { margin-top: 48px; padding-inline: 0; }
+  .after { padding-inline: 0; }
+  .wt-float { right: 16px; bottom: 16px; gap: 6px; width: 124px; padding: 8px; border-radius: 12px; }
+  .wt-f-bar { height: 8px; padding: 0 4px; gap: 2px; }
+  .wt-f-bar i { width: 3px; height: 3px; }
+  .wt-f-play { width: 32px; height: 32px; margin: -16px 0 0 -16px; }
+  .wt-f-play svg { width: 14px; height: 14px; margin-left: 2px; }
+  .wt-f-label .wide { display: none; }
+  .wt-f-label .narrow { display: inline; }
   /* The controls on one row, at the phone design's sizes. */
   .rp .line2 { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
-  .rp .play, .rp .full, .rp .link { width: 32px; height: 32px; }
+  .rp .play, .rp .full, .rp .link, .rp .rp-close { width: 32px; height: 32px; }
   .rp .speed button { min-width: 34px; height: 26px; }
   .rp .toggle { gap: 6px; }
   .rp .toggle .knob { width: 30px; height: 18px; }
@@ -564,16 +689,12 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 @media (max-width: 900px) {
   .rp .line2:has(#rp-cursor-toggle:not([hidden])) { flex-wrap: wrap; justify-content: center; gap: 8px 12px; }
 }
-/* Between a small window and the two columns, the cases as wide as the player, so their lines do
-   not run across the whole window; narrower windows give them all of their width. */
-@media (min-width: 641px) and (max-width: 900px) {
-  .rp-right { max-width: 440px; margin: 0 auto; }
-}
-/* Fullscreen (see the shared \`.fs\` styles) is the player alone: the cases, the case playing now
-   and the video notes stay out, the caption under the video saying the step playing now. */
-.rp:is(:fullscreen, .focus) :is(.rp-right, .nowplaying, .video-notes) { display: none !important; }
-.rp:is(:fullscreen, .focus) .rp-left { position: static; padding: 0; border: 0; background: none; }
-.rp-sticky { --fs-top: var(--rp-top); }
+/* Fullscreen (see the shared \`.fs\` styles) is the player alone: the rest of the column, the
+   cases, the case playing now, the video notes, the collapse button and the floating walkthrough
+   stay out, the caption under the video saying the step playing now. */
+.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }
+.rp:is(:fullscreen, .focus) .rp-col { max-width: none; }
+.rp:is(:fullscreen, .focus) .rp-stage { display: block; width: auto; margin: 0; }
 `;
 
 const caseAnchor = (id: string) => `case-${id}`;
@@ -1004,7 +1125,7 @@ const issuesBlock = (
   return all.length === 0
     ? ''
     : html`<section class="block" id="issues" aria-labelledby="issues-title">
-        <h2 id="issues-title">
+        <h2 id="issues-title" class="v4i">
           ${statusIcon('failed')}<span>Issues <span class="n">(${all.length})</span></span>
         </h2>
         <div class="issue-list">${all}</div>
@@ -1143,7 +1264,15 @@ const playerBlock = (
         screenshots are in its card.`,
       // The step playing now, under the video in fullscreen; the page's script copies its words in.
       below: html`<p class="fs-cap" id="rp-cap" hidden></p>`,
-      overlay: overlayMarkup('rp'),
+      overlay: html`${overlayMarkup('rp')}<button
+          type="button"
+          class="rp-open"
+          id="rp-open"
+          aria-label="Play report video"
+          hidden
+        >
+          <span>${icon('play', { size: 26, filled: true })}</span>
+        </button>`,
       ...(hosted ? {} : { fixPrompt: videoFixPrompt(bundle.jobId) }),
     })}
     ${controlsBlock({
@@ -1185,6 +1314,16 @@ const playerBlock = (
           ? toggleButton('rp-skip', html`Skip<span class="wide"> inactive</span>`, true)
           : ''
       }${cursorToggle('rp')}`,
+      end: html`<button
+        type="button"
+        class="rp-close"
+        id="rp-close"
+        aria-label="Close the player"
+        title="Close the player"
+        hidden
+      >
+        ${icon('x', { size: 16, strokeWidth: 2.25 })}
+      </button>`,
     })}
     <div class="nowplaying" id="rp-now" aria-live="polite">
       <span class="np-st">${firstEntry ? statusIcon(firstEntry.status) : ''}</span>
@@ -1200,6 +1339,160 @@ const playerBlock = (
       >
     </div>
     ${playedSteps('rp', views, sessions)} ${notes}`;
+};
+
+/** The icon of where a run's request came from; a document for a request with no source. */
+const triggerIcon = (source: TriggerSource | undefined) =>
+  source === 'slack'
+    ? new Markup(slackLogo(18))
+    : source === 'github'
+      ? new Markup(githubMark(18))
+      : icon(source === 'local-agent' ? 'bot' : 'file-text', { size: 18 });
+
+/**
+ * What started the run, in one row: where the request came from (its link, when it has one) and
+ * the request on one line; its chevron shows the whole request under it. A run recorded before
+ * triggers shows the request it was given, as "Asked". Nothing when the run has neither.
+ */
+const triggerBlock = (bundle: ReportBundle) => {
+  const asked = askedOf(bundle.spec);
+  if (asked === undefined) return '';
+  const name = asked.source === undefined ? 'Asked' : triggerName[asked.source];
+  return html`<div class="trig" id="trigger">
+    <div class="trig-row">
+      <span class="trig-ico">${triggerIcon(asked.source)}</span>
+      <span class="trig-name">${name}</span>${
+        asked.url === undefined
+          ? ''
+          : html`<a
+              class="trig-ext"
+              href="${asked.url}"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="${`Open ${name}`}"
+              >${icon('external-link', { size: 14 })}</a
+            >`
+      }
+      <span class="trig-text">${asked.prompt.replace(/\s+/g, ' ')}</span>
+      <button
+        type="button"
+        class="trig-more"
+        aria-expanded="false"
+        aria-controls="trig-full"
+        aria-label="Show the whole request"
+        hidden
+      >
+        ${icon('chevron-right', { size: 16 })}
+      </button>
+    </div>
+    <p class="trig-full" id="trig-full" hidden>${asked.prompt}</p>
+  </div>`;
+};
+
+/**
+ * Tests: how many cases ended each way, then one row per case in one card, with its times; a row
+ * links to the case's card in the player's list, and the page's script opens the player there.
+ */
+const testsBlock = (views: ReadonlyArray<CaseView>, spans: ReadonlyMap<string, CaseSpan>) => {
+  const counts = statuses.flatMap((status) => {
+    const of = views.filter((v) => v.entry.status === status);
+    // The cases the agent's review turned to this status, as the counts everywhere else say it.
+    const byAgent = of.filter((v) =>
+      status === 'passed' ? v.agentPassed !== undefined : v.agentFailed !== undefined,
+    ).length;
+    return of.length === 0
+      ? []
+      : [
+          {
+            status,
+            text: `${countWords(status, of.length)}${byAgent > 0 ? ` (${byAgent} by the agent's review)` : ''}`,
+          },
+        ];
+  });
+  return html`<section class="block tests v4i" id="tests" aria-labelledby="tests-title">
+    <h2 id="tests-title">Tests <span class="n">(${views.length})</span></h2>
+    ${
+      counts.length > 0
+        ? html`<p class="t-sum">
+            ${counts.map(
+              ({ status, text }) => html`<span class="t-n">${statusIcon(status)}${text}</span>`,
+            )}
+          </p>`
+        : ''
+    }
+    ${
+      views.length > 0
+        ? html`<ul class="t-list">
+            ${views.map(
+              (view) =>
+                html`<li>
+                  <a
+                    class="t-row s-${view.entry.status}"
+                    href="#${caseAnchor(view.entry.id)}"
+                    data-case="${view.entry.id}"
+                    >${statusIcon(view.entry.status)}<span class="t-title"
+                      >${view.entry.title}<span class="sr"
+                        >: ${statusLabel[view.entry.status]}</span
+                      ></span
+                    >${timeChip(spans.get(view.entry.id))}</a
+                  >
+                </li>`,
+            )}
+          </ul>`
+        : ''
+    }
+  </section>`;
+};
+
+/**
+ * The report's player, closed at first (the page's script) as a video card, and the cases' cards in
+ * a list of its own beside it, shown once it opens.
+ */
+const stageBlock = (
+  bundle: ReportBundle,
+  views: ReadonlyArray<CaseView>,
+  spans: ReadonlyMap<string, CaseSpan>,
+  playable: ReadonlyArray<Playable>,
+  sessions: ReadonlyMap<number, string>,
+  assets: Assets,
+  hosted: boolean,
+) =>
+  html`<section class="rp-stage" id="report-player" aria-label="Report video">
+    <div class="rp-left">
+      <div class="rp-sticky fs-stage">${playerBlock(bundle, views, spans, playable, hosted)}</div>
+      ${playable.length > 0 ? html`<p class="rp-watch" aria-hidden="true">watch the report</p>` : ''}
+    </div>
+    <div class="rp-right">
+      <div class="rp-list" id="rp-list" role="region" aria-label="Tests" tabindex="0">
+        ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions, assets))}
+      </div>
+      <div class="rp-fade top" aria-hidden="true"></div>
+      <div class="rp-fade bottom" aria-hidden="true"></div>
+    </div>
+  </section>`;
+
+/**
+ * The walkthrough, floating at the bottom right: the first screenshot the run took of the page's
+ * view, in a small window, a play button and its name. It opens the walkthrough, as the top bar's
+ * link does. A screenshot, not the video: the page loads one video at a time (see the README).
+ */
+const walkthroughFloat = (href: string, views: ReadonlyArray<CaseView>, assets: Assets) => {
+  const shots = views.flatMap((view) => caseShots(view));
+  const first = shots.find((s) => s.shot.shot?.fullPage !== true) ?? shots[0];
+  const file = first === undefined ? undefined : safeRelative(first.shot.path);
+  return html`<a class="wt-float" href="${href}" aria-label="Watch the walkthrough">
+    <span class="wt-f-win" aria-hidden="true"
+      ><span class="wt-f-bar"><i></i><i></i><i></i></span
+      ><span class="wt-f-screen"
+        >${file === undefined ? '' : html`<img src="${assets.url(file)}" alt="" loading="lazy" />`}<span
+          class="wt-f-play"
+          >${icon('play', { size: 26, filled: true })}</span
+        ></span
+      ></span
+    ><span class="wt-f-label" aria-hidden="true"
+      ><span class="wide">watch the walkthrough</span><span class="narrow">Walkthrough</span></span
+    >
+  </a>`;
 };
 
 const videoSummary = (bundle: ReportBundle, assets: Assets) => {
@@ -1257,6 +1550,7 @@ const runDetails = (
   hosted: boolean,
 ) => {
   const { spec, ledger, summary } = bundle;
+  const asked = askedOf(spec);
   const duration = durationOf(bundle.startedAt, bundle.finishedAt);
   const findings = assets.url(runFiles.findings);
   const rawData = detail(
@@ -1281,7 +1575,18 @@ const runDetails = (
           html`<code>${bundle.jobId}</code> ·
             <span class="state state-${ledger.state}">${ledger.state.replaceAll('_', ' ')}</span>`,
         )}
-        ${spec.instructions?.trim() ? detail('Asked', html`<span class="asked">${spec.instructions.trim()}</span>`) : ''}
+        ${asked !== undefined ? detail('Asked', html`<span class="asked">${asked.prompt}</span>`) : ''}${
+          asked?.source !== undefined
+            ? detail(
+                'Started from',
+                asked.url !== undefined
+                  ? html`<a href="${asked.url}" rel="noopener noreferrer"
+                      >${triggerName[asked.source]}</a
+                    >`
+                  : triggerName[asked.source],
+              )
+            : ''
+        }
         ${detail('Device', bundle.device.label)} ${browserDetail(bundle)}
         ${detail('Started', html`<time datetime="${bundle.startedAt}">${formatTime(bundle.startedAt)}</time>`)}
         ${detail(
@@ -1373,12 +1678,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
         <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
           ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, 'lean')}
           <main class="rp-main fs-main">
-            <div class="rp-left">
-              <div class="rp-sticky fs-stage">
-                ${playerBlock(bundle, views, spans, playable, options?.assetBaseUrl !== undefined)}
-              </div>
-            </div>
-            <div class="rp-right">
+            <div class="rp-col">
               <header class="rp-head">
                 <h1>${reportHeading(bundle)}</h1>
                 <p class="rp-meta">
@@ -1388,7 +1688,12 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                           >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
                         >`
                       : ''
-                  }<span class="counts">${evaluationOf(bundle).counts}</span>
+                  }<span class="dev"
+                    >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
+                      class="sr"
+                      >Device: </span
+                    >${bundle.device.label}</span
+                  >
                 </p>
               </header>
               ${
@@ -1402,11 +1707,9 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                         <strong>In progress.</strong> This report shows the run so far.
                       </div>`
               }
-              ${verdictBlock(bundle)} ${issuesBlock(bundle, views, spans, sessions, assets)}
-              <section class="block cases" id="tests" aria-labelledby="tests-title">
-                <h2 id="tests-title">Tests <span class="n">(${views.length})</span></h2>
-                ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions, assets))}
-              </section>
+              ${verdictBlock(bundle)} ${triggerBlock(bundle)}
+              ${issuesBlock(bundle, views, spans, sessions, assets)} ${testsBlock(views, spans)}
+              ${stageBlock(bundle, views, spans, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
               <div class="after">
                 ${uncheckedBlock(bundle, views, spans, sessions)}
                 ${
@@ -1428,7 +1731,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
               </div>
             </div>
           </main>
-          ${viewerDialog}
+          ${walkthrough ? walkthroughFloat(walkthrough, views, assets) : ''} ${viewerDialog}
         </div>
       </body>
     </html> `;

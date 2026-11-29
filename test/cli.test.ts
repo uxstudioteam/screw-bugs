@@ -123,9 +123,20 @@ const exitCodeIn = (
     /** What the command reads from standard input. */
     readonly stdin?: string;
     readonly links?: Layer.Layer<ReportLinks, never, FileSystem.FileSystem | Path.Path>;
+    /**
+     * Whether a `run` gets a trigger from flags when it gives none (every new job needs one);
+     * false to leave it to the spec file, or to test a job without one.
+     */
+    readonly trigger?: boolean;
   } = {},
 ) =>
-  runCli(args).pipe(
+  runCli(
+    args[0] === 'run' &&
+      options.trigger !== false &&
+      !args.some((a) => a === '--trigger' || a === '--prompt')
+      ? [...args, '--trigger', 'local-agent', '--prompt', 'Check the app.']
+      : args,
+  ).pipe(
     options.stdin === undefined
       ? (effect) => effect
       : Effect.provide(
@@ -668,81 +679,123 @@ layer(NodeServices.layer)('cli', (it) => {
     }),
   );
 
-  it.effect(
-    'records summary and instructions; the flags beat the spec file; status shows them',
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* tempRoot;
-        const env = { CI: 'true' };
-        yield* exitCodeIn(root, ['init', '--json']);
-        const spec = path.join(root, 'job.json');
-        yield* writeText(
-          spec,
-          JSON.stringify({
-            version: 1,
-            url: 'https://a.dev/',
-            instructions: 'From the file.',
-            summary: 'Summary from the file.',
-          }),
-        );
-        const runsDir = path.join(root, '.screw-bugs', 'runs');
-        const newRun = (seen: ReadonlyArray<string>) =>
-          fs
-            .readDirectory(runsDir)
-            .pipe(Effect.map((ids) => ids.find((id) => !seen.includes(id))!));
-        const specOnDisk = (jobId: string) =>
-          readText(path.join(runsDir, jobId, 'job.json')).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(JobRecord))),
-            Effect.map((job) => job.spec),
-          );
-        const { printed, run } = capturing();
-        const statusOf = (args: ReadonlyArray<string>) =>
-          run(exitCodeIn(root, ['status', ...args])).pipe(Effect.map(() => printed.at(-1)!));
-
-        expect(yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env })).toBe(
-          ExitCode.Ok,
-        );
-        const fromFile = yield* newRun([]);
-        expect(yield* specOnDisk(fromFile)).toMatchObject({
-          instructions: 'From the file.',
+  it.effect('records summary and trigger; the flags beat the spec file; status shows them', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const env = { CI: 'true' };
+      yield* exitCodeIn(root, ['init', '--json']);
+      const spec = path.join(root, 'job.json');
+      yield* writeText(
+        spec,
+        JSON.stringify({
+          version: 1,
+          url: 'https://a.dev/',
+          trigger: { source: 'slack', prompt: 'From the file.' },
           summary: 'Summary from the file.',
-        });
-
-        const flags = ['--instructions', 'From the flag.', '--summary', 'Summary from the flag.'];
-        expect(yield* exitCodeIn(root, ['run', '--spec', spec, ...flags, '--json'], { env })).toBe(
-          ExitCode.Ok,
+        }),
+      );
+      const runsDir = path.join(root, '.screw-bugs', 'runs');
+      const newRun = (seen: ReadonlyArray<string>) =>
+        fs.readDirectory(runsDir).pipe(Effect.map((ids) => ids.find((id) => !seen.includes(id))!));
+      const specOnDisk = (jobId: string) =>
+        readText(path.join(runsDir, jobId, 'job.json')).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(JobRecord))),
+          Effect.map((job) => job.spec),
         );
-        const fromFlag = yield* newRun([fromFile]);
-        expect(yield* specOnDisk(fromFlag)).toMatchObject({
-          instructions: 'From the flag.',
-          summary: 'Summary from the flag.',
-        });
+      const { printed, run } = capturing();
+      const statusOf = (args: ReadonlyArray<string>) =>
+        run(exitCodeIn(root, ['status', ...args])).pipe(Effect.map(() => printed.at(-1)!));
 
-        const status = JSON.parse(yield* statusOf([fromFlag, '--json']));
-        expect(status.instructions).toBe('From the flag.');
-        expect(status.summary).toEqual({ text: 'Summary from the flag.', derived: false });
-        expect(status.ledger.state).toBe('finished');
-        const human = (yield* statusOf([fromFlag])).split('\n');
-        expect(human.slice(0, 2)).toEqual([
-          'Summary: Summary from the flag.',
-          'Asked: From the flag.',
-        ]);
+      expect(
+        yield* exitCodeIn(root, ['run', '--spec', spec, '--json'], { env, trigger: false }),
+      ).toBe(ExitCode.Ok);
+      const fromFile = yield* newRun([]);
+      expect(yield* specOnDisk(fromFile)).toMatchObject({
+        trigger: { source: 'slack', prompt: 'From the file.' },
+        summary: 'Summary from the file.',
+      });
 
-        // IDs have one-second resolution; move the clock on so this run gets a new one.
-        yield* TestClock.adjust('1 second');
-        expect(yield* exitCodeIn(root, ['run', '--url', 'https://a.dev/', '--json'], { env })).toBe(
-          ExitCode.Ok,
-        );
-        const bare = yield* newRun([fromFile, fromFlag]);
-        const derived = JSON.parse(yield* statusOf([bare, '--json']));
-        expect(derived.instructions).toBeUndefined();
-        expect(derived.summary).toEqual({ text: 'Checks: page loads', derived: true });
-        const bareHuman = (yield* statusOf([bare])).split('\n');
-        expect(bareHuman[0]).toBe('Summary: Checks: page loads');
-        expect(bareHuman[1]).not.toMatch(/^Asked:/);
-      }),
+      // A flag replaces only its part of the file's trigger.
+      const flags = [
+        '--prompt',
+        'From the flag.',
+        '--trigger-url',
+        'https://acme.slack.com/archives/C1/p1',
+        '--summary',
+        'Summary from the flag.',
+      ];
+      expect(yield* exitCodeIn(root, ['run', '--spec', spec, ...flags, '--json'], { env })).toBe(
+        ExitCode.Ok,
+      );
+      const fromFlag = yield* newRun([fromFile]);
+      expect(yield* specOnDisk(fromFlag)).toMatchObject({
+        trigger: {
+          source: 'slack',
+          prompt: 'From the flag.',
+          url: 'https://acme.slack.com/archives/C1/p1',
+        },
+        summary: 'Summary from the flag.',
+      });
+
+      const status = JSON.parse(yield* statusOf([fromFlag, '--json']));
+      expect(status.trigger).toEqual({
+        source: 'slack',
+        prompt: 'From the flag.',
+        url: 'https://acme.slack.com/archives/C1/p1',
+      });
+      expect(status.summary).toEqual({ text: 'Summary from the flag.', derived: false });
+      expect(status.ledger.state).toBe('finished');
+      const human = (yield* statusOf([fromFlag])).split('\n');
+      expect(human.slice(0, 2)).toEqual([
+        'Summary: Summary from the flag.',
+        'Asked (Slack comment): From the flag.',
+      ]);
+
+      // Every new job says what started it: without a trigger nothing runs.
+      const before = yield* fs.readDirectory(runsDir);
+      expect(
+        yield* exitCodeIn(root, ['run', '--url', 'https://a.dev/', '--json'], {
+          env,
+          trigger: false,
+        }),
+      ).toBe(ExitCode.Usage);
+      expect(
+        yield* exitCodeIn(
+          root,
+          ['run', '--url', 'https://a.dev/', '--trigger', 'github', '--json'],
+          { env },
+        ),
+      ).toBe(ExitCode.Usage);
+      expect(yield* fs.readDirectory(runsDir)).toEqual(before);
+
+      // IDs have one-second resolution; move the clock on so this run gets a new one.
+      yield* TestClock.adjust('1 second');
+      expect(
+        yield* exitCodeIn(
+          root,
+          [
+            'run',
+            '--url',
+            'https://a.dev/',
+            '--trigger',
+            'local-agent',
+            '--prompt',
+            'Hi',
+            '--json',
+          ],
+          { env },
+        ),
+      ).toBe(ExitCode.Ok);
+      const bare = yield* newRun([fromFile, fromFlag]);
+      const derived = JSON.parse(yield* statusOf([bare, '--json']));
+      expect(derived.instructions).toBeUndefined();
+      expect(derived.summary).toEqual({ text: 'Checks: page loads', derived: true });
+      const bareHuman = (yield* statusOf([bare])).split('\n');
+      expect(bareHuman[0]).toBe('Summary: Checks: page loads');
+      expect(bareHuman[1]).toBe('Asked (Local agent): Hi');
+    }),
   );
 
   it.effect('report writes report.html and prints its path, or a PR summary', () =>
@@ -1965,7 +2018,16 @@ describe('cli signals', () => {
       const said: Array<string> = [];
       const printed: Array<string> = [];
       runMain(
-        runCli(['run', '--spec', spec, ...extraArgs]).pipe(
+        runCli([
+          'run',
+          '--spec',
+          spec,
+          '--trigger',
+          'local-agent',
+          '--prompt',
+          'Check it.',
+          ...extraArgs,
+        ]).pipe(
           Effect.provide(testApp(root, browserHangingAfterFirstPage({ texts: ['Hello'] }))),
           Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} })),
           Effect.provideService(Console.Console, {

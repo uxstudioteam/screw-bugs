@@ -29,6 +29,8 @@ export const light = `
   --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
   --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --segment: #c7c8c7;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
+  --ok: #99d52a; --ok-mark: #ffffff; --bad: #e54d2e; --bad-mark: #ffffff; --trig-border: #bababa;
+  --float-bg: #ffffff; --float-border: #1d211c1a; --float-shadow: 0 8px 24px #1d211c26;
   color-scheme: light;
 `;
 
@@ -46,6 +48,8 @@ export const dark = `
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
   --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
+  --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
+  --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
   color-scheme: dark;
 `;
 

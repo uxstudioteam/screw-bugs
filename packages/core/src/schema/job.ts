@@ -619,6 +619,50 @@ export const CaseSpec = Schema.Struct({
 });
 export type CaseSpec = typeof CaseSpec.Type;
 
+/** Where a run's request can come from: a GitHub comment, a Slack message, or a coding agent on the user's machine. */
+export const TriggerSource = Schema.Literals(['github', 'slack', 'local-agent']);
+export type TriggerSource = typeof TriggerSource.Type;
+
+/** A trigger source as the report and the CLI name it. */
+export const triggerName: Record<TriggerSource, string> = {
+  github: 'GitHub comment',
+  slack: 'Slack comment',
+  'local-agent': 'Local agent',
+};
+
+/**
+ * What started the run: where the request came from and the request itself, in the requester's
+ * own words. Provenance only: shown at the top of the report, never interpreted or planned from.
+ */
+export const JobTrigger = Schema.Struct({
+  source: TriggerSource.annotate({
+    description:
+      'Where the request came from: "github" (a comment on an issue or pull request), "slack" ' +
+      '(a Slack message) or "local-agent" (the user asked you, a coding agent, directly).',
+  }),
+  prompt: Schema.String.check(
+    Schema.makeFilter((text) => (text.trim() ? undefined : 'Must not be blank'), {
+      toJsonSchema: () => ({ pattern: '\\S' }),
+    }),
+  ).annotate({
+    description:
+      'The request in the requester\'s own words, verbatim when possible, such as "make sure ' +
+      'signup still works after my refactor". Shown in the report; never interpreted.',
+  }),
+  url: Schema.optionalKey(
+    Schema.String.check(
+      Schema.makeFilter((url) =>
+        isWebUrl(url) ? undefined : 'The URL must start with http:// or https://',
+      ),
+    ).annotate({
+      description:
+        'Optional: the http or https link to the GitHub comment or Slack message, which the ' +
+        'report links to. Omit for "local-agent".',
+    }),
+  ),
+});
+export type JobTrigger = typeof JobTrigger.Type;
+
 /** What a run should test. The input to `screw-bugs run` and the `start_run` MCP tool. */
 export const JobSpec = Schema.Struct({
   version: Schema.Literal(1),
@@ -637,9 +681,14 @@ export const JobSpec = Schema.Struct({
   instructions: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "The user's original request in their own words, verbatim when possible. Shown in the report; never interpreted.",
+        "Superseded by trigger.prompt, kept for runs recorded before it: the user's original request in their own words. Shown in the report; never interpreted.",
     }),
   ),
+  /**
+   * What started the run (see `JobTrigger`). Every new job has one (`NewJobSpec`); runs recorded
+   * before it read without, their request in `instructions`.
+   */
+  trigger: Schema.optionalKey(JobTrigger),
   /**
    * A short name for this run, written by the caller, such as "Notes app walkthrough" or
    * "Checkout on mobile". Shown as the report's heading; never interpreted. Without one, the heading is the app's own page title as the run recorded it, or
@@ -717,9 +766,19 @@ export type JobSpec = typeof JobSpec.Type;
 /**
  * A job as a caller submits it: a {@link JobSpec} whose case IDs are also unique ignoring case,
  * since replies and reports name cases by ID, where `Login` and `login` would read as one case.
- * Only new jobs are checked; a run recorded before this rule still reads as a JobSpec.
+ * Only new jobs are checked; a run recorded before this rule still reads as a JobSpec. A new job
+ * also always says what started it (`trigger`), which runs recorded before it lack.
  */
-export const NewJobSpec = JobSpec.check(
+export const NewJobSpec = JobSpec.mapFields((fields) => ({
+  ...fields,
+  trigger: JobTrigger.annotate({
+    description:
+      'What started this run: where the request came from and the request itself, such as ' +
+      '{"source":"local-agent","prompt":"check that signup still works after my refactor"} or ' +
+      '{"source":"slack","prompt":"…","url":"https://acme.slack.com/archives/C1/p1"}. Shown at ' +
+      'the top of the report; never interpreted.',
+  }),
+})).check(
   Schema.makeFilter((spec) => {
     const seen = new Map<string, string>();
     for (const { id } of spec.cases ?? []) {
@@ -781,6 +840,26 @@ export const summaryOf = (spec: JobSpec): { readonly text: string; readonly deri
           .join('; ')}`,
         derived: true,
       };
+
+/**
+ * What the run was asked, and where from: the trigger, else (a run recorded before triggers) its
+ * `instructions` with no source. Undefined when it has neither, or only blank text.
+ */
+export const askedOf = (
+  spec: JobSpec,
+):
+  | { readonly prompt: string; readonly source?: TriggerSource; readonly url?: string }
+  | undefined => {
+  const trigger = spec.trigger;
+  if (trigger !== undefined && trigger.prompt.trim())
+    return {
+      prompt: trigger.prompt.trim(),
+      source: trigger.source,
+      ...(trigger.url !== undefined && isWebUrl(trigger.url) ? { url: trigger.url } : {}),
+    };
+  const text = spec.instructions?.trim();
+  return text ? { prompt: text } : undefined;
+};
 
 /** A question the engine asks when it cannot continue on its own (for example, a one-time code). */
 export const Question = Schema.Struct({

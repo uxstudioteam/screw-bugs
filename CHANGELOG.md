@@ -8,6 +8,16 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- Every new job says what started it: `trigger` (required in `start_run`, `screw-bugs run` and a
+  `--spec` file), with `source` (`github`, `slack` or `local-agent`), `prompt` (the request in the
+  requester's own words) and an optional `url` to the GitHub comment or Slack message. `run` takes
+  `--trigger`, `--prompt` and `--trigger-url` to set or override its parts. It replaces
+  `instructions` in `start_run` and `run` (`--instructions` is gone); runs recorded before it still
+  read, and show their `instructions` as what was asked. `status` says `Asked (<where from>):`,
+  and `status --json` gives `trigger`.
+  Cloud: the planner must give every job a `trigger` (`slack` or `github` with the message's or
+  comment's link, by where the request came from), since `NewJobSpec` now requires one.
+
 - `screw-bugs share <run> --ticket <ticket> [--api <url>]` shares an ended run on Screw Bugs Cloud
   with an upload ticket an agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's upload
   protocol, section 1c). `<run>` is the run folder (`.screw-bugs/runs/<job-id>`, of any project) or
@@ -39,6 +49,15 @@ All notable changes to screw-bugs are listed here. The format follows
   points to Share to put the run on Screw Bugs Cloud for others.
 
 ### Changed
+
+- The report is one centred column, after the v4 design: title, length and device, the verdict,
+  what started the run (expandable), Issues, Tests as one compact list (counts per status, one row
+  per case with its times), the report's player as a video card that opens in place (the player
+  with every case's card beside it in a list as tall as the player that scrolls on its own; under
+  it on a narrower screen, the two fitting the screen), then the folds. A Tests row, a case link, a
+  timecode or a `#t=` link opens the player; its collapse button or Esc closes it. The walkthrough
+  floats in the bottom right corner (on a phone it slides away while scrolling down). Passed and
+  problem icons in the summary parts are green and red, with dark marks in the dark theme.
 
 - The report's fullscreen button now opens the walkthrough's fullscreen, not only the video: the
   whole page, with the top bar, the video as large as fits with its address over it and the step

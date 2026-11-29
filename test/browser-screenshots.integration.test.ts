@@ -767,7 +767,9 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
             .waitForFunction(`${loaded} === ${total}`, undefined, { timeout: 10_000 })
             .catch(() => undefined);
           const first = { total, loaded: await page.evaluate<number>(loaded) };
-          // Every case played in turn: the one player switches to it, and plays.
+          // Every case played in turn: the one player (opened in place first, as its video card
+          // starts closed) switches to it, and plays.
+          await page.locator('#rp-open').click();
           for (const card of await page.locator('.case .case-go').all()) {
             await card.click();
             await page.locator('#rp-controls .play').click();

@@ -338,7 +338,10 @@ Limits (each text is one line, not blank; findings past them are rejected with w
   "version": 1,
   "url": "http://localhost:3000",
   "title": "Sign-in after the refactor",
-  "instructions": "check that login still works after my refactor",
+  "trigger": {
+    "source": "local-agent",
+    "prompt": "check that login still works after my refactor"
+  },
   "summary": "Signing in with a test account still reaches the dashboard and greets the user.",
   "cases": [
     {
@@ -357,20 +360,29 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 }
 ```
 
-Three optional free-text fields describe a job. screw-bugs saves them in `job.json` and shows them
-in `status` and the report, but never reads or interprets them: only `cases` decide what runs.
+Every job says what started it, and three optional free-text fields describe it. screw-bugs saves
+them in `job.json` and shows them in `status` and the report, but never reads or interprets them:
+only `cases` decide what runs.
+
+- `trigger` (required): where the request came from and the request itself. `source` is `github`
+  (a comment on an issue or pull request), `slack` (a Slack message) or `local-agent` (the user
+  asked their coding agent directly); `prompt` is the request in the requester's own words,
+  verbatim when possible; `url` (optional) links the GitHub comment or Slack message, and the
+  report links to it. The report shows it in a row under the verdict, such as "Slack comment" and
+  the request on one line, which expands to the whole request. Runs recorded before triggers show
+  their `instructions` instead.
 
 - `title`: a short name for the run, one line of at most 80 characters, such as
   `Notes app walkthrough` or `Checkout on mobile`. It is the report's heading. Without one, the
   heading is the app's own page title as the run recorded it (from the first case that recorded
   one), else the target's host.
-- `instructions`: what the user asked for, in their own words (verbatim when possible). Provenance.
 - `summary`: what these cases test and why, written by whoever wrote the cases, for a reader who
   never sees the steps. Not a list of steps. Without one, screw-bugs derives a summary from the case
   titles, such as `Checks: page loads; signup with a valid email`.
 
-With `run`, `--title <text>`, `--instructions <text>` and `--summary <text>` override the same
-fields in a `--spec` file.
+With `run`, `--title <text>` and `--summary <text>` override the same fields in a `--spec` file, and
+`--trigger github|slack|local-agent`, `--prompt <text>` and `--trigger-url <url>` override the
+trigger's `source`, `prompt` and `url`. A job with no trigger in either starts nothing (exit 2).
 
 `device` is optional: `desktop` (the default, a 1280×800 window) or `mobile`, which emulates an
 iPhone 17 (Playwright's profile: viewport, user agent, pixel ratio and touch). screw-bugs only
@@ -897,25 +909,35 @@ report rules below do not change.
 
 ### Report
 
-Every run that ends, finished or errored, writes `report.html` into its folder. One page, one
-player: the run's video in a browser window (a phone, for a run on a phone) with the page's address
-at each moment, as the run recorded it, its timeline in one segment per case, and the case playing
-now; on a phone the player stays pinned at the top while the rest scrolls. Beside it: the run's
-title, how long it ran and its counts, and the verdict (the agent's headline; without a write-up,
-the counts). Then the issues, numbered, most severe first: each fix with its evidence side by side
-(the screenshot that shows the bug on a red tile), each screenshot with its time on the video, the
-mark's note and its case. Then one card per case: its status (an icon and its word), its time on
-the video, why it did not pass, and its screenshots as a pile (for a case that did not pass, the
-page when it stopped, in red). A screenshot opens in a viewer with the highlights drawn over it and
-the element the step acted on, the issue's or case's title and the legend of its marks under it;
-the arrow keys step through the case's screenshots. "Steps and details" opens the case's steps with their timecodes and the agent's
-write-up of it. Last, three folds: what was not checked and why, what to test next, and the run's
-details (what was asked, what it checks, target, device, browser, times, video, version, raw
-files, and which parts are the agent's write-up). Scrolling the cases drives the player:
-the case at the reading line plays and the cases follow the video; with "Loop case" on (it starts
-off) the case plays in a loop instead. Code lays out the page and decides every status, except that the agent's write-up
-may mark a case failed (its card then says so, as the agent's verdict, beside the code's result);
-the write-up fills fixed slots and is labelled as its own.
+Every run that ends, finished or errored, writes `report.html` into its folder: one page, one
+centred column. First the run's title, how long it ran and on what device, the verdict (the agent's
+headline; without a write-up, the counts) and what started the run: a row with where the request
+came from (a GitHub comment, a Slack message or a local agent, linked when the job gives its link)
+and the request on one line, which its chevron expands. Then the issues, numbered, most severe
+first: each fix with its evidence side by side (the screenshot that shows the bug on a red tile),
+each screenshot with its time on the video, the mark's note and its case. Then Tests: how many
+passed, failed, were blocked or not verified (and how many of those the agent's review decided),
+and one compact row per case with its status and its time on the video.
+
+Under Tests, the report's player waits as a video card: the run's video in a browser window (a
+phone, for a run on a phone). Its play button, a Tests row, a case link or a timecode opens it in
+place: the player (the page's address at each moment, as the run recorded it, a timeline in one
+segment per case, and the case playing now) with every case's card beside it, in a list as tall as
+the player that scrolls on its own (on a narrower screen, under it, the two together as tall as the
+screen). A card shows the case's status (an icon and its word), its time on the video, why it did
+not pass, and its screenshots as a pile (for a case that did not pass, the page when it stopped, in
+red); "Steps and details" opens its steps with their timecodes and the agent's write-up of it. The
+case playing is marked in its card and its Tests row, and the list keeps it in view; with "Loop
+case" on (it starts off) it plays in a loop. A button at the end of the controls (or Esc) closes
+the player again. A screenshot opens in a viewer with the highlights drawn over it and the element
+the step acted on, the issue's or case's title and the legend of its marks under it; the arrow keys
+step through the case's screenshots. Last, three folds: what was not checked and why, what to test
+next, and the run's details (what was asked and where from, what it checks, target, device,
+browser, times, video, version, raw files, and which parts are the agent's write-up). The
+walkthrough, when the run has one, floats in the bottom right corner (on a phone it slides away
+while you scroll down). Code lays out the page and decides every status, except that the agent's
+write-up may mark a case failed (its card then says so, as the agent's verdict, beside the code's
+result); the write-up fills fixed slots and is labelled as its own.
 
 It is one self-contained file: inline styles and one inline script allowed by its hash in the
 Content Security Policy. The only thing it loads from the network is Geist and Geist Mono from
@@ -923,8 +945,8 @@ Google Fonts, when online; offline it falls back to the system's fonts. Screensh
 load by relative paths, so it opens from disk and still works when the run folder is zipped or
 moved. It has a light and a dark theme: it follows the
 system, and a switch picks one (kept in the browser where it allows). Without script it follows the
-system, the video has the browser's own controls, timecodes are plain links that open the video at
-that time. A screenshot opens only in the report's viewer (a card over the page, dimmed and
+system, the player is open with every case's card in full, the video has the browser's own
+controls, and timecodes are plain links that open the video at that time. A screenshot opens only in the report's viewer (a card over the page, dimmed and
 blurred), never in a tab. One video loads at a time, so the screenshots load from
 any static server, also one without HTTP range requests such as `python3 -m http.server`.
 `run`, `status` and the MCP tool `run_status` give its path once the run has ended.

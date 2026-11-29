@@ -19,7 +19,7 @@
  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  *
- * Of these, check, chevron-left, chevron-right, copy, external-link, file-text, maximize, minus,
+ * Of these, check, chevron-down, chevron-left, chevron-right, copy, external-link, file-text, maximize, minus,
  * monitor, moon, share,
  * smartphone and x are derived from the Feather project, under its MIT License:
  *
@@ -52,7 +52,9 @@ export const LUCIDE_SOURCE = 'lucide-static@1.70.0';
 /** Each icon's inner elements, on Lucide's 24 × 24 grid, exactly as Lucide ships them. */
 export const ICONS = {
   'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-left': '<path d="m15 18-6-6 6-6"/>',
   'chevron-right': '<path d="m9 18 6-6-6-6"/>',
   'chevrons-down-up': '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>',
