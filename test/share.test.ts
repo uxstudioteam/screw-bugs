@@ -233,12 +233,23 @@ describe('what a share holds', () => {
       // The same JSON percent-encoded in a parameter.
       '?data=%7B%22url%22%3A%22https%3A%2F%2Fa.dev%22%2C%22email%22%3A%22user%40b.dev%22%7D',
       'Read the https: docs at user@a.dev now',
+      // `http:` inside a path is not a URL's start.
+      'https://a.dev/docs/http:contact@b.dev',
       // An email in a path after encoded slashes.
       '?next=https:%2F%2Fa.dev%2Fcontact%40b.dev',
     ])
       expect(scrubText(same)).toBe(same);
     // An encoded `&` in a plain value is the value's own.
     expect(scrubText('/x?token=ab%26cd&lang=en')).toBe(`/x?token=${HIDDEN}&lang=en`);
+    // Names holding encoded delimiters, which a URL decodes as part of the name.
+    expect(scrubText('https://a.dev/?token%26hint=s3cr3t')).toBe(
+      `https://a.dev/?token%26hint=${HIDDEN}`,
+    );
+    expect(scrubText('https://a.dev/?foo%3Dtoken=s3cr3t')).toBe(
+      `https://a.dev/?foo%3Dtoken=${HIDDEN}`,
+    );
+    // …and an encoded URL inside a name or value without a plain `=` after it is still read.
+    expect(scrubText('/x?a%3Ftoken%3Ds3cr3t')).toBe(`/x?a%3Ftoken%3D${HIDDEN}`);
     // Names decoded as a URL decodes them, a broken escape and all.
     expect(scrubText('https://a.dev/?to%6Ben%=s3cr3t')).toBe(`https://a.dev/?to%6Ben%=${HIDDEN}`);
     expect(scrubText('/?%74oken%FF=s3cr3t')).toBe(`/?%74oken%FF=${HIDDEN}`);
@@ -278,6 +289,9 @@ describe('what a share holds', () => {
       ':////',
       '%22%2F',
       'https:',
+      '?a%3Fb',
+      '&%3D',
+      '?a%26',
     ]) {
       const text = `See ${unit.repeat(50_000)} now`;
       const start = performance.now();
