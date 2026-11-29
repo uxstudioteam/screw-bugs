@@ -78,10 +78,14 @@ All notable changes to screw-bugs are listed here. The format follows
 ### Fixed
 
 - A share no longer keeps the secrets of a URL relative to the page: a `goto` to
-  `/reset?code=…` (or `reset?…`, `./…`, `//host/…`, a bare `?…` or `#…`) kept its `code` in the step,
-  in the reasons that quote it (`after opening /?token=…`) and in the address Cloud's player
-  resolves from it. `scrubUrl` and `scrubText` now hide secret-looking parameters there as they do
-  in absolute URLs, for the Share button and `screw-bugs share` alike.
+  `/reset?code=…` (or `reset?…`, `?…`, `//user:pw@host/…`) kept them in the step, in the reasons
+  that quote it (`after opening /?token=…`) and in the address Cloud's player resolves from it.
+  The scrubber (`scrubText`, `scrubUrl`) now hides the value of every secret-looking parameter
+  (`?token=`, `&code=`, `#access_token=`, …) up to the next space, `&` or `#`, and the user name
+  and password after every `//`, wherever they are in the report's text, absolute URL or not; it
+  no longer has to find where a URL ends, so URLs in markdown, JSON or quotes, side by side, are
+  covered, and nothing else changes. This applies to the Share button and `screw-bugs share`
+  alike.
 
 ## [0.1.12] - 2026-11-26
 

@@ -73,181 +73,61 @@ const SECRET_PARAM =
   /token|secret|pass|pwd|auth|key|sig|session|sess|sid|code|otp|jwt|credential|nonce|ticket|state|cookie/i;
 
 /**
- * URLs inside any text: `http:` or `https:` up to whitespace. What ends one in prose (`.`, `,`, a
- * closing bracket or quote) stays outside it, unless the URL ends with a secret's value, which
- * that punctuation could belong to: then the whole match is scrubbed as one URL, so the secret is
- * hidden whole (and the prose loses that punctuation).
+ * Where a parameter starts in text, of any URL, absolute or relative to the page, or of none: `?`,
+ * `&` or `#`, its name and `=`.
  */
-const URL_IN_TEXT = /\bhttps?:\/\/\S+/gi;
-
-/** What may end a URL in prose (see `URL_IN_TEXT`). */
-const URL_END_CHARS: ReadonlySet<string> = new Set('.,;:!?)]}\'"`>');
-
-/** A string that is a URL and nothing else, scrubbed whole. */
-const WHOLE_URL = /^https?:\/\/\S+$/i;
+const PARAM_START = /[?&#]([^\s=&#?]+)=/g;
 
 /**
- * Whether `url` may be a URL relative to the page, as a job's `goto` and the reasons that quote it
- * give them: no whitespace, and either protocol-relative (`//host/…`) or with a query or fragment
- * (`/reset?code=…`, `reset?code=…`, `./x#token=…`, a bare `?…` or `#…`). Only its secret-looking
- * parameters and credentials ever change.
+ * Where a secret parameter's value ends: whitespace, the next `&` or a `#`. It runs on through
+ * punctuation, quotes and brackets, as a secret may hold them and nothing marks where it ends:
+ * hidden, they go with it (`?token=abc). Then` gives `?token=hidden Then`).
  */
-const isRelativeUrl = (url: string): boolean =>
-  !/\s/.test(url) && (url.startsWith('//') || url.includes('?') || url.includes('#'));
+const VALUE_END = /[\s&#]/g;
 
-/**
- * Where text splits into the pieces a relative URL is looked for in: whitespace, quotes and
- * commas, which end a URL in prose, JSON or a list (`["/x?lang=en","/y?token=…"]` is two).
- * Brackets stay in a piece, as in an absolute URL found in text: a secret may hold one, and the
- * punctuation rule of `URL_IN_TEXT` takes them off its end. Captured, so the pieces join back
- * into the text as it was.
- */
-const PIECE_BREAKS = /([\s"'`,]+)/;
+/** The user name and password of a URL in text (`https://user:pw@…`, `//user:pw@…`). */
+const CREDENTIALS_IN_TEXT = /\/\/[^\s/?#@]*@/g;
 
-/** `params` with the values of secret-looking names hidden, in place and order; or undefined. */
-const hideParams = (params: URLSearchParams): URLSearchParams | undefined => {
-  let changed = false;
-  const entries = [...params].map(([name, value]): [string, string] => {
-    if (!SECRET_PARAM.test(name) || value === HIDDEN) return [name, value];
-    changed = true;
-    return [name, HIDDEN];
-  });
-  return changed ? new URLSearchParams(entries) : undefined;
-};
-
-/** A relative URL's parts: what comes before its query, its query and its fragment (no `?`, `#`). */
-const relativeParts = (url: string) => {
-  const hashAt = url.indexOf('#');
-  const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt);
-  const queryAt = beforeHash.indexOf('?');
-  return {
-    path: queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt),
-    query: queryAt === -1 ? undefined : beforeHash.slice(queryAt + 1),
-    fragment: hashAt === -1 ? undefined : url.slice(hashAt + 1),
-  };
-};
-
-/** A relative URL scrubbed as `scrubUrl` scrubs an absolute one; unchanged when it has nothing. */
-const scrubRelative = (url: string): string => {
-  // Protocol-relative (`//user:pw@host/…`): as an absolute URL, which can hold credentials.
-  if (url.startsWith('//')) {
-    const absolute = scrubUrl(`http:${url}`);
-    return absolute === `http:${url}` ? url : absolute.slice('http:'.length);
-  }
-  const { path, query, fragment } = relativeParts(url);
-  const hiddenQuery = query === undefined ? undefined : hideParams(new URLSearchParams(query));
-  const hiddenFragment =
-    fragment === undefined || !fragment.includes('=')
-      ? undefined
-      : hideParams(new URLSearchParams(fragment));
-  if (hiddenQuery === undefined && hiddenFragment === undefined) return url;
-  return (
-    path +
-    (query === undefined ? '' : `?${hiddenQuery?.toString() ?? query}`) +
-    (fragment === undefined ? '' : `#${hiddenFragment?.toString() ?? fragment}`)
-  );
-};
-
-/**
- * `url` without what may be a secret: a user name and password, and the values of query and
- * fragment parameters with secret-looking names (`?token=hidden`), also in a URL relative to the
- * page (`/reset?code=hidden`). Unchanged, byte for byte, when it has none, or does not parse.
- */
-export const scrubUrl = (url: string): string => {
-  let parsed: URL;
+/** Whether a parameter's name (as written, so maybe encoded) looks like a secret's. */
+const secretName = (name: string): boolean => {
+  let decoded = name;
   try {
-    parsed = new URL(url);
+    decoded = decodeURIComponent(name.replace(/\+/g, ' '));
   } catch {
-    return isRelativeUrl(url) ? scrubRelative(url) : url;
+    // Not valid percent-encoding: the name as written.
   }
-  let changed = false;
-  if (parsed.username !== '' || parsed.password !== '') {
-    parsed.username = '';
-    parsed.password = '';
-    changed = true;
-  }
-  const query = hideParams(new URLSearchParams(parsed.search));
-  if (query !== undefined) {
-    parsed.search = query.toString();
-    changed = true;
-  }
-  // A fragment of parameters, as OAuth's implicit flow gives tokens (`#access_token=…`).
-  if (parsed.hash.includes('=')) {
-    const fragment = hideParams(new URLSearchParams(parsed.hash.slice(1)));
-    if (fragment !== undefined) {
-      parsed.hash = fragment.toString();
-      changed = true;
-    }
-  }
-  return changed ? parsed.href : url;
-};
-
-/** Whether `query` and `fragment` end with the value of a secret-looking parameter. */
-const lastIsSecret = (query: string | undefined, fragment: string | undefined): boolean => {
-  const params =
-    fragment !== undefined
-      ? fragment.includes('=')
-        ? new URLSearchParams(fragment)
-        : undefined
-      : new URLSearchParams(query ?? '');
-  const last = params === undefined ? undefined : [...params.keys()].at(-1);
-  return last !== undefined && SECRET_PARAM.test(last);
-};
-
-/** Whether `url` ends with the value of a secret-looking parameter (of its fragment, else query). */
-const endsWithSecret = (url: string): boolean => {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    const { query, fragment } = relativeParts(url);
-    return lastIsSecret(query, fragment);
-  }
-  return lastIsSecret(
-    parsed.search.slice(1),
-    parsed.hash === '' ? undefined : parsed.hash.slice(1),
-  );
-};
-
-/** The punctuation `found` ends with (see `URL_IN_TEXT`), found from its end in one pass. */
-const urlEnd = (found: string): string => {
-  let at = found.length;
-  while (at > 0 && URL_END_CHARS.has(found[at - 1]!)) at--;
-  return found.slice(at);
-};
-
-/** A URL found in text, scrubbed with the punctuation rule of `URL_IN_TEXT`. */
-const scrubFound = (found: string): string => {
-  const end = urlEnd(found);
-  const url = found.slice(0, found.length - end.length);
-  if (end === '' || !endsWithSecret(url)) return scrubUrl(url) + end;
-  return scrubUrl(found);
+  return SECRET_PARAM.test(decoded);
 };
 
 /**
- * `text` with every URL in it scrubbed (`scrubUrl`): absolute ones first, wherever they are, then
- * relative ones, each piece of the text (`PIECE_BREAKS`) that may be one (`url=/reset?code=…`,
- * `opening ?token=…`, `//user:pw@host/…`). An absolute URL met again as a piece is already
- * scrubbed and stays as it is. Linear in the text's length.
+ * `text` without what may be a secret in a URL: the value of every query or fragment parameter
+ * with a secret-looking name (`?token=hidden`, `&code=hidden`, `#access_token=hidden`) and the
+ * user name and password before a host (`https://a.dev/`), wherever they are: in an absolute URL,
+ * one relative to the page (`/reset?code=…`, `reset?code=…`, `?token=…`), a sentence, JSON or
+ * markdown. Nothing else changes, byte for byte; linear in the text's length.
  */
 export const scrubText = (text: string): string => {
-  if (WHOLE_URL.test(text)) return scrubUrl(text);
-  return text
-    .replace(URL_IN_TEXT, scrubFound)
-    .split(PIECE_BREAKS)
-    .map((piece, index) =>
-      // Odd pieces are the breaks between them.
-      index % 2 === 1 ||
-      !(
-        piece.includes('?') ||
-        piece.includes('#') ||
-        (piece.startsWith('//') && piece.includes('@'))
-      )
-        ? piece
-        : scrubFound(piece),
-    )
-    .join('');
+  const plain = text.replace(CREDENTIALS_IN_TEXT, '//');
+  // Fresh copies: a global regular expression keeps where it stopped.
+  const starts = new RegExp(PARAM_START);
+  const ends = new RegExp(VALUE_END);
+  let scrubbed = '';
+  let copied = 0;
+  for (let found = starts.exec(plain); found !== null; found = starts.exec(plain)) {
+    // Another parameter's value is not skipped: a URL can follow it with no space between.
+    if (!secretName(found[1]!)) continue;
+    const value = found.index + found[0].length;
+    ends.lastIndex = value;
+    const end = ends.exec(plain)?.index ?? plain.length;
+    scrubbed += plain.slice(copied, value) + HIDDEN;
+    copied = end;
+    starts.lastIndex = end;
+  }
+  return scrubbed + plain.slice(copied);
 };
+
+/** A URL scrubbed as `scrubText` scrubs text. */
+export const scrubUrl = (url: string): string => scrubText(url);
 
 /** Every string in `value` (a JSON value), scrubbed (`scrubText`). */
 const scrubStrings = (value: unknown): unknown => {
