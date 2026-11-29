@@ -208,6 +208,15 @@ describe('what a share holds', () => {
       ],
     ] as const)
       expect(scrubText(text)).toBe(scrubbed);
+    // Slashes plain and encoded mixed, and protocol-relative in encoded JSON.
+    for (const [text, scrubbed] of [
+      ['?next=https%3A%2F/user%3As3cr3t%40a.dev%2Fx', '?next=https%3A%2F/a.dev%2Fx'],
+      [
+        '?data=%7B%22url%22%3A%22%2F%2Fuser%3As3cr3t%40a.dev%2Fx%22%7D',
+        '?data=%7B%22url%22%3A%22%2F%2Fa.dev%2Fx%22%7D',
+      ],
+    ] as const)
+      expect(scrubText(text)).toBe(scrubbed);
     // Slashes as a browser forgives them after `https:`.
     for (const text of [
       'https:////user:pw@a.dev/path',
@@ -224,6 +233,8 @@ describe('what a share holds', () => {
       // The same JSON percent-encoded in a parameter.
       '?data=%7B%22url%22%3A%22https%3A%2F%2Fa.dev%22%2C%22email%22%3A%22user%40b.dev%22%7D',
       'Read the https: docs at user@a.dev now',
+      // An email in a path after encoded slashes.
+      '?next=https:%2F%2Fa.dev%2Fcontact%40b.dev',
     ])
       expect(scrubText(same)).toBe(same);
     // An encoded `&` in a plain value is the value's own.
@@ -255,7 +266,19 @@ describe('what a share holds', () => {
   it('scrubs long text in time linear in its length', () => {
     // Inputs that made the regular expressions retry from every position.
     // At 50,000 repeats those took seconds; linear, it is a few milliseconds.
-    for (const unit of ['#a(', '?a(', '!', '/x?a=1.', '//a@', '#a"', '%3Fa', '%2F%2Fa', ':////']) {
+    for (const unit of [
+      '#a(',
+      '?a(',
+      '!',
+      '/x?a=1.',
+      '//a@',
+      '#a"',
+      '%3Fa',
+      '%2F%2Fa',
+      ':////',
+      '%22%2F',
+      'https:',
+    ]) {
       const text = `See ${unit.repeat(50_000)} now`;
       const start = performance.now();
       scrubText(text);
