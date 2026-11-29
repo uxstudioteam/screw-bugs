@@ -841,6 +841,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }
 .rp:is(:fullscreen, .focus) .rp-col { max-width: none; }
 .rp:is(:fullscreen, .focus) .rp-stage { display: block; width: auto; margin: 0; }
+/* The open player's caps (80% of the view, or room for the list) are not fullscreen's. */
+.rp:is(:fullscreen, .focus) .rp-stage.fit .rp-sticky { --player-cap: none; }
 /* Fullscreen, in both pages, is the whole page (`.fs`), not only the video: the top bar, the
    video in a dark card as big as fits below where its stage starts (`--fs-top`, set by the
    page's script), its address over it and the step playing now as a caption across its foot

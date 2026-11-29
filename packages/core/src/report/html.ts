@@ -705,6 +705,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }
 .rp:is(:fullscreen, .focus) .rp-col { max-width: none; }
 .rp:is(:fullscreen, .focus) .rp-stage { display: block; width: auto; margin: 0; }
+/* The open player's caps (80% of the view, or room for the list) are not fullscreen's. */
+.rp:is(:fullscreen, .focus) .rp-stage.fit .rp-sticky { --player-cap: none; }
 `;
 
 const caseAnchor = (id: string) => `case-${id}`;
