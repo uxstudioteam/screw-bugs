@@ -1192,8 +1192,9 @@ Before uploading, the server takes out what it can tell is a secret: what was ty
 named like a password, code, PIN, token, key or card number (shown as `hidden`), the user name and
 password of every URL, and the value of every secret-looking parameter (`?token=…`, `&code=…`,
 `#access_token=…`; names with `key`, `session`, `sig`, …), wherever they are in the report: in a URL,
-absolute or relative to the page (a `goto` to `/reset?code=…`), or in the text that quotes one. A
-secret's value is hidden up to the next space, `&` or `#`. It cannot tell a secret in a URL's path or in free text, or one typed into a field
+absolute or relative to the page (a `goto` to `/reset?code=…`), percent-encoded inside another
+URL's parameter (`?next=%2Freset%3Fcode%3D…`), or in the text that quotes one. A secret's value is
+hidden up to the next space, `&` or `#`. It cannot tell a secret in a URL's path or in free text, or one typed into a field
 named like any other, and it never changes the screenshots or video: check what they show before
 you share.
 

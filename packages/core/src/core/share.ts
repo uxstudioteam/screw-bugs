@@ -72,59 +72,147 @@ const SECRET_FIELD =
 const SECRET_PARAM =
   /token|secret|pass|pwd|auth|key|sig|session|sess|sid|code|otp|jwt|credential|nonce|ticket|state|cookie/i;
 
-/**
- * Where a parameter starts in text, of any URL, absolute or relative to the page, or of none: `?`,
- * `&` or `#`, its name and `=`.
+/*
+ * Secrets in text are found without finding where URLs start and end, which prose, markdown,
+ * JSON and HTML make guesswork: by their parameters and credentials alone, also percent-encoded
+ * once (a URL inside another's parameter: `?next=%2Freset%3Ftoken%3D…`). Each scan is one pass.
  */
-const PARAM_START = /[?&#]([^\s=&#?]+)=/g;
+
+/** Whether `text` has `token` at `at`, in any case (for `%3F` and the like). */
+const hasAt = (text: string, at: number, token: string): boolean =>
+  text.length >= at + token.length &&
+  (token.length === 1
+    ? text[at] === token
+    : text.slice(at, at + token.length).toUpperCase() === token);
+
+/** The first of `tokens` that `text` has at `at`, or undefined. */
+const tokenAt = (text: string, at: number, tokens: ReadonlyArray<string>): string | undefined =>
+  tokens.find((token) => hasAt(text, at, token));
+
+const WHITESPACE = /\s/;
+
+/** What starts a parameter: `?`, `&` or `#`, also percent-encoded. */
+const PARAM_MARKS = ['?', '&', '#', '%3F', '%26', '%23'];
+
+/** What ends a parameter's name, also percent-encoded. */
+const EQUALS = ['=', '%3D'];
+
+/** What ends a parameter's value written plainly, and percent-encoded too after an encoded `=`. */
+const VALUE_ENDS = { plain: ['&', '#'], encoded: ['&', '#', '%26', '%23'] } as const;
 
 /**
- * Where a secret parameter's value ends: whitespace, the next `&` or a `#`. It runs on through
- * punctuation, quotes and brackets, as a secret may hold them and nothing marks where it ends:
- * hidden, they go with it (`?token=abc). Then` gives `?token=hidden Then`).
+ * Whether a parameter's name looks like a secret's, decoded as a URL decodes it: `+` a space,
+ * each valid `%XX` its byte, anything else as written (so `to%6Ben%` is `token%`).
  */
-const VALUE_END = /[\s&#]/g;
+const secretName = (name: string): boolean =>
+  SECRET_PARAM.test(
+    name
+      .replace(/\+/g, ' ')
+      .replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
+  );
 
-/** The user name and password of a URL in text (`https://user:pw@…`, `//user:pw@…`). */
-const CREDENTIALS_IN_TEXT = /\/\/[^\s/?#@]*@/g;
-
-/** Whether a parameter's name (as written, so maybe encoded) looks like a secret's. */
-const secretName = (name: string): boolean => {
-  let decoded = name;
-  try {
-    decoded = decodeURIComponent(name.replace(/\+/g, ' '));
-  } catch {
-    // Not valid percent-encoding: the name as written.
+/**
+ * `text` with the value of every parameter with a secret-looking name hidden: after `?`, `&` or
+ * `#` (or `%3F`, `%26`, `%23`) and its name, from its `=` (or `%3D`) up to whitespace or the next
+ * `&` or `#` (also `%26` or `%23` after an encoded `=`). The value runs on through punctuation,
+ * quotes and brackets, as a secret may hold them: hidden, they go with it (`?token=abc). Then`
+ * gives `?token=hidden Then`). Another parameter's value is searched too, as a URL can follow it
+ * with no space between (`["/x?lang=en","/y?token=…"]`).
+ */
+const hideSecretParams = (text: string): string => {
+  let scrubbed = '';
+  let copied = 0;
+  let at = 0;
+  while (at < text.length) {
+    const mark = tokenAt(text, at, PARAM_MARKS);
+    if (mark === undefined) {
+      at++;
+      continue;
+    }
+    // The name: up to `=`, or no parameter here at whitespace or another mark.
+    const nameAt = at + mark.length;
+    let end = nameAt;
+    let equals: string | undefined;
+    while (end < text.length) {
+      equals = tokenAt(text, end, EQUALS);
+      if (equals !== undefined || WHITESPACE.test(text[end]!) || tokenAt(text, end, PARAM_MARKS))
+        break;
+      end++;
+    }
+    if (equals === undefined || end === nameAt || !secretName(text.slice(nameAt, end))) {
+      at = end;
+      continue;
+    }
+    const valueAt = end + equals.length;
+    const ends = equals === '=' ? VALUE_ENDS.plain : VALUE_ENDS.encoded;
+    let valueEnd = valueAt;
+    while (
+      valueEnd < text.length &&
+      !WHITESPACE.test(text[valueEnd]!) &&
+      tokenAt(text, valueEnd, ends) === undefined
+    )
+      valueEnd++;
+    scrubbed += text.slice(copied, valueAt) + HIDDEN;
+    copied = valueEnd;
+    at = valueEnd;
   }
-  return SECRET_PARAM.test(decoded);
+  return scrubbed + text.slice(copied);
+};
+
+/** What may come right before a URL's `//`: a scheme's `:`, `=`, whitespace, a quote or bracket. */
+const BEFORE_AUTHORITY = /[:=\s"'`([{<,]/;
+
+/**
+ * `text` without the user name and password of any URL in it (`https://user:pw@host` gives
+ * `https://host`, `//user:pw@host` gives `//host`, also percent-encoded as `%2F%2F…%40`). The
+ * user info runs from the `//` to the last `@` before the host's end (whitespace, `/`, `?` or `#`),
+ * as a URL parser reads it, so a password holding `@` goes whole. A `//` inside a path
+ * (`/a//contact@b.dev`) is not a host's.
+ */
+const hideCredentials = (text: string): string => {
+  let scrubbed = '';
+  let copied = 0;
+  let at = 0;
+  while (at < text.length) {
+    const encoded = hasAt(text, at, '%2F%2F');
+    const slashes = encoded ? 6 : hasAt(text, at, '//') ? 2 : 0;
+    const before = at === 0 ? undefined : text[at - 1]!;
+    const starts =
+      slashes > 0 &&
+      (before === undefined ||
+        BEFORE_AUTHORITY.test(before) ||
+        (encoded && at >= 3 && hasAt(text, at - 3, '%3A')));
+    if (!starts) {
+      at++;
+      continue;
+    }
+    const hostAt = at + slashes;
+    const ends = encoded ? ['/', '?', '#', '%2F', '%3F', '%23'] : ['/', '?', '#'];
+    let end = hostAt;
+    let userEnd: number | undefined;
+    while (end < text.length && !WHITESPACE.test(text[end]!) && !tokenAt(text, end, ends)) {
+      if (text[end] === '@') userEnd = end + 1;
+      else if (encoded && hasAt(text, end, '%40')) userEnd = end + 3;
+      end++;
+    }
+    if (userEnd !== undefined) {
+      scrubbed += text.slice(copied, hostAt);
+      copied = userEnd;
+    }
+    at = end;
+  }
+  return scrubbed + text.slice(copied);
 };
 
 /**
  * `text` without what may be a secret in a URL: the value of every query or fragment parameter
  * with a secret-looking name (`?token=hidden`, `&code=hidden`, `#access_token=hidden`) and the
  * user name and password before a host (`https://a.dev/`), wherever they are: in an absolute URL,
- * one relative to the page (`/reset?code=…`, `reset?code=…`, `?token=…`), a sentence, JSON or
- * markdown. Nothing else changes, byte for byte; linear in the text's length.
+ * one relative to the page (`/reset?code=…`, `reset?code=…`, `?token=…`), one percent-encoded
+ * inside another, a sentence, JSON or markdown. Nothing else changes, byte for byte; linear in the
+ * text's length.
  */
-export const scrubText = (text: string): string => {
-  const plain = text.replace(CREDENTIALS_IN_TEXT, '//');
-  // Fresh copies: a global regular expression keeps where it stopped.
-  const starts = new RegExp(PARAM_START);
-  const ends = new RegExp(VALUE_END);
-  let scrubbed = '';
-  let copied = 0;
-  for (let found = starts.exec(plain); found !== null; found = starts.exec(plain)) {
-    // Another parameter's value is not skipped: a URL can follow it with no space between.
-    if (!secretName(found[1]!)) continue;
-    const value = found.index + found[0].length;
-    ends.lastIndex = value;
-    const end = ends.exec(plain)?.index ?? plain.length;
-    scrubbed += plain.slice(copied, value) + HIDDEN;
-    copied = end;
-    starts.lastIndex = end;
-  }
-  return scrubbed + plain.slice(copied);
-};
+export const scrubText = (text: string): string => hideSecretParams(hideCredentials(text));
 
 /** A URL scrubbed as `scrubText` scrubs text. */
 export const scrubUrl = (url: string): string => scrubText(url);
