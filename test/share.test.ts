@@ -87,7 +87,8 @@ describe('what a share holds', () => {
     expect(scrubText('See https://example.test/?token=abc)def]ghi" now.')).toBe(
       `See https://example.test/?token=${HIDDEN} now.`,
     );
-    expect(scrubText('https://us)er:p]w@a.dev/x')).toBe('https://a.dev/x');
+    // Credentials may hold what a URL's user info may (`'`, `(`, `)`, `,`; RFC 3986).
+    expect(scrubText("https://us)er:p(w',x@a.dev/x")).toBe('https://a.dev/x');
     // Ending in such characters, or made of them: hidden whole, with the punctuation after it.
     expect(scrubText('See https://example.test/?token=abc)]}! now')).toBe(
       `See https://example.test/?token=${HIDDEN} now`,
@@ -197,6 +198,23 @@ describe('what a share holds', () => {
     expect(scrubText('url=https%3A%2F%2Fuser%3As3cr3t%40a.dev%2Fx')).toBe(
       'url=https%3A%2F%2Fa.dev%2Fx',
     );
+    // Encoded and plain mixed, and a URL encoded once inside another's parameter.
+    for (const [text, scrubbed] of [
+      ['?next=https%3A//user:s3cr3t@a.dev/', '?next=https%3A//a.dev/'],
+      ['?next=https://user%3As3cr3t%40a.dev%2F', '?next=https://a.dev%2F'],
+      [
+        'https%3A%2F%2Fa.dev%2F%3Fnext%3D%2F%2Fuser%3As3cr3t%40b.dev%2F',
+        'https%3A%2F%2Fa.dev%2F%3Fnext%3D%2F%2Fb.dev%2F',
+      ],
+    ] as const)
+      expect(scrubText(text)).toBe(scrubbed);
+    // An email address after a URL, in JSON or markdown, is not a URL's credentials.
+    for (const same of [
+      '{"url":"https://a.dev","email":"user@a.dev"}',
+      '[https://a.dev](mailto:contact@a.dev)',
+      'https://a.dev|user@a.dev',
+    ])
+      expect(scrubText(same)).toBe(same);
     // An encoded `&` in a plain value is the value's own.
     expect(scrubText('/x?token=ab%26cd&lang=en')).toBe(`/x?token=${HIDDEN}&lang=en`);
     // Names decoded as a URL decodes them, a broken escape and all.

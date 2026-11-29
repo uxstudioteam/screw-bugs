@@ -163,11 +163,22 @@ const hideSecretParams = (text: string): string => {
 const BEFORE_AUTHORITY = /[:=\s"'`([{<,]/;
 
 /**
+ * What ends a host and its user info: whitespace, `/`, `?`, `#`, and what a URL never holds
+ * unencoded (RFC 3986) and JSON, markdown or HTML put around one: double quotes, backticks,
+ * `<>`, `[]`, `{}`, `|`, `\` and `^`. So an email address further on
+ * (`{"url":"https://a.dev","email":"u@b.dev"}`, `[https://a.dev](mailto:u@b.dev)`) is never
+ * taken for credentials, while a password may hold `'`, `(`, `)` or `,`, as a URL's may.
+ */
+const HOST_END = /[\s/?#"`<>[\]{}|\\^]/;
+
+/**
  * `text` without the user name and password of any URL in it (`https://user:pw@host` gives
- * `https://host`, `//user:pw@host` gives `//host`, also percent-encoded as `%2F%2F…%40`). The
- * user info runs from the `//` to the last `@` before the host's end (whitespace, `/`, `?` or `#`),
- * as a URL parser reads it, so a password holding `@` goes whole. A `//` inside a path
- * (`/a//contact@b.dev`) is not a host's.
+ * `https://host`, `//user:pw@host` gives `//host`), also with any of it percent-encoded once
+ * (`https%3A%2F%2Fuser%3Apw%40host`, `https%3A//…`, `//user%3Apw%40host`). The user info runs
+ * from a host's `//` (or `%2F%2F`: at the start, or after a scheme's `:`, `=`, whitespace, a quote,
+ * bracket or comma, or `%3A` or `%3D`) to the last `@` (or `%40`) before the host ends
+ * (`HOST_END`, and `%2F`, `%3F` or `%23` after encoded slashes), as a URL parser reads it, so a
+ * password holding `@` goes whole. A `//` inside a path (`/a//contact@b.dev`) is not a host's.
  */
 const hideCredentials = (text: string): string => {
   let scrubbed = '';
@@ -176,30 +187,32 @@ const hideCredentials = (text: string): string => {
   while (at < text.length) {
     const encoded = hasAt(text, at, '%2F%2F');
     const slashes = encoded ? 6 : hasAt(text, at, '//') ? 2 : 0;
-    const before = at === 0 ? undefined : text[at - 1]!;
     const starts =
       slashes > 0 &&
-      (before === undefined ||
-        BEFORE_AUTHORITY.test(before) ||
-        (encoded && at >= 3 && hasAt(text, at - 3, '%3A')));
+      (at === 0 ||
+        BEFORE_AUTHORITY.test(text[at - 1]!) ||
+        (at >= 3 && (hasAt(text, at - 3, '%3A') || hasAt(text, at - 3, '%3D'))));
     if (!starts) {
       at++;
       continue;
     }
     const hostAt = at + slashes;
-    const ends = encoded ? ['/', '?', '#', '%2F', '%3F', '%23'] : ['/', '?', '#'];
     let end = hostAt;
     let userEnd: number | undefined;
-    while (end < text.length && !WHITESPACE.test(text[end]!) && !tokenAt(text, end, ends)) {
+    while (
+      end < text.length &&
+      !HOST_END.test(text[end]!) &&
+      !(encoded && tokenAt(text, end, ['%2F', '%3F', '%23']))
+    ) {
       if (text[end] === '@') userEnd = end + 1;
-      else if (encoded && hasAt(text, end, '%40')) userEnd = end + 3;
+      else if (hasAt(text, end, '%40')) userEnd = end + 3;
       end++;
     }
     if (userEnd !== undefined) {
       scrubbed += text.slice(copied, hostAt);
       copied = userEnd;
     }
-    at = end;
+    at = Math.max(end, at + 1);
   }
   return scrubbed + text.slice(copied);
 };
