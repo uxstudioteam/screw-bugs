@@ -15,7 +15,8 @@ All notable changes to screw-bugs are listed here. The format follows
   prints how long the link lasts and the report's link (`--json`: `url`, `resultUrl`, `slug`,
   `expiresAt`, `permanent`), and says in one sentence why when Cloud does not take the ticket or
   the share, or cannot be reached (new exit code 10, `ShareFailed`). `--api` defaults to
-  `SCREW_BUGS_CLOUD_URL`, else `https://screwbugs.dev`.
+  `SCREW_BUGS_CLOUD_URL`, else `https://screwbugs.dev`. `--ticket <ticket>` takes a ticket that
+  starts with `-` too, as base64url tickets sometimes do.
   Cloud: when `create_upload_ticket`'s `api` is not `https://screwbugs.dev`, add `--api <api>` to
   its `command`, or the CLI sends the ticket to screwbugs.dev, which does not know it.
 
@@ -73,6 +74,14 @@ All notable changes to screw-bugs are listed here. The format follows
   (one inside iframes). Before, the video went blank there with the address unchanged and the
   next step's label already showing, so it looked as if that step had reloaded the page. A goto
   to another address is still not marked: its address changes.
+
+### Fixed
+
+- A share no longer keeps the secrets of a URL relative to the page: a `goto` to
+  `/reset?code=…` (or `./…`, `../…`, `//host/…`, a bare `?…` or `#…`) kept its `code` in the step,
+  in the reasons that quote it (`after opening /?token=…`) and in the address Cloud's player
+  resolves from it. `scrubUrl` and `scrubText` now hide secret-looking parameters there as they do
+  in absolute URLs, for the Share button and `screw-bugs share` alike.
 
 ## [0.1.12] - 2026-11-26
 

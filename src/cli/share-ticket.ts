@@ -25,6 +25,25 @@ export class ProjectShares extends Context.Service<
   }
 >()('screw-bugs/ProjectShares') {}
 
+/**
+ * `share`'s arguments with each `--ticket <ticket>` joined into `--ticket=<ticket>`. A ticket is
+ * base64url, so it can start with `-` (one in 64), and the parser would take `--ticket -vX…` for
+ * flags; Cloud's `command` gives it as a separate word. Other commands' arguments are left alone.
+ */
+export const joinTicket = (args: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (args[0] !== 'share') return args;
+  const joined: Array<string> = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const value = args[i + 1];
+    if (arg === '--ticket' && value !== undefined) {
+      joined.push(`--ticket=${value}`);
+      i++;
+    } else joined.push(arg);
+  }
+  return joined;
+};
+
 /** A run folder found: its project, its runs folder (a real path) and its job ID. */
 export interface RunLocation {
   readonly projectRoot: string;

@@ -110,6 +110,76 @@ describe('what a share holds', () => {
     );
   });
 
+  it('hides secrets in URLs relative to the page, alone and in text, and leaves others as they are', () => {
+    expect(scrubUrl('/?token=s3cr3t')).toBe(`/?token=${HIDDEN}`);
+    expect(scrubUrl('/reset?lang=en&code=abc#access_token=xyz&scope=read')).toBe(
+      `/reset?lang=en&code=${HIDDEN}#access_token=${HIDDEN}&scope=read`,
+    );
+    expect(scrubUrl('./cb?state=s')).toBe(`./cb?state=${HIDDEN}`);
+    expect(scrubUrl('../x?sig=1')).toBe(`../x?sig=${HIDDEN}`);
+    expect(scrubUrl('?session=s1&page=2')).toBe(`?session=${HIDDEN}&page=2`);
+    expect(scrubUrl('#id_token=t')).toBe(`#id_token=${HIDDEN}`);
+    expect(scrubUrl('//user:pw@a.dev/x?key=k')).toBe(`//a.dev/x?key=${HIDDEN}`);
+    // Nothing to hide: byte for byte, also where URLSearchParams would write it otherwise.
+    for (const same of ['/x?q=a+b%20c&lang=en', '/a/b', '#section', '#fff', '//a.dev/x?lang=en'])
+      expect(scrubUrl(same)).toBe(same);
+    // Not a URL: a word, a file path, a sentence.
+    for (const other of ['token=1', 'evidence/01/x.png?token=1', 'a /x?token=1'])
+      expect(scrubUrl(other)).toBe(other);
+    expect(scrubText('/?token=s3cr3t')).toBe(`/?token=${HIDDEN}`);
+    // In a sentence, as a reason quotes a goto: hidden whole, with punctuation after a secret.
+    expect(
+      scrubText('Looking for "Welcome" after opening /?token=s3cr3t: The text did not appear.'),
+    ).toBe(`Looking for "Welcome" after opening /?token=${HIDDEN} The text did not appear.`);
+    expect(scrubText('Went to /x?code=1&lang=en, then (./y?sig=2).')).toBe(
+      `Went to /x?code=${HIDDEN}&lang=en, then (./y?sig=${HIDDEN}`,
+    );
+    // A path inside an absolute URL is the absolute URL's, scrubbed once.
+    expect(scrubText('See https://a.dev/x?token=1 and /y?key=2 now')).toBe(
+      `See https://a.dev/x?token=${HIDDEN} and /y?key=${HIDDEN} now`,
+    );
+    // Paths and other text without parameters stay as they are.
+    for (const same of ['Opened /home and then ./docs/a.md.', 'a/b?token=1', 'Is it /x?'])
+      expect(scrubText(same)).toBe(same);
+  });
+
+  it('hides a relative goto and the reasons that quote it', () => {
+    const relative = reportBundleOf(
+      {
+        ...job,
+        spec: {
+          ...job.spec,
+          url: 'http://127.0.0.1:47811/',
+          cases: [
+            {
+              id: 'home',
+              title: 'Home loads',
+              steps: [{ action: 'goto', url: '/?token=s3cr3t' }],
+            },
+          ],
+        },
+      },
+      {
+        ...ledger,
+        cases: [
+          {
+            ...ledger.cases[0]!,
+            id: 'home',
+            title: 'Home loads',
+            reason:
+              'Looking for "Welcome" after opening /?token=s3cr3t: The text did not appear within 5 s.',
+          },
+        ],
+      },
+      {},
+      '0.1.0',
+    );
+    const text = JSON.stringify(scrubBundle(relative));
+    expect(text).not.toContain('s3cr3t');
+    const goto = scrubBundle(relative).spec.cases![0]!.steps[0]!;
+    expect(goto.action === 'goto' && goto.url).toBe(`/?token=${HIDDEN}`);
+  });
+
   it('hides what was typed into fields that take secrets, and nothing else', () => {
     const steps = scrubBundle(bundle).spec.cases![0]!.steps;
     expect(steps.map((s) => (s.action === 'fill' ? s.value : undefined))).toEqual([

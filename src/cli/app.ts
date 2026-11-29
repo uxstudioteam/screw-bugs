@@ -15,7 +15,7 @@ import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './repo
 import { ReportServer } from './report-server.js';
 import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
-import { ProjectShares } from './share-ticket.js';
+import { joinTicket, ProjectShares } from './share-ticket.js';
 import { SignIns } from './sign-in.js';
 import { TailnetLive } from './tailnet.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
@@ -214,7 +214,7 @@ export const runCli = (args: ReadonlyArray<string>) =>
     const code = yield* (
       versionJson
         ? Console.log(JSON.stringify(version.json, null, 2))
-        : Command.runWith(root, { version: version.label })(args)
+        : Command.runWith(root, { version: version.label })(joinTicket(args))
     ).pipe(
       Effect.as<ExitCode>(ExitCode.Ok),
       Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
