@@ -82,7 +82,8 @@ All notable changes to screw-bugs are listed here. The format follows
   that quote it (`after opening /?token=…`) and in the address Cloud's player resolves from it.
   The scrubber (`scrubText`, `scrubUrl`) now hides the value of every secret-looking parameter
   (`?token=`, `&code=`, `#access_token=`, …) up to the next space, `&` or `#`, and the user name
-  and password after every `//`, wherever they are in the report's text, absolute URL or not; it
+  and password after a host's `//`, wherever they are in the report's text, absolute URL or not,
+  also percent-encoded inside another URL's parameter (`?next=%2Freset%3Ftoken%3D…`); it
   no longer has to find where a URL ends, so URLs in markdown, JSON or quotes, side by side, are
   covered, and nothing else changes. This applies to the Share button and `screw-bugs share`
   alike.

@@ -183,12 +183,33 @@ describe('what a share holds', () => {
     );
     // A name written percent-encoded.
     expect(scrubText('/x?api%5Fkey=k&lang=en')).toBe(`/x?api%5Fkey=${HIDDEN}&lang=en`);
+    // A password holding `@`, as a URL parser reads it; `//` inside a path is not a host's.
+    expect(scrubText('https://user:part@s3cr3t@a.dev/path')).toBe('https://a.dev/path');
+    for (const same of [
+      'Opened https://a.dev/a//contact@a.dev successfully.',
+      'file:///home/me@work/x',
+    ])
+      expect(scrubText(same)).toBe(same);
+    // A URL percent-encoded inside another's parameter, as a redirect gives it.
+    expect(scrubText('https://a.dev/?next=%2Freset%3Ftoken%3Ds3cr3t%26lang%3Den')).toBe(
+      `https://a.dev/?next=%2Freset%3Ftoken%3D${HIDDEN}%26lang%3Den`,
+    );
+    expect(scrubText('url=https%3A%2F%2Fuser%3As3cr3t%40a.dev%2Fx')).toBe(
+      'url=https%3A%2F%2Fa.dev%2Fx',
+    );
+    // An encoded `&` in a plain value is the value's own.
+    expect(scrubText('/x?token=ab%26cd&lang=en')).toBe(`/x?token=${HIDDEN}&lang=en`);
+    // Names decoded as a URL decodes them, a broken escape and all.
+    expect(scrubText('https://a.dev/?to%6Ben%=s3cr3t')).toBe(`https://a.dev/?to%6Ben%=${HIDDEN}`);
+    expect(scrubText('/?%74oken%FF=s3cr3t')).toBe(`/?%74oken%FF=${HIDDEN}`);
     // A secret holding a bracket is hidden whole, as in an absolute URL.
     expect(scrubText('Opened /x?token=abc)def then')).toBe(`Opened /x?token=${HIDDEN} then`);
     // Scrubbing again changes nothing.
     for (const text of [
       'See https://u:p@a.dev/x?token=1). Then /y?code=2: done',
       'after opening ?token=s3cr3t: no',
+      'https://user:part@s3cr3t@a.dev/path',
+      'https://a.dev/?next=%2Freset%3Ftoken%3Ds3cr3t',
     ])
       expect(scrubText(scrubText(text))).toBe(scrubText(text));
     // Text without parameters, or none that look secret, stays as it is.
@@ -205,7 +226,7 @@ describe('what a share holds', () => {
   it('scrubs long text in time linear in its length', () => {
     // Inputs that made the regular expressions retry from every position.
     // At 50,000 repeats those took seconds; linear, it is a few milliseconds.
-    for (const unit of ['#a(', '?a(', '!', '/x?a=1.', '//a@', '#a"']) {
+    for (const unit of ['#a(', '?a(', '!', '/x?a=1.', '//a@', '#a"', '%3Fa', '%2F%2Fa', ':////']) {
       const text = `See ${unit.repeat(50_000)} now`;
       const start = performance.now();
       scrubText(text);
