@@ -441,7 +441,7 @@ describe('HTML report', () => {
     expect(played).toMatch(
       /<button\s+type="button"\s+class="rp-open"\s+id="rp-open"\s+aria-label="Play report video"\s+hidden/,
     );
-    expect(played).toContain('<p class="rp-watch" aria-hidden="true">watch the report</p>');
+    expect(played).toContain('<p class="rp-watch" aria-hidden="true">Watch the report</p>');
     // A run with no video has no card to open: its cards show in full.
     expect(page).not.toContain('class="rp-watch"');
     expect(page).toContain('.rp-stage.closed :is(.rp-right, .controls, .nowplaying, .big-play');
@@ -449,7 +449,11 @@ describe('HTML report', () => {
     // block (its size contained), scrolling on its own.
     expect(page).not.toMatch(/<dialog[^>]*rp-stage/);
     expect(page).toContain(
-      '.rp-stage:not(.closed) { display: grid; grid-template-columns: 548px minmax(0, 561px); gap: 32px; width: 1141px;',
+      '.rp-stage:not(.closed) { display: grid; grid-template-columns: minmax(0, 1fr) 412px; gap: 32px; width: 1141px;',
+    );
+    // The player as large as the list leaves it, with its controls at most 80% of the view.
+    expect(page).toContain(
+      '.rp-stage.fit:not(.closed) .rp-sticky { --player-cap: calc(80dvh - var(--pb-ctl, 90px)); }',
     );
     expect(page).toContain('.rp-stage.fit:not(.closed) .rp-right { contain: size; }');
     expect(page).toContain(

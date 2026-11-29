@@ -307,7 +307,7 @@ All code must:
   three folds, each closed: "What I didn't check" (every blocked or not verified case with its
   reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details
   (also what was asked and where from, the device and browser, and whose is which: code's
-  statuses, the agent's write-up). The player starts closed, as a video card ("watch the
+  statuses, the agent's write-up). The player starts closed, as a video card ("Watch the
   report"); its play button, a Tests row, a case link, a timecode or a `#t=` link opens it in
   place, never as a popup: on a wide window the player on the left and every case's card beside it,
   in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
