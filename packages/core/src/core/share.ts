@@ -199,11 +199,43 @@ const ENCODED_HOST_END = [
 /** `http:` or `https:`, as a word, which a browser reads with any slashes after it, or none. */
 const WEB_SCHEMES = ['HTTPS:', 'HTTP:'];
 
+/** A slash before a host as written: `/` or `\`, also percent-encoded. */
+const SLASHES = ['/', '\\', '%2F', '%5C'];
+
+/** `BEFORE_AUTHORITY` percent-encoded, as in a URL or JSON inside another URL's parameter. */
+const ENCODED_BEFORE_AUTHORITY = [
+  '%3A',
+  '%3D',
+  '%20',
+  '%22',
+  '%27',
+  '%60',
+  '%28',
+  '%5B',
+  '%7B',
+  '%3C',
+  '%2C',
+];
+
+/** The slashes from `at` on (`/`, `\`, `%2F`, `%5C`): where they end, how many, any encoded. */
+const slashesAt = (text: string, at: number) => {
+  let end = at;
+  let count = 0;
+  let encoded = false;
+  for (let slash = tokenAt(text, end, SLASHES); slash; slash = tokenAt(text, end, SLASHES)) {
+    end += slash.length;
+    count++;
+    encoded ||= slash.length > 1;
+  }
+  return { end, count, encoded };
+};
+
 /**
  * Where a host (and the user info before it) starts if a URL's authority starts at `at`, and
- * whether its slashes were percent-encoded: after `//` or `%2F%2F` at the start, or after a
- * scheme's `:`, `=`, whitespace, a quote, bracket or comma, `%3A` or `%3D`; or after `http:` or
- * `https:` and any run of `/` and `\`, as browsers read `https:/user:pw@host` and
+ * whether its slashes were percent-encoded (any of them): after two or more slashes (`/`, `\`,
+ * `%2F`, `%5C`, mixed as they come) at the start of the text, or after a scheme's `:`, `=`,
+ * whitespace, a quote, bracket or comma, written plainly or percent-encoded; or after `http:` or
+ * `https:` and any slashes or none, as browsers read `https:/user:pw@host` and
  * `https:////user:pw@host`.
  */
 const authorityAt = (
@@ -212,18 +244,17 @@ const authorityAt = (
 ): { readonly at: number; readonly encoded: boolean } | undefined => {
   const scheme = tokenAt(text, at, WEB_SCHEMES);
   if (scheme !== undefined && (at === 0 || !/[A-Za-z0-9+.-]/.test(text[at - 1]!))) {
-    let host = at + scheme.length;
-    while (host < text.length && (text[host] === '/' || text[host] === '\\')) host++;
-    return { at: host, encoded: false };
+    const slashes = slashesAt(text, at + scheme.length);
+    return { at: slashes.end, encoded: slashes.encoded };
   }
-  const encoded = hasAt(text, at, '%2F%2F');
-  const slashes = encoded ? 6 : hasAt(text, at, '//') ? 2 : 0;
-  const starts =
-    slashes > 0 &&
-    (at === 0 ||
-      BEFORE_AUTHORITY.test(text[at - 1]!) ||
-      (at >= 3 && (hasAt(text, at - 3, '%3A') || hasAt(text, at - 3, '%3D'))));
-  return starts ? { at: at + slashes, encoded } : undefined;
+  if (tokenAt(text, at, SLASHES) === undefined) return undefined;
+  const after =
+    at === 0 ||
+    BEFORE_AUTHORITY.test(text[at - 1]!) ||
+    (at >= 3 && tokenAt(text, at - 3, ENCODED_BEFORE_AUTHORITY) !== undefined);
+  if (!after) return undefined;
+  const slashes = slashesAt(text, at);
+  return slashes.count >= 2 ? { at: slashes.end, encoded: slashes.encoded } : undefined;
 };
 
 /**
