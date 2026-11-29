@@ -252,8 +252,15 @@ interface Pending {
   readonly phase: Phase;
 }
 
-/** Why a share failed, in one sentence for the person who clicked Share. */
-class ShareFailed extends Data.TaggedError('ShareFailed')<{ readonly message: string }> {}
+/**
+ * Why a share failed, in one sentence for the person who clicked Share. When Cloud refused it, its
+ * HTTP `status` and error `code` (such as `ticket_used` or `daily_limit`) too.
+ */
+export class ShareFailed extends Data.TaggedError('ShareFailed')<{
+  readonly message: string;
+  readonly status?: number | undefined;
+  readonly code?: string | undefined;
+}> {}
 
 /**
  * A page of these routes (`renderSharePage`: the reports' look, one card), `text` plain text. A
@@ -336,9 +343,14 @@ const onOrigin = (url: string, origin: string): boolean => {
 /** The person-facing sentence of a reply Cloud refused, from its error body when it has one. */
 const refusal = (response: HttpClientResponse.HttpClientResponse) =>
   HttpIncomingMessage.schemaBodyJson(ShareErrorReply)(response).pipe(
-    Effect.map((reply) => reply.message),
-    Effect.orElseSucceed(() => `Screw Bugs Cloud answered ${response.status}.`),
-    Effect.flatMap((message) => Effect.fail(new ShareFailed({ message }))),
+    Effect.map((reply) => ({ message: reply.message, code: reply.error })),
+    Effect.orElseSucceed(() => ({
+      message: `Screw Bugs Cloud answered ${response.status}.`,
+      code: undefined,
+    })),
+    Effect.flatMap(({ message, code }) =>
+      Effect.fail(new ShareFailed({ message, status: response.status, code })),
+    ),
   );
 
 /** `response` decoded with `schema` when it is a success; Cloud's own sentence when not. */

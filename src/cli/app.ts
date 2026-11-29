@@ -1,5 +1,6 @@
 import { NodeHttpClient } from '@effect/platform-node';
-import { Console, Duration, Effect, Layer, Option, Path } from 'effect';
+import { Console, Duration, Effect, type FileSystem, Layer, Option, Path } from 'effect';
+import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
@@ -14,6 +15,7 @@ import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './repo
 import { ReportServer } from './report-server.js';
 import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
+import { ProjectShares } from './share-ticket.js';
 import { SignIns } from './sign-in.js';
 import { TailnetLive } from './tailnet.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
@@ -74,6 +76,8 @@ export const appLayer = (projectRoot: string) => {
     ),
     // For `report --serve` and `walkthrough --serve`.
     Layer.merge(share),
+    // For `share`: a run of this project, or of another one, read by that project's engine.
+    Layer.merge(projectSharesLayer(projectRoot)),
     // Built first, so `RunningBuild` records the build this process started with.
     Layer.provideMerge(UpdateCheckLive),
     Layer.provideMerge(PackageInfo.layer),
@@ -108,15 +112,37 @@ const engineLayer = (projectRoot: string) =>
     ),
   );
 
+/** What runs of the project whose folder is `projectRoot` are shared with: its engine. */
+const shareSourceLayer = (projectRoot: string) =>
+  ShareSource.layer.pipe(Layer.provide(engineLayer(projectRoot)), Layer.provide(PackageInfo.layer));
+
 /**
  * What the detached report server (`serveDetached`) shares runs with: the engine of the project whose
  * folder is `projectRoot`.
  */
 export const detachedShareLayer = (projectRoot: string) =>
-  ShareSource.layer.pipe(
-    Layer.provide(engineLayer(projectRoot)),
-    Layer.provide(PackageInfo.layer),
-    Layer.merge(TailnetLive),
+  shareSourceLayer(projectRoot).pipe(Layer.merge(TailnetLive));
+
+/**
+ * `share`'s runs, for the CLI in `cliProject`: each read by the engine of its own project, built
+ * for the read with this process's platform.
+ */
+const projectSharesLayer = (cliProject: string) =>
+  Layer.effect(
+    ProjectShares,
+    Effect.gen(function* () {
+      const platform = yield* Effect.context<
+        FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+      >();
+      return {
+        projectRoot: cliProject,
+        bundle: (projectRoot, jobId) =>
+          ShareSource.use((source) => source.bundle(jobId)).pipe(
+            Effect.provide(shareSourceLayer(projectRoot)),
+            Effect.provide(platform),
+          ),
+      };
+    }),
   );
 
 /**

@@ -110,7 +110,9 @@ export const fakeCloud = (
     | 'old'
     | 'expire'
     | 'slow-claim'
-    | 'hold-claim' = 'ok',
+    | 'hold-claim'
+    | 'unknown-ticket'
+    | 'used-ticket' = 'ok',
   options: { readonly putMillis?: number } = {},
 ) =>
   Effect.gen(function* () {
@@ -204,6 +206,20 @@ export const fakeCloud = (
             return HttpServerResponse.jsonUnsafe(
               { error: 'daily_limit', message: 'You can share 10 reports a day.' },
               { status: 429 },
+            );
+          // As Cloud answers a ticket it does not know (expired, or done), and one already used.
+          if (mode === 'unknown-ticket')
+            return HttpServerResponse.jsonUnsafe(
+              {
+                error: 'unauthorized',
+                message: 'This upload ticket has expired. Click Share in the report again.',
+              },
+              { status: 401 },
+            );
+          if (mode === 'used-ticket')
+            return HttpServerResponse.jsonUnsafe(
+              { error: 'ticket_used', message: 'This upload ticket was already used for a share.' },
+              { status: 409 },
             );
           const files = mode === 'elsewhere' ? 'http://elsewhere.invalid' : origin;
           return HttpServerResponse.jsonUnsafe(
