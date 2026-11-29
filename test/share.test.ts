@@ -208,11 +208,22 @@ describe('what a share holds', () => {
       ],
     ] as const)
       expect(scrubText(text)).toBe(scrubbed);
+    // Slashes as a browser forgives them after `https:`.
+    for (const text of [
+      'https:////user:pw@a.dev/path',
+      'https:/user:pw@a.dev/path',
+      'https:user:pw@a.dev/path',
+      'HTTPS:\\\\user:pw@a.dev/path',
+    ])
+      expect(scrubText(text)).not.toContain('pw');
     // An email address after a URL, in JSON or markdown, is not a URL's credentials.
     for (const same of [
       '{"url":"https://a.dev","email":"user@a.dev"}',
       '[https://a.dev](mailto:contact@a.dev)',
       'https://a.dev|user@a.dev',
+      // The same JSON percent-encoded in a parameter.
+      '?data=%7B%22url%22%3A%22https%3A%2F%2Fa.dev%22%2C%22email%22%3A%22user%40b.dev%22%7D',
+      'Read the https: docs at user@a.dev now',
     ])
       expect(scrubText(same)).toBe(same);
     // An encoded `&` in a plain value is the value's own.
