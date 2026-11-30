@@ -543,21 +543,16 @@ describe('HTML report', () => {
     expect(triggered).toMatch(
       /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
     );
-    // It fades away while the report's player is open: only where the script runs and there is a
-    // player to open, never on a run with no video.
+    // It fades away while the open player is on screen: only where the script runs and there is a
+    // player to open, never on a run with no video; scrolled out of view, the player gives it back.
     expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
-      '.rp:not(.sum-up):has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+      '.rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
     );
-    // Scrolling up brings it back; scrolling down sends it away again.
     expect(REPORT_SCRIPT).toContain(
-      "if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');",
+      "new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.isIntersecting)}).observe(stage);",
     );
-    // Fullscreen's own scrolls leave it as it was.
-    expect(REPORT_SCRIPT).toContain('if(fs||d.fullscreenElement||Date.now()<upHold){sy=y;return}');
-    expect(REPORT_SCRIPT).toContain(
-      "fs=null;rp.classList.toggle('sum-up',was.up);upHold=Date.now()+900;",
-    );
+    expect(REPORT_SCRIPT).not.toContain('sum-up');
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');
     // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.

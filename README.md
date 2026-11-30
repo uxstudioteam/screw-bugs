@@ -914,7 +914,8 @@ centred column. First the run's title and its run summary card: how long the run
 device, the verdict (the agent's headline; without a write-up, the counts) as its summary, the
 prompt the run was started with, and a link to where the request came from (the GitHub comment or
 Slack message, when the job gives its link). On a wide screen the card stands left of the column,
-staying in view as you scroll past the issues and tests and stepping aside while the player is open;
+staying in view as you scroll past the issues and tests and stepping aside while the open player
+is on screen;
 narrower, it sits under the title, its prompt on one line until you tap it. Then the issues,
 numbered, most severe first: each fix with its evidence side by side (the screenshot that shows the
 bug on a red tile), each screenshot with its time on the video, the mark's note and its case. Each
