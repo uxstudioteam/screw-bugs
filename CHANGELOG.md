@@ -50,6 +50,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Changed
 
+- The report follows the v4.1 design: a run summary card (length and device as pills, the
+  verdict as its summary, the prompt in italics, and a link to the Slack message or GitHub comment
+  the run came from) replaces the meta row, the verdict paragraph and the trigger row, beside the
+  column on a wide screen and under the title on a narrower one. Each issue has "Copy for agent",
+  and the Issues heading "Copy all for agent": they copy the issue as Markdown for the reader's
+  coding agent (steps, the evidence's times and addresses, the runner's error, the test and the
+  report's address), with secrets the report can tell apart hidden.
+
 - The report is one centred column, after the v4 design: title, length and device, the verdict,
   what started the run (expandable), Issues, Tests as one compact list (counts per status, one row
   per case with its times), the report's player as a video card that opens in place (the player

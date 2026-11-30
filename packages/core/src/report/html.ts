@@ -1,5 +1,6 @@
 import { Layer } from 'effect';
-import { ReportRenderer, SESSION_NOTE } from '../core/index.js';
+import { ReportRenderer, SESSION_NOTE, scrubBundle, scrubUrl } from '../core/index.js';
+import { allIssuesMarkdown, type CopyEvidence, issueMarkdown } from './agent-copy.js';
 import {
   askedOf,
   isWebUrl,
@@ -77,8 +78,9 @@ import {
 import { renderWalkthrough } from './walkthrough.js';
 
 /*
- * The report: one page, one centred column. The run's title, how long it ran and on what device,
- * the verdict, what started the run (its trigger, else the request it was given), then the issues
+ * The report: one page, one centred column. The run's title and the run summary card (how long it
+ * ran and on what device, the verdict, the request it was started with and a link to where it came
+ * from; beside the column on a wide window), then the issues (each with "Copy for agent")
  * (the agent's fixes with their evidence side by side, and failed cases no fix names), the tests
  * as one compact list, the report's player as a video card that opens in place (the player, and
  * beside it, or under it on a narrower window, one card per case in a list of its own), and the
@@ -110,7 +112,11 @@ import { renderWalkthrough } from './walkthrough.js';
  * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
  * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
  * loading its first frames is at 0:00.
- * The trigger's chevron (or a click on its row) shows the whole request. On a narrow screen the
+ * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
+ * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
+ * their issue's Markdown (`agent-copy.ts`), with the report's address and its files' addresses
+ * filled in; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
+ * text is selected in a box under the button, and the hint says the keys to press. On a narrow screen the
  * floating walkthrough slides away while the page scrolls down and comes back as it scrolls up or
  * reaches the end.
  * Screenshots open in a modal viewer (its previous and next buttons only where there is one) that steps through the shots of their case or
@@ -205,10 +211,18 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const tg=d.querySelector('.trig-more');
-  if(tg){const box=tg.closest('.trig'),full=d.getElementById(tg.getAttribute('aria-controls'));tg.hidden=false;box.classList.add('js');
-    tg.addEventListener('click',()=>{const o=tg.getAttribute('aria-expanded')!=='true';tg.setAttribute('aria-expanded',String(o));box.classList.toggle('open',o);if(full)full.hidden=!o});
-    box.querySelector('.trig-row').addEventListener('click',e=>{if(!(e.target instanceof Element)||e.target.closest('a,button'))return;tg.click()})}
+  const sp=d.querySelector('.sum-prompt');
+  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
+    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
+    cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
+    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
+  const cpSaid=d.getElementById('copy-said'),cpT=new Map();
+  const filled=t=>{const base=location.href.split('#')[0],ps=t.split('{{report}}').join(base).split('{{url:');let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf('}}');let u=x.slice(0,i);try{u=new URL(u,base).href}catch(e){}o+=u+x.slice(i+2)}return o};
+  const copied=(b,ok)=>{const l=b.querySelector('.cp-l'),was=b.dataset.label||l.textContent;b.dataset.label=was;if(ok){l.textContent='Copied';b.classList.add('copied');if(cpSaid)cpSaid.textContent='Copied';clearTimeout(cpT.get(b));cpT.set(b,setTimeout(()=>{l.textContent=was;b.classList.remove('copied');if(cpSaid)cpSaid.textContent=''},2000))}};
+  const copyFor=b=>{const tp=d.getElementById(b.dataset.copy);if(!tp)return;const text=filled(tp.content.textContent||'');
+    const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
+  d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
   const fl=d.querySelector('.wt-float');
   if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
@@ -275,33 +289,58 @@ const reportStyles = /* css */ `
 .rp-col { max-width: 549px; margin: 0 auto; }
 /* The summary: the run's title, how long it ran and on what device, then the verdict. */
 .rp-head h1 { margin: 0; max-width: 440px; font: 700 32px/40px var(--sans); letter-spacing: -1px; color: var(--text); overflow-wrap: anywhere; }
-.rp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
-.chip.dur { height: 29px; padding: 0 13px; background: var(--chip); color: var(--text); }
-.chip.dur .icon { width: 14px; height: 14px; color: var(--muted); }
-.rp-meta .dev { display: inline-flex; align-items: center; gap: 6px; font: var(--t-small); color: var(--muted); }
 /* Geist has no italic face: this line may have its slant made by the browser. */
 .ev .ev-case { font-synthesis: style; }
-.verdict { margin: 20px 0 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
+.verdict { margin: 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .alert { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); color: var(--text); overflow-wrap: anywhere; }
 .alert strong { color: var(--fail-text); }
 
-/* What started the run: one row (where from, its link, the request on one line, a chevron), which
-   grows to show the whole request. */
-.trig { margin: 24px 0 0; border: 1px solid var(--trig-border); border-radius: 10px; background: var(--bg); }
-.trig-row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 8px 0 16px; }
-.trig.js .trig-row { cursor: pointer; }
-.trig-ico { display: grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text); }
-.trig-ico .logo { width: 18px; height: 18px; }
-.trig-name { flex: none; font: 600 16px/20px var(--sans); letter-spacing: -0.3px; color: var(--text); white-space: nowrap; }
-.trig-ext { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-left: -2px; border-radius: 4px; color: var(--muted); }
-.trig-ext:hover { color: var(--text); }
-.trig-text { flex: 1; min-width: 0; margin-left: 4px; font: var(--t-body); color: var(--body-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trig-more { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
-.trig-more:hover { background: var(--subtle-hover); }
-.trig-more .icon { transition: transform .2s var(--ease-out); }
-.trig.open .trig-more .icon { transform: rotate(90deg); }
-.trig.open .trig-text { visibility: hidden; }
-.trig-full { margin: 0; padding: 0 16px 14px 42px; font: var(--t-body); color: var(--body-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The run summary card (\`summaryCard\`) and the column's top: on a wide window the card stands
+   left of the column (260 px, 51 px from it, its top at the title's), the title then Issues and
+   Tests beside it; a card taller than they are pushes the player down, never under it. */
+.sum { margin: 16px 0 0; padding: 20px; border-radius: 12px; background: var(--card); }
+.sum-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 29px; padding: 0 10px; border: 1px solid var(--pill-border); border-radius: 15px; background: var(--pill-bg); font: var(--t-small); color: var(--muted); white-space: nowrap; }
+.pill.mono { font: var(--t-mono); }
+.pill .icon { width: 15px; height: 15px; color: var(--muted); }
+.sum-k { margin: 21px 0 9px; font: var(--t-mono); color: var(--body-muted); }
+.sum .verdict { margin: 0; max-width: none; }
+.sum-hr { height: 0; margin: 20px -20px 0; border: 0; border-top: 1px solid var(--divider); }
+.sum-prompt-text { margin: 0; font: 400 16px/22px var(--sans); font-style: italic; letter-spacing: -0.3px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Geist has no italic face: the prompt may have its slant made by the browser. */
+.sum-prompt-text { font-synthesis: style; }
+.sum-src { display: inline-flex; align-items: center; gap: 8px; margin: 21px 0 0; font: var(--t-small); color: var(--ink); text-decoration: none; }
+.sum-src span { text-decoration: underline; text-underline-offset: 2px; }
+.sum-src .logo { width: 19px; height: 19px; }
+.sum-src .ext { margin-left: -2px; color: var(--muted); }
+.sum-src:hover span { color: var(--text); }
+@media (min-width: 1236px) {
+  .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
+  .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
+  .rp-top > .sum { grid-column: 1; grid-row: 1 / 3; margin: 0; }
+}
+/* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
+@media (max-width: 1235px) {
+  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
+  .sum-prompt[role="button"] { cursor: pointer; }
+}
+
+/* Copying an issue for the reader's coding agent: "Copy all for agent" by the Issues heading, and
+   each issue's own button, lime, in its footer under the evidence. */
+.issues-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
+.block .issues-head > h2 { margin: 0; }
+.cp { display: inline-flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 16px; border-radius: 16px; font: 500 16px/20px var(--sans); letter-spacing: -0.02em; white-space: nowrap; cursor: pointer; }
+.cp .i-done, .cp.copied .i-copy { display: none; }
+.cp.copied .i-done { display: block; }
+.copy-all { border: 1px solid var(--pill-border); background: var(--pill-bg); color: var(--text); }
+.copy-all:hover { background: var(--subtle); }
+.copy-agent { border: 0; background: var(--accent); color: var(--on-accent); }
+.copy-agent:hover { filter: brightness(.95); }
+.issue-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--divider); }
+/* Geist has no italic face: the hint may have its slant made by the browser. */
+.copy-hint { font: 400 12px/16px var(--sans); font-style: italic; font-synthesis: style; color: var(--muted); }
+.copy-fallback { flex-basis: 100%; min-height: 120px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-2); color: inherit; font: 400 12px/18px var(--mono); resize: vertical; }
 
 /* Status icons in the summary parts (Issues' heading, Tests' counts and list): passed green, a
    problem red, each with its mark in the theme's color. */
@@ -417,9 +456,9 @@ const reportStyles = /* css */ `
 .by { margin: 6px 0 0; font: var(--t-mono); color: var(--header); }
 /* The column's sections, Issues and Tests, 48 px apart. */
 .block { margin-top: 48px; }
-.block > h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font: var(--t-section); letter-spacing: var(--ls-section); color: var(--text); }
+:is(.block, .issues-head) > h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font: var(--t-section); letter-spacing: var(--ls-section); color: var(--text); }
 /* A section's count: in brackets, at the heading's size, quieter than its name. */
-.block > h2 .n { font-weight: 400; color: var(--muted); }
+:is(.block, .issues-head) > h2 .n { font-weight: 400; color: var(--muted); }
 .issue-list { display: grid; gap: 16px; }
 .issue { padding: 24px; border-radius: 16px; background: var(--card); scroll-margin-top: calc(var(--bar) + 20px); }
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
@@ -642,16 +681,19 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .stack.st-actual, .stack.st-actual img:not(.behind) { width: 88px; height: 56px; }
   .stack-n { right: 4px; bottom: 3px; min-width: 28px; height: 19px; padding: 0 6px; font: 400 12px/19px var(--sans); }
   /* Text 16 px from the screen's edges, boxes 12 px. */
-  .rp-head, .verdict, .block > h2, .t-sum, .after { padding-inline: 4px; }
+  .rp-head, .block > h2, .issues-head, .t-sum, .after { padding-inline: 4px; }
   .rp-head h1 { font: 700 24px/30px var(--sans); letter-spacing: -0.3px; }
   .chip.dur { height: 24px; padding: 0 10px; }
-  .verdict { max-width: none; font: 400 16px/22px var(--sans); }
-  .trig-row { min-height: 42px; padding: 0 7px 0 14px; }
-  .trig-more { width: 28px; height: 28px; }
-  .trig-full { padding: 0 14px 12px 40px; }
+  .sum { padding: 16px; }
+  .sum-k { margin: 16px 0 9px; }
+  .sum-hr { margin: 16px -16px 0; }
+  .sum-hr + .sum-k, .sum-src { margin-top: 17px; }
+  .issues-head { flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
+  .issue-foot { flex-direction: column; align-items: flex-start; }
   .block, .rp-stage { margin-top: 32px; }
-  .block > h2 { margin-bottom: 12px; font: 700 24px/30px var(--sans); }
-  .block > h2 .st { width: 20px; height: 20px; }
+  :is(.block, .issues-head) > h2 { margin-bottom: 12px; font: 700 24px/30px var(--sans); }
+  .block .issues-head > h2 { margin-bottom: 0; }
+  :is(.block, .issues-head) > h2 .st { width: 20px; height: 20px; }
   .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
@@ -1054,6 +1096,54 @@ const homeTemplate = (
  * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases. A
  * failed case shows its reason and its Expected and Actual.
  */
+const copyIcons = html`${icon('copy', { size: 15, className: 'i-copy' })}${icon('check', {
+  size: 15,
+  className: 'i-done',
+})}`;
+
+/**
+ * An issue's footer: its "Copy for agent" button and what it copies, in a template the page's
+ * script reads (see `agent-copy.ts`).
+ */
+const copyFooter = (n: number, id: string, markdown: string) =>
+  html`<div class="issue-foot">
+      <button
+        type="button"
+        class="cp copy-agent"
+        data-copy="${id}"
+        aria-label="${`Copy issue ${n} for agent`}"
+      >
+        ${copyIcons}<span class="cp-l">Copy for agent</span>
+      </button>
+      <span class="copy-hint">Steps, timestamps and report link included</span>
+    </div>
+    <template id="${id}">${markdown}</template>`;
+
+/** An issue's screenshots as its copy names them: when, what, whose and where. */
+const copyEvidence = (
+  homes: ReadonlyArray<ShotHome>,
+  assets: Assets,
+  note?: (home: ShotHome) => string | undefined,
+): ReadonlyArray<CopyEvidence> =>
+  homes.map((h) => {
+    const file = safeRelative(h.shot.shot.path);
+    return {
+      atMs: h.shot.shot.shot?.atMs,
+      caption: note?.(h) ?? h.shot.name,
+      caseTitle: h.view.entry.title,
+      path: file === undefined ? undefined : assets.url(file),
+    };
+  });
+
+/**
+ * One issue per fix in the agent's write-up (most severe first, numbered in that order), then one
+ * per failed case no fix names. A fix shows its evidence side by side: the screenshots the agent marked for it, from any
+ * case, in the order it gave them, each zoomed in on those marks with every other mark on it
+ * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases. A
+ * failed case shows its reason and its Expected and Actual. Each issue ends with "Copy for agent",
+ * and the heading has "Copy all for agent" (see `agent-copy.ts`); their steps come from the
+ * scrubbed bundle.
+ */
 const issuesBlock = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView>,
@@ -1063,6 +1153,14 @@ const issuesBlock = (
 ) => {
   const fixes = bundle.findings?.fixes ?? [];
   const byId = new Map(views.map((v) => [v.entry.id, v]));
+  const scrubbed = scrubBundle(bundle);
+  const safe = new Map(caseViews(scrubbed).map((v) => [v.entry.id, v]));
+  const safeCases = (ids: ReadonlyArray<string>) =>
+    ids.flatMap((id) => {
+      const view = safe.get(id);
+      return view === undefined ? [] : [view];
+    });
+  const where = scrubUrl(bundle.spec.url);
   const homes = shotHomes(views);
   const named = new Set(fixes.flatMap((f) => f.caseIds));
   const order = fixes
@@ -1088,6 +1186,8 @@ const issuesBlock = (
             })
             .slice(0, 2);
     const shown = evidence.length > 0 ? evidence : fallback;
+    const noteOf = (h: ShotHome) =>
+      fix.evidence?.find((e) => e.shot === h.shot.shot.shot?.id && e.note)?.note;
     const figures =
       evidence.length > 0
         ? evidence.map((h, n) =>
@@ -1096,25 +1196,35 @@ const issuesBlock = (
               fix: i,
               n,
               caseTitle: h.view.entry.title,
-              note: fix.evidence?.find((e) => e.shot === h.shot.shot.shot?.id && e.note)?.note,
+              note: noteOf(h),
               time: shotTime(h, sessions),
               assets,
             }),
           )
         : fallback.map((h, n) => cardShot(h.view, h.shot, n, true, assets));
-    return (n: number) =>
-      html`<article class="issue" id="${`issue-${i + 1}`}">
-        <h3 class="issue-title">
-          ${n}. ${fix.title}<span class="sr"> (${severityLabel[fix.severity]})</span>
-        </h3>
-        <p class="issue-why">${fix.why}</p>
-        ${
-          figures.length > 0
-            ? html`<div class="${`ev-grid${figures.length > 1 ? ' two' : ''}`}">${figures}</div>`
-            : ''
-        }
-        ${homeTemplate(shown, sessions, assets)}
-      </article>`;
+    const markdown = issueMarkdown({
+      title: fix.title,
+      why: fix.why,
+      where,
+      cases: safeCases(fix.caseIds),
+      evidence: copyEvidence(shown, assets, noteOf),
+    });
+    return {
+      markdown,
+      card: (n: number) =>
+        html`<article class="issue" id="${`issue-${i + 1}`}">
+          <h3 class="issue-title">
+            ${n}. ${fix.title}<span class="sr"> (${severityLabel[fix.severity]})</span>
+          </h3>
+          <p class="issue-why">${fix.why}</p>
+          ${
+            figures.length > 0
+              ? html`<div class="${`ev-grid${figures.length > 1 ? ' two' : ''}`}">${figures}</div>`
+              : ''
+          }
+          ${homeTemplate(shown, sessions, assets)} ${copyFooter(n, `copy-issue-${i + 1}`, markdown)}
+        </article>`,
+    };
   });
   const caseCards = views
     .filter((v) => v.entry.status === 'failed' && !named.has(v.entry.id))
@@ -1122,33 +1232,64 @@ const issuesBlock = (
       const shots = caseShots(view);
       const { large } = cardShots(shots);
       const reason = view.agentFailed ?? view.entry.reason;
-      return (n: number) =>
-        html`<article class="issue" id="${`issue-${view.entry.id}`}">
-          <h3 class="issue-title">${n}. ${view.entry.title}</h3>
-          ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
-          ${
-            view.agentFailed !== undefined
-              ? html`<p class="issue-by">Agent's verdict · ${checksNote(view.checkStatus)}</p>`
-              : ''
-          }
-          ${
-            large.length > 0
-              ? html`<div class="${`ev-grid${large.length > 1 ? ' two' : ''}`}">
-                  ${large.map((s) => cardShot(view, s, shots.indexOf(s), true, assets))}
-                </div>`
-              : ''
-          }
-          ${shotTemplate(shots, sessions, view.entry.session ?? 1, assets)}
-        </article>`;
+      const markdown = issueMarkdown({
+        title: view.entry.title,
+        why: view.agentFailed,
+        where,
+        cases: safeCases([view.entry.id]),
+        evidence: copyEvidence(
+          large.map((shot) => ({ view, shot })),
+          assets,
+        ),
+      });
+      return {
+        markdown,
+        card: (n: number) =>
+          html`<article class="issue" id="${`issue-${view.entry.id}`}">
+            <h3 class="issue-title">${n}. ${view.entry.title}</h3>
+            ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
+            ${
+              view.agentFailed !== undefined
+                ? html`<p class="issue-by">Agent's verdict · ${checksNote(view.checkStatus)}</p>`
+                : ''
+            }
+            ${
+              large.length > 0
+                ? html`<div class="${`ev-grid${large.length > 1 ? ' two' : ''}`}">
+                    ${large.map((s) => cardShot(view, s, shots.indexOf(s), true, assets))}
+                  </div>`
+                : ''
+            }
+            ${shotTemplate(shots, sessions, view.entry.session ?? 1, assets)}
+            ${copyFooter(n, `copy-issue-${view.entry.id}`, markdown)}
+          </article>`,
+      };
     });
-  const all = [...fixCards, ...caseCards].map((card, n) => card(n + 1));
-  return all.length === 0
+  const issues = [...fixCards, ...caseCards];
+  return issues.length === 0
     ? ''
     : html`<section class="block" id="issues" aria-labelledby="issues-title">
-        <h2 id="issues-title" class="v4i">
-          ${statusIcon('failed')}<span>Issues <span class="n">(${all.length})</span></span>
-        </h2>
-        <div class="issue-list">${all}</div>
+        <div class="issues-head">
+          <h2 id="issues-title" class="v4i">
+            ${statusIcon('failed')}<span>Issues <span class="n">(${issues.length})</span></span>
+          </h2>
+          <button
+            type="button"
+            class="cp copy-all"
+            data-copy="copy-all"
+            aria-label="Copy all issues for agent"
+          >
+            ${copyIcons}<span class="cp-l">Copy all for agent</span>
+          </button>
+        </div>
+        <template id="copy-all"
+          >${allIssuesMarkdown(
+            reportHeading(bundle),
+            issues.map((x) => x.markdown),
+          )}</template
+        >
+        <div class="issue-list">${issues.map((x, n) => x.card(n + 1))}</div>
+        <p class="sr" id="copy-said" aria-live="polite"></p>
       </section>`;
 };
 
@@ -1364,49 +1505,64 @@ const playerBlock = (
 /** The icon of where a run's request came from; a document for a request with no source. */
 const triggerIcon = (source: TriggerSource | undefined) =>
   source === 'slack'
-    ? new Markup(slackLogo(18))
+    ? new Markup(slackLogo(19))
     : source === 'github'
-      ? new Markup(githubMark(18))
-      : icon(source === 'local-agent' ? 'bot' : 'file-text', { size: 18 });
+      ? new Markup(githubMark(19))
+      : icon(source === 'local-agent' ? 'bot' : 'file-text', { size: 19 });
+
+/** Where the source link goes, by where the request came from: "View on Slack" or on GitHub. */
+const sourceLabel: Record<TriggerSource, string> = {
+  github: 'View on GitHub',
+  slack: 'View on Slack',
+  'local-agent': 'View the request',
+};
 
 /**
- * What started the run, in one row: where the request came from (its link, when it has one) and
- * the request on one line; its chevron shows the whole request under it. A run recorded before
- * triggers shows the request it was given, as "Asked". Nothing when the run has neither.
+ * The run summary card: how long the run took and on what device (pills), the verdict as its
+ * "Summary", the request it was started with as its "Prompt" (in italics; for a run recorded
+ * before triggers, its `instructions`), and a link to where the request came from (the GitHub
+ * comment or Slack message). A part with nothing to say is left out, with the divider above it. On
+ * a wide window it stands left of the column, beside the title; narrower, under the title, its
+ * prompt on one line until tapped (the page's script).
  */
-const triggerBlock = (bundle: ReportBundle) => {
+const summaryCard = (bundle: ReportBundle, length: number | undefined) => {
   const asked = askedOf(bundle.spec);
-  if (asked === undefined) return '';
-  const name = asked.source === undefined ? 'Asked' : triggerName[asked.source];
-  return html`<div class="trig" id="trigger">
-    <div class="trig-row">
-      <span class="trig-ico">${triggerIcon(asked.source)}</span>
-      <span class="trig-name">${name}</span>${
-        asked.url === undefined
-          ? ''
-          : html`<a
-              class="trig-ext"
-              href="${asked.url}"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="${`Open ${name}`}"
-              >${icon('external-link', { size: 14 })}</a
+  return html`<aside class="sum" aria-label="Run summary">
+    <p class="sum-chips">
+      ${
+        length !== undefined
+          ? html`<span class="pill mono"
+              >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
             >`
-      }
-      <span class="trig-text">${asked.prompt.replace(/\s+/g, ' ')}</span>
-      <button
-        type="button"
-        class="trig-more"
-        aria-expanded="false"
-        aria-controls="trig-full"
-        aria-label="Show the whole request"
-        hidden
+          : ''
+      }<span class="pill"
+        >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
+          class="sr"
+          >Device: </span
+        >${bundle.device.label}</span
       >
-        ${icon('chevron-right', { size: 16 })}
-      </button>
-    </div>
-    <p class="trig-full" id="trig-full" hidden>${asked.prompt}</p>
-  </div>`;
+    </p>
+    <p class="sum-k">Summary</p>
+    ${verdictBlock(bundle)}
+    ${
+      asked === undefined
+        ? ''
+        : html`<hr class="sum-hr" />
+            <p class="sum-k">Prompt</p>
+            <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
+    }
+    ${
+      asked?.url === undefined || asked.source === undefined
+        ? ''
+        : html`<hr class="sum-hr" />
+            <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
+              >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                'external-link',
+                { size: 15, className: 'ext' },
+              )}</a
+            >`
+    }
+  </aside>`;
 };
 
 /**
@@ -1699,36 +1855,26 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, 'lean')}
           <main class="rp-main fs-main">
             <div class="rp-col">
-              <header class="rp-head">
-                <h1>${reportHeading(bundle)}</h1>
-                <p class="rp-meta">
+              <div class="rp-top">
+                <header class="rp-head">
+                  <h1>${reportHeading(bundle)}</h1>
+                </header>
+                ${summaryCard(bundle, length)}
+                <div class="rp-rest">
                   ${
-                    length !== undefined
-                      ? html`<span class="chip dur"
-                          >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
-                        >`
-                      : ''
-                  }<span class="dev"
-                    >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
-                      class="sr"
-                      >Device: </span
-                    >${bundle.device.label}</span
-                  >
-                </p>
-              </header>
-              ${
-                ledger.error
-                  ? html`<div class="alert" role="note">
-                      <strong>The run stopped early.</strong> ${ledger.error}
-                    </div>`
-                  : ended
-                    ? ''
-                    : html`<div class="alert" role="note">
-                        <strong>In progress.</strong> This report shows the run so far.
-                      </div>`
-              }
-              ${verdictBlock(bundle)} ${triggerBlock(bundle)}
-              ${issuesBlock(bundle, views, spans, sessions, assets)} ${testsBlock(views, spans)}
+                    ledger.error
+                      ? html`<div class="alert" role="note">
+                          <strong>The run stopped early.</strong> ${ledger.error}
+                        </div>`
+                      : ended
+                        ? ''
+                        : html`<div class="alert" role="note">
+                            <strong>In progress.</strong> This report shows the run so far.
+                          </div>`
+                  }
+                  ${issuesBlock(bundle, views, spans, sessions, assets)} ${testsBlock(views, spans)}
+                </div>
+              </div>
               ${stageBlock(bundle, views, spans, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
               <div class="after">
                 ${uncheckedBlock(bundle, views, spans, sessions)}

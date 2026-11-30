@@ -910,14 +910,19 @@ report rules below do not change.
 ### Report
 
 Every run that ends, finished or errored, writes `report.html` into its folder: one page, one
-centred column. First the run's title, how long it ran and on what device, the verdict (the agent's
-headline; without a write-up, the counts) and what started the run: a row with where the request
-came from (a GitHub comment, a Slack message or a local agent, linked when the job gives its link)
-and the request on one line, which its chevron expands. Then the issues, numbered, most severe
-first: each fix with its evidence side by side (the screenshot that shows the bug on a red tile),
-each screenshot with its time on the video, the mark's note and its case. Then Tests: how many
-passed, failed, were blocked or not verified (and how many of those the agent's review decided),
-and one compact row per case with its status and its time on the video.
+centred column. First the run's title and its run summary card: how long the run took and on what
+device, the verdict (the agent's headline; without a write-up, the counts) as its summary, the
+prompt the run was started with, and a link to where the request came from (the GitHub comment or
+Slack message, when the job gives its link). On a wide screen the card stands left of the column;
+narrower, it sits under the title, its prompt on one line until you tap it. Then the issues,
+numbered, most severe first: each fix with its evidence side by side (the screenshot that shows the
+bug on a red tile), each screenshot with its time on the video, the mark's note and its case. Each
+issue ends with a "Copy for agent" button, and "Copy all for agent" sits by the heading: they copy
+the issue as Markdown for your coding agent (what is wrong, where, the steps to reproduce it, when
+each screenshot was taken and its address, the runner's own error, the test and the report's
+address), with what was typed into secret fields and secret-looking URL parameters hidden. Then
+Tests: how many passed, failed, were blocked or not verified (and how many of those the agent's
+review decided), and one compact row per case with its status and its time on the video.
 
 Under Tests, the report's player waits as a video card: the run's video in a browser window (a
 phone, for a run on a phone). Its play button, a Tests row, a case link or a timecode opens it in

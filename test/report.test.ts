@@ -503,7 +503,7 @@ describe('HTML report', () => {
     expect(REPORT_SCRIPT).toContain('topEdge()');
   });
 
-  it('shows what started the run, its link, and the whole request on demand', () => {
+  it('sums the run up in a card: its length and device, the verdict, the prompt and its source', () => {
     const triggered = renderHtmlReport(
       reportBundleOf(
         {
@@ -520,44 +520,59 @@ describe('HTML report', () => {
         recorded,
       ),
     );
-    const row = triggered.slice(
-      triggered.indexOf('id="trigger"'),
-      triggered.indexOf('id="issues"'),
+    const card = triggered.slice(
+      triggered.indexOf('<aside class="sum"'),
+      triggered.indexOf('</aside>'),
     );
-    expect(triggered.indexOf('id="verdict"')).toBeLessThan(triggered.indexOf('id="trigger"'));
-    expect(row).toContain('<span class="trig-name">Slack comment</span>');
-    expect(row).toContain('fill="#36c5f0"');
-    expect(row).toMatch(
-      /class="trig-ext"\s+href="https:\/\/acme\.slack\.com\/archives\/C1\/p1"\s+target="_blank"\s+rel="noopener noreferrer"\s+aria-label="Open Slack comment"/,
+    // Under the title in the page; beside the column on a wide window, the title then Issues.
+    expect(triggered.indexOf('<h1>')).toBeLessThan(triggered.indexOf('<aside class="sum"'));
+    expect(triggered).toContain(
+      '.rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px;',
     );
-    expect(row).toContain('<span class="trig-text">check signup after my refactor</span>');
-    expect(row).toMatch(/aria-expanded="false"\s+aria-controls="trig-full"/);
-    expect(row).toContain(
-      '<p class="trig-full" id="trig-full" hidden>check  signup\nafter my refactor</p>',
+    expect(triggered).toContain('.rp-top > .sum { grid-column: 1; grid-row: 1 / 3; margin: 0; }');
+    expect(triggered).not.toContain('class="rp-meta"');
+    expect(triggered).not.toContain('class="trig');
+    // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.
+    expect(card.match(/class="pill/g)).toHaveLength(2);
+    expect(card).toMatch(/<p class="sum-k">Summary<\/p>\s*<p class="verdict" id="verdict">/);
+    expect(card).toContain(
+      '<p class="sum-k">Prompt</p>\n            <div class="sum-prompt"><p class="sum-prompt-text">check  signup\nafter my refactor</p></div>',
     );
-    expect(REPORT_SCRIPT).toContain("box.classList.toggle('open',o);if(full)full.hidden=!o");
+    expect(triggered).toMatch(/\.sum-prompt-text \{[^}]*font-style: italic;/);
+    expect(card).toMatch(
+      /<a class="sum-src" href="https:\/\/acme\.slack\.com\/archives\/C1\/p1" target="_blank" rel="noopener noreferrer"\s*>/,
+    );
+    expect(card).toContain('fill="#36c5f0"');
+    expect(card).toContain('<span>View on Slack</span>');
+    // Narrower, its prompt is on one line until tapped.
+    expect(triggered).toContain(
+      '.sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+    );
+    expect(REPORT_SCRIPT).toContain("sp.setAttribute('role','button');sp.tabIndex=0;");
     // Run details say it too.
     const details = triggered.slice(triggered.indexOf('id="details"'));
     expect(details).toMatch(
       /<dt>Started from<\/dt>\s*<dd><a href="https:\/\/acme\.slack\.com[^"]*"[^>]*\s*>Slack comment<\/a\s*><\/dd>/,
     );
-    // A local agent's has no link; an older run shows its request as "Asked"; none, no row.
+    // A local agent's has no link; an older run shows its instructions; with neither, no prompt.
     const local = renderHtmlReport(
       reportBundleOf(
         { ...job, spec: { ...job.spec, trigger: { source: 'local-agent', prompt: 'Check it.' } } },
         recorded,
       ),
     );
-    expect(local).toContain('<span class="trig-name">Local agent</span>');
-    expect(local).not.toContain('class="trig-ext"');
+    expect(local).toContain('<p class="sum-prompt-text">Check it.</p>');
+    expect(local).not.toContain('class="sum-src"');
     const older = renderHtmlReport(
       reportBundleOf({ ...job, spec: { ...job.spec, instructions: 'Old request.' } }, recorded),
     );
-    expect(older).toContain('<span class="trig-name">Asked</span>');
+    expect(older).toContain('<p class="sum-prompt-text">Old request.</p>');
     const none = renderHtmlReport(
       reportBundleOf({ ...job, spec: { version: 1, url: job.spec.url } }, recorded),
     );
-    expect(none).not.toContain('id="trigger"');
+    expect(none).not.toContain('class="sum-prompt"');
+    expect(none).not.toContain('class="sum-hr"');
+    expect(none).toContain('<p class="sum-k">Summary</p>');
   });
 
   it('lists the tests compactly, each row opening the player at its case', () => {
@@ -872,13 +887,88 @@ describe('investigation report', () => {
 
   it('leads with the agent headline under the code counts, and says whose is which in Run details', () => {
     expect(page).toMatch(
-      /<\/header>\s*<p class="verdict" id="verdict">Signup works, but a taken email gets no error at all\.<\/p>/,
+      /<p class="sum-k">Summary<\/p>\s*<p class="verdict" id="verdict">Signup works, but a taken email gets no error at all\.<\/p>/,
     );
     const details = page.slice(page.indexOf('id="details"'));
     expect(details).toMatch(
       /Statuses decided by code in a real\s+browser; the verdict, issues and areas not tested are the agent&#39;s write-up\./,
     );
     expect(page).not.toContain('has not submitted a write-up');
+  });
+
+  it("copies each issue for the reader's coding agent, and all of them at once", () => {
+    const md = (id: string) => {
+      const m = new RegExp(`<template id="${id}"\\s*>([\\s\\S]*?)</template\\s*>`).exec(page);
+      return (m?.[1] ?? '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&amp;', '&');
+    };
+    // A lime button in each issue's footer, with its hint; a secondary one by the heading.
+    expect(page).toMatch(
+      /<button\s+type="button"\s+class="cp copy-agent"\s+data-copy="copy-issue-2"\s+aria-label="Copy issue 1 for agent"/,
+    );
+    expect(page).toContain(
+      '<span class="copy-hint">Steps, timestamps and report link included</span>',
+    );
+    expect(page).toMatch(
+      /class="cp copy-all"\s+data-copy="copy-all"\s+aria-label="Copy all issues for agent"/,
+    );
+    expect(page).toContain('<p class="sr" id="copy-said" aria-live="polite"></p>');
+    // The most severe first, as Markdown: what, where, the steps, the evidence, the runner's own
+    // error, the test and the report (its address filled in by the page's script).
+    const taken = md('copy-issue-2');
+    expect(taken).toMatch(
+      /^## Show an error for a taken email\nUsers are stuck with no feedback\.\n\nWhere: https:\/\/a\.dev\/\nSteps to reproduce:\n1\. /,
+    );
+    expect(taken).toContain(
+      '1. Go to `https://a.dev/`\n2. Fill the field labelled “Email” with “old@example.com”\n3. Press `Enter`',
+    );
+    expect(taken).toContain('Evidence:\n- ');
+    expect(taken).toContain('{{url:evidence/02/01-step3-failed.png}}');
+    expect(taken).toContain(
+      'Raw error: taken: Step 3 (expectText "already registered"): The text "already registered" did not appear.',
+    );
+    expect(taken).toMatch(/\nTest: taken · Report: \{\{report\}\}$/);
+    const all = md('copy-all');
+    expect(all.startsWith('# ')).toBe(true);
+    expect(all).toContain('Report: {{report}}');
+    expect(all.indexOf('## Show an error for a taken email')).toBeLessThan(
+      all.indexOf('## Polish the dashboard greeting'),
+    );
+    expect(REPORT_SCRIPT).toContain("t.split('{{report}}').join(base).split('{{url:')");
+    expect(REPORT_SCRIPT).toContain("l.textContent='Copied';b.classList.add('copied')");
+    // Never a secret: what was typed into a password field, nor a URL's token.
+    const secret = renderHtmlReport(
+      reportBundleOf(
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            url: 'https://a.dev/?token=s3cr3t',
+            cases: job.spec.cases!.map((c) =>
+              c.id === 'taken'
+                ? {
+                    ...c,
+                    steps: [
+                      { action: 'fill', target: { label: 'Password' }, value: 'hunter2' },
+                      ...c.steps,
+                    ],
+                  }
+                : c,
+            ),
+          },
+        },
+        recorded,
+        { findings },
+      ),
+    );
+    const copies = [...secret.matchAll(/<template id="copy-[^"]+"\s*>([\s\S]*?)<\/template\s*>/g)]
+      .map((m) => m[1])
+      .join('\n');
+    expect(copies).toContain('Where: https://a.dev/?token=');
+    expect(copies).not.toContain('s3cr3t');
+    expect(copies).not.toContain('hunter2');
   });
 
   it('lists what to fix most severe first, linking to the cases with their real status', () => {
@@ -1924,7 +2014,7 @@ describe('report typography', () => {
     );
     expect([...sizes].toSorted()).toEqual(['12px', '16px', '24px', '32px']);
     expect(all).toMatch(
-      /\.block > h2 \{[^}]*font: var\(--t-section\); letter-spacing: var\(--ls-section\)/,
+      /:is\(\.block, \.issues-head\) > h2 \{[^}]*font: var\(--t-section\); letter-spacing: var\(--ls-section\)/,
     );
     // Bold issue titles, semibold test titles and fold rows, the evidence's step in italics (Geist
     // has none: only it may be slanted by the browser).
