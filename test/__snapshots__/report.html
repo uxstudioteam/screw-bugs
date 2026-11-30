@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-NfQTaYzxvbwmDBcA0FgBNgQdD98Zyp4M+ODz2MA20DU=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-tai4kUe8sGAe7dAuy4cLIjfzxcoZWPYsW+XUSrqlT+0=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -37,6 +37,7 @@
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
   --ok: #99d52a; --ok-mark: #ffffff; --bad: #e54d2e; --bad-mark: #ffffff; --trig-border: #bababa;
   --float-bg: #ffffff; --float-border: #1d211c1a; --float-shadow: 0 8px 24px #1d211c26;
+  --pill-bg: #fcfcfc; --pill-border: #d4d4d4;
   color-scheme: light;
 
   --video: #111210;
@@ -87,6 +88,7 @@
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
+  --pill-bg: #111210; --pill-border: #383a36;
   color-scheme: dark;
  } }
 :root[data-theme="dark"] { 
@@ -105,6 +107,7 @@
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
+  --pill-bg: #111210; --pill-border: #383a36;
   color-scheme: dark;
  }
 * { box-sizing: border-box; }
@@ -411,33 +414,58 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .rp-col { max-width: 549px; margin: 0 auto; }
 /* The summary: the run's title, how long it ran and on what device, then the verdict. */
 .rp-head h1 { margin: 0; max-width: 440px; font: 700 32px/40px var(--sans); letter-spacing: -1px; color: var(--text); overflow-wrap: anywhere; }
-.rp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0 0; }
-.chip.dur { height: 29px; padding: 0 13px; background: var(--chip); color: var(--text); }
-.chip.dur .icon { width: 14px; height: 14px; color: var(--muted); }
-.rp-meta .dev { display: inline-flex; align-items: center; gap: 6px; font: var(--t-small); color: var(--muted); }
 /* Geist has no italic face: this line may have its slant made by the browser. */
 .ev .ev-case { font-synthesis: style; }
-.verdict { margin: 20px 0 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
+.verdict { margin: 0; max-width: 410px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .alert { margin: 16px 0 0; padding: 12px 16px; border: 1px solid var(--fail); border-radius: 12px; background: var(--bg-2); color: var(--text); overflow-wrap: anywhere; }
 .alert strong { color: var(--fail-text); }
 
-/* What started the run: one row (where from, its link, the request on one line, a chevron), which
-   grows to show the whole request. */
-.trig { margin: 24px 0 0; border: 1px solid var(--trig-border); border-radius: 10px; background: var(--bg); }
-.trig-row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 8px 0 16px; }
-.trig.js .trig-row { cursor: pointer; }
-.trig-ico { display: grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text); }
-.trig-ico .logo { width: 18px; height: 18px; }
-.trig-name { flex: none; font: 600 16px/20px var(--sans); letter-spacing: -0.3px; color: var(--text); white-space: nowrap; }
-.trig-ext { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-left: -2px; border-radius: 4px; color: var(--muted); }
-.trig-ext:hover { color: var(--text); }
-.trig-text { flex: 1; min-width: 0; margin-left: 4px; font: var(--t-body); color: var(--body-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trig-more { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
-.trig-more:hover { background: var(--subtle-hover); }
-.trig-more .icon { transition: transform .2s var(--ease-out); }
-.trig.open .trig-more .icon { transform: rotate(90deg); }
-.trig.open .trig-text { visibility: hidden; }
-.trig-full { margin: 0; padding: 0 16px 14px 42px; font: var(--t-body); color: var(--body-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The run summary card (`summaryCard`) and the column's top: on a wide window the card stands
+   left of the column (260 px, 51 px from it, its top at the title's), the title then Issues and
+   Tests beside it; a card taller than they are pushes the player down, never under it. */
+.sum { margin: 16px 0 0; padding: 20px; border-radius: 12px; background: var(--card); }
+.sum-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 29px; padding: 0 10px; border: 1px solid var(--pill-border); border-radius: 15px; background: var(--pill-bg); font: var(--t-small); color: var(--muted); white-space: nowrap; }
+.pill.mono { font: var(--t-mono); }
+.pill .icon { width: 15px; height: 15px; color: var(--muted); }
+.sum-k { margin: 21px 0 9px; font: var(--t-mono); color: var(--body-muted); }
+.sum .verdict { margin: 0; max-width: none; }
+.sum-hr { height: 0; margin: 20px -20px 0; border: 0; border-top: 1px solid var(--divider); }
+.sum-prompt-text { margin: 0; font: 400 16px/22px var(--sans); font-style: italic; letter-spacing: -0.3px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Geist has no italic face: the prompt may have its slant made by the browser. */
+.sum-prompt-text { font-synthesis: style; }
+.sum-src { display: inline-flex; align-items: center; gap: 8px; margin: 21px 0 0; font: var(--t-small); color: var(--ink); text-decoration: none; }
+.sum-src span { text-decoration: underline; text-underline-offset: 2px; }
+.sum-src .logo { width: 19px; height: 19px; }
+.sum-src .ext { margin-left: -2px; color: var(--muted); }
+.sum-src:hover span { color: var(--text); }
+@media (min-width: 1236px) {
+  .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
+  .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
+  .rp-top > .sum { grid-column: 1; grid-row: 1 / 3; margin: 0; }
+}
+/* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
+@media (max-width: 1235px) {
+  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
+  .sum-prompt[role="button"] { cursor: pointer; }
+}
+
+/* Copying an issue for the reader's coding agent: "Copy all for agent" by the Issues heading, and
+   each issue's own button, lime, in its footer under the evidence. */
+.issues-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
+.block .issues-head > h2 { margin: 0; }
+.cp { display: inline-flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 16px; border-radius: 16px; font: 500 16px/20px var(--sans); letter-spacing: -0.02em; white-space: nowrap; cursor: pointer; }
+.cp .i-done, .cp.copied .i-copy { display: none; }
+.cp.copied .i-done { display: block; }
+.copy-all { border: 1px solid var(--pill-border); background: var(--pill-bg); color: var(--text); }
+.copy-all:hover { background: var(--subtle); }
+.copy-agent { border: 0; background: var(--accent); color: var(--on-accent); }
+.copy-agent:hover { filter: brightness(.95); }
+.issue-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--divider); }
+/* Geist has no italic face: the hint may have its slant made by the browser. */
+.copy-hint { font: 400 12px/16px var(--sans); font-style: italic; font-synthesis: style; color: var(--muted); }
+.copy-fallback { flex-basis: 100%; min-height: 120px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-2); color: inherit; font: 400 12px/18px var(--mono); resize: vertical; }
 
 /* Status icons in the summary parts (Issues' heading, Tests' counts and list): passed green, a
    problem red, each with its mark in the theme's color. */
@@ -553,9 +581,9 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .by { margin: 6px 0 0; font: var(--t-mono); color: var(--header); }
 /* The column's sections, Issues and Tests, 48 px apart. */
 .block { margin-top: 48px; }
-.block > h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font: var(--t-section); letter-spacing: var(--ls-section); color: var(--text); }
+:is(.block, .issues-head) > h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font: var(--t-section); letter-spacing: var(--ls-section); color: var(--text); }
 /* A section's count: in brackets, at the heading's size, quieter than its name. */
-.block > h2 .n { font-weight: 400; color: var(--muted); }
+:is(.block, .issues-head) > h2 .n { font-weight: 400; color: var(--muted); }
 .issue-list { display: grid; gap: 16px; }
 .issue { padding: 24px; border-radius: 16px; background: var(--card); scroll-margin-top: calc(var(--bar) + 20px); }
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
@@ -778,16 +806,19 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .stack.st-actual, .stack.st-actual img:not(.behind) { width: 88px; height: 56px; }
   .stack-n { right: 4px; bottom: 3px; min-width: 28px; height: 19px; padding: 0 6px; font: 400 12px/19px var(--sans); }
   /* Text 16 px from the screen's edges, boxes 12 px. */
-  .rp-head, .verdict, .block > h2, .t-sum, .after { padding-inline: 4px; }
+  .rp-head, .block > h2, .issues-head, .t-sum, .after { padding-inline: 4px; }
   .rp-head h1 { font: 700 24px/30px var(--sans); letter-spacing: -0.3px; }
   .chip.dur { height: 24px; padding: 0 10px; }
-  .verdict { max-width: none; font: 400 16px/22px var(--sans); }
-  .trig-row { min-height: 42px; padding: 0 7px 0 14px; }
-  .trig-more { width: 28px; height: 28px; }
-  .trig-full { padding: 0 14px 12px 40px; }
+  .sum { padding: 16px; }
+  .sum-k { margin: 16px 0 9px; }
+  .sum-hr { margin: 16px -16px 0; }
+  .sum-hr + .sum-k, .sum-src { margin-top: 17px; }
+  .issues-head { flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
+  .issue-foot { flex-direction: column; align-items: flex-start; }
   .block, .rp-stage { margin-top: 32px; }
-  .block > h2 { margin-bottom: 12px; font: 700 24px/30px var(--sans); }
-  .block > h2 .st { width: 20px; height: 20px; }
+  :is(.block, .issues-head) > h2 { margin-bottom: 12px; font: 700 24px/30px var(--sans); }
+  .block .issues-head > h2 { margin-bottom: 0; }
+  :is(.block, .issues-head) > h2 .st { width: 20px; height: 20px; }
   .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
@@ -1127,10 +1158,18 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const tg=d.querySelector('.trig-more');
-  if(tg){const box=tg.closest('.trig'),full=d.getElementById(tg.getAttribute('aria-controls'));tg.hidden=false;box.classList.add('js');
-    tg.addEventListener('click',()=>{const o=tg.getAttribute('aria-expanded')!=='true';tg.setAttribute('aria-expanded',String(o));box.classList.toggle('open',o);if(full)full.hidden=!o});
-    box.querySelector('.trig-row').addEventListener('click',e=>{if(!(e.target instanceof Element)||e.target.closest('a,button'))return;tg.click()})}
+  const sp=d.querySelector('.sum-prompt');
+  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
+    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
+    cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
+    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
+  const cpSaid=d.getElementById('copy-said'),cpT=new Map();
+  const filled=t=>{const base=location.href.split('#')[0],ps=t.split('{{report}}').join(base).split('{{url:');let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf('}}');let u=x.slice(0,i);try{u=new URL(u,base).href}catch(e){}o+=u+x.slice(i+2)}return o};
+  const copied=(b,ok)=>{const l=b.querySelector('.cp-l'),was=b.dataset.label||l.textContent;b.dataset.label=was;if(ok){l.textContent='Copied';b.classList.add('copied');if(cpSaid)cpSaid.textContent='Copied';clearTimeout(cpT.get(b));cpT.set(b,setTimeout(()=>{l.textContent=was;b.classList.remove('copied');if(cpSaid)cpSaid.textContent=''},2000))}};
+  const copyFor=b=>{const tp=d.getElementById(b.dataset.copy);if(!tp)return;const text=filled(tp.content.textContent||'');
+    const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
+    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
+  d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
   const fl=d.querySelector('.wt-float');
   if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
@@ -1213,48 +1252,67 @@ d.addEventListener('DOMContentLoaded',()=>{
   </header>
           <main class="rp-main fs-main">
             <div class="rp-col">
-              <header class="rp-head">
-                <h1>a.dev</h1>
-                <p class="rp-meta">
-                  <span class="chip dur"
-                          ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</span
-                        ><span class="dev"
-                    ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span
-                      class="sr"
-                      >Device: </span
-                    >Desktop</span
-                  >
-                </p>
-              </header>
-              
-              <p class="verdict" id="verdict">1 of 3 cases passed</p> <div class="trig" id="trigger">
-    <div class="trig-row">
-      <span class="trig-ico"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span>
-      <span class="trig-name">Asked</span>
-      <span class="trig-text">make sure signup still works after my refactor</span>
-      <button
-        type="button"
-        class="trig-more"
-        aria-expanded="false"
-        aria-controls="trig-full"
-        aria-label="Show the whole request"
-        hidden
+              <div class="rp-top">
+                <header class="rp-head">
+                  <h1>a.dev</h1>
+                </header>
+                <aside class="sum" aria-label="Run summary">
+    <p class="sum-chips">
+      <span class="pill mono"
+              ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</span
+            ><span class="pill"
+        ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span
+          class="sr"
+          >Device: </span
+        >Desktop</span
       >
-        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-      </button>
-    </div>
-    <p class="trig-full" id="trig-full" hidden>make sure signup still works after my refactor</p>
-  </div>
-              <section class="block" id="issues" aria-labelledby="issues-title">
-        <h2 id="issues-title" class="v4i">
-          <span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span>Issues <span class="n">(1)</span></span>
-        </h2>
+    </p>
+    <p class="sum-k">Summary</p>
+    <p class="verdict" id="verdict">1 of 3 cases passed</p>
+    <hr class="sum-hr" />
+            <p class="sum-k">Prompt</p>
+            <div class="sum-prompt"><p class="sum-prompt-text">make sure signup still works after my refactor</p></div>
+    
+  </aside>
+                <div class="rp-rest">
+                  
+                  <section class="block" id="issues" aria-labelledby="issues-title">
+        <div class="issues-head">
+          <h2 id="issues-title" class="v4i">
+            <span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span>Issues <span class="n">(1)</span></span>
+          </h2>
+          <button
+            type="button"
+            class="cp copy-all"
+            data-copy="copy-all"
+            aria-label="Copy all issues for agent"
+          >
+            <svg class="icon i-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg><svg class="icon i-done" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span class="cp-l">Copy all for agent</span>
+          </button>
+        </div>
+        <template id="copy-all"
+          ># a.dev
+Report: {{report}}
+
+## A taken email gets an error
+
+Where: https://a.dev/
+Steps to reproduce:
+1. Go to `https://a.dev/`
+2. Fill the field labelled “Email” with “old@example.com”
+3. Press `Enter`
+4. Expect the text “already registered” to appear
+Evidence:
+- step3-failed (A taken email gets an error) {{url:evidence/02/01-step3-failed.png}}
+Raw error: taken: Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.
+Test: taken · Report: {{report}}</template
+        >
         <div class="issue-list"><article class="issue" id="issue-taken">
-          <h3 class="issue-title">1. A taken email gets an error</h3>
-          <p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
-          
-          <div class="ev-grid">
-                  <figure class="shot thumb large role-actual">
+            <h3 class="issue-title">1. A taken email gets an error</h3>
+            <p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+            
+            <div class="ev-grid">
+                    <figure class="shot thumb large role-actual">
     <button
       type="button"
       class="frame"
@@ -1270,8 +1328,8 @@ d.addEventListener('DOMContentLoaded',()=>{
       /></button
     > <figcaption>Actual</figcaption>
   </figure>
-                </div>
-          <template class="shots"
+                  </div>
+            <template class="shots"
     ><figure class="shot vshot" data-cap="Actual">
     
     <span
@@ -1299,7 +1357,31 @@ d.addEventListener('DOMContentLoaded',()=>{
     </figcaption>
   </figure></template
   >
-        </article></div>
+            <div class="issue-foot">
+      <button
+        type="button"
+        class="cp copy-agent"
+        data-copy="copy-issue-taken"
+        aria-label="Copy issue 1 for agent"
+      >
+        <svg class="icon i-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg><svg class="icon i-done" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span class="cp-l">Copy for agent</span>
+      </button>
+      <span class="copy-hint">Steps, timestamps and report link included</span>
+    </div>
+    <template id="copy-issue-taken">## A taken email gets an error
+
+Where: https://a.dev/
+Steps to reproduce:
+1. Go to `https://a.dev/`
+2. Fill the field labelled “Email” with “old@example.com”
+3. Press `Enter`
+4. Expect the text “already registered” to appear
+Evidence:
+- step3-failed (A taken email gets an error) {{url:evidence/02/01-step3-failed.png}}
+Raw error: taken: Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.
+Test: taken · Report: {{report}}</template>
+          </article></div>
+        <p class="sr" id="copy-said" aria-live="polite"></p>
       </section> <section class="block tests v4i" id="tests" aria-labelledby="tests-title">
     <h2 id="tests-title">Tests <span class="n">(3)</span></h2>
     <p class="t-sum">
@@ -1342,6 +1424,8 @@ d.addEventListener('DOMContentLoaded',()=>{
                 </li>
           </ul>
   </section>
+                </div>
+              </div>
               <section class="rp-stage" id="report-player" aria-label="Report video">
     <div class="rp-left">
       <div class="rp-sticky fs-stage"><p class="novideo" role="note">

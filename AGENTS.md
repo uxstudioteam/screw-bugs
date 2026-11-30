@@ -299,10 +299,16 @@ All code must:
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
 - `report.html` (`renderHtmlReport`) is one centred column (549 px on a desktop): the run's
-  title, its length and device, the verdict, what started it (its `trigger`: where from, its link,
-  the request on one line that expands; for an older run its `instructions` as "Asked"; nothing
-  when it has neither), then Issues (every fix of the findings, most severe first, numbered, and
-  every failed case no fix names), then Tests (the counts per status, with how many the agent's
+  title and its run summary card (its length and device as pills, the verdict as its Summary, the
+  request it was started with as its Prompt, in italics: its `trigger`'s prompt, for an older run
+  its `instructions`, left out when it has neither; and a link to where the request came from, its
+  `trigger`'s URL, when it has one), beside the column on a wide window and under the title, its
+  prompt on one line until tapped, on a narrower one; then Issues (every fix of the findings, most
+  severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
+  "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
+  agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
+  addresses, the runner's error, the test and the report's address, scrubbed again as text;
+  `agent-copy.ts`), then Tests (the counts per status, with how many the agent's
   review decided, and one compact row per case with its times), then the report's player, then
   three folds, each closed: "What I didn't check" (every blocked or not verified case with its
   reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details

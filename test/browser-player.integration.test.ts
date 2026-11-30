@@ -576,6 +576,62 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'report: "Copy for agent" copies the issue with the report\'s address, and says so',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [],
+          cases: [
+            { ...caseIn('a', 'First', 1), status: 'failed', reason: 'Step 2 (click): it broke.' },
+          ],
+        };
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          file,
+          renderHtmlReport(reportBundleOf(job([{ id: 'a', title: 'First' }]), ledger)),
+        );
+        const result = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext({
+            viewport: { width: 1280, height: 800 },
+            permissions: ['clipboard-read', 'clipboard-write'],
+          });
+          const page = await context.newPage();
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await page.locator('.copy-agent').click();
+          await page
+            .waitForFunction(
+              `document.querySelector('.copy-agent .cp-l').textContent === 'Copied'`,
+              undefined,
+              { timeout: 3000 },
+            )
+            .catch(() => undefined);
+          const label = await page.locator('.copy-agent .cp-l').textContent();
+          const said = await page.locator('#copy-said').textContent();
+          const copied = await page.evaluate<string>(`navigator.clipboard.readText()`);
+          await page.waitForTimeout(2300);
+          const after = await page.locator('.copy-agent .cp-l').textContent();
+          await context.close();
+          return { errors, label, said, copied, after };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result).toMatchObject({ label: 'Copied', said: 'Copied', after: 'Copy for agent' });
+        expect(result.copied).toMatch(/^## First\n/);
+        expect(result.copied).toContain('Raw error: a: Step 2 (click): it broke.');
+        expect(result.copied).toContain(`Report: file://${file}`);
+        expect(result.copied).not.toContain('{{');
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'report: a looped case never skips past its own end',
     () =>
       Effect.gen(function* () {
