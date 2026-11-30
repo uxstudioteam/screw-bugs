@@ -544,13 +544,14 @@ describe('HTML report', () => {
       /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
     );
     // It fades away while the open player is on screen: only where the script runs and there is a
-    // player to open, never on a run with no video; scrolled out of view, the player gives it back.
+    // player to open, never on a run with no video; and only while at least half of the player is in
+    // view.
     expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
       '.rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
     );
     expect(REPORT_SCRIPT).toContain(
-      "new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.isIntersecting)}).observe(stage);",
+      "new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);",
     );
     expect(REPORT_SCRIPT).not.toContain('sum-up');
     expect(triggered).not.toContain('class="rp-meta"');
