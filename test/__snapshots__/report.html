@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-9tj+GJnXqQZzjD8Wzpx7pcpICt+O1OUqYSi2R5jkJ0I=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-X/uoEIh/yCnsDABfinxhyUgMfSGThsj7wnZpngCsSD8=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1012,7 +1012,7 @@ const feedback=()=>{
   const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');msg.value=v&&typeof v.m==='string'?v.m:'';picks=v&&Array.isArray(v.p)?v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string'&&(p.k==='report'||p.k==='walkthrough')).slice(0,MAX):[]}catch(e){}};
   const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}))}catch(e){}};
   const elOf=p=>{if(p.k!==kind)return null;try{return d.querySelector(p.t.selector)}catch(e){return null}};
-  const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id);
+  const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id)&&hide(id)===id;
   const unique=(s,el)=>{try{const f=d.querySelectorAll(s);return f.length===1&&f[0]===el}catch(e){return false}};
   const selectorOf=el=>{
     if(stable(el.id)&&unique('#'+CSS.escape(el.id),el))return '#'+CSS.escape(el.id);
