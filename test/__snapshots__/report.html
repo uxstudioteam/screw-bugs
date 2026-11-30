@@ -529,6 +529,14 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
    down (the page's script). */
 .wt-float { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: grid; justify-items: center; gap: 10px; width: 211px; padding: 12px; border: 1px solid var(--float-border); border-radius: 14px; background: var(--float-bg); box-shadow: var(--float-shadow); color: var(--ink); text-decoration: none; transition: transform .3s var(--ease-out), opacity .2s ease; }
 .wt-float.away { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+/* Its entrance, a moment after the page shows: it rises into place from below as it fades in,
+   settling with a strong ease-out, then its play button springs in. Filled backwards only, so
+   once in, sliding away and back is its transition's again. None where the reader prefers less
+   motion (the shared styles turn animations off). */
+.wt-float { animation: wt-in .7s var(--ease-out) .6s backwards; }
+.wt-f-play { animation: wt-pop .5s cubic-bezier(.34, 1.56, .64, 1) 1.05s backwards; }
+@keyframes wt-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }
+@keyframes wt-pop { from { opacity: 0; transform: scale(.4); } }
 .wt-f-win { display: block; width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--subtle); }
 .wt-f-bar { display: flex; align-items: center; gap: 3px; height: 12px; padding: 0 6px; }
 .wt-f-bar i { width: 4px; height: 4px; border-radius: 50%; background: #ff5f57; }
