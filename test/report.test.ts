@@ -589,6 +589,13 @@ describe('HTML report', () => {
       /<img src="evidence\/[^"]+\.png" alt="" loading="lazy"/,
     );
     expect(REPORT_SCRIPT).toContain("fl.classList.add('away')");
+    // It enters smoothly a moment after the page shows, filled backwards only, so its slide away
+    // stays a transition; reduced motion turns it off with every other animation.
+    expect(page).toContain('.wt-float { animation: wt-in .7s var(--ease-out) .6s backwards; }');
+    expect(page).toContain(
+      '@keyframes wt-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }',
+    );
+    expect(page).toContain('animation: none !important');
   });
 
   it('computes SHA-256 like node:crypto', () => {
