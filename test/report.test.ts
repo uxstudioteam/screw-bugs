@@ -447,7 +447,7 @@ describe('HTML report', () => {
     expect(page).toMatch(/<section class="rp-stage" id="report-player" aria-label="Report video">/);
     expect(page.indexOf('id="tests"')).toBeLessThan(page.indexOf('id="report-player"'));
     expect(page.indexOf('id="report-player"')).toBeLessThan(page.indexOf('class="after"'));
-    expect(REPORT_SCRIPT).toContain("stage.classList.add('closed');openB.hidden=false;");
+    expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable');openB.hidden=false;");
     const played = renderHtmlReport(written);
     expect(played).toMatch(
       /<button\s+type="button"\s+class="rp-open"\s+id="rp-open"\s+aria-label="Play report video"\s+hidden/,
@@ -543,9 +543,11 @@ describe('HTML report', () => {
     expect(triggered).toMatch(
       /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
     );
-    // It fades away while the report's player is open, and only where the script runs.
+    // It fades away while the report's player is open: only where the script runs and there is a
+    // player to open, never on a run with no video.
+    expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
-      '.rp:has(.rp-stage.fit:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+      '.rp:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
     );
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');

@@ -204,7 +204,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     },
   });
   if(stage&&P&&openB){
-    stage.classList.add('closed');openB.hidden=false;if(closeB)closeB.hidden=false;
+    stage.classList.add('closed','openable');openB.hidden=false;if(closeB)closeB.hidden=false;
     const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
@@ -320,9 +320,10 @@ const reportStyles = /* css */ `
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
      area ends with them), no taller than the view, and fades away while the report's player is
-     open (\`.fit\` is the page's script's, so without script it stays). */
+     open (\`.openable\`: the page's script gives it to a stage with a player to open, so without
+     script, or on a run with no video, it stays). */
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
-  .rp:has(.rp-stage.fit:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
+  .rp:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
 /* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
 @media (max-width: 1235px) {
