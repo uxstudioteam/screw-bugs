@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-wNLLRgZ+yc5Dwl1bUqbXIQ7gNj4Anx+SSXPwIDDNXpg=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-9tj+GJnXqQZzjD8Wzpx7pcpICt+O1OUqYSi2R5jkJ0I=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1020,7 +1020,7 @@ const feedback=()=>{
     while(n&&n!==r){
       let part=n.tagName.toLowerCase();
       if(n!==el&&stable(n.id)){const s=['#'+CSS.escape(n.id)].concat(parts).join(' > ');if(unique(s,el))return s}
-      const named=['data-id','data-case','aria-label','name'].find(a=>{const v=n.getAttribute(a);return v!==null&&v!==''&&v.length<=80});
+      const named=['data-id','data-case','aria-label','name'].find(a=>{const v=n.getAttribute(a);return v!==null&&v!==''&&v.length<=80&&hide(v)===v});
       if(named)part+='['+named+'="'+CSS.escape(n.getAttribute(named))+'"]';
       const pa=n.parentElement;
       if(pa){const kin=[...pa.children].filter(c=>c.tagName===n.tagName);if(kin.length>1)part+=':nth-of-type('+(kin.indexOf(n)+1)+')'}
@@ -1091,10 +1091,10 @@ const feedback=()=>{
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
-      load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
+      sent.ok=true;load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();
     }catch(e){fail('Couldn'+String.fromCharCode(8217)+'t send it. Check your connection and try again.')}
-    finally{sending=false;show()}
+    finally{if(!sent.ok)load();sending=false;show()}
   };
   load();btn.hidden=false;show();
   btn.addEventListener('click',()=>{if(!root.hidden)return close();if(!done.hidden&&!sending){done.hidden=true;form.hidden=false}open()});

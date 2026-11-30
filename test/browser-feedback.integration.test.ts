@@ -260,7 +260,12 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
           await page.locator('.fb-msg').fill('On a phone.');
           // Text on the page that names where it is served (as the link button's warning does).
           await page.evaluate(
-            `document.querySelector('.t-row[data-case="saved"] .t-title').textContent = 'Only on devices that reach ' + location.host`,
+            `(() => {
+              const t = document.querySelector('.t-row[data-case="saved"] .t-title');
+              t.textContent = 'Only on devices that reach ' + location.host;
+              // An attribute holding it, which a selector would otherwise name the part by.
+              t.setAttribute('aria-label', 'Open at ' + location.host);
+            })()`,
           );
           await page.locator('.fb-pick').tap();
           await page.locator('.t-row[data-case="saved"] .t-title').tap();
@@ -305,11 +310,13 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
             `document.querySelector('.fb-msg').value`,
             (v) => v === '',
           );
-          // Tab one sends; Cloud answers only once tab two has written something new.
+          // Tab one sends; Cloud answers only once tab two has written something new: first a
+          // success, then a refusal.
           let answer = () => {};
-          const answered = new Promise<void>((resolve) => {
+          let answered = new Promise<void>((resolve) => {
             answer = resolve;
           });
+          let status = 201;
           await context.route(`${ORIGIN}/api/report-feedback`, async (route) => {
             const cors = {
               'access-control-allow-origin': route.request().headers()['origin'] ?? '*',
@@ -318,7 +325,7 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
             if (route.request().method() === 'OPTIONS')
               return route.fulfill({ status: 204, headers: cors });
             await answered;
-            return route.fulfill({ status: 201, headers: cors, body: '{}' });
+            return route.fulfill({ status, headers: cors, body: '{}' });
           });
           await one.locator('.fb-msg').fill('First');
           await until<string>(two, `document.querySelector('.fb-msg').value`, (v) => v === 'First');
@@ -331,10 +338,45 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
           const stored = await one.evaluate<string | null>(
             `localStorage.getItem('screw-bugs-feedback:${job.jobId}')`,
           );
+          // A refused send also takes up what another tab wrote meanwhile.
+          answered = new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+          status = 500;
+          await one.locator('.fb-more').click();
+          await until<string>(
+            one,
+            `document.querySelector('.fb-msg').value`,
+            (v) => v === 'Second',
+          );
+          await one.locator('.fb-form .fb-send').click();
+          await until<boolean>(one, `document.querySelector('.fb-msg').readOnly`, (v) => v);
+          await two.locator('.fb-msg').fill('Third');
+          answer();
+          const refused = await until<Popover>(one, popover, (s) => s.error !== '');
+          const after = await until<string>(
+            one,
+            `document.querySelector('.fb-msg').value`,
+            (v) => v === 'Third',
+          );
           await context.close();
-          return { shared, cleared, kept, stored: stored === null ? null : JSON.parse(stored).m };
+          return {
+            shared,
+            cleared,
+            kept,
+            stored: stored === null ? null : JSON.parse(stored).m,
+            refused: refused.done,
+            after,
+          };
         });
-        expect(result).toEqual({ shared: 'Draft', cleared: '', kept: 'Second', stored: 'Second' });
+        expect(result).toEqual({
+          shared: 'Draft',
+          cleared: '',
+          kept: 'Second',
+          stored: 'Second',
+          refused: false,
+          after: 'Third',
+        });
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
