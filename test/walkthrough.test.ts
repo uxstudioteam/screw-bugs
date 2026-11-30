@@ -575,7 +575,7 @@ describe('walkthrough', () => {
     expect(page).toMatch(
       /<span class="fs-ico"><svg\s+class="icon"[^>]*>[\s\S]*?<\/svg><\/span>Click /,
     );
-    expect(page).toContain('.fs-cap, .fs-ico { display: none; }');
+    expect(page).toContain('.fs-cap, .fs-ico, .fs-close { display: none; }');
     // Its button turns into "Exit fullscreen" while it is.
     expect(page).toContain('class="icon i-out"');
     expect(WALKTHROUGH_SCRIPT).toContain("f?'Exit fullscreen':'Fullscreen'");

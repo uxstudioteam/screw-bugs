@@ -1151,7 +1151,7 @@ describe('investigation report', () => {
     expect(page).toContain('<div class="rp-sticky fs-stage">');
     expect(REPORT_SCRIPT).toContain("full:d.querySelector('.rp'),");
     expect(page).toContain('.fs:is(:fullscreen, .focus) .fs-main { display: block;');
-    expect(page.indexOf('.fs-cap, .fs-ico { display: none; }')).toBeGreaterThan(
+    expect(page.indexOf('.fs-cap, .fs-ico, .fs-close { display: none; }')).toBeGreaterThan(
       page.indexOf('.rp-sticky .controls { width: 100%; }'),
     );
     // On a wide screen in the browser's window, as the walkthrough's.

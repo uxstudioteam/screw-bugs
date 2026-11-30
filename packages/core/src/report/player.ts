@@ -182,6 +182,9 @@ export const playerWindow = (options: {
           : html`<p class="unloaded-video" id="${`${prefix}-none`}" hidden>${options.none}</p>`
       }
       ${options.below ?? ''}
+      <button type="button" class="fs-close" aria-label="Exit fullscreen" title="Exit fullscreen">
+        ${icon('x', { size: 16, strokeWidth: 2.25 })}
+      </button>
     </div>
     <ul hidden>
       ${sessions.map(
@@ -397,7 +400,8 @@ export const share = (ms: number, of: number | undefined) =>
  * of the element `full` names; where `inPage()` says so, or the browser has no fullscreen, that
  * element gets the class `focus` instead, the page laying itself out as fullscreen would without
  * taking the browser's screen, and Escape leaves it; its button turns into "Exit fullscreen"
- * while it is, and `mode` hears whenever it is entered or left), the space bar, a click on the
+ * while it is, a close button (`.fs-close`) at the video's top right corner leaves it too, and
+ * `mode` hears whenever it is entered or left), the space bar, a click on the
  * video (plays or pauses it, as the play button does;
  * with `expand`, where `o.inPage()` says so (not merely for want of fullscreen), a click on the
  * video first lays it out that way and plays; the big play button only plays, in place),
@@ -523,6 +527,7 @@ const player=(p,o)=>{
   const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
+  const fc=fig.querySelector('.fs-close');if(fc)fc.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});if(screen.classList.contains('focus'))focus(false)});
   d.addEventListener('fullscreenchange',mark);
   d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
   const first=order[0],sec=t=>String(Math.round(t*100)/100);

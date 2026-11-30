@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-4u26PnouzF5lA+eecDMv60S/fCGv/xD+Alsvv70Ig2s=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-NfQTaYzxvbwmDBcA0FgBNgQdD98Zyp4M+ODz2MA20DU=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -849,7 +849,11 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
    (`.fs-cap`, with the icon of the input it gave, `.fs-ico`), then the controls. Each page
    leaves out the rest of itself. On a wide screen it is `.focus`: the same layout in the
    browser's window, never its whole screen (see `PLAYER_JS`). */
-.fs-cap, .fs-ico { display: none; }
+.fs-cap, .fs-ico, .fs-close { display: none; }
+/* Fullscreen's close button, at the video's top right corner, on the address's line: back to the
+   page as it was (as the controls' exit button and Escape). Over the video, so like the address. */
+.fs:is(:fullscreen, .focus) .fs-close { display: grid; place-items: center; position: absolute; top: 6px; right: 12px; z-index: 8; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
+.fs:is(:fullscreen, .focus) .fs-close:hover { background: var(--subtle-hover); }
 .fs:fullscreen { overflow: auto; }
 .fs:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
 .fs:is(:fullscreen, .focus) .fs-main { display: block; padding: 0 24px; }
@@ -1007,6 +1011,7 @@ const player=(p,o)=>{
   const grow=()=>{if(!o.expand||!o.inPage||!o.inPage()||d.fullscreenElement||screen.classList.contains('focus'))return false;focus(true);return true};
   if(!api&&!o.inPage)full.hidden=true;
   else{full.addEventListener('click',()=>{const f=screen.classList.contains('focus');if(d.fullscreenElement){d.exitFullscreen().catch(()=>{});if(f)focus(false)}else if(f)focus(false);else if(inPage())focus(true);else screen.requestFullscreen().catch(()=>{})});
+  const fc=fig.querySelector('.fs-close');if(fc)fc.addEventListener('click',()=>{if(d.fullscreenElement)d.exitFullscreen().catch(()=>{});if(screen.classList.contains('focus'))focus(false)});
   d.addEventListener('fullscreenchange',mark);
   d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&screen.classList.contains('focus')&&!d.querySelector('dialog[open]')){e.preventDefault();focus(false)}})}
   const first=order[0],sec=t=>String(Math.round(t*100)/100);
