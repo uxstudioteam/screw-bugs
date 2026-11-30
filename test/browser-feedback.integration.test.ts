@@ -382,6 +382,29 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live('a refused send keeps the draft where the browser will not store it', () =>
+    Effect.gen(function* () {
+      const browser = yield* launched;
+      const url = yield* opened('report', { feedback: { origin: ORIGIN } });
+      const result = yield* Effect.tryPromise(async () => {
+        const page = await browser.newPage();
+        await withoutGoogleFonts(page);
+        // Storage full: every write is refused.
+        await page.addInitScript(`Storage.prototype.setItem = function () {
+          throw new DOMException('Full', 'QuotaExceededError');
+        }`);
+        await cloud(page, { status: 500, body: '{}' });
+        await page.goto(url);
+        await page.locator('#fb-open').click();
+        await page.locator('.fb-msg').fill('Kept here.');
+        await page.locator('.fb-form .fb-send').click();
+        await until<Popover>(page, popover, (s) => s.error !== '');
+        return page.locator('.fb-msg').inputValue();
+      });
+      expect(result).toBe('Kept here.');
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live(
     'a hosted walkthrough with metadata: the pick says its case and step, cookies go along, and a refusal shows',
     () =>
