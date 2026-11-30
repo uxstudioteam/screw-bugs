@@ -1,0 +1,266 @@
+import { describe, expect, it } from '@effect/vitest';
+import { NodeServices } from '@effect/platform-node';
+import { Effect, FileSystem, Path, Schema } from 'effect';
+import type { Page, Route } from 'playwright-core';
+import {
+  AssetBaseUrl,
+  type RenderOptions,
+  renderHtmlReport,
+  renderWalkthrough,
+} from '../src/report/index.js';
+import {
+  type CaseLedger,
+  type JobRecord,
+  ReportFeedback,
+  reportBundleOf,
+} from '../src/schema/index.js';
+import { tempRoot } from './fakes.js';
+import { found } from './browser-fixture.js';
+import { launched } from './browser-input.js';
+import { withoutGoogleFonts } from './web-fonts.js';
+
+// The Feedback button of the report and the walkthrough in a real browser: write, point at a part
+// of the page, send. Cloud is stood in for by Playwright's route on the page's feedback origin, so
+// the request is real (the page's policy and CORS apply) but never leaves the machine. Page code
+// is text: the project has no DOM types.
+
+const ORIGIN = 'http://127.0.0.1:9';
+
+const job: JobRecord = {
+  jobId: '20261103-101500-ab12' as never,
+  createdAt: '2026-11-03T10:15:00.000Z',
+  spec: {
+    version: 1,
+    url: 'https://example.test/',
+    cases: [
+      { id: 'note', title: 'Adding a note', steps: [{ action: 'scroll', by: 100 }] },
+      { id: 'saved', title: 'The note shows in the list', steps: [{ action: 'scroll', by: 100 }] },
+    ],
+  },
+};
+
+const ledger: CaseLedger = {
+  jobId: job.jobId,
+  state: 'finished',
+  sessions: [{ number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' }],
+  cases: [
+    {
+      id: 'note',
+      title: 'Adding a note',
+      status: 'passed',
+      session: 1,
+      startMs: 100,
+      endMs: 900,
+      steps: [{ index: 1, startMs: 100, endMs: 400 }],
+      evidence: [],
+    },
+    {
+      id: 'saved',
+      title: 'The note shows in the list',
+      status: 'failed',
+      reason: 'The text did not appear.',
+      session: 1,
+      startMs: 1000,
+      endMs: 1900,
+      steps: [{ index: 1, startMs: 1000, endMs: 1400 }],
+      evidence: [],
+    },
+  ],
+};
+
+const bundle = reportBundleOf(job, ledger);
+
+interface Sent {
+  readonly bodies: Array<unknown>;
+  readonly credentials: Array<boolean>;
+}
+
+/** Stands in for Cloud: takes the posts (and their preflights) to the feedback endpoint. */
+const cloud = async (page: Page, reply: { status: number; body: string }): Promise<Sent> => {
+  const sent: Sent = { bodies: [], credentials: [] };
+  await page.route(`${ORIGIN}/api/report-feedback`, async (route: Route) => {
+    const request = route.request();
+    const origin = request.headers()['origin'] ?? '*';
+    const cors = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-methods': 'POST',
+      'access-control-allow-headers': 'content-type',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    sent.bodies.push(JSON.parse(request.postData() ?? 'null'));
+    sent.credentials.push('cookie' in request.headers());
+    return route.fulfill({
+      status: reply.status,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: reply.body,
+    });
+  });
+  return sent;
+};
+
+/** Polls `state` in the page until `check` holds, at most 10 s. */
+const until = async <S>(page: Page, state: string, check: (s: S) => boolean) => {
+  const deadline = performance.now() + 10_000;
+  for (;;) {
+    const now = await page.evaluate<S>(state);
+    if (check(now)) return now;
+    if (performance.now() > deadline)
+      throw new Error(`The page did not get there within 10 s: ${JSON.stringify(now)}`);
+    await page.waitForTimeout(50);
+  }
+};
+
+const popover = `(() => {
+  const f = document.getElementById('fb');
+  return {
+    open: !f.hidden,
+    done: !f.querySelector('.fb-done').hidden,
+    picks: [...f.querySelectorAll('.fb-chip .fb-name')].map((e) => e.textContent),
+    lines: document.querySelectorAll('#fb-lines .fb-line').length,
+    error: f.querySelector('.fb-err').hidden ? '' : f.querySelector('.fb-err').textContent,
+    current: (document.querySelector('.t-row.on') || { dataset: {} }).dataset.case || '',
+  };
+})()`;
+
+interface Popover {
+  readonly open: boolean;
+  readonly done: boolean;
+  readonly picks: ReadonlyArray<string>;
+  readonly lines: number;
+  readonly error: string;
+  readonly current: string;
+}
+
+/** Writes the page with `options` to a run folder and opens it from disk. */
+const opened = (kind: 'report' | 'walkthrough', options: RenderOptions) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* tempRoot;
+    const file = path.join(dir, `${kind}.html`);
+    yield* fs.writeFileString(
+      file,
+      kind === 'report' ? renderHtmlReport(bundle, options) : renderWalkthrough(bundle, options),
+    );
+    return `file://${file}`;
+  });
+
+describe.skipIf(!found)('the Feedback button in a real browser', () => {
+  it.live(
+    'a local report: points at a Tests row without selecting it, sends anonymously, and clears the draft',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        const url = yield* opened('report', { feedback: { origin: ORIGIN } });
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          const sent = await cloud(page, { status: 201, body: '{"id":"f1"}' });
+          await page.goto(url);
+          await page.locator('#fb-open').click();
+          await page.locator('.fb-msg').fill('The failed case is hard to find.');
+          await page.locator('.fb-pick').click();
+          const picking = await page.evaluate<boolean>(
+            `!document.getElementById('fb-bar').hidden && document.getElementById('fb').hidden`,
+          );
+          // The click picks what is under it (the row's title) and does nothing else.
+          await page.locator('.t-row[data-case="saved"]').click();
+          // Outlined and numbered on the page while the popover is up.
+          const picked = await until<Popover>(
+            page,
+            popover,
+            (s) => s.open && s.picks.length === 1 && s.lines === 1,
+          );
+          // The draft is kept while the page reloads.
+          await page.reload();
+          await page.locator('#fb-open').click();
+          const kept = await until<Popover>(page, popover, (s) => s.open);
+          const message = await page.locator('.fb-msg').inputValue();
+          await page.locator('.fb-form .fb-send').click();
+          const done = await until<Popover>(page, popover, (s) => s.done);
+          await page.locator('.fb-more').click();
+          const after = await page.evaluate<{ message: string; stored: string | null }>(
+            `({ message: document.querySelector('.fb-msg').value, stored: localStorage.getItem('screw-bugs-feedback:${job.jobId}') })`,
+          );
+          return { errors, sent, picking, picked, kept, message, done, after };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.picking).toBe(true);
+        expect(result.picked.picks).toEqual(['span “The note shows in the list : Failed”']);
+        expect(result.picked.lines).toBe(1);
+        // A click on the row would have made its case the current one.
+        expect(result.picked.current).toBe('note');
+        expect(result.kept.picks).toHaveLength(1);
+        expect(result.message).toBe('The failed case is hard to find.');
+        expect(result.sent.bodies).toHaveLength(1);
+        expect(result.sent.credentials).toEqual([false]);
+        const body = Schema.decodeUnknownSync(ReportFeedback)(result.sent.bodies[0]);
+        expect(body.message).toBe('The failed case is hard to find.');
+        // A local page says nothing of where it is or which run.
+        expect(body.page).toEqual({ kind: 'report', hosted: false });
+        expect(JSON.stringify(body)).not.toContain(job.jobId);
+        expect(JSON.stringify(body)).not.toContain('file://');
+        expect(body.targets).toHaveLength(1);
+        const [target] = body.targets;
+        expect(target!.tag).toBe('span');
+        expect(target!.selector).toContain('[data-case="saved"]');
+        expect(target!.text).toContain('The note shows in the list');
+        expect(target!).not.toHaveProperty('part');
+        expect(result.done.done).toBe(true);
+        expect(result.after).toEqual({ message: '', stored: null });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'a hosted walkthrough with metadata: the pick says its case and step, cookies go along, and a refusal shows',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        const assetBaseUrl = Schema.decodeUnknownSync(AssetBaseUrl)(
+          'https://media.screwbugs.dev/abc123/',
+        );
+        const url = yield* opened('walkthrough', {
+          assetBaseUrl,
+          share: false,
+          metadata: true,
+          feedback: { origin: ORIGIN, credentials: true },
+        });
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.route('https://media.screwbugs.dev/**', (route) => route.abort());
+          const sent = await cloud(page, {
+            status: 429,
+            body: '{"message":"That’s a lot of feedback in an hour."}',
+          });
+          await page.goto(url);
+          await page.locator('#fb-open').click();
+          await page.locator('.fb-msg').fill('Step names are cut.');
+          await page.locator('.fb-pick').click();
+          await page.locator('#wt-saved-1 .wt-text').click();
+          await until<Popover>(page, popover, (s) => s.open && s.picks.length === 1);
+          await page.locator('.fb-form .fb-send').click();
+          const refused = await until<Popover>(page, popover, (s) => s.error !== '');
+          const message = await page.locator('.fb-msg').inputValue();
+          return { errors, sent, refused, message };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.sent.bodies).toHaveLength(1);
+        const body = Schema.decodeUnknownSync(ReportFeedback)(result.sent.bodies[0]);
+        // Opened from disk here, so no https address to give.
+        expect(body.page).toMatchObject({ kind: 'walkthrough', hosted: true });
+        expect(body.targets[0]!.part).toMatchObject({ case: 'saved', step: '1' });
+        // Cloud's refusal is shown, and the draft stays.
+        expect(result.refused.error).toBe('That’s a lot of feedback in an hour.');
+        expect(result.refused.done).toBe(false);
+        expect(result.message).toBe('Step names are cut.');
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+});

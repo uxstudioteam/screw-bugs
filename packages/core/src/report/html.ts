@@ -9,7 +9,15 @@ import {
   type TriggerSource,
   triggerName,
 } from '../schema/index.js';
-import { type Assets, assetsOf, contentPolicy, type RenderOptions } from './assets.js';
+import {
+  type Assets,
+  assetsOf,
+  contentPolicy,
+  DEFAULT_FEEDBACK_ORIGIN,
+  feedbackOf,
+  type RenderOptions,
+} from './assets.js';
+import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import {
   favicon,
   generatorMeta,
@@ -280,14 +288,22 @@ const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
  * Images and video load from the run folder by relative path (`'self'`, and `file:` for a report
  * opened from disk); styles are inline, but for Google Fonts' stylesheet, whose fonts come from
  * its font host; the only script is {@link REPORT_SCRIPT}, by its hash. Nothing else loads from
- * the network. A report rendered with an asset base URL also allows images and media (only) from
- * its origin (`reportCsp`).
+ * the network, but for the Feedback button's posts to screw-bugs Cloud (`connect-src`). A report
+ * rendered with an asset base URL also allows images and media (only) from its origin, and one
+ * with another feedback origin (or none) connects there (or nowhere) instead (`reportCsp`).
  */
-export const REPORT_CSP = contentPolicy(cspHash(REPORT_SCRIPT));
+export const reportCsp = (
+  assetOrigin?: string,
+  feedbackOrigin: string | false = DEFAULT_FEEDBACK_ORIGIN,
+): string =>
+  contentPolicy(
+    cspHash(REPORT_SCRIPT),
+    assetOrigin,
+    feedbackOrigin === false ? undefined : feedbackOrigin,
+  );
 
-/** The report's policy when its files load from `assetOrigin` (see `RenderOptions`). */
-export const reportCsp = (assetOrigin?: string): string =>
-  contentPolicy(cspHash(REPORT_SCRIPT), assetOrigin);
+/** The local report's policy (`renderHtmlReport` without options). */
+export const REPORT_CSP = reportCsp();
 
 const reportStyles = /* css */ `
 /* One centred column holds the report (549 px wide on a desktop); only the open player is wider.
@@ -797,12 +813,14 @@ const stepRow = (
   view: CaseView,
   step: CaseView['steps'][number],
   sessions: ReadonlyMap<number, string>,
+  meta: boolean,
 ) => {
   const wait = waitNote(step.step, step.state === 'done' || step.state === 'decided');
   const decided = step.state === 'decided';
+  const fb = metaAttributes(meta, { step: step.index });
   return html`<li
     class="step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
-    ${decided ? html` aria-current="step"` : ''}
+    ${decided ? html` aria-current="step"` : ''}${fb}
   >
     <span class="step-n">${step.index}</span>
     <span class="step-text"
@@ -897,10 +915,14 @@ const shotStack = (view: CaseView, shots: ReadonlyArray<CaseShot>, assets: Asset
   const behind = shots.find((s, i) => i !== front && safeRelative(s.shot.path) !== undefined);
   const behindFile = behind === undefined ? undefined : safeRelative(behind.shot.path);
   const more = shots.length - 1;
+  // With the metadata (`RenderOptions.metadata`) in the same fragment, so a page without it is as
+  // before, byte for byte (so for every part below).
+  const shotMeta = metaAttributes(assets.meta, { shot: top.shot.shot?.id });
+  const shotAttr = html`data-shot="${String(front)}"${shotMeta}`;
   return html`<button
     type="button"
     class="${`stack${top.role === 'actual' ? ' st-actual' : ''}`}"
-    data-shot="${String(front)}"
+    ${shotAttr}
     aria-label="${`${shots.length} ${shots.length === 1 ? 'screenshot' : 'screenshots'} of ${view.entry.title}`}"
   >
     ${behindFile ? html`<img class="behind" src="${assets.url(behindFile)}" alt="" loading="lazy" />` : ''}<img
@@ -943,13 +965,15 @@ const caseCard = (
   const success = view.spec?.success?.trim();
   const session = entry.session ?? 1;
   const timed = span !== undefined && sessions.has(span.session);
+  const caseMeta = metaAttributes(assets.meta, { case: entry.id });
+  const labelAttr = html`data-label="${statusLabel[entry.status]}"${caseMeta}`;
   return html`<article
     class="case s-${entry.status}"
     id="${caseAnchor(entry.id)}"
     data-i="${String(position)}"
     data-id="${entry.id}"
     data-status="${entry.status}"
-    data-label="${statusLabel[entry.status]}"
+    ${labelAttr}
     ${
       timed
         ? html` data-s="${String(span.session)}" data-t0="${fragmentSeconds(span.startMs)}"
@@ -1005,7 +1029,7 @@ const caseCard = (
       ${
         view.steps.length > 0
           ? html`<ol class="steps">
-              ${view.steps.map((step) => stepRow(view, step, sessions))}
+              ${view.steps.map((step) => stepRow(view, step, sessions, assets.meta))}
             </ol>`
           : ''
       }
@@ -1184,6 +1208,8 @@ const issuesBlock = (
             }),
           )
         : fallback.map((h, n) => cardShot(h.view, h.shot, n, true, assets));
+    const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
+    const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
       title: fix.title,
       why: fix.why,
@@ -1194,7 +1220,7 @@ const issuesBlock = (
     return {
       markdown,
       card: (n: number) =>
-        html`<article class="issue" id="${`issue-${i + 1}`}">
+        html`<article ${fixAttrs}>
           <h3 class="issue-title">
             ${n}. ${fix.title}<span class="sr"> (${severityLabel[fix.severity]})</span>
           </h3>
@@ -1214,6 +1240,9 @@ const issuesBlock = (
       const shots = caseShots(view);
       const { large } = cardShots(shots);
       const reason = view.agentFailed ?? view.entry.reason;
+      const issueId = `issue-${view.entry.id}`;
+      const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });
+      const caseAttrs = html`class="issue" id="${issueId}"${caseMeta}`;
       const markdown = issueMarkdown({
         title: view.entry.title,
         why: view.agentFailed,
@@ -1227,7 +1256,7 @@ const issuesBlock = (
       return {
         markdown,
         card: (n: number) =>
-          html`<article class="issue" id="${`issue-${view.entry.id}`}">
+          html`<article ${caseAttrs}>
             <h3 class="issue-title">${n}. ${view.entry.title}</h3>
             ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
             ${
@@ -1551,7 +1580,13 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined) => {
  * Tests: how many cases ended each way, then one row per case in one card, with its times; a row
  * links to the case's card in the player's list, and the page's script opens the player there.
  */
-const testsBlock = (views: ReadonlyArray<CaseView>, spans: ReadonlyMap<string, CaseSpan>) => {
+const testsBlock = (
+  views: ReadonlyArray<CaseView>,
+  spans: ReadonlyMap<string, CaseSpan>,
+  { meta }: Assets,
+) => {
+  const caseAttr = (view: CaseView) =>
+    html`data-case="${view.entry.id}"${metaAttributes(meta, { case: view.entry.id })}`;
   const counts = statuses.flatMap((status) => {
     const of = views.filter((v) => v.entry.status === status);
     // The cases the agent's review turned to this status, as the counts everywhere else say it.
@@ -1587,7 +1622,7 @@ const testsBlock = (views: ReadonlyArray<CaseView>, spans: ReadonlyMap<string, C
                   <a
                     class="t-row s-${view.entry.status}"
                     href="#${caseAnchor(view.entry.id)}"
-                    data-case="${view.entry.id}"
+                    ${caseAttr(view)}
                     >${statusIcon(view.entry.status)}<span class="t-title"
                       >${view.entry.title}<span class="sr"
                         >: ${statusLabel[view.entry.status]}</span
@@ -1614,10 +1649,11 @@ const stageBlock = (
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
   hosted: boolean,
-) =>
-  html`<section class="rp-stage" id="report-player" aria-label="Report video">
+) => {
+  const sticky = html`class="rp-sticky fs-stage"${metaAttributes(assets.meta, { player: '' })}`;
+  return html`<section class="rp-stage" id="report-player" aria-label="Report video">
     <div class="rp-left">
-      <div class="rp-sticky fs-stage">${playerBlock(bundle, views, spans, playable, hosted)}</div>
+      <div ${sticky}>${playerBlock(bundle, views, spans, playable, hosted)}</div>
       ${playable.length > 0 ? html`<p class="rp-watch" aria-hidden="true">Watch the report</p>` : ''}
     </div>
     <div class="rp-right">
@@ -1628,6 +1664,7 @@ const stageBlock = (
       <div class="rp-fade bottom" aria-hidden="true"></div>
     </div>
   </section>`;
+};
 
 /**
  * The walkthrough, floating at the bottom right (`floatCard`): the run's first screenshot of the
@@ -1795,6 +1832,8 @@ const viewerDialog = html`<dialog class="viewer" id="viewer" aria-labelledby="vi
 export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions): string => {
   const { ledger, findings } = bundle;
   const assets = assetsOf(options);
+  const feedback = feedbackOf(options);
+  const csp = reportCsp(assets.origin, feedback?.origin ?? false);
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
   const playable = playableSessions(bundle, assets);
@@ -1811,19 +1850,19 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         ${generatorMeta(bundle)}
-        <meta http-equiv="Content-Security-Policy" content="${reportCsp(assets.origin)}" />
+        <meta http-equiv="Content-Security-Policy" content="${csp}" />
         ${favicon} ${webFonts}
         <title>
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles)}
+          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : ''))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, 'lean')}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback !== undefined, 'lean')}
           <main class="rp-main fs-main">
             <div class="rp-col">
               <div class="rp-top">
@@ -1843,7 +1882,8 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                             <strong>In progress.</strong> This report shows the run so far.
                           </div>`
                   }
-                  ${issuesBlock(bundle, views, spans, sessions, assets)} ${testsBlock(views, spans)}
+                  ${issuesBlock(bundle, views, spans, sessions, assets)}
+                  ${testsBlock(views, spans, assets)}
                 </div>
               </div>
               ${stageBlock(bundle, views, spans, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
@@ -1869,6 +1909,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
             </div>
           </main>
           ${walkthrough ? walkthroughFloat(walkthrough, views, assets) : ''} ${viewerDialog}
+          ${feedback ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : ''}
         </div>
       </body>
     </html> `;

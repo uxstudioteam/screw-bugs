@@ -1231,6 +1231,26 @@ you share.
 `SCREW_BUGS_CLOUD_URL` sets where Cloud is (default `https://screwbugs.dev`; `http:` only on this
 machine, for developing Cloud).
 
+### Feedback
+
+The report and the walkthrough have a **Feedback** button in their top bar, for telling us what
+works in them and what doesn't. Write what you think, and if it helps, press **Point at something**
+and click the parts of the page you mean (up to 10; the click only picks, and you can still
+scroll). Your draft stays in the browser while you move between the report and the walkthrough,
+until you send it or press Clear.
+
+Nothing leaves your machine until you press **Send**, and then only text goes to Screw Bugs Cloud
+(`SCREW_BUGS_CLOUD_URL`'s): your message, and for each part you pointed at its text, a short piece
+of its HTML and where it was on the page, plus the window's size and your browser's user agent. No
+screenshots or video, not the report's address or job ID, and no sign-in: a local report sends it
+anonymously. Pointed at parts may quote your app (a case title, a URL in a step), so point only at
+what you are happy to send. On a report shared on Cloud it also says which case, step or
+screenshot you pointed at.
+
+`SCREW_BUGS_FEEDBACK=0` leaves the button out of the reports written from then on (and their pages
+then connect nowhere). It is also left out when `SCREW_BUGS_CLOUD_URL` is not a Cloud screw-bugs
+allows.
+
 ### CI
 
 With `CI=true` or no terminal, screw-bugs never waits for input. A missing `screw-bugs.json` is an

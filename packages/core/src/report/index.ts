@@ -9,7 +9,13 @@ export {
   WALKTHROUGH_SCRIPT,
   walkthroughCsp,
 } from './walkthrough.js';
-export { AssetBaseUrl, type RenderOptions } from './assets.js';
+export {
+  AssetBaseUrl,
+  DEFAULT_FEEDBACK_ORIGIN,
+  FeedbackOrigin,
+  type FeedbackOptions,
+  type RenderOptions,
+} from './assets.js';
 export { renderSignInPage, SIGN_IN_CSP, SIGN_IN_SCRIPT } from './sign-in.js';
 export { LIVE_CSP, LIVE_REFRESH_S, renderLivePage } from './live.js';
 export {

@@ -95,7 +95,72 @@ export interface RenderOptions {
    * false, so the pages carry no button and no link to a share route at all.
    */
   readonly share?: boolean | undefined;
+  /**
+   * Where the Feedback button sends (see `feedback.ts`): by default screw-bugs Cloud
+   * (`DEFAULT_FEEDBACK_ORIGIN`), anonymously; `false` leaves the button out, and the page's policy
+   * then allows no connection at all. `credentials` sends the page's cookies too, for a page Cloud
+   * hosts on a site of its own, so Cloud knows who sent it.
+   */
+  readonly feedback?: FeedbackOptions | false | undefined;
+  /**
+   * Whether the parts of the page carry which case, step, screenshot, issue or video they are, for
+   * the Feedback button to send with what is pointed at (default false). Cloud turns it on for the
+   * pages it hosts; a local page carries none.
+   */
+  readonly metadata?: boolean | undefined;
 }
+
+/** Where a page's Feedback button sends, and how (see `RenderOptions.feedback`). */
+export interface FeedbackOptions {
+  /** A Cloud origin (`FeedbackOrigin`). */
+  readonly origin: string;
+  readonly credentials?: boolean | undefined;
+}
+
+/** Where the Feedback button sends by default: screw-bugs Cloud. */
+export const DEFAULT_FEEDBACK_ORIGIN = 'https://screwbugs.dev';
+
+/**
+ * A Cloud origin feedback may go to: `https://<host>[:port]`, or `http:` on this machine
+ * (localhost, 127.0.0.1, [::1]) for developing Cloud itself; exactly an origin, with nothing in it
+ * that could get out of an attribute or the Content Security Policy.
+ */
+export const FeedbackOrigin = Schema.String.check(
+  Schema.makeFilter((text: string) => {
+    if (FORBIDDEN.test(text))
+      return 'A feedback origin may not hold quotes, ";", ",", spaces or the like';
+    let url: URL;
+    try {
+      url = new URL(text);
+    } catch {
+      return 'A feedback origin must be an absolute URL';
+    }
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+      return 'A feedback origin must use https: (http: only on this machine)';
+    return (
+      url.origin === text ||
+      'A feedback origin is only scheme, host and port, such as https://screwbugs.dev'
+    );
+  }),
+);
+
+/** Where a page's Feedback button sends, when it has one. */
+export interface Feedback {
+  readonly origin: string;
+  readonly credentials: boolean;
+}
+
+/**
+ * The page's Feedback button for `options`, checked again here as `assetsOf` checks its base: a
+ * caller that skipped decoding cannot get anything unchecked into the page.
+ */
+export const feedbackOf = (options: RenderOptions | undefined): Feedback | undefined => {
+  const given = options?.feedback;
+  if (given === false) return undefined;
+  const origin = Schema.decodeUnknownSync(FeedbackOrigin)(given?.origin ?? DEFAULT_FEEDBACK_ORIGIN);
+  return { origin, credentials: given?.credentials === true };
+};
 
 /** Where a page's links to the run's files point, and the origin its policy lets them load from. */
 export interface Assets {
@@ -103,17 +168,20 @@ export interface Assets {
   readonly url: (path: string) => string;
   /** The origin files load from, when not the page's own. */
   readonly origin: string | undefined;
+  /** Whether the page's parts carry the feedback metadata (`RenderOptions.metadata`). */
+  readonly meta: boolean;
 }
 
 /** Files by relative path, as the run writes them. */
-export const LOCAL_ASSETS: Assets = { url: (path) => path, origin: undefined };
+export const LOCAL_ASSETS: Assets = { url: (path) => path, origin: undefined, meta: false };
 
 /**
  * The page's assets for `options`. The base URL is checked again here, so a caller that skipped
  * decoding it (or cast a string) cannot get anything unchecked into the page: it throws instead.
  */
 export const assetsOf = (options: RenderOptions | undefined): Assets => {
-  if (options?.assetBaseUrl === undefined) return LOCAL_ASSETS;
+  const meta = options?.metadata === true;
+  if (options?.assetBaseUrl === undefined) return meta ? { ...LOCAL_ASSETS, meta } : LOCAL_ASSETS;
   const result = normalize(Schema.decodeUnknownSync(AssetBaseUrl)(options.assetBaseUrl));
   // Decoding just checked it, so this only narrows the type.
   if (!('href' in result)) throw new Error(result.error);
@@ -121,18 +189,25 @@ export const assetsOf = (options: RenderOptions | undefined): Assets => {
   return {
     url: (path) => base + path.split('/').map(encodeURIComponent).join('/'),
     origin: new URL(base).origin,
+    meta,
   };
 };
 
 /**
  * Both pages' Content Security Policy: nothing by default; images and media from the page's own
  * origin, from disk and (images) data URLs, plus the asset origin when there is one; Google Fonts'
- * stylesheet and fonts; the one script by its hash.
+ * stylesheet and fonts; the one script by its hash; connections only to where the Feedback button
+ * sends, when the page has one.
  */
-export const contentPolicy = (scriptHash: string, assetOrigin?: string): string => {
+export const contentPolicy = (
+  scriptHash: string,
+  assetOrigin?: string,
+  feedbackOrigin?: string,
+): string => {
   const extra = assetOrigin === undefined ? '' : ` ${assetOrigin}`;
+  const connect = feedbackOrigin === undefined ? '' : `connect-src ${feedbackOrigin}; `;
   return (
-    `default-src 'none'; img-src 'self' file: data:${extra}; media-src 'self' file:${extra}; ` +
+    `default-src 'none'; img-src 'self' file: data:${extra}; media-src 'self' file:${extra}; ${connect}` +
     "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
     `script-src ${scriptHash}; base-uri 'none'; form-action 'none'`
   );

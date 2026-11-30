@@ -8,6 +8,27 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- A **Feedback** button in the top bar of the report and the walkthrough, local and hosted: a
+  popover to write what you think, and "Point at something" to pick parts of the page (up to 10,
+  outlined and numbered; the click only picks). The draft stays in the browser between the report
+  and the walkthrough. Send posts it to Screw Bugs Cloud (`POST <Cloud>/api/report-feedback`, the
+  `ReportFeedback` schema in `@screw-bugs/core/schema`): the message and, for each pick, its
+  selector, text, label, a short piece of its HTML and where it was. A local page sends it
+  anonymously, without its address or job ID, to `SCREW_BUGS_CLOUD_URL`'s Cloud;
+  `SCREW_BUGS_FEEDBACK=0` leaves the button out. The pages' policy now allows `connect-src` to that
+  origin, and nothing else. `RenderOptions` takes `feedback` (`{ origin, credentials? }` or
+  `false`) and `metadata`: with `metadata: true` the parts of the page say which case, step,
+  screenshot, issue or video they are (`data-fb-*` attributes), and each pick sends that as its
+  `part`, with the video's session and time when it is in the player. Without it a page carries
+  none and is otherwise the same.
+  Cloud: add `POST /api/report-feedback`, decoding `ReportFeedback`: CORS for any origin (`null`
+  too, for reports opened from disk) without credentials, and with credentials only for the reports
+  host; a preflight (the body is JSON); a limit by address; the sender when its session cookie
+  came along; the share from `page.url`; an error's `{ "message" }` is shown in the popover. Render
+  the hosted pages with `{ assetBaseUrl, share: false, metadata: true, feedback: { origin:
+  <app origin>, credentials: true } }` in `renderers.ts` for the releases that have it, and show
+  each pick's `part` on `/feedback` and in its prompt.
+
 - Every new job says what started it: `trigger` (required in `start_run`, `screw-bugs run` and a
   `--spec` file), with `source` (`github`, `slack` or `local-agent`), `prompt` (the request in the
   requester's own words) and an optional `url` to the GitHub comment or Slack message. `run` takes
