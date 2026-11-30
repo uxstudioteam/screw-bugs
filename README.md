@@ -1243,7 +1243,9 @@ Nothing leaves your machine until you press **Send**, and then only text goes to
 (`SCREW_BUGS_CLOUD_URL`'s): your message, and for each part you pointed at its text, a short piece
 of its HTML and where it was on the page, plus the window's size and your browser's user agent. No
 screenshots or video, not the report's address or job ID, and no sign-in: a local report sends it
-anonymously. Pointed at parts may quote your app (a case title, a URL in a step), so point only at
+anonymously. (Like any browser request to another site, the post carries an `Origin` header with
+the scheme, host and port the page came from, such as `http://127.0.0.1:41234`; Cloud does not
+keep it.) Pointed at parts may quote your app (a case title, a URL in a step), so point only at
 what you are happy to send. On a report shared on Cloud it also says which case, step or
 screenshot you pointed at.
 

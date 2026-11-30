@@ -191,7 +191,8 @@ All code must:
   what a person writes, and the parts of the page they point at (selector, text, label, a short
   piece of HTML, where it was), to Cloud's `POST /api/report-feedback` (`ReportFeedback`,
   `packages/core/src/schema/feedback.ts`), only when they press Send. A local page sends it
-  anonymously and names neither its address nor its job; it posts to `SCREW_BUGS_CLOUD_URL`'s
+  anonymously and names neither its address nor its job (no `Referer`; only the browser's own
+  `Origin` header, which Cloud does not keep); it posts to `SCREW_BUGS_CLOUD_URL`'s
   Cloud, and `SCREW_BUGS_FEEDBACK=0` (or a Cloud URL not allowed) leaves the button out
   (`RenderOptions.feedback: false`, `src/cli/report-feedback.ts`), its pages then connecting
   nowhere. The pages' policy allows `connect-src` to that origin only. Which case, step,
