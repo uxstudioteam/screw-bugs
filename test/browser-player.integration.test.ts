@@ -448,7 +448,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           const scrolled = await page.evaluate<State>(state);
           await page.keyboard.press('Escape');
           const left = await until<State>(page, state, (s) => !s.focus);
-          return { errors, before, focused, scrolled, left };
+          // The close button at the video's top right corner leaves it too; it shows only then.
+          const hiddenBefore = !(await page.locator('.fs-close').isVisible());
+          await page.locator('#rp-controls .full').click();
+          await until<State>(page, state, (s) => s.focus);
+          await page.locator('.fs-close').click();
+          const closed = await until<State>(page, state, (s) => !s.focus);
+          return { errors, before, focused, scrolled, left, hiddenBefore, closed };
         });
         expect(result.errors).toEqual([]);
         expect(result.before).toMatchObject({
@@ -474,6 +480,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           caption: '',
           label: 'Fullscreen',
         });
+        expect(result.hiddenBefore).toBe(true);
+        expect(result.closed).toMatchObject({ cases: true, label: 'Fullscreen' });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

@@ -332,7 +332,11 @@ export const fullscreenStyles = /* css */ `/* Fullscreen, in both pages, is the 
    (\`.fs-cap\`, with the icon of the input it gave, \`.fs-ico\`), then the controls. Each page
    leaves out the rest of itself. On a wide screen it is \`.focus\`: the same layout in the
    browser's window, never its whole screen (see \`PLAYER_JS\`). */
-.fs-cap, .fs-ico { display: none; }
+.fs-cap, .fs-ico, .fs-close { display: none; }
+/* Fullscreen's close button, at the video's top right corner, on the address's line: back to the
+   page as it was (as the controls' exit button and Escape). Over the video, so like the address. */
+.fs:is(:fullscreen, .focus) .fs-close { display: grid; place-items: center; position: absolute; top: 6px; right: 12px; z-index: 8; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
+.fs:is(:fullscreen, .focus) .fs-close:hover { background: var(--subtle-hover); }
 .fs:fullscreen { overflow: auto; }
 .fs:is(:fullscreen, .focus) { padding-bottom: 0; background: var(--bg); }
 .fs:is(:fullscreen, .focus) .fs-main { display: block; padding: 0 24px; }
