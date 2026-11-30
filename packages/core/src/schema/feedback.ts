@@ -15,9 +15,11 @@ import { Schema } from 'effect';
  * a page opened from disk; with credentials only its own reports host), limits it by address, and
  * decodes it with this schema. Nothing is sent until the person presses Send, and only text:
  * their message, and for each thing pointed at its selector, text, label, a short piece of its HTML
- * and where it was. A local page names neither its address nor its job; a hosted page gives its
- * address (which names its share) and, on the parts, which case, step, screenshot, issue or
- * moment of the video they are (`ReportPart`, from the hosted pages' metadata).
+ * and where it was, on which of the two pages (a draft follows the person between them). A local
+ * page names neither its address nor its job, also where a picked part's HTML or text has them;
+ * a hosted page gives its address (which names its share) and, on the parts, which case, step,
+ * screenshot, issue or moment of the video they are (`ReportPart`, from the hosted pages'
+ * metadata).
  */
 
 /** Where Cloud takes feedback from a report, under its origin. */
@@ -53,6 +55,8 @@ export type ReportPart = typeof ReportPart.Type;
 
 /** One thing the person pointed at on the page. */
 export const ReportFeedbackTarget = Schema.Struct({
+  /** The page it was picked on: a draft follows the person between the report and the walkthrough. */
+  page: Schema.Literals(['report', 'walkthrough']),
   /** A CSS selector that found it alone on the page when it was picked. */
   selector: text(1_000).check(Schema.isNonEmpty()),
   /** Its tag name, lower case. */

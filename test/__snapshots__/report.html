@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-P3M4XuE3tTYbO7U8iQDJJFeVY4vI4cH9+cmNKi2q4rw=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-h87vlGnoiZopC1Ri3UfLA/5u3yhNIjp81Y5kFHFUI0s=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1009,7 +1009,7 @@ const feedback=()=>{
   const sq=(t,n)=>{t=String(t||'').replace(WS,' ').trim();return t.length>n?t.slice(0,n-1)+String.fromCharCode(8230):t};
   const ours=e=>e instanceof Element&&!!e.closest('[data-fb-ui]');
   let picks=[],picking=false,sending=false,hover=null,focus=null,fr=0;
-  const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v&&typeof v.m==='string')msg.value=v.m;if(v&&Array.isArray(v.p))picks=v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string').slice(0,MAX)}catch(e){}};
+  const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');msg.value=v&&typeof v.m==='string'?v.m:'';picks=v&&Array.isArray(v.p)?v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string'&&(p.k==='report'||p.k==='walkthrough')).slice(0,MAX):[]}catch(e){}};
   const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}))}catch(e){}};
   const elOf=p=>{if(p.k!==kind)return null;try{return d.querySelector(p.t.selector)}catch(e){return null}};
   const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id);
@@ -1030,7 +1030,7 @@ const feedback=()=>{
     return parts.join(' > ');
   };
   const labelOf=el=>{for(const a of ['aria-label','title','alt']){const v=el.getAttribute(a);if(v&&v.trim())return sq(v,300)}return ''};
-  const htmlOf=el=>{const c=el.cloneNode(true);c.querySelectorAll('textarea,input').forEach(f=>{f.removeAttribute('value');f.textContent=''});const h=c.outerHTML;if(h.length<=1500)return h;const o=h.slice(0,h.indexOf('>')+1);return (o.length>1400?o.slice(0,1400)+'>':o)+String.fromCharCode(8230)+'</'+el.tagName.toLowerCase()+'>'};
+  const htmlOf=el=>{const c=el.cloneNode(true);c.querySelectorAll('textarea,input').forEach(f=>{f.removeAttribute('value');f.textContent=''});[c,...c.querySelectorAll('a.share-btn')].forEach(a=>{if(a.matches('a.share-btn'))a.removeAttribute('href')});const h=c.outerHTML;if(h.length<=1500)return h;const o=h.slice(0,h.indexOf('>')+1);return (o.length>1400?o.slice(0,1400)+'>':o)+String.fromCharCode(8230)+'</'+el.tagName.toLowerCase()+'>'};
   const partOf=el=>{
     const p={};
     for(let n=el;n&&n!==r;n=n.parentElement){const x=n.dataset;if(!x)continue;for(const k of ['case','step','shot','issue'])if(p[k]===undefined&&x['fb'+k[0].toUpperCase()+k.slice(1)]!==undefined)p[k]=x['fb'+k[0].toUpperCase()+k.slice(1)]}
@@ -1038,8 +1038,10 @@ const feedback=()=>{
     if(v&&isFinite(v.currentTime)){p.time=Math.round(v.currentTime*1000)/1000;const src=v.currentSrc;for(const e of pl.querySelectorAll('[data-session-src]')){try{if(new URL(e.dataset.sessionSrc,location.href).href===src)p.session=e.dataset.session}catch(x){}}}
     return Object.keys(p).length>0?p:undefined;
   };
+  const here=location.href.split('#')[0].split('?')[0],dir=here.slice(0,here.lastIndexOf('/')+1);
+  const hide=t=>{if(ds.hosted!==undefined)return t;for(const x of [here,dir,ds.job])if(x)t=t.split(x).join('');return t};
   const describe=el=>{
-    const b=el.getBoundingClientRect(),t={selector:selectorOf(el).slice(0,1000),tag:el.tagName.toLowerCase().slice(0,40),text:sq(el instanceof HTMLElement?el.innerText:el.textContent,300),label:labelOf(el),html:htmlOf(el),rect:{x:Math.round(b.left+scrollX),y:Math.round(b.top+scrollY),width:Math.round(b.width),height:Math.round(b.height)}};
+    const b=el.getBoundingClientRect(),t={page:kind,selector:hide(selectorOf(el)).slice(0,1000),tag:el.tagName.toLowerCase().slice(0,40),text:hide(sq(el instanceof HTMLElement?el.innerText:el.textContent,300)),label:hide(labelOf(el)),html:hide(htmlOf(el)).slice(0,2000),rect:{x:Math.round(b.left+scrollX),y:Math.round(b.top+scrollY),width:Math.round(b.width),height:Math.round(b.height)}};
     const p=partOf(el);if(p)t.part=p;return t;
   };
   const nameOf=t=>{const n=t.label||t.text;return n?t.tag+' '+String.fromCharCode(8220)+sq(n,40)+String.fromCharCode(8221):'<'+t.tag+'>'};
@@ -1085,7 +1087,7 @@ const feedback=()=>{
     const sent={m:msg.value,ids:picks.map(p=>p.id)};
     const page={kind,hosted:ds.hosted!==undefined};if(ds.version)page.version=ds.version;
     if(page.hosted&&location.protocol==='https:')page.url=(location.origin+location.pathname).slice(0,2000);
-    const body={message:sent.m.slice(0,5000),page,targets:picks.map(p=>p.t),viewport:{width:innerWidth,height:innerHeight},userAgent:navigator.userAgent.slice(0,500)};
+    const body={message:sent.m.slice(0,5000),page,targets:picks.map(p=>Object.assign({},p.t,{page:p.k})),viewport:{width:innerWidth,height:innerHeight},userAgent:navigator.userAgent.slice(0,500)};
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}

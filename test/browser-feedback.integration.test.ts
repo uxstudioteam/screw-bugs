@@ -138,17 +138,17 @@ const opened = (kind: 'report' | 'walkthrough', options: RenderOptions) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = yield* tempRoot;
-    const file = path.join(dir, `${kind}.html`);
+    yield* fs.writeFileString(path.join(dir, 'report.html'), renderHtmlReport(bundle, options));
     yield* fs.writeFileString(
-      file,
-      kind === 'report' ? renderHtmlReport(bundle, options) : renderWalkthrough(bundle, options),
+      path.join(dir, 'walkthrough.html'),
+      renderWalkthrough(bundle, options),
     );
-    return `file://${file}`;
+    return `file://${path.join(dir, `${kind}.html`)}`;
   });
 
 describe.skipIf(!found)('the Feedback button in a real browser', () => {
   it.live(
-    'a local report: points at a Tests row without selecting it, sends anonymously, and clears the draft',
+    'a local report: points at parts of both pages without acting on them, sends anonymously, and clears the draft',
     () =>
       Effect.gen(function* () {
         const browser = yield* launched;
@@ -179,6 +179,19 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
           await page.locator('#fb-open').click();
           const kept = await until<Popover>(page, popover, (s) => s.open);
           const message = await page.locator('.fb-msg').inputValue();
+          // The local Share button (shown when served over http:) links to its run: picked, it
+          // goes without the link, and nothing picked names the job.
+          await page.evaluate(`document.querySelector('a.share-btn').hidden = false`);
+          await page.locator('.fb-pick').click();
+          // Its padding, so the link itself is picked.
+          await page.locator('a.share-btn').click({ position: { x: 10, y: 16 } });
+          await until<Popover>(page, popover, (s) => s.picks.length === 2);
+          // The draft follows to the walkthrough, where a step is picked too, and is sent there.
+          await page.goto(url.replace('report.html', 'walkthrough.html'));
+          await page.locator('#fb-open').click();
+          await page.locator('.fb-pick').click();
+          await page.locator('#wt-saved-1 .wt-text').click();
+          await until<Popover>(page, popover, (s) => s.picks.length === 3);
           await page.locator('.fb-form .fb-send').click();
           const done = await until<Popover>(page, popover, (s) => s.done);
           await page.locator('.fb-more').click();
@@ -200,10 +213,13 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
         const body = Schema.decodeUnknownSync(ReportFeedback)(result.sent.bodies[0]);
         expect(body.message).toBe('The failed case is hard to find.');
         // A local page says nothing of where it is or which run.
-        expect(body.page).toEqual({ kind: 'report', hosted: false });
+        expect(body.page).toEqual({ kind: 'walkthrough', hosted: false });
         expect(JSON.stringify(body)).not.toContain(job.jobId);
         expect(JSON.stringify(body)).not.toContain('file://');
-        expect(body.targets).toHaveLength(1);
+        expect(JSON.stringify(body)).not.toContain('/.screw-bugs/share');
+        // Each pick says the page it was picked on.
+        expect(body.targets.map((t) => t.page)).toEqual(['report', 'report', 'walkthrough']);
+        expect(body.targets[1]!.html).toContain('class="share-btn"');
         const [target] = body.targets;
         expect(target!.tag).toBe('span');
         expect(target!.selector).toContain('[data-case="saved"]');
@@ -213,6 +229,37 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
         expect(result.after).toEqual({ message: '', stored: null });
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
+  );
+
+  it.live('a draft cleared in one tab is cleared in the other', () =>
+    Effect.gen(function* () {
+      const browser = yield* launched;
+      const url = yield* opened('report', { feedback: { origin: ORIGIN } });
+      const result = yield* Effect.tryPromise(async () => {
+        const context = await browser.newContext();
+        const [one, two] = [await context.newPage(), await context.newPage()];
+        for (const page of [one, two]) {
+          await withoutGoogleFonts(page);
+          await page.goto(url);
+          await page.locator('#fb-open').click();
+        }
+        await one.locator('.fb-msg').fill('Draft');
+        const shared = await until<string>(
+          two,
+          `document.querySelector('.fb-msg').value`,
+          (v) => v === 'Draft',
+        );
+        await one.locator('.fb-clear').click();
+        const cleared = await until<string>(
+          two,
+          `document.querySelector('.fb-msg').value`,
+          (v) => v === '',
+        );
+        await context.close();
+        return { shared, cleared };
+      });
+      expect(result).toEqual({ shared: 'Draft', cleared: '' });
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live(
