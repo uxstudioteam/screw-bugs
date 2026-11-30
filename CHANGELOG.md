@@ -50,6 +50,9 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Changed
 
+- The walkthrough has a floating "Check out the report" card at its bottom right, the mirror of the
+  report's "Watch the walkthrough" card, with the same entrance and the same slide away on a phone.
+
 - The report follows the v4.1 design: a run summary card (length and device as pills, the
   verdict as its summary, the prompt in italics, and a link to the Slack message or GitHub comment
   the run came from) replaces the meta row, the verdict paragraph and the trigger row, beside the

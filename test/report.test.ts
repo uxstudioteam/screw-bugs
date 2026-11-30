@@ -554,7 +554,7 @@ describe('HTML report', () => {
       "if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');",
     );
     // Fullscreen's own scrolls leave it as it was.
-    expect(REPORT_SCRIPT).toContain('if(fs||Date.now()<upHold){sy=y;return}');
+    expect(REPORT_SCRIPT).toContain('if(fs||d.fullscreenElement||Date.now()<upHold){sy=y;return}');
     expect(REPORT_SCRIPT).toContain(
       "fs=null;rp.classList.toggle('sum-up',was.up);upHold=Date.now()+900;",
     );
@@ -620,13 +620,14 @@ describe('HTML report', () => {
       files: { ...written.files, walkthrough: 'walkthrough.html' },
     });
     expect(floating).toMatch(
-      /<a class="wt-float" href="walkthrough\.html" aria-label="Watch the walkthrough">/,
+      /<a class="float" href="walkthrough\.html" aria-label="Watch the walkthrough">/,
     );
-    expect(page).not.toContain('class="wt-float"');
-    expect(page).toContain('.wt-float { position: fixed; right: 24px; bottom: 24px;');
+    expect(page).not.toContain('class="float"');
+    expect(page).toContain('.float { position: fixed; right: 24px; bottom: 24px;');
     expect(floating).toContain('<span class="narrow">Walkthrough</span>');
+    expect(floating).toContain('class="float-btn play"');
     // Its picture is a screenshot: the page loads one video at a time.
-    const float = floating.slice(floating.indexOf('<a class="wt-float"'));
+    const float = floating.slice(floating.indexOf('<a class="float"'));
     expect(float.slice(0, float.indexOf('</a>'))).not.toContain('<video');
     expect(float.slice(0, float.indexOf('</a>'))).toMatch(
       /<img src="evidence\/[^"]+\.png" alt="" loading="lazy"/,
@@ -634,11 +635,29 @@ describe('HTML report', () => {
     expect(REPORT_SCRIPT).toContain("fl.classList.add('away')");
     // It enters smoothly a moment after the page shows, filled backwards only, so its slide away
     // stays a transition; reduced motion turns it off with every other animation.
-    expect(page).toContain('.wt-float { animation: wt-in .7s var(--ease-out) .6s backwards; }');
+    expect(page).toContain('.float { animation: float-in .7s var(--ease-out) .6s backwards; }');
     expect(page).toContain(
-      '@keyframes wt-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }',
+      '@keyframes float-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }',
     );
     expect(page).toContain('animation: none !important');
+    // Fullscreen leaves it out.
+    expect(page).toContain('.fs:is(:fullscreen, .focus) .float { display: none !important; }');
+  });
+
+  it('floats "Check out the report" on the walkthrough, entering as the report\'s card does', () => {
+    const walkthrough = renderWalkthrough(written);
+    expect(walkthrough).toMatch(
+      /<a class="float" href="report\.html" aria-label="Check out the report">/,
+    );
+    const float = walkthrough.slice(walkthrough.indexOf('<a class="float"'));
+    const card = float.slice(0, float.indexOf('</a>'));
+    expect(card).toContain('class="float-btn file-text"');
+    expect(card).toContain('<span class="narrow">Report</span>');
+    expect(card).toMatch(/<img src="evidence\/[^"]+\.png" alt="" loading="lazy"/);
+    expect(walkthrough).toContain(
+      '.float { animation: float-in .7s var(--ease-out) .6s backwards; }',
+    );
+    expect(WALKTHROUGH_SCRIPT).toContain("fl.classList.add('away')");
   });
 
   it('computes SHA-256 like node:crypto', () => {
@@ -1352,7 +1371,7 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     expect(WALKTHROUGH_SCRIPT).toContain("inPage:()=>matchMedia('(min-width: 901px)').matches,");
     // The cases and the case playing now stay out; the controls (Loop case, Skip inactive) stay.
     expect(page).toContain(
-      '.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }',
+      '.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close) { display: none !important; }',
     );
     // The caption is in the window, filled from the steps the run did, checks left out.
     expect(page).toMatch(/<div class="screen">[\s\S]*<p class="fs-cap" id="rp-cap" hidden><\/p>/);
