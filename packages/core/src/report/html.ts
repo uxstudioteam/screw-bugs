@@ -114,8 +114,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * loading its first frames is at 0:00.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
- * their issue's Markdown (`agent-copy.ts`), with the report's address and its files' addresses
- * filled in; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
+ * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
+ * credentials or fragment) and its files' addresses filled in at their marks; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
  * text is selected in a box under the button, and the hint says the keys to press. On a narrow screen the
  * floating walkthrough slides away while the page scrolls down and comes back as it scrolls up or
  * reaches the end.
@@ -206,7 +206,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(stage&&P&&openB){
     stage.classList.add('closed');openB.hidden=false;if(closeB)closeB.hidden=false;
     const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
-    d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider]')))return;e.preventDefault();go()},true);
+    d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
@@ -217,7 +217,8 @@ d.addEventListener('DOMContentLoaded',()=>{
     cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
     sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
-  const filled=t=>{const base=location.href.split('#')[0],ps=t.split('{{report}}').join(base).split('{{url:');let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf('}}');let u=x.slice(0,i);try{u=new URL(u,base).href}catch(e){}o+=u+x.slice(i+2)}return o};
+  const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
+  const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
   const copied=(b,ok)=>{const l=b.querySelector('.cp-l'),was=b.dataset.label||l.textContent;b.dataset.label=was;if(ok){l.textContent='Copied';b.classList.add('copied');if(cpSaid)cpSaid.textContent='Copied';clearTimeout(cpT.get(b));cpT.set(b,setTimeout(()=>{l.textContent=was;b.classList.remove('copied');if(cpSaid)cpSaid.textContent=''},2000))}};
   const copyFor=b=>{const tp=d.getElementById(b.dataset.copy);if(!tp)return;const text=filled(tp.content.textContent||'');
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
@@ -1222,7 +1223,7 @@ const issuesBlock = (
               ? html`<div class="${`ev-grid${figures.length > 1 ? ' two' : ''}`}">${figures}</div>`
               : ''
           }
-          ${homeTemplate(shown, sessions, assets)} ${copyFooter(n, `copy-issue-${i + 1}`, markdown)}
+          ${homeTemplate(shown, sessions, assets)} ${copyFooter(n, `copy-fix-${i + 1}`, markdown)}
         </article>`,
     };
   });
@@ -1261,7 +1262,7 @@ const issuesBlock = (
                 : ''
             }
             ${shotTemplate(shots, sessions, view.entry.session ?? 1, assets)}
-            ${copyFooter(n, `copy-issue-${view.entry.id}`, markdown)}
+            ${copyFooter(n, `copy-case-${view.entry.id}`, markdown)}
           </article>`,
       };
     });
