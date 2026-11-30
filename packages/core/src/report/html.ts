@@ -112,6 +112,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
  * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
  * loading its first frames is at 0:00.
+ * On a wide window the run summary card steps aside while the player is open, and comes back while
+ * the reader scrolls up (`sum-up` on the page; not for the page's own scroll to the player as it
+ * opens), going again as they scroll down.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
@@ -138,6 +141,7 @@ addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
   const cards=[...d.querySelectorAll('.case[data-i]')],segs=[...d.querySelectorAll('.seg[data-case]')],rows=[...d.querySelectorAll('.t-row[data-case]')];
+  const rp=d.querySelector('.rp')||r;let upHold=0;
   const stage=d.getElementById('report-player'),left=stage&&stage.querySelector('.rp-left'),list=d.getElementById('rp-list'),fades=[...d.querySelectorAll('.rp-fade')];
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer'),openB=d.getElementById('rp-open'),closeB=d.getElementById('rp-close');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
@@ -176,6 +180,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const reveal=()=>{const b=topEdge(),y=stage.getBoundingClientRect();if(!wide()||y.top<b||y.bottom>innerHeight)scrollTo({top:Math.max(0,y.top+scrollY-b-(wide()?24:12)),behavior:still()?'auto':'smooth'})};
   const open=()=>{
     if(!stage||isOpen())return;
+    rp.classList.remove('sum-up');upHold=Date.now()+900;
     const w=stage.querySelector('.window'),a=w&&w.getBoundingClientRect(),rt=stage.querySelector('.rp-right');
     stage.classList.remove('closed');fitList();
     if(a&&w.animate&&!still()){const b=w.getBoundingClientRect();w.animate([{transformOrigin:'0 0',transform:'translate('+(a.left-b.left)+'px,'+(a.top-b.top)+'px) scale('+(a.width/b.width)+')'},{transformOrigin:'0 0',transform:'none'}],{duration:450,easing:'cubic-bezier(.23,1,.32,1)'});if(rt&&rt.animate)rt.animate([{opacity:0,transform:'translateX(24px)'},{opacity:1,transform:'none'}],{duration:350,delay:120,easing:'cubic-bezier(.23,1,.32,1)',fill:'backwards'})}
@@ -224,6 +229,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
+  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
   const fl=d.querySelector('.wt-float');
   if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
@@ -321,9 +327,10 @@ const reportStyles = /* css */ `
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
      area ends with them), no taller than the view, and fades away while the report's player is
      open (\`.openable\`: the page's script gives it to a stage with a player to open, so without
-     script, or on a run with no video, it stays). */
+     script, or on a run with no video, it stays), coming back while the reader scrolls up
+     (\`.sum-up\`, the page's script's) and going again as they scroll down. */
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
-  .rp:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
+  .rp:not(.sum-up):has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
 /* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
 @media (max-width: 1235px) {
