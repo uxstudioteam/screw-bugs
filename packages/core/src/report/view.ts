@@ -762,6 +762,16 @@ export const urlAt = (
   ms: number,
 ): string | undefined => points.findLast((p) => p.session === session && p.ms <= ms)?.url;
 
+/**
+ * The time a paused player shows for `ms` into a session's video: `ms` itself, unless no page had
+ * loaded by then (no address recorded yet, as before a session's first goto ended, when the video
+ * shows a blank page), then the first time one had. Playing still starts at `ms`.
+ */
+export const previewMs = (points: ReadonlyArray<UrlPoint>, session: number, ms: number): number => {
+  const first = points.find((p) => p.session === session)?.ms;
+  return first !== undefined && first > ms ? first : ms;
+};
+
 /** The least time the players' URL field says "Reloading page" for, so a quick reload can be read. */
 export const RELOAD_MIN_MS = 1500;
 

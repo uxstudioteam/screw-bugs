@@ -1013,7 +1013,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             state('wt'),
             (s) => s.ready > 0 && Math.abs(s.t - 1.5) < 0.05 && s.step !== undefined,
           );
-          // No moment asked for: each starts at its start, as before.
+          // No moment asked for: the frame where the first page had loaded (its goto, step 0,
+          // ended at 0.4 s), not the blank one at 0.
           await page.goto('about:blank');
           await page.goto(`file://${walkthrough}#t=`);
           const plain = await until<State>(page, state('wt'), (s) => s.ready > 0);
@@ -1030,8 +1031,96 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           /^(Link to 0:00 copied\.|Copy the link from the address bar\.) It opens only on this computer\.$/,
         );
         expect(result.walked).toMatchObject({ paused: true, big: true, step: '1.3', session: '1' });
-        expect(result.plain.t).toBeLessThan(0.2);
+        expect(result.plain.t).toBeCloseTo(0.4, 1);
         expect(result.plain.paused).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'both players: paused before the first page loaded, they show it loaded, and play from the start',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 3000),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        // The case opens the job's page (step 0, the goto every case starts with), which ends at
+        // 1 s: before then the video is blank.
+        const spec = job([{ id: 'a', title: 'Open' }]);
+        const ledger: CaseLedger = {
+          jobId: spec.jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            {
+              ...caseIn('a', 'Open', 1),
+              startMs: 0,
+              endMs: 2800,
+              steps: [
+                { index: 0, startMs: 0, endMs: 1000 },
+                { index: 1, startMs: 1200, endMs: 2600 },
+              ],
+            },
+          ],
+        };
+        const bundle = reportBundleOf(spec, ledger);
+        const report = path.join(dir, 'report.html');
+        const walkthrough = path.join(dir, 'walkthrough.html');
+        yield* fs.writeFileString(report, renderHtmlReport(bundle));
+        yield* fs.writeFileString(walkthrough, renderWalkthrough(bundle));
+        interface State {
+          readonly t: number;
+          readonly paused: boolean;
+          readonly ready: number;
+          readonly now: string;
+          readonly url: string;
+        }
+        const state = (p: string) => `(() => {
+          const v = document.getElementById('${p}-video');
+          return {
+            t: v.currentTime, paused: v.paused, ready: v.readyState,
+            now: document.querySelector('#${p}-controls .now').textContent,
+            url: document.getElementById('${p}-url').textContent,
+          };
+        })()`;
+        const loaded = (s: State) => s.ready > 0 && Math.abs(s.t - 1) < 0.05;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          // The report: its first case starts at 0, but the frame shown is the page at 1 s.
+          await page.goto(`file://${report}`);
+          await page.evaluate(openPlayer);
+          const report0 = await until<State>(page, state('rp'), loaded);
+          // Playing starts from the case's start, not from the frame shown.
+          await page.locator('#rp-controls .play').click();
+          await until<State>(page, state('rp'), (s) => !s.paused);
+          await page.waitForTimeout(300);
+          await page.evaluate(`document.getElementById('rp-video').pause()`);
+          const after = await page.evaluate<State>(state('rp'));
+          // The walkthrough: the same at first, and again when its first step is chosen, paused.
+          await page.goto(`file://${walkthrough}`);
+          const walk0 = await until<State>(page, state('wt'), loaded);
+          await page.evaluate(`document.getElementById('wt-video').currentTime = 2`);
+          await until<State>(page, state('wt'), (s) => Math.abs(s.t - 2) < 0.05);
+          await page.locator('.wt-step[data-t]').first().click();
+          const chosen = await until<State>(page, state('wt'), loaded);
+          return { errors, report0, after, walk0, chosen };
+        });
+        expect(result.errors).toEqual([]);
+        for (const s of [result.report0, result.walk0, result.chosen])
+          expect(s).toMatchObject({ paused: true, now: '0:00', url: 'example.test/' });
+        // 0.3 s of play from 0 s, not from the 1 s shown.
+        expect(result.after.t).toBeGreaterThan(0);
+        expect(result.after.t).toBeLessThan(0.9);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

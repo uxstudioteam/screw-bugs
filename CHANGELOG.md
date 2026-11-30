@@ -108,6 +108,10 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Fixed
 
+- The report's and the walkthrough's player never show a blank page paused: at a time before
+  the session's first page loaded (the first case's start, before its goto ended), they show the
+  frame where it had loaded, while the clock keeps the time chosen and playing starts from it.
+
 - A share no longer keeps the secrets of a URL relative to the page: a `goto` to
   `/reset?code=…` (or `reset?…`, `?…`, `//user:pw@host/…`) kept them in the step, in the reasons
   that quote it (`after opening /?token=…`) and in the address Cloud's player resolves from it.

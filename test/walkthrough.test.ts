@@ -190,7 +190,8 @@ describe('walkthrough', () => {
 
   it('plays the first session and lists every session video for the player to move on to', () => {
     expect(page).toContain('id="wt-video"');
-    expect(page).toMatch(/data-session="1"\s+src="video\/session-1.webm#t=0"/);
+    // From 0, showing where the first page had loaded until it plays.
+    expect(page).toMatch(/data-session="1"\s+data-start="0"\s+src="video\/session-1.webm#t=1.5"/);
     expect(page).toContain('data-session="2" data-session-src="video/session-2.webm"');
   });
 

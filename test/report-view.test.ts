@@ -17,6 +17,7 @@ import {
   evaluationOf,
   formatClock,
   formatDate,
+  previewMs,
   ACTION_AFTER_MS,
   ACTION_BEFORE_MS,
   IDLE_MARGIN_MS,
@@ -421,6 +422,23 @@ describe('cases on the video', () => {
     expect(urlAt(points, 2, 8_000)).toBeUndefined();
     // A screenshot whose page state was not read gives nothing.
     expect(urlTimeline(reportBundleOf(job, ledger)).map((p) => p.ms)).toEqual([1_200, 5_000]);
+  });
+
+  it('shows a paused player the first page loaded, never the blank one before it', () => {
+    const points = urlTimeline(bundle);
+    // Before the first goto ended the video shows no page: the frame where it had loaded instead.
+    expect(previewMs(points, 1, 0)).toBe(1_200);
+    expect(previewMs(points, 1, 1_000)).toBe(1_200);
+    // From there on, the time itself.
+    expect(previewMs(points, 1, 1_200)).toBe(1_200);
+    expect(previewMs(points, 1, 5_000)).toBe(5_000);
+    // A session with no address recorded keeps its time.
+    expect(previewMs(points, 2, 0)).toBe(0);
+    // Both pages load that frame and keep the time chosen for the clock and for playing.
+    for (const page of [renderHtmlReport(bundle), renderWalkthrough(bundle)]) {
+      expect(page).toMatch(/data-start="0"\s+src="[^"]*session-1\.webm#t=1\.2"/);
+      expect(page).toContain('notes.dev/work</span');
+    }
   });
 
   it('skips only stretches where no step ran, keeping a little of either end', () => {
