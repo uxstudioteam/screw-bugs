@@ -540,7 +540,13 @@ describe('HTML report', () => {
     expect(triggered).toContain(
       '.rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px;',
     );
-    expect(triggered).toContain('.rp-top > .sum { grid-column: 1; grid-row: 1 / 3; margin: 0; }');
+    expect(triggered).toMatch(
+      /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
+    );
+    // It fades away while the report's player is open, and only where the script runs.
+    expect(triggered).toContain(
+      '.rp:has(.rp-stage.fit:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+    );
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');
     // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.

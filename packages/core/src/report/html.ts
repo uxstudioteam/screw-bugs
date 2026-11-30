@@ -318,7 +318,11 @@ const reportStyles = /* css */ `
 @media (min-width: 1236px) {
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
-  .rp-top > .sum { grid-column: 1; grid-row: 1 / 3; margin: 0; }
+  /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
+     area ends with them), no taller than the view, and fades away while the report's player is
+     open (\`.fit\` is the page's script's, so without script it stays). */
+  .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
+  .rp:has(.rp-stage.fit:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
 /* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
 @media (max-width: 1235px) {
