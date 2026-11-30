@@ -17,8 +17,8 @@ import { html, icon, Markup, type Value } from './markup.js';
  * stays in the browser's `localStorage` under the run's job ID, where the browser allows, so it
  * follows the person between the report and the walkthrough; it is cleared when sent or with Clear.
  * Nothing is sent before Send, and only text. A local page names neither its address, folder,
- * host nor job ID: they are taken out of a pick's text, label and HTML, and an attribute that holds
- * one never names a part in its selector. It sends no `Referer`; the browser's own `Origin` header
+ * host nor job ID: they are taken out of a pick's text, label and HTML, and an ID or attribute that
+ * holds one never names a part in its selector. It sends no `Referer`; the browser's own `Origin` header
  * (scheme, host and port) cannot be left out of a cross-site post. Touch taps pick too: the
  * picker swallows the pointer and mouse events around the click, never `touchend`, which would
  * stop the click. A send that ends either way reads the stored draft again, so another tab's
@@ -207,7 +207,7 @@ export const FEEDBACK_JS = `const feedback=()=>{
   const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');msg.value=v&&typeof v.m==='string'?v.m:'';picks=v&&Array.isArray(v.p)?v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string'&&(p.k==='report'||p.k==='walkthrough')).slice(0,MAX):[]}catch(e){}};
   const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}))}catch(e){}};
   const elOf=p=>{if(p.k!==kind)return null;try{return d.querySelector(p.t.selector)}catch(e){return null}};
-  const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id);
+  const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id)&&hide(id)===id;
   const unique=(s,el)=>{try{const f=d.querySelectorAll(s);return f.length===1&&f[0]===el}catch(e){return false}};
   const selectorOf=el=>{
     if(stable(el.id)&&unique('#'+CSS.escape(el.id),el))return '#'+CSS.escape(el.id);

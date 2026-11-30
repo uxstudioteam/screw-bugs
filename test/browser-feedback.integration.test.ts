@@ -265,6 +265,8 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
               t.textContent = 'Only on devices that reach ' + location.host;
               // An attribute holding it, which a selector would otherwise name the part by.
               t.setAttribute('aria-label', 'Open at ' + location.host);
+              // And an ID (a case ID can be any name), which a selector would start from.
+              t.id = 'at-' + location.hostname;
             })()`,
           );
           await page.locator('.fb-pick').tap();
