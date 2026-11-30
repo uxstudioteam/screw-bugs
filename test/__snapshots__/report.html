@@ -850,7 +850,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
    leaves out the rest of itself. On a wide screen it is `.focus`: the same layout in the
    browser's window, never its whole screen (see `PLAYER_JS`). */
 .fs-cap, .fs-ico, .fs-close { display: none; }
-/* Fullscreen's close button, at the video's top right corner, on the address's line: back to the
+/* Fullscreen's close button, at the video's top right corner, on the address's line (which keeps
+   clear of it, centred, at most the width less 52 px on either side): back to the
    page as it was (as the controls' exit button and Escape). Over the video, so like the address. */
 .fs:is(:fullscreen, .focus) .fs-close { display: grid; place-items: center; position: absolute; top: 6px; right: 12px; z-index: 8; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--subtle); color: var(--text); cursor: pointer; }
 .fs:is(:fullscreen, .focus) .fs-close:hover { background: var(--subtle-hover); }
@@ -864,7 +865,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .fs:is(:fullscreen, .focus) .screen { border-radius: 0; }
 .fs:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
 .fs:is(:fullscreen, .focus) .dots { display: none; }
-.fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+.fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%, calc(100% - 104px)); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
 .fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
 .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .fs:is(:fullscreen, .focus) .ov-act { display: none !important; }
