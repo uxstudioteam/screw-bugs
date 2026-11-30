@@ -73,11 +73,12 @@ const bundle = reportBundleOf(job, ledger);
 interface Sent {
   readonly bodies: Array<unknown>;
   readonly credentials: Array<boolean>;
+  readonly referers: Array<string | undefined>;
 }
 
 /** Stands in for Cloud: takes the posts (and their preflights) to the feedback endpoint. */
 const cloud = async (page: Page, reply: { status: number; body: string }): Promise<Sent> => {
-  const sent: Sent = { bodies: [], credentials: [] };
+  const sent: Sent = { bodies: [], credentials: [], referers: [] };
   await page.route(`${ORIGIN}/api/report-feedback`, async (route: Route) => {
     const request = route.request();
     const origin = request.headers()['origin'] ?? '*';
@@ -90,6 +91,7 @@ const cloud = async (page: Page, reply: { status: number; body: string }): Promi
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     sent.bodies.push(JSON.parse(request.postData() ?? 'null'));
     sent.credentials.push('cookie' in request.headers());
+    sent.referers.push(request.headers()['referer']);
     return route.fulfill({
       status: reply.status,
       headers: { ...cors, 'content-type': 'application/json' },
@@ -227,6 +229,48 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
         expect(target!).not.toHaveProperty('part');
         expect(result.done.done).toBe(true);
         expect(result.after).toEqual({ message: '', stored: null });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
+    'served by a report server, on a phone: a tap picks, and the post names no page address',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const browser = yield* launched;
+        const url = yield* opened('report', { feedback: { origin: ORIGIN } });
+        const html = yield* fs.readFileString(url.slice('file://'.length));
+        const result = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext({
+            viewport: { width: 390, height: 800 },
+            hasTouch: true,
+            isMobile: true,
+          });
+          const page = await context.newPage();
+          await withoutGoogleFonts(page);
+          // As the report server serves it, on a tailnet name.
+          const served = `http://pop-os.test:41000/.screw-bugs/runs/${job.jobId}/report.html`;
+          await page.route(served, (route) =>
+            route.fulfill({ status: 200, contentType: 'text/html', body: html }),
+          );
+          const sent = await cloud(page, { status: 201, body: '{}' });
+          await page.goto(served);
+          await page.locator('#fb-open').tap();
+          await page.locator('.fb-msg').fill('On a phone.');
+          await page.locator('.fb-pick').tap();
+          await page.locator('.t-row[data-case="saved"] .t-title').tap();
+          const picked = await until<Popover>(page, popover, (s) => s.open && s.picks.length === 1);
+          await page.locator('.fb-form .fb-send').tap();
+          await until<Popover>(page, popover, (s) => s.done);
+          await context.close();
+          return { picked, sent };
+        });
+        expect(result.picked.current).toBe('note');
+        expect(result.sent.referers).toEqual([undefined]);
+        const body = JSON.stringify(result.sent.bodies[0]);
+        expect(body).not.toContain('pop-os');
+        expect(body).not.toContain(job.jobId);
       }).pipe(Effect.provide(NodeServices.layer)),
     60_000,
   );

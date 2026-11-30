@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-h87vlGnoiZopC1Ri3UfLA/5u3yhNIjp81Y5kFHFUI0s=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-Wsj2opL91+yPnaiS5f24vxPy/mgu8QPvBy+j8YSFpm4=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1075,7 +1075,7 @@ const feedback=()=>{
   const close=()=>{root.hidden=true;btn.setAttribute('aria-expanded','false');show();btn.focus()};
   const swallow=e=>{if(ours(e.target))return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation()};
   const at=(x,y)=>{for(const e of d.elementsFromPoint(x,y)){if(ours(e))continue;return e===r||e===d.body?null:e}return null};
-  const SW=['pointerdown','pointerup','mousedown','mouseup','dblclick','contextmenu','auxclick','touchstart','touchend'];
+  const SW=['pointerdown','pointerup','mousedown','mouseup','dblclick','contextmenu','auxclick'];
   const move=e=>{if(e.pointerType==='mouse'){hover=at(e.clientX,e.clientY);repaint()}};
   const stop=()=>{picking=false;hover=null;bar.hidden=true;r.classList.remove('fb-picking');SW.forEach(t=>removeEventListener(t,swallow,true));removeEventListener('pointermove',move,true);removeEventListener('click',click,true);removeEventListener('keydown',key,true);open()};
   const click=e=>{if(ours(e.target))return;swallow(e);const el=at(e.clientX,e.clientY);if(el){const t=describe(el),dup=picks.some(p=>p.k===kind&&p.t.selector===t.selector);if(!dup&&picks.length<MAX){picks.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36),k:kind,t});save()}}stop()};
@@ -1089,7 +1089,7 @@ const feedback=()=>{
     if(page.hosted&&location.protocol==='https:')page.url=(location.origin+location.pathname).slice(0,2000);
     const body={message:sent.m.slice(0,5000),page,targets:picks.map(p=>Object.assign({},p.t,{page:p.k})),viewport:{width:innerWidth,height:innerHeight},userAgent:navigator.userAgent.slice(0,500)};
     try{
-      const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+      const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
       if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();

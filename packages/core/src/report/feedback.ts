@@ -17,7 +17,9 @@ import { html, icon, Markup, type Value } from './markup.js';
  * stays in the browser's `localStorage` under the run's job ID, where the browser allows, so it
  * follows the person between the report and the walkthrough; it is cleared when sent or with Clear.
  * Nothing is sent before Send, and only text; a local page sends neither its address nor its job
- * ID. A page Cloud hosts with `RenderOptions.metadata` tells, for each pick, which case, step,
+ * ID (nor a `Referer`; the browser's own `Origin` header, its scheme, host and port, it cannot
+ * leave out of a cross-site post). Touch taps pick too: the picker swallows the pointer and mouse
+ * events around the click, never `touchend`, which would stop the click. A page Cloud hosts with `RenderOptions.metadata` tells, for each pick, which case, step,
  * screenshot, issue or moment of the video it is (`metaAttributes`), and with `credentials` sends
  * its cookies too. The button shows only once the script runs (`FEEDBACK_JS`, part of `PLAYER_JS`).
  */
@@ -264,7 +266,7 @@ export const FEEDBACK_JS = `const feedback=()=>{
   const close=()=>{root.hidden=true;btn.setAttribute('aria-expanded','false');show();btn.focus()};
   const swallow=e=>{if(ours(e.target))return;e.preventDefault();e.stopPropagation();e.stopImmediatePropagation()};
   const at=(x,y)=>{for(const e of d.elementsFromPoint(x,y)){if(ours(e))continue;return e===r||e===d.body?null:e}return null};
-  const SW=['pointerdown','pointerup','mousedown','mouseup','dblclick','contextmenu','auxclick','touchstart','touchend'];
+  const SW=['pointerdown','pointerup','mousedown','mouseup','dblclick','contextmenu','auxclick'];
   const move=e=>{if(e.pointerType==='mouse'){hover=at(e.clientX,e.clientY);repaint()}};
   const stop=()=>{picking=false;hover=null;bar.hidden=true;r.classList.remove('fb-picking');SW.forEach(t=>removeEventListener(t,swallow,true));removeEventListener('pointermove',move,true);removeEventListener('click',click,true);removeEventListener('keydown',key,true);open()};
   const click=e=>{if(ours(e.target))return;swallow(e);const el=at(e.clientX,e.clientY);if(el){const t=describe(el),dup=picks.some(p=>p.k===kind&&p.t.selector===t.selector);if(!dup&&picks.length<MAX){picks.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36),k:kind,t});save()}}stop()};
@@ -278,7 +280,7 @@ export const FEEDBACK_JS = `const feedback=()=>{
     if(page.hosted&&location.protocol==='https:')page.url=(location.origin+location.pathname).slice(0,2000);
     const body={message:sent.m.slice(0,${MAX_REPORT_FEEDBACK_MESSAGE}),page,targets:picks.map(p=>Object.assign({},p.t,{page:p.k})),viewport:{width:innerWidth,height:innerHeight},userAgent:navigator.userAgent.slice(0,500)};
     try{
-      const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+      const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
       if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();

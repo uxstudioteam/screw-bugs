@@ -24,7 +24,8 @@ All notable changes to screw-bugs are listed here. The format follows
   Cloud: add `POST /api/report-feedback`, decoding `ReportFeedback`: CORS for any origin (`null`
   too, for reports opened from disk) without credentials, and with credentials only for the reports
   host; a preflight (the body is JSON); a limit by address; the sender when its session cookie
-  came along; the share from `page.url`; an error's `{ "message" }` is shown in the popover. Render
+  came along; the share from `page.url`; never keep the request's `Origin` (a local report's
+  host and port, such as a tailnet name) or address; an error's `{ "message" }` is shown in the popover. Render
   the hosted pages with `{ assetBaseUrl, share: false, metadata: true, feedback: { origin:
   <app origin>, credentials: true } }` in `renderers.ts` for the releases that have it, and show
   each pick's `part` on `/feedback` and in its prompt.
