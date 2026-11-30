@@ -349,6 +349,11 @@ export const fullscreenStyles = /* css */ `/* Fullscreen, in both pages, is the 
 .fs:is(:fullscreen, .focus) .toolbar { position: absolute; top: 10px; left: 0; right: 0; z-index: 7; height: auto; margin: 0; padding: 0 12px; justify-content: center; border: 0; background: none; pointer-events: none; }
 .fs:is(:fullscreen, .focus) .dots { display: none; }
 .fs:is(:fullscreen, .focus) .url { position: static; transform: none; width: auto; max-width: min(420px, 70%, calc(100% - 104px)); height: 24px; padding: 0 14px; border-radius: 999px; background: var(--subtle); }
+/* On a player too narrow for both (its toolbar under 134 px inside its padding, the pill's least
+   width and 52 px either side; as a tall recording fitted to a short screen can be), the address
+   gives way to the close button. */
+.fs:is(:fullscreen, .focus) .toolbar { container-type: inline-size; }
+@container (width < 134px) { .fs:is(:fullscreen, .focus) .toolbar .url { visibility: hidden; } }
 .fs:is(:fullscreen, .focus) .url:has(span:empty) { visibility: hidden; }
 .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; z-index: 7; transform: translateX(-50%); max-width: min(720px, calc(100% - 32px)); margin: 0; padding: 12px 40px; border: 1px solid var(--caption-border); border-radius: 8px; background: var(--caption); color: var(--text); font: 400 16px/22px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .fs:is(:fullscreen, .focus) .ov-act { display: none !important; }
