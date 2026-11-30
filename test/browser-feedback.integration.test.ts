@@ -258,6 +258,10 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
           await page.goto(served);
           await page.locator('#fb-open').tap();
           await page.locator('.fb-msg').fill('On a phone.');
+          // Text on the page that names where it is served (as the link button's warning does).
+          await page.evaluate(
+            `document.querySelector('.t-row[data-case="saved"] .t-title').textContent = 'Only on devices that reach ' + location.host`,
+          );
           await page.locator('.fb-pick').tap();
           await page.locator('.t-row[data-case="saved"] .t-title').tap();
           const picked = await until<Popover>(page, popover, (s) => s.open && s.picks.length === 1);
@@ -275,35 +279,63 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
     60_000,
   );
 
-  it.live('a draft cleared in one tab is cleared in the other', () =>
-    Effect.gen(function* () {
-      const browser = yield* launched;
-      const url = yield* opened('report', { feedback: { origin: ORIGIN } });
-      const result = yield* Effect.tryPromise(async () => {
-        const context = await browser.newContext();
-        const [one, two] = [await context.newPage(), await context.newPage()];
-        for (const page of [one, two]) {
-          await withoutGoogleFonts(page);
-          await page.goto(url);
-          await page.locator('#fb-open').click();
-        }
-        await one.locator('.fb-msg').fill('Draft');
-        const shared = await until<string>(
-          two,
-          `document.querySelector('.fb-msg').value`,
-          (v) => v === 'Draft',
-        );
-        await one.locator('.fb-clear').click();
-        const cleared = await until<string>(
-          two,
-          `document.querySelector('.fb-msg').value`,
-          (v) => v === '',
-        );
-        await context.close();
-        return { shared, cleared };
-      });
-      expect(result).toEqual({ shared: 'Draft', cleared: '' });
-    }).pipe(Effect.provide(NodeServices.layer)),
+  it.live(
+    'tabs share the draft: a clear empties both, a send keeps what another tab wrote meanwhile',
+    () =>
+      Effect.gen(function* () {
+        const browser = yield* launched;
+        const url = yield* opened('report', { feedback: { origin: ORIGIN } });
+        const result = yield* Effect.tryPromise(async () => {
+          const context = await browser.newContext();
+          const [one, two] = [await context.newPage(), await context.newPage()];
+          for (const page of [one, two]) {
+            await withoutGoogleFonts(page);
+            await page.goto(url);
+            await page.locator('#fb-open').click();
+          }
+          await one.locator('.fb-msg').fill('Draft');
+          const shared = await until<string>(
+            two,
+            `document.querySelector('.fb-msg').value`,
+            (v) => v === 'Draft',
+          );
+          await one.locator('.fb-clear').click();
+          const cleared = await until<string>(
+            two,
+            `document.querySelector('.fb-msg').value`,
+            (v) => v === '',
+          );
+          // Tab one sends; Cloud answers only once tab two has written something new.
+          let answer = () => {};
+          const answered = new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+          await context.route(`${ORIGIN}/api/report-feedback`, async (route) => {
+            const cors = {
+              'access-control-allow-origin': route.request().headers()['origin'] ?? '*',
+              'access-control-allow-headers': 'content-type',
+            };
+            if (route.request().method() === 'OPTIONS')
+              return route.fulfill({ status: 204, headers: cors });
+            await answered;
+            return route.fulfill({ status: 201, headers: cors, body: '{}' });
+          });
+          await one.locator('.fb-msg').fill('First');
+          await until<string>(two, `document.querySelector('.fb-msg').value`, (v) => v === 'First');
+          await one.locator('.fb-form .fb-send').click();
+          await until<boolean>(one, `document.querySelector('.fb-msg').readOnly`, (v) => v);
+          await two.locator('.fb-msg').fill('Second');
+          answer();
+          await until<Popover>(one, popover, (s) => s.done);
+          const kept = await two.evaluate<string>(`document.querySelector('.fb-msg').value`);
+          const stored = await one.evaluate<string | null>(
+            `localStorage.getItem('screw-bugs-feedback:${job.jobId}')`,
+          );
+          await context.close();
+          return { shared, cleared, kept, stored: stored === null ? null : JSON.parse(stored).m };
+        });
+        expect(result).toEqual({ shared: 'Draft', cleared: '', kept: 'Second', stored: 'Second' });
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live(
@@ -336,6 +368,10 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
           await page.locator('.fb-pick').click();
           await page.locator('#wt-saved-1 .wt-text').click();
           await until<Popover>(page, popover, (s) => s.open && s.picks.length === 1);
+          // A part of the player, before any session switch: its session and time go too.
+          await page.locator('.fb-pick').click();
+          await page.locator('#wt-url').click();
+          await until<Popover>(page, popover, (s) => s.open && s.picks.length === 2);
           await page.locator('.fb-form .fb-send').click();
           const refused = await until<Popover>(page, popover, (s) => s.error !== '');
           const message = await page.locator('.fb-msg').inputValue();
@@ -347,6 +383,7 @@ describe.skipIf(!found)('the Feedback button in a real browser', () => {
         // Opened from disk here, so no https address to give.
         expect(body.page).toMatchObject({ kind: 'walkthrough', hosted: true });
         expect(body.targets[0]!.part).toMatchObject({ case: 'saved', step: '1' });
+        expect(body.targets[1]!.part).toEqual({ session: '1', time: 0 });
         // Cloud's refusal is shown, and the draft stays.
         expect(result.refused.error).toBe('That’s a lot of feedback in an hour.');
         expect(result.refused.done).toBe(false);

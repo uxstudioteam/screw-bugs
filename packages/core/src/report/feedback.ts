@@ -220,19 +220,19 @@ export const FEEDBACK_JS = `const feedback=()=>{
     }
     return parts.join(' > ');
   };
-  const labelOf=el=>{for(const a of ['aria-label','title','alt']){const v=el.getAttribute(a);if(v&&v.trim())return sq(v,300)}return ''};
-  const htmlOf=el=>{const c=el.cloneNode(true);c.querySelectorAll('textarea,input').forEach(f=>{f.removeAttribute('value');f.textContent=''});[c,...c.querySelectorAll('a.share-btn')].forEach(a=>{if(a.matches('a.share-btn'))a.removeAttribute('href')});const h=c.outerHTML;if(h.length<=1500)return h;const o=h.slice(0,h.indexOf('>')+1);return (o.length>1400?o.slice(0,1400)+'>':o)+String.fromCharCode(8230)+'</'+el.tagName.toLowerCase()+'>'};
+  const here=location.href.split('#')[0].split('?')[0],dir=here.slice(0,here.lastIndexOf('/')+1);
+  const hide=t=>{t=String(t||'');if(ds.hosted!==undefined)return t;for(const x of [here,dir,location.host,location.hostname,ds.job])if(x)t=t.split(x).join('');return t};
+  const labelOf=el=>{for(const a of ['aria-label','title','alt']){const v=el.getAttribute(a);if(v&&v.trim())return sq(hide(v),300)}return ''};
+  const htmlOf=el=>{const c=el.cloneNode(true);c.querySelectorAll('textarea,input').forEach(f=>{f.removeAttribute('value');f.textContent=''});[c,...c.querySelectorAll('a.share-btn')].forEach(a=>{if(a.matches('a.share-btn'))a.removeAttribute('href')});const h=hide(c.outerHTML);if(h.length<=1500)return h;const o=h.slice(0,h.indexOf('>')+1);return (o.length>1400?o.slice(0,1400)+'>':o)+String.fromCharCode(8230)+'</'+el.tagName.toLowerCase()+'>'};
   const partOf=el=>{
     const p={};
     for(let n=el;n&&n!==r;n=n.parentElement){const x=n.dataset;if(!x)continue;for(const k of ['case','step','shot','issue'])if(p[k]===undefined&&x['fb'+k[0].toUpperCase()+k.slice(1)]!==undefined)p[k]=x['fb'+k[0].toUpperCase()+k.slice(1)]}
     const pl=el.closest('[data-fb-player]'),v=pl&&pl.querySelector('video');
-    if(v&&isFinite(v.currentTime)){p.time=Math.round(v.currentTime*1000)/1000;const src=v.currentSrc;for(const e of pl.querySelectorAll('[data-session-src]')){try{if(new URL(e.dataset.sessionSrc,location.href).href===src)p.session=e.dataset.session}catch(x){}}}
+    if(v&&isFinite(v.currentTime)){p.time=Math.round(v.currentTime*1000)/1000;if(v.dataset.session)p.session=v.dataset.session}
     return Object.keys(p).length>0?p:undefined;
   };
-  const here=location.href.split('#')[0].split('?')[0],dir=here.slice(0,here.lastIndexOf('/')+1);
-  const hide=t=>{if(ds.hosted!==undefined)return t;for(const x of [here,dir,ds.job])if(x)t=t.split(x).join('');return t};
   const describe=el=>{
-    const b=el.getBoundingClientRect(),t={page:kind,selector:hide(selectorOf(el)).slice(0,1000),tag:el.tagName.toLowerCase().slice(0,40),text:hide(sq(el instanceof HTMLElement?el.innerText:el.textContent,300)),label:hide(labelOf(el)),html:hide(htmlOf(el)).slice(0,2000),rect:{x:Math.round(b.left+scrollX),y:Math.round(b.top+scrollY),width:Math.round(b.width),height:Math.round(b.height)}};
+    const b=el.getBoundingClientRect(),t={page:kind,selector:hide(selectorOf(el)).slice(0,1000),tag:el.tagName.toLowerCase().slice(0,40),text:sq(hide(el instanceof HTMLElement?el.innerText:el.textContent),300),label:labelOf(el),html:htmlOf(el).slice(0,2000),rect:{x:Math.round(b.left+scrollX),y:Math.round(b.top+scrollY),width:Math.round(b.width),height:Math.round(b.height)}};
     const p=partOf(el);if(p)t.part=p;return t;
   };
   const nameOf=t=>{const n=t.label||t.text;return n?t.tag+' '+String.fromCharCode(8220)+sq(n,40)+String.fromCharCode(8221):'<'+t.tag+'>'};
@@ -282,7 +282,7 @@ export const FEEDBACK_JS = `const feedback=()=>{
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
-      if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
+      load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();
     }catch(e){fail('Couldn'+String.fromCharCode(8217)+'t send it. Check your connection and try again.')}
     finally{sending=false;show()}
