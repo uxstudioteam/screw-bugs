@@ -29,6 +29,11 @@ import {
   idleStretches,
 } from '../packages/core/src/report/view.js';
 import { WALKTHROUGH_SCRIPT } from '../packages/core/src/report/walkthrough.js';
+import {
+  MARK_CLOSE,
+  MARK_OPEN,
+  REPORT_PLACEHOLDER,
+} from '../packages/core/src/report/agent-copy.js';
 import { menuBarStyles } from '../packages/core/src/report/menu-bar.js';
 import { styles } from '../packages/core/src/report/styles.js';
 import {
@@ -906,7 +911,7 @@ describe('investigation report', () => {
     };
     // A lime button in each issue's footer, with its hint; a secondary one by the heading.
     expect(page).toMatch(
-      /<button\s+type="button"\s+class="cp copy-agent"\s+data-copy="copy-issue-2"\s+aria-label="Copy issue 1 for agent"/,
+      /<button\s+type="button"\s+class="cp copy-agent"\s+data-copy="copy-fix-2"\s+aria-label="Copy issue 1 for agent"/,
     );
     expect(page).toContain(
       '<span class="copy-hint">Steps, timestamps and report link included</span>',
@@ -917,7 +922,7 @@ describe('investigation report', () => {
     expect(page).toContain('<p class="sr" id="copy-said" aria-live="polite"></p>');
     // The most severe first, as Markdown: what, where, the steps, the evidence, the runner's own
     // error, the test and the report (its address filled in by the page's script).
-    const taken = md('copy-issue-2');
+    const taken = md('copy-fix-2');
     expect(taken).toMatch(
       /^## Show an error for a taken email\nUsers are stuck with no feedback\.\n\nWhere: https:\/\/a\.dev\/\nSteps to reproduce:\n1\. /,
     );
@@ -925,18 +930,23 @@ describe('investigation report', () => {
       '1. Go to `https://a.dev/`\n2. Fill the field labelled “Email” with “old@example.com”\n3. Press `Enter`',
     );
     expect(taken).toContain('Evidence:\n- ');
-    expect(taken).toContain('{{url:evidence/02/01-step3-failed.png}}');
+    expect(taken).toContain(`${MARK_OPEN}url:evidence/02/01-step3-failed.png${MARK_CLOSE}`);
     expect(taken).toContain(
       'Raw error: taken: Step 3 (expectText "already registered"): The text "already registered" did not appear.',
     );
-    expect(taken).toMatch(/\nTest: taken · Report: \{\{report\}\}$/);
+    expect(
+      taken.endsWith(`
+Test: taken · Report: ${REPORT_PLACEHOLDER}`),
+    ).toBe(true);
     const all = md('copy-all');
     expect(all.startsWith('# ')).toBe(true);
-    expect(all).toContain('Report: {{report}}');
+    expect(all).toContain(`Report: ${REPORT_PLACEHOLDER}`);
     expect(all.indexOf('## Show an error for a taken email')).toBeLessThan(
       all.indexOf('## Polish the dashboard greeting'),
     );
-    expect(REPORT_SCRIPT).toContain("t.split('{{report}}').join(base).split('{{url:')");
+    expect(REPORT_SCRIPT).toContain(
+      "u.search='';u.hash='';u.username='';u.password='';return u.href",
+    );
     expect(REPORT_SCRIPT).toContain("l.textContent='Copied';b.classList.add('copied')");
     // Never a secret: what was typed into a password field, nor a URL's token.
     const secret = renderHtmlReport(
@@ -969,6 +979,56 @@ describe('investigation report', () => {
     expect(copies).toContain('Where: https://a.dev/?token=');
     expect(copies).not.toContain('s3cr3t');
     expect(copies).not.toContain('hunter2');
+    // The run's own text is copied as it is: a placeholder's marks never come from it.
+    const marked = renderHtmlReport(
+      reportBundleOf(job, recorded, {
+        findings: {
+          ...findings,
+          fixes: [
+            {
+              title: `See {{url:settings}} and ${MARK_OPEN}report${MARK_CLOSE}`,
+              severity: 'high',
+              caseIds: ['taken'],
+              why: 'It breaks.',
+            },
+          ],
+        },
+      }),
+    );
+    const one = /<template id="copy-fix-1"\s*>([\s\S]*?)<\/template\s*>/.exec(marked)?.[1] ?? '';
+    expect(one).toContain('## See {{url:settings}} and report');
+    expect(one.split(MARK_OPEN).length).toBe(3);
+  });
+
+  it("keeps a fix's copy and a failed case's apart, whatever the case is called", () => {
+    const clash = renderHtmlReport(
+      reportBundleOf(
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            cases: job.spec.cases!.map((c) => (c.id === 'taken' ? { ...c, id: '1' } : c)),
+          },
+        },
+        {
+          ...recorded,
+          cases: recorded.cases.map((c) => (c.id === 'taken' ? { ...c, id: '1' } : c)),
+        },
+        {
+          findings: {
+            ...findings,
+            fixes: [{ title: 'Greeting', severity: 'low', caseIds: ['signup'], why: 'Odd.' }],
+          },
+        },
+      ),
+    );
+    expect(clash).toContain('<template id="copy-fix-1"');
+    expect(clash).toContain('<template id="copy-case-1"');
+    expect(clash.match(/<template id="copy-(fix|case)-1"/g)).toHaveLength(2);
+    // Space on the cut prompt expands it, never opening the player instead.
+    expect(REPORT_SCRIPT).toContain(
+      "[role=slider],[role=button]')))return;e.preventDefault();go()",
+    );
   });
 
   it('lists what to fix most severe first, linking to the cases with their real status', () => {

@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-tai4kUe8sGAe7dAuy4cLIjfzxcoZWPYsW+XUSrqlT+0=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-g0S6B3lxnAz94e4mWRCICbx8RKD0xKOa7OCdAGvZDbw=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1153,7 +1153,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   if(stage&&P&&openB){
     stage.classList.add('closed');openB.hidden=false;if(closeB)closeB.hidden=false;
     const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
-    d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider]')))return;e.preventDefault();go()},true);
+    d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
@@ -1164,7 +1164,8 @@ d.addEventListener('DOMContentLoaded',()=>{
     cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
     sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
-  const filled=t=>{const base=location.href.split('#')[0],ps=t.split('{{report}}').join(base).split('{{url:');let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf('}}');let u=x.slice(0,i);try{u=new URL(u,base).href}catch(e){}o+=u+x.slice(i+2)}return o};
+  const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
+  const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
   const copied=(b,ok)=>{const l=b.querySelector('.cp-l'),was=b.dataset.label||l.textContent;b.dataset.label=was;if(ok){l.textContent='Copied';b.classList.add('copied');if(cpSaid)cpSaid.textContent='Copied';clearTimeout(cpT.get(b));cpT.set(b,setTimeout(()=>{l.textContent=was;b.classList.remove('copied');if(cpSaid)cpSaid.textContent=''},2000))}};
   const copyFor=b=>{const tp=d.getElementById(b.dataset.copy);if(!tp)return;const text=filled(tp.content.textContent||'');
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
@@ -1292,7 +1293,7 @@ d.addEventListener('DOMContentLoaded',()=>{
         </div>
         <template id="copy-all"
           ># a.dev
-Report: {{report}}
+Report: report
 
 ## A taken email gets an error
 
@@ -1303,9 +1304,9 @@ Steps to reproduce:
 3. Press `Enter`
 4. Expect the text “already registered” to appear
 Evidence:
-- step3-failed (A taken email gets an error) {{url:evidence/02/01-step3-failed.png}}
+- step3-failed (A taken email gets an error) url:evidence/02/01-step3-failed.png
 Raw error: taken: Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.
-Test: taken · Report: {{report}}</template
+Test: taken · Report: report</template
         >
         <div class="issue-list"><article class="issue" id="issue-taken">
             <h3 class="issue-title">1. A taken email gets an error</h3>
@@ -1361,14 +1362,14 @@ Test: taken · Report: {{report}}</template
       <button
         type="button"
         class="cp copy-agent"
-        data-copy="copy-issue-taken"
+        data-copy="copy-case-taken"
         aria-label="Copy issue 1 for agent"
       >
         <svg class="icon i-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg><svg class="icon i-done" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span class="cp-l">Copy for agent</span>
       </button>
       <span class="copy-hint">Steps, timestamps and report link included</span>
     </div>
-    <template id="copy-issue-taken">## A taken email gets an error
+    <template id="copy-case-taken">## A taken email gets an error
 
 Where: https://a.dev/
 Steps to reproduce:
@@ -1377,9 +1378,9 @@ Steps to reproduce:
 3. Press `Enter`
 4. Expect the text “already registered” to appear
 Evidence:
-- step3-failed (A taken email gets an error) {{url:evidence/02/01-step3-failed.png}}
+- step3-failed (A taken email gets an error) url:evidence/02/01-step3-failed.png
 Raw error: taken: Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.
-Test: taken · Report: {{report}}</template>
+Test: taken · Report: report</template>
           </article></div>
         <p class="sr" id="copy-said" aria-live="polite"></p>
       </section> <section class="block tests v4i" id="tests" aria-labelledby="tests-title">

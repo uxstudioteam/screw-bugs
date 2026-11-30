@@ -605,7 +605,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           const errors: Array<string> = [];
           page.on('pageerror', (e) => errors.push(e.message));
           await withoutGoogleFonts(page);
-          await page.goto(`file://${file}`);
+          // A token in the page's own address never reaches the copy.
+          await page.goto(`file://${file}?token=s3cr3t#t=1`);
           await page.locator('.copy-agent').click();
           await page
             .waitForFunction(
@@ -627,7 +628,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.copied).toMatch(/^## First\n/);
         expect(result.copied).toContain('Raw error: a: Step 2 (click): it broke.');
         expect(result.copied).toContain(`Report: file://${file}`);
-        expect(result.copied).not.toContain('{{');
+        expect(result.copied).not.toContain('s3cr3t');
+        expect(result.copied).not.toMatch(/[\uE000\uE001]/);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );

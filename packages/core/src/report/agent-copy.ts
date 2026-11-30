@@ -9,15 +9,25 @@ import { type CaseView, formatTimecode, stepParts } from './view.js';
  * (`scrubBundle`: what was typed into a secret field is hidden) and scrubbed again as text
  * (`scrubText`: secret-looking URL parameters and credentials), so it holds no secret the report's
  * code can tell apart. Two placeholders stay for the page's script, which alone knows where the
- * page is: `{{report}}` (the report's address) and `{{url:<path>}}` (a file of the run, made
- * absolute against the report's address).
+ * page is: the report's address, and a file of the run, made absolute against it. They are marked
+ * with two characters of Unicode's private use area (`MARK_OPEN`, `MARK_CLOSE`), which are taken
+ * out of every text from the run (`clean`), so nothing a page, a job or an agent wrote can be read
+ * as one: such text is copied as it is.
  */
 
+/** The marks around a placeholder: U+E000 and U+E001, never in the run's own text (`clean`). */
+export const MARK_OPEN = String.fromCharCode(0xe000);
+export const MARK_CLOSE = String.fromCharCode(0xe001);
+
 /** The report's address, filled in by the page's script. */
-export const REPORT_PLACEHOLDER = '{{report}}';
+export const REPORT_PLACEHOLDER = `${MARK_OPEN}report${MARK_CLOSE}`;
+
+/** Text from the run, without the placeholders' marks. */
+export const clean = (text: string): string =>
+  text.split(MARK_OPEN).join('').split(MARK_CLOSE).join('');
 
 /** A run file's address, made absolute by the page's script. */
-export const fileUrl = (path: string) => `{{url:${path}}}`;
+export const fileUrl = (path: string) => `${MARK_OPEN}url:${clean(path)}${MARK_CLOSE}`;
 
 /** A step as one plain line: values in curly quotes, code in backticks. */
 export const plainStep = (step: Step): string =>
@@ -52,15 +62,15 @@ export interface CopyIssue {
   readonly evidence: ReadonlyArray<CopyEvidence>;
 }
 
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+const oneLine = (text: string) => clean(text).replace(/\s+/g, ' ').trim();
 
 /** One issue as Markdown (see the module's comment). */
 export const issueMarkdown = (issue: CopyIssue): string => {
   const lines: Array<string> = [`## ${oneLine(issue.title)}`];
   if (issue.why?.trim()) lines.push(oneLine(issue.why));
-  lines.push('', `Where: ${issue.where}`);
+  lines.push('', `Where: ${clean(issue.where)}`);
   for (const view of issue.cases) {
-    const steps = view.steps.map((s) => plainStep(s.step)).filter((s) => s !== '');
+    const steps = view.steps.map((s) => clean(plainStep(s.step))).filter((s) => s !== '');
     if (steps.length === 0) continue;
     lines.push(
       issue.cases.length > 1
@@ -82,10 +92,10 @@ export const issueMarkdown = (issue: CopyIssue): string => {
       ),
     );
   const errors = issue.cases.flatMap((v) =>
-    v.entry.reason?.trim() ? [`${v.entry.id}: ${oneLine(v.entry.reason)}`] : [],
+    v.entry.reason?.trim() ? [`${clean(v.entry.id)}: ${oneLine(v.entry.reason)}`] : [],
   );
   if (errors.length > 0) lines.push(`Raw error: ${errors.join('; ')}`);
-  const tests = issue.cases.map((v) => v.entry.id);
+  const tests = issue.cases.map((v) => clean(v.entry.id));
   lines.push(
     `${tests.length > 0 ? `Test: ${tests.join(', ')} · ` : ''}Report: ${REPORT_PLACEHOLDER}`,
   );
