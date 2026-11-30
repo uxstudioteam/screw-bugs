@@ -16,12 +16,16 @@ import { html, icon, Markup, type Value } from './markup.js';
  * or the picker is up. The draft (the message and the picks, each saying which page it is on)
  * stays in the browser's `localStorage` under the run's job ID, where the browser allows, so it
  * follows the person between the report and the walkthrough; it is cleared when sent or with Clear.
- * Nothing is sent before Send, and only text; a local page sends neither its address nor its job
- * ID (nor a `Referer`; the browser's own `Origin` header, its scheme, host and port, it cannot
- * leave out of a cross-site post). Touch taps pick too: the picker swallows the pointer and mouse
- * events around the click, never `touchend`, which would stop the click. A page Cloud hosts with `RenderOptions.metadata` tells, for each pick, which case, step,
- * screenshot, issue or moment of the video it is (`metaAttributes`), and with `credentials` sends
- * its cookies too. The button shows only once the script runs (`FEEDBACK_JS`, part of `PLAYER_JS`).
+ * Nothing is sent before Send, and only text. A local page names neither its address, folder,
+ * host nor job ID: they are taken out of a pick's text, label and HTML, and an attribute that holds
+ * one never names a part in its selector. It sends no `Referer`; the browser's own `Origin` header
+ * (scheme, host and port) cannot be left out of a cross-site post. Touch taps pick too: the
+ * picker swallows the pointer and mouse events around the click, never `touchend`, which would
+ * stop the click. A send that ends either way reads the stored draft again, so another tab's
+ * edits made meanwhile stay. A page Cloud hosts with `RenderOptions.metadata` tells, for each
+ * pick, which case, step, screenshot, issue or moment of the video it is (`metaAttributes`), and
+ * with `credentials` sends its cookies too. The button shows only once the script runs
+ * (`FEEDBACK_JS`, part of `PLAYER_JS`).
  */
 
 /** The attribute every part of the Feedback UI carries: never picked, never outlined. */
@@ -211,7 +215,7 @@ export const FEEDBACK_JS = `const feedback=()=>{
     while(n&&n!==r){
       let part=n.tagName.toLowerCase();
       if(n!==el&&stable(n.id)){const s=['#'+CSS.escape(n.id)].concat(parts).join(' > ');if(unique(s,el))return s}
-      const named=['data-id','data-case','aria-label','name'].find(a=>{const v=n.getAttribute(a);return v!==null&&v!==''&&v.length<=80});
+      const named=['data-id','data-case','aria-label','name'].find(a=>{const v=n.getAttribute(a);return v!==null&&v!==''&&v.length<=80&&hide(v)===v});
       if(named)part+='['+named+'="'+CSS.escape(n.getAttribute(named))+'"]';
       const pa=n.parentElement;
       if(pa){const kin=[...pa.children].filter(c=>c.tagName===n.tagName);if(kin.length>1)part+=':nth-of-type('+(kin.indexOf(n)+1)+')'}
@@ -282,10 +286,10 @@ export const FEEDBACK_JS = `const feedback=()=>{
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
-      load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
+      sent.ok=true;load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();
     }catch(e){fail('Couldn'+String.fromCharCode(8217)+'t send it. Check your connection and try again.')}
-    finally{sending=false;show()}
+    finally{if(!sent.ok)load();sending=false;show()}
   };
   load();btn.hidden=false;show();
   btn.addEventListener('click',()=>{if(!root.hidden)return close();if(!done.hidden&&!sending){done.hidden=true;form.hidden=false}open()});
