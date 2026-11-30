@@ -26,8 +26,23 @@ export const REPORT_PLACEHOLDER = `${MARK_OPEN}report${MARK_CLOSE}`;
 export const clean = (text: string): string =>
   text.split(MARK_OPEN).join('').split(MARK_CLOSE).join('');
 
-/** A run file's address, made absolute by the page's script. */
-export const fileUrl = (path: string) => `${MARK_OPEN}url:${clean(path)}${MARK_CLOSE}`;
+/** A run file's address (scrubbed), made absolute by the page's script. */
+export const fileUrl = (path: string) => `${MARK_OPEN}url:${scrubText(clean(path))}${MARK_CLOSE}`;
+
+/**
+ * `text` with what is outside its placeholders scrubbed (`scrubText`), the placeholders kept as
+ * they are: a secret-looking parameter's value never runs on into a mark and takes it away.
+ */
+const scrubOutside = (text: string): string => {
+  const [head = '', ...rest] = text.split(MARK_OPEN);
+  return [
+    scrubText(head),
+    ...rest.map((piece) => {
+      const end = piece.indexOf(MARK_CLOSE);
+      return end < 0 ? scrubText(piece) : piece.slice(0, end + 1) + scrubText(piece.slice(end + 1));
+    }),
+  ].join(MARK_OPEN);
+};
 
 /** A step as one plain line: values in curly quotes, code in backticks. */
 export const plainStep = (step: Step): string =>
@@ -99,11 +114,11 @@ export const issueMarkdown = (issue: CopyIssue): string => {
   lines.push(
     `${tests.length > 0 ? `Test: ${tests.join(', ')} · ` : ''}Report: ${REPORT_PLACEHOLDER}`,
   );
-  return scrubText(lines.join('\n'));
+  return scrubOutside(lines.join('\n'));
 };
 
 /** Every issue at once: the report's title and address, then each issue in order. */
 export const allIssuesMarkdown = (heading: string, issues: ReadonlyArray<string>): string =>
-  scrubText(
+  scrubOutside(
     [`# ${oneLine(heading)}`, `Report: ${REPORT_PLACEHOLDER}`, '', issues.join('\n\n')].join('\n'),
   );

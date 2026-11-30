@@ -16,7 +16,13 @@ import {
   bugStill,
 } from '../packages/core/src/report/bug.js';
 import { REPORT_CSP, REPORT_SCRIPT } from '../packages/core/src/report/html.js';
-import { renderHtmlReport, renderPrSummary, renderWalkthrough } from '../src/report/index.js';
+import {
+  AssetBaseUrl,
+  renderHtmlReport,
+  renderPrSummary,
+  renderWalkthrough,
+} from '../src/report/index.js';
+import { Schema } from 'effect';
 import { base64, sha256 } from '../packages/core/src/report/sha256.js';
 import {
   CROP_NARROW,
@@ -998,6 +1004,19 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     const one = /<template id="copy-fix-1"\s*>([\s\S]*?)<\/template\s*>/.exec(marked)?.[1] ?? '';
     expect(one).toContain('## See {{url:settings}} and report');
     expect(one.split(MARK_OPEN).length).toBe(3);
+    // A hosted page's file addresses are scrubbed inside their marks, which always stay whole.
+    const hosted = renderHtmlReport(written, {
+      assetBaseUrl: Schema.decodeUnknownSync(AssetBaseUrl)(
+        'https://cdn.example/runs/%3Ftoken%3Dabc/',
+      ),
+      share: false,
+    });
+    const copy = /<template id="copy-fix-2"\s*>([\s\S]*?)<\/template\s*>/.exec(hosted)?.[1] ?? '';
+    expect(copy).not.toContain('abc');
+    expect(copy.split(MARK_OPEN).length).toBe(copy.split(MARK_CLOSE).length);
+    expect(copy).toMatch(
+      new RegExp(`${MARK_OPEN}url:https://cdn\\.example/[^${MARK_CLOSE}]*${MARK_CLOSE}`),
+    );
   });
 
   it("keeps a fix's copy and a failed case's apart, whatever the case is called", () => {
