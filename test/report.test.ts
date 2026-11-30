@@ -547,7 +547,11 @@ describe('HTML report', () => {
     // player to open, never on a run with no video.
     expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
-      '.rp:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+      '.rp:not(.sum-up):has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+    );
+    // Scrolling up brings it back; scrolling down sends it away again.
+    expect(REPORT_SCRIPT).toContain(
+      "if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');",
     );
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');
