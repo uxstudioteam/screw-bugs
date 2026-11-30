@@ -340,7 +340,8 @@ All code must:
   nor for a click or a key that loads a page. "Skip inactive" never skips that time
   (`idleStretches`).
 - `walkthrough.html` (the video with its steps as a clickable script; checks are left out, and a case a check
-  decided says why under its title) is written with
+  decided says why under its title; "Check out the report" floats at its bottom right, as "Watch
+  the walkthrough" does on the report, `float.ts`) is written with
   `report.html`, by whoever writes that (the run, `report`, `findings` / `submit_findings`), just
   before it; the report links it only when it was written. `screw-bugs walkthrough` writes only
   the walkthrough, never the report, and only for a run that may have its own `report.html`. Never

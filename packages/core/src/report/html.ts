@@ -34,6 +34,7 @@ import {
   toggleButton,
   videoFixPrompt,
 } from './player.js';
+import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
 import { renderLivePage } from './live.js';
 import { githubMark, slackLogo } from './logos.js';
 import { topBar } from './menu-bar.js';
@@ -114,7 +115,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * loading its first frames is at 0:00.
  * On a wide window the run summary card steps aside while the player is open, and comes back while
  * the reader scrolls up (`sum-up` on the page; not for the page's own scroll to the player as it
- * opens, nor for fullscreen's, which leaves the card as it was), going again as they scroll down.
+ * opens, nor for fullscreen's, which leaves the card as it was; the browser's own fullscreen scrolls
+ * before it says it entered, so its scrolls count for nothing either), going again as they scroll
+ * down.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
@@ -229,9 +232,8 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(fs||Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
-  const fl=d.querySelector('.wt-float');
-  if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
+  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(fs||d.fullscreenElement||Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
+  ${FLOAT_JS}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;
@@ -290,8 +292,9 @@ export const reportCsp = (assetOrigin?: string): string =>
   contentPolicy(cspHash(REPORT_SCRIPT), assetOrigin);
 
 const reportStyles = /* css */ `
-/* One centred column holds the report (549 px wide on a desktop); only the open player is wider. */
-.rp { padding-bottom: 96px; }
+/* One centred column holds the report (549 px wide on a desktop); only the open player is wider.
+   The floating card's name is semibold here, as the evidence's captions are. */
+.rp { padding-bottom: 96px; --float-label: 600 12px/16px var(--sans); }
 .rp-main { padding: 28px 32px 0; }
 .rp-col { max-width: 549px; margin: 0 auto; }
 /* The summary: the run's title, how long it ran and on what device, then the verdict. */
@@ -440,31 +443,6 @@ const reportStyles = /* css */ `
 .video-notes { margin: 12px 0 0; padding: 0; list-style: none; font: var(--t-control); color: var(--muted); }
 .video-notes li { margin: 4px 0; overflow-wrap: anywhere; }
 
-/* The walkthrough, floating at the bottom right: its first frame in a small window, a play button
-   and its name. It stays while the player is open; on a phone it slides away as the page scrolls
-   down (the page's script). */
-.wt-float { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: grid; justify-items: center; gap: 10px; width: 211px; padding: 12px; border: 1px solid var(--float-border); border-radius: 14px; background: var(--float-bg); box-shadow: var(--float-shadow); color: var(--ink); text-decoration: none; transition: transform .3s var(--ease-out), opacity .2s ease; }
-.wt-float.away { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
-/* Its entrance, a moment after the page shows: it rises into place from below as it fades in,
-   settling with a strong ease-out, then its play button springs in. Filled backwards only, so
-   once in, sliding away and back is its transition's again. None where the reader prefers less
-   motion (the shared styles turn animations off). */
-.wt-float { animation: wt-in .7s var(--ease-out) .6s backwards; }
-.wt-f-play { animation: wt-pop .5s cubic-bezier(.34, 1.56, .64, 1) 1.05s backwards; }
-@keyframes wt-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }
-@keyframes wt-pop { from { opacity: 0; transform: scale(.4); } }
-.wt-f-win { display: block; width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--subtle); }
-.wt-f-bar { display: flex; align-items: center; gap: 3px; height: 12px; padding: 0 6px; }
-.wt-f-bar i { width: 4px; height: 4px; border-radius: 50%; background: #ff5f57; }
-.wt-f-bar i:nth-child(2) { background: #febc2e; }
-.wt-f-bar i:nth-child(3) { background: #28c840; }
-.wt-f-screen { position: relative; display: block; aspect-ratio: 187 / 117; background: var(--video); }
-.wt-f-screen img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.wt-f-play { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 6px 24px rgba(0, 0, 0, .35); transition: background-color .15s ease; }
-.wt-f-play svg { width: 26px; height: 26px; margin-left: 4px; }
-.wt-float:hover .wt-f-play { background: rgba(0, 0, 0, .78); }
-.wt-f-label { font: 600 12px/16px var(--sans); }
-.wt-f-label .narrow { display: none; }
 
 .by { margin: 6px 0 0; font: var(--t-mono); color: var(--header); }
 /* The column's sections, Issues and Tests, 48 px apart. */
@@ -735,13 +713,6 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
   .after { padding-inline: 0; }
-  .wt-float { right: 16px; bottom: 16px; gap: 6px; width: 124px; padding: 8px; border-radius: 12px; }
-  .wt-f-bar { height: 8px; padding: 0 4px; gap: 2px; }
-  .wt-f-bar i { width: 3px; height: 3px; }
-  .wt-f-play { width: 32px; height: 32px; margin: -16px 0 0 -16px; }
-  .wt-f-play svg { width: 14px; height: 14px; margin-left: 2px; }
-  .wt-f-label .wide { display: none; }
-  .wt-f-label .narrow { display: inline; }
   /* The controls on one row, at the phone design's sizes. */
   .rp .line2 { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
   .rp .play, .rp .full, .rp .link, .rp .rp-close { width: 32px; height: 32px; }
@@ -765,7 +736,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 /* Fullscreen (see the shared \`.fs\` styles) is the player alone: the rest of the column, the
    cases, the case playing now, the video notes, the collapse button and the floating walkthrough
    stay out, the caption under the video saying the step playing now. */
-.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close, .wt-float) { display: none !important; }
+.rp:is(:fullscreen, .focus) :is(.rp-col > :not(.rp-stage), .rp-right, .nowplaying, .video-notes, .rp-watch, .rp-close) { display: none !important; }
 .rp:is(:fullscreen, .focus) .rp-col { max-width: none; }
 .rp:is(:fullscreen, .focus) .rp-stage { display: block; width: auto; margin: 0; }
 /* The open player's caps (80% of the view, or room for the list) are not fullscreen's. */
@@ -1661,28 +1632,17 @@ const stageBlock = (
   </section>`;
 
 /**
- * The walkthrough, floating at the bottom right: the first screenshot the run took of the page's
- * view, in a small window, a play button and its name. It opens the walkthrough, as the top bar's
- * link does. A screenshot, not the video: the page loads one video at a time (see the README).
+ * The walkthrough, floating at the bottom right (`floatCard`): the run's first screenshot of the
+ * page's view, a play button and its name. It opens the walkthrough, as the top bar's link does.
  */
-const walkthroughFloat = (href: string, views: ReadonlyArray<CaseView>, assets: Assets) => {
-  const shots = views.flatMap((view) => caseShots(view));
-  const first = shots.find((s) => s.shot.shot?.fullPage !== true) ?? shots[0];
-  const file = first === undefined ? undefined : safeRelative(first.shot.path);
-  return html`<a class="wt-float" href="${href}" aria-label="Watch the walkthrough">
-    <span class="wt-f-win" aria-hidden="true"
-      ><span class="wt-f-bar"><i></i><i></i><i></i></span
-      ><span class="wt-f-screen"
-        >${file === undefined ? '' : html`<img src="${assets.url(file)}" alt="" loading="lazy" />`}<span
-          class="wt-f-play"
-          >${icon('play', { size: 26, filled: true })}</span
-        ></span
-      ></span
-    ><span class="wt-f-label" aria-hidden="true"
-      ><span class="wide">Watch the walkthrough</span><span class="narrow">Walkthrough</span></span
-    >
-  </a>`;
-};
+const walkthroughFloat = (href: string, views: ReadonlyArray<CaseView>, assets: Assets) =>
+  floatCard({
+    href,
+    label: 'Watch the walkthrough',
+    short: 'Walkthrough',
+    icon: 'play',
+    image: firstShot(views, assets),
+  });
 
 const videoSummary = (bundle: ReportBundle, assets: Assets) => {
   const sessions = bundle.ledger.sessions ?? [];
@@ -1859,7 +1819,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles + fullscreenStyles)}
+          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles)}
         </style>
       </head>
       <body>
