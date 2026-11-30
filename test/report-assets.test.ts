@@ -523,6 +523,7 @@ describe('the Feedback button', () => {
 
 describe('ReportFeedback', () => {
   const target = {
+    page: 'report',
     selector: 'article.case[data-id="note"]',
     tag: 'article',
     text: 'Adding a note Passed',
