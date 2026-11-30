@@ -22,7 +22,8 @@ import { html, icon, Markup, type Value } from './markup.js';
  * (scheme, host and port) cannot be left out of a cross-site post. Touch taps pick too: the
  * picker swallows the pointer and mouse events around the click, never `touchend`, which would
  * stop the click. A send that ends either way reads the stored draft again, so another tab's
- * edits made meanwhile stay. A page Cloud hosts with `RenderOptions.metadata` tells, for each
+ * edits made meanwhile stay, unless this tab's own draft could not be stored (storage full or
+ * blocked), which it then keeps. A page Cloud hosts with `RenderOptions.metadata` tells, for each
  * pick, which case, step, screenshot, issue or moment of the video it is (`metaAttributes`), and
  * with `credentials` sends its cookies too. The button shows only once the script runs
  * (`FEEDBACK_JS`, part of `PLAYER_JS`).
@@ -205,7 +206,8 @@ export const FEEDBACK_JS = `const feedback=()=>{
   const ours=e=>e instanceof Element&&!!e.closest('[data-fb-ui]');
   let picks=[],picking=false,sending=false,hover=null,focus=null,fr=0;
   const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');msg.value=v&&typeof v.m==='string'?v.m:'';picks=v&&Array.isArray(v.p)?v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string'&&(p.k==='report'||p.k==='walkthrough')).slice(0,MAX):[]}catch(e){}};
-  const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}))}catch(e){}};
+  let synced=true;
+  const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}));synced=true}catch(e){synced=false}};
   const elOf=p=>{if(p.k!==kind)return null;try{return d.querySelector(p.t.selector)}catch(e){return null}};
   const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id)&&hide(id)===id;
   const unique=(s,el)=>{try{const f=d.querySelectorAll(s);return f.length===1&&f[0]===el}catch(e){return false}};
@@ -286,10 +288,10 @@ export const FEEDBACK_JS = `const feedback=()=>{
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
-      sent.ok=true;load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
+      sent.ok=true;if(synced)load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();
     }catch(e){fail('Couldn'+String.fromCharCode(8217)+'t send it. Check your connection and try again.')}
-    finally{if(!sent.ok)load();sending=false;show()}
+    finally{if(!sent.ok&&synced)load();sending=false;show()}
   };
   load();btn.hidden=false;show();
   btn.addEventListener('click',()=>{if(!root.hidden)return close();if(!done.hidden&&!sending){done.hidden=true;form.hidden=false}open()});

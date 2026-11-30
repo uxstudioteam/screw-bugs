@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-X/uoEIh/yCnsDABfinxhyUgMfSGThsj7wnZpngCsSD8=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-vRJGsGduRi6QAHEUh1JY7abM5WNV2MtDiAMMPDYGLcw=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1010,7 +1010,8 @@ const feedback=()=>{
   const ours=e=>e instanceof Element&&!!e.closest('[data-fb-ui]');
   let picks=[],picking=false,sending=false,hover=null,focus=null,fr=0;
   const load=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||'null');msg.value=v&&typeof v.m==='string'?v.m:'';picks=v&&Array.isArray(v.p)?v.p.filter(p=>p&&p.t&&typeof p.t.selector==='string'&&typeof p.id==='string'&&(p.k==='report'||p.k==='walkthrough')).slice(0,MAX):[]}catch(e){}};
-  const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}))}catch(e){}};
+  let synced=true;
+  const save=()=>{try{if(msg.value===''&&picks.length===0)localStorage.removeItem(KEY);else localStorage.setItem(KEY,JSON.stringify({m:msg.value,p:picks}));synced=true}catch(e){synced=false}};
   const elOf=p=>{if(p.k!==kind)return null;try{return d.querySelector(p.t.selector)}catch(e){return null}};
   const stable=id=>id!==''&&id.indexOf(':')<0&&!/[0-9]{6,}/.test(id)&&hide(id)===id;
   const unique=(s,el)=>{try{const f=d.querySelectorAll(s);return f.length===1&&f[0]===el}catch(e){return false}};
@@ -1091,10 +1092,10 @@ const feedback=()=>{
     try{
       const res=await fetch(ds.origin+ds.path,{method:'POST',mode:'cors',referrerPolicy:'no-referrer',credentials:ds.credentials!==undefined?'include':'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
       if(!res.ok){let m='';try{const j=await res.json();if(j&&typeof j.message==='string')m=j.message}catch(e){}fail(sq(m,300)||'Screw Bugs Cloud didn'+String.fromCharCode(8217)+'t take it ('+res.status+'). Try again later.');return}
-      sent.ok=true;load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
+      sent.ok=true;if(synced)load();if(msg.value===sent.m)msg.value='';picks=picks.filter(p=>sent.ids.indexOf(p.id)<0);save();
       form.hidden=true;done.hidden=false;q('.fb-ok').focus();
     }catch(e){fail('Couldn'+String.fromCharCode(8217)+'t send it. Check your connection and try again.')}
-    finally{if(!sent.ok)load();sending=false;show()}
+    finally{if(!sent.ok&&synced)load();sending=false;show()}
   };
   load();btn.hidden=false;show();
   btn.addEventListener('click',()=>{if(!root.hidden)return close();if(!done.hidden&&!sending){done.hidden=true;form.hidden=false}open()});
