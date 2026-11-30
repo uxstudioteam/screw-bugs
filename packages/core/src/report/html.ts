@@ -114,7 +114,7 @@ import { renderWalkthrough } from './walkthrough.js';
  * loading its first frames is at 0:00.
  * On a wide window the run summary card steps aside while the player is open, and comes back while
  * the reader scrolls up (`sum-up` on the page; not for the page's own scroll to the player as it
- * opens), going again as they scroll down.
+ * opens, nor for fullscreen's, which leaves the card as it was), going again as they scroll down.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
@@ -189,7 +189,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const close=()=>{if(!isOpen()||!openB)return;if(fs){const f=d.querySelector('#rp-controls .full');if(f)f.click()}if(P)P.v.pause();stage.classList.add('closed');openB.focus({preventScroll:true});const y=stage.getBoundingClientRect().top,b=topEdge();if(y<b)scrollTo({top:Math.max(0,y+scrollY-b-24),behavior:'auto'})};
   if(d.getElementById('rp-video'))P=player('rp',{
     broken:()=>{paintNow();ov.fx(0,null);if(stage)stage.classList.remove('closed')},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
-    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}},
+    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur,up:rp.classList.contains('sum-up')}}else{const was=fs;fs=null;rp.classList.toggle('sum-up',was.up);upHold=Date.now()+900;if(cur&&cur!==was.c)toCard(cur)}},
     tick:t=>{
       let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;if(hold!==null){if(Math.abs(t-hold)>0.05&&Date.now()-holdAt<2000)return;hold=null}const s=P.cur();
@@ -229,7 +229,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
+  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(fs||Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
   const fl=d.querySelector('.wt-float');
   if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});

@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-XfS2FU1eAyEeK7+FOfE1E7cph7IYK5Rtd6EVFagvuUQ=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-MTvlOpz3HG267Aa7aHiW7bimu3RarQSpyMHXtlfhHSc=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1139,7 +1139,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const close=()=>{if(!isOpen()||!openB)return;if(fs){const f=d.querySelector('#rp-controls .full');if(f)f.click()}if(P)P.v.pause();stage.classList.add('closed');openB.focus({preventScroll:true});const y=stage.getBoundingClientRect().top,b=topEdge();if(y<b)scrollTo({top:Math.max(0,y+scrollY-b-24),behavior:'auto'})};
   if(d.getElementById('rp-video'))P=player('rp',{
     broken:()=>{paintNow();ov.fx(0,null);if(stage)stage.classList.remove('closed')},fine:paintNow,full:d.querySelector('.rp'),inPage:()=>matchMedia('(min-width: 901px)').matches,
-    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur}}else{const was=fs;fs=null;if(cur&&cur!==was.c)toCard(cur)}},
+    mode:f=>{if(!f===!fs)return;if(f){fs={c:cur,up:rp.classList.contains('sum-up')}}else{const was=fs;fs=null;rp.classList.toggle('sum-up',was.up);upHold=Date.now()+900;if(cur&&cur!==was.c)toCard(cur)}},
     tick:t=>{
       let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;if(hold!==null){if(Math.abs(t-hold)>0.05&&Date.now()-holdAt<2000)return;hold=null}const s=P.cur();
@@ -1179,7 +1179,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
+  {let sy=scrollY;addEventListener('scroll',()=>{const y=scrollY;if(fs||Date.now()<upHold){sy=y;return}if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');if(Math.abs(y-sy)>8)sy=y},{passive:true})}
   const fl=d.querySelector('.wt-float');
   if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});

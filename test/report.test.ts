@@ -553,6 +553,11 @@ describe('HTML report', () => {
     expect(REPORT_SCRIPT).toContain(
       "if(y<sy-8)rp.classList.add('sum-up');else if(y>sy+8)rp.classList.remove('sum-up');",
     );
+    // Fullscreen's own scrolls leave it as it was.
+    expect(REPORT_SCRIPT).toContain('if(fs||Date.now()<upHold){sy=y;return}');
+    expect(REPORT_SCRIPT).toContain(
+      "fs=null;rp.classList.toggle('sum-up',was.up);upHold=Date.now()+900;",
+    );
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');
     // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.
