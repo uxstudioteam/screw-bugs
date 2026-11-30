@@ -101,6 +101,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const refit=()=>{if(!fr)fr=requestAnimationFrame(fit)};
   fit();addEventListener('resize',refit);addEventListener('load',refit);addEventListener('scroll',refit,{passive:true});d.addEventListener('fullscreenchange',refit);
   if(window.ResizeObserver)new ResizeObserver(refit).observe(d.body);
+  ${FLOAT_JS}
   const v=d.getElementById('wt-video');if(!v)return;
   const w=d.querySelector('.wt'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),cap=d.getElementById('wt-cap');
   const say=a=>caption(cap,a&&a.querySelector('.wt-text'));
@@ -122,7 +123,6 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;say(a);if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');anchor(a)}}
     const g=geo();draw(t,g);fx(t,g);
   };
-  ${FLOAT_JS}
   P=player('wt',{tick,full:w,expand:true,inPage:()=>matchMedia('(min-width: 901px)').matches,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});

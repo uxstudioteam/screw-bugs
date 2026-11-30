@@ -658,6 +658,10 @@ describe('HTML report', () => {
       '.float { animation: float-in .7s var(--ease-out) .6s backwards; }',
     );
     expect(WALKTHROUGH_SCRIPT).toContain("fl.classList.add('away')");
+    // Also on a walkthrough with no video, whose script stops early.
+    expect(WALKTHROUGH_SCRIPT.indexOf("fl.classList.add('away')")).toBeLessThan(
+      WALKTHROUGH_SCRIPT.indexOf("const v=d.getElementById('wt-video');if(!v)return;"),
+    );
   });
 
   it('computes SHA-256 like node:crypto', () => {
