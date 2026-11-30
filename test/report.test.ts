@@ -1105,7 +1105,9 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     const taken = section('taken');
     // One player for the page, at the first case; each case knows its place on the video.
     expect(page.match(/<video/g)).toHaveLength(1);
-    expect(page).toContain('src="video/session-1.webm#t=0"');
+    // Paused at the case's start, it shows the page its goto had loaded by 0.9 s, not the blank
+    // one before; playing starts at the case's start.
+    expect(page).toMatch(/data-start="0"\s+src="video\/session-1.webm#t=0.9"/);
     expect(taken).toMatch(/data-s="1"\s+data-t0="5"\s+data-t1="12"/);
     // A key moment and every step: a link to the video at that time; the script seeks in place.
     expect(taken).toMatch(
@@ -1472,7 +1474,7 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     for (const count of ['1 passed', '1 failed', '1 not verified'])
       expect(plain).toContain(`</span>${count}</span>`);
     expect(plain).toContain('The agent has not submitted a write-up for this run.');
-    expect(plain).toContain('src="video/session-1.webm#t=0"');
+    expect(plain).toMatch(/data-start="0"\s+src="video\/session-1.webm#t=0.9"/);
   });
 
   it('says when the video is missing or incomplete, and keeps every status', () => {

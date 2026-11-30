@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-8NZV1fIKei/TRfRYdGEbs8czeY+kY9DrZTiHK3c9j50=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-/haBCmGfGkxs9X0wa3YzlC6MT17T3AYOZa4N2WFrgjA=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1004,8 +1004,11 @@ const player=(p,o)=>{
   const srcs=new Map([...fig.querySelectorAll('[data-session-src]')].map(e=>[e.dataset.session,e.dataset.sessionSrc]));
   const order=[...srcs.keys()];
   const urls=[...fig.querySelectorAll('[data-url]')].map(e=>({s:e.dataset.s,t:Number(e.dataset.at),u:e.dataset.url}));
+  const shows=(s,t)=>{const f=urls.find(x=>x.s===s);return f&&f.t>t+0.02?f.t:t};
   const rls=[...fig.querySelectorAll('[data-reload]')].map(e=>({s:e.dataset.reload,f:Number(e.dataset.from),t:Number(e.dataset.to)}));
-  const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
+  const dead=new Set(),errs=new Map(),empty=d.getElementById(p+'-none');let pre=null,shown=0,cur=v.dataset.session,down=null,held=false,ask=0,auto=false,rate=1,raf=0,drag=false;
+  if(v.dataset.start!==undefined)pre=Number(v.dataset.start);
+  const T=()=>pre===null?v.currentTime:pre;
   const play=c.querySelector('.play'),now=c.querySelector('.now'),total=c.querySelector('.total'),bar=c.querySelector('.scrub'),head=c.querySelector('.head'),tracks=[...c.querySelectorAll('.track')];
   v.removeAttribute('controls');c.hidden=false;
   const big=d.getElementById(p+'-start');
@@ -1013,15 +1016,15 @@ const player=(p,o)=>{
   const track=()=>tracks.find(t=>t.dataset.s===cur);
   const len=()=>{const t=track(),n=t?Number(t.dataset.total):0;return n>0?n:(isFinite(v.duration)?v.duration:0)};
   const paint=()=>{
-    const L=len(),t=v.currentTime,f=L?Math.min(1,t/L):0,k=track();
+    const L=len(),t=T(),f=L?Math.min(1,t/L):0,k=track(),w=v.currentTime;
     tracks.forEach(x=>{x.hidden=x!==k});head.style.left=(f*100)+'%';
     const done=k&&k.querySelector('.done');if(done)done.style.width=(f*100)+'%';
     now.textContent=clock(t);total.textContent=clock(L);
     bar.setAttribute('aria-valuemax',String(Math.round(L)));bar.setAttribute('aria-valuenow',String(Math.round(t)));bar.setAttribute('aria-valuetext',clock(t)+' of '+clock(L));
     play.classList.toggle('playing',!v.paused);play.setAttribute('aria-label',v.paused?'Play':'Pause');
-    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=t+0.02)u=x.u}url.textContent=bare(u);const box=url.parentElement;box.title=u;box.classList.toggle('reloading',down===null&&rls.some(x=>x.s===cur&&t>=x.f&&t<x.t));box.classList.toggle('still',v.paused)}
+    if(url){let u='';if(down!=='')for(const x of urls){if(x.s===cur&&x.t<=w+0.02)u=x.u}url.textContent=bare(u);const box=url.parentElement;box.title=u;box.classList.toggle('reloading',down===null&&rls.some(x=>x.s===cur&&w>=x.f&&w<x.t));box.classList.toggle('still',v.paused)}
   };
-  const update=()=>{paint();if(o.tick)o.tick(v.currentTime)};
+  const update=()=>{paint();if(o.tick)o.tick(T())};
   const frame=()=>{update();raf=v.paused?0:requestAnimationFrame(frame)};
   const show=s=>{if(down===null)held=!v.paused;down=s;v.pause();fig.classList.add('broken');c.hidden=true;if(empty)empty.hidden=true;if(note){++shown;note.hidden=false;const a=note.querySelector('a');if(a){a.href=srcs.get(s);a.textContent=srcs.get(s)}const ft=note.querySelector('.fix-text'),fd=note.querySelector('.fix-done');if(ft){ft.hidden=true;ft.value=''}if(fd)fd.textContent=''}if(o.broken)o.broken()};
   const fine=()=>{if(down===null)return;down=null;fig.classList.remove('broken');c.hidden=false;if(note)note.hidden=true;if(empty)empty.hidden=true;if(o.fine)o.fine()};
@@ -1031,10 +1034,11 @@ const player=(p,o)=>{
   const load=(s,t,go,a)=>{
     const my=++ask;auto=!!a;if(dead.has(s))return show(s);
     if(s!==cur||!v.currentSrc||v.error){cur=s;v.dataset.session=s;v.src=srcs.get(s);v.load()}
-    const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;v.currentTime=t;update();if(go)v.play().catch(()=>{})};
+    const done=()=>{if(my!==ask)return;auto=false;fine();v.playbackRate=rate;const w=go?t:shows(s,t);pre=w>t?t:null;v.currentTime=w;update();if(go)v.play().catch(()=>{})};
     if(v.readyState>0)done();else v.addEventListener('loadedmetadata',done,{once:true});
   };
   const bad=()=>{const e=v.error;if(!e)return;dead.add(cur);errs.set(cur,'error code '+e.code+(e.message?': '+e.message:''));if(down==='')return;const n=auto?next(cur):undefined;if(n!==undefined)return load(n,0,true,true);auto=false;show(cur)};
+  v.addEventListener('play',()=>{if(pre===null)return;const t=pre;pre=null;v.currentTime=t});
   ['timeupdate','seeked','loadedmetadata','pause','play','durationchange'].forEach(n=>v.addEventListener(n,update));
   v.addEventListener('play',()=>{if(!raf)raf=requestAnimationFrame(frame)});
   addEventListener('resize',update);
@@ -1052,13 +1056,13 @@ const player=(p,o)=>{
   play.addEventListener('click',()=>{if(v.paused)v.play().catch(()=>{});else v.pause()});
   v.addEventListener('click',()=>{if(down!==null)return;if(grow())v.play().catch(()=>{});else play.click()});
   c.querySelectorAll('[data-rate]').forEach(b=>b.addEventListener('click',()=>{rate=Number(b.dataset.rate);v.playbackRate=rate;v.defaultPlaybackRate=rate;c.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
-  const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);v.currentTime=t;if(o.seek)o.seek(t);update()};
+  const seek=t=>{const L=len();t=Math.max(0,L?Math.min(L,t):t);pre=null;v.currentTime=t;if(o.seek)o.seek(t);update()};
   const at=e=>{const b=bar.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))*len()};
   bar.addEventListener('pointerdown',e=>{if(e.button>0||down!==null)return;drag=true;bar.setPointerCapture(e.pointerId);seek(at(e))});
   bar.addEventListener('pointermove',e=>{if(drag)seek(at(e))});
   ['pointerup','pointercancel'].forEach(n=>bar.addEventListener(n,()=>{drag=false}));
   bar.addEventListener('keydown',e=>{
-    const k=e.key,t=v.currentTime,by={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}[k];
+    const k=e.key,t=T(),by={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10}[k];
     const to=by!==undefined?t+by:k==='Home'?0:k==='End'?len():null;if(to===null)return;e.preventDefault();seek(to);
   });
   const full=c.querySelector('.full'),screen=o.full||fig.querySelector('.screen');
@@ -1077,7 +1081,7 @@ const player=(p,o)=>{
   addEventListener('hashchange',jump);
   const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
   if(lk)lk.addEventListener('click',()=>{
-    const t=v.currentTime,h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
+    const t=T(),h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
     try{history.replaceState(history.state,'','#'+h)}catch(x){}
     const hn=location.hostname,here=location.protocol==='file:'||hn==='localhost'||hn==='[::1]'||hn.startsWith('127.'),cloud=!!d.querySelector('a.share-btn:not([hidden])');
     const warn=lk.hasAttribute('data-local')?(here?' It opens only on this computer.':' It opens only on devices that reach '+location.host+', while its report server runs.')+(cloud?' To share it with others, use Share to put the run on Screw Bugs Cloud.':''):'';

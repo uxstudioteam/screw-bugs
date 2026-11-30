@@ -180,7 +180,8 @@ describe('asset base URL', () => {
     // Files by relative path, as before.
     expect(plain.report).toContain('src="evidence/02/04-step2-failed.png"');
     expect(plain.report).toContain('href="ledger.json"');
-    expect(plain.walkthrough).toContain('src="video/session-1.webm#t=0"');
+    // Paused, the player shows where the first page had loaded; it plays from 0.
+    expect(plain.walkthrough).toMatch(/data-start="0"\s+src="video\/session-1.webm#t=1.5"/);
     // The findings link, on the same line as the other raw files, as before.
     expect(plain.report).toContain(
       'href="evidence.json">evidence.json</a> · <a class="file" href="findings.json">findings.json</a>',
@@ -217,10 +218,12 @@ describe('asset base URL', () => {
       new RegExp(`<button\\s+type="button"\\s+class="stack[^"]*"[^]*?src="${BASE}evidence/02/`),
     );
     // The videos, timecodes with their fragment, and the session list.
-    expect(report).toContain(`src="${BASE}video/session-1.webm#t=0.1"`);
+    expect(report).toContain(`data-start="0.1"\n          src="${BASE}video/session-1.webm#t=1.5"`);
     expect(report).toContain(`data-session-src="${BASE}video/session-1.webm"`);
     expect(report).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
-    expect(walkthrough).toContain(`src="${BASE}video/session-1.webm#t=0"`);
+    expect(walkthrough).toContain(
+      `data-start="0"\n          src="${BASE}video/session-1.webm#t=1.5"`,
+    );
     expect(walkthrough).toContain(`href="${BASE}video/session-2.webm#t=0.9"`);
     // The pages link each other relatively: the host serves them side by side.
     expect(report).toMatch(/<a\s+class="page"\s+href="walkthrough.html"/);

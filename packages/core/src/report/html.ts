@@ -71,6 +71,7 @@ import {
   statusLabel,
   stepParts,
   uploadNotes,
+  previewMs,
   urlAt,
   urlTimeline,
   verdictOf,
@@ -1400,7 +1401,7 @@ const playerBlock = (
       first,
       startMs,
       urls,
-      initialUrl: urlAt(urls, first.number, startMs),
+      initialUrl: urlAt(urls, first.number, previewMs(urls, first.number, startMs)),
       reloads: reloads(bundle, views),
       none: html`<strong>This case has no video</strong>, so it cannot be played. Its result and
         screenshots are in its card.`,

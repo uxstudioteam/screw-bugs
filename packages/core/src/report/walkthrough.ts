@@ -57,6 +57,7 @@ import {
   stepParts,
   type StepView,
   statusLabel,
+  previewMs,
   urlAt,
   urlTimeline,
 } from './view.js';
@@ -490,7 +491,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
           first,
           startMs: 0,
           urls,
-          initialUrl: urlAt(urls, first.number, 0),
+          initialUrl: urlAt(urls, first.number, previewMs(urls, first.number, 0)),
           reloads: reloads(bundle, views),
           overlay,
           below: caption,
