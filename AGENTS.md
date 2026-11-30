@@ -302,8 +302,9 @@ All code must:
   title and its run summary card (its length and device as pills, the verdict as its Summary, the
   request it was started with as its Prompt, in italics: its `trigger`'s prompt, for an older run
   its `instructions`, left out when it has neither; and a link to where the request came from, its
-  `trigger`'s URL, when it has one), beside the column on a wide window and under the title, its
-  prompt on one line until tapped, on a narrower one; then Issues (every fix of the findings, most
+  `trigger`'s URL, when it has one), beside the column on a wide window (sticking under the top
+  bar while the title, Issues and Tests scroll by, and hidden while the report's player is open)
+  and under the title, its prompt on one line until tapped, on a narrower one; then Issues (every fix of the findings, most
   severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
