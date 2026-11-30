@@ -33,6 +33,7 @@ import {
 import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
+import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
 import { fullscreenStyles, styles } from './styles.js';
 import { cursorToggle, overlayMarkup, stepData } from './overlay.js';
 
@@ -121,6 +122,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(a!==on){if(on){on.classList.remove('on');on.removeAttribute('aria-current');on.closest('.wt-case').classList.remove('on')}on=a;say(a);if(a){a.classList.add('on');a.setAttribute('aria-current','step');a.closest('.wt-case').classList.add('on');anchor(a)}}
     const g=geo();draw(t,g);fx(t,g);
   };
+  ${FLOAT_JS}
   P=player('wt',{tick,full:w,expand:true,inPage:()=>matchMedia('(min-width: 901px)').matches,broken:()=>{hide();fx(0,null);w.classList.remove('live')},fine:()=>{w.classList.add('live')}});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   if(expB)expB.addEventListener('click',()=>{const x=w.classList.toggle('expanded');expB.setAttribute('aria-expanded',String(x));expB.querySelector('span').textContent=x?'Collapse':'Expand';P.update();if(on)anchor(on)});
@@ -529,7 +531,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
         ${favicon} ${webFonts}
         <title>${`Walkthrough · screw-bugs ${bundle.jobId}`}</title>
         <style>
-          ${new Markup(styles + walkthroughStyles + fullscreenStyles)}
+          ${new Markup(styles + walkthroughStyles + floatStyles + fullscreenStyles)}
         </style>
       </head>
       <body>
@@ -572,6 +574,13 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
             </section>
             ${problemsBlock(views, sessions)}
           </main>
+          ${floatCard({
+            href: report,
+            label: 'Check out the report',
+            short: 'Report',
+            icon: 'file-text',
+            image: firstShot(views, assets),
+          })}
         </div>
       </body>
     </html> `;

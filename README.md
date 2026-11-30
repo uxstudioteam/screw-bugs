@@ -984,7 +984,8 @@ reports](#viewing-reports)).
 
 ### Walkthrough
 
-With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. The
+With `report.html`, the run writes `walkthrough.html`: a page to click through what the run did. A
+"Check out the report" card floats at its bottom right, as the walkthrough's does on the report. The
 video in a browser window (a phone, for a run on a phone, with the script beside it on a wide
 screen) with the page's address at each moment, controls under it (speed, "Skip inactive" to jump
 over stretches where nothing happened, the cursor overlay, fullscreen), and below it the script: every
