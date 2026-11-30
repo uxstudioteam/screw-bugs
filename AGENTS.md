@@ -187,6 +187,18 @@ All code must:
   screenshot's exact size and smaller, and the share holds it as `<name>.webp` (`renameFiles`).
   The upload never depends on the page: whatever it has not handed back by `ENCODE_FIRST_WAIT`,
   `ENCODE_IDLE` or `ENCODE_WINDOW` goes up as the original PNG, also with the tab closed.
+- The Feedback button (both pages, local and hosted; `packages/core/src/report/feedback.ts`) sends
+  what a person writes, and the parts of the page they point at (selector, text, label, a short
+  piece of HTML, where it was), to Cloud's `POST /api/report-feedback` (`ReportFeedback`,
+  `packages/core/src/schema/feedback.ts`), only when they press Send. A local page sends it
+  anonymously and names neither its address nor its job; it posts to `SCREW_BUGS_CLOUD_URL`'s
+  Cloud, and `SCREW_BUGS_FEEDBACK=0` (or a Cloud URL not allowed) leaves the button out
+  (`RenderOptions.feedback: false`, `src/cli/report-feedback.ts`), its pages then connecting
+  nowhere. The pages' policy allows `connect-src` to that origin only. Which case, step,
+  screenshot, issue or moment of the video a part is (`data-fb-*` attributes, `ReportPart`) is on
+  the page only with `RenderOptions.metadata`, which Cloud sets for the pages it hosts (with
+  `feedback.credentials`, so its cookies go too); a local page carries none, and with or without
+  it a page is otherwise the same, byte for byte.
 - Wherever a reply gives the report, the run's `walkthrough.html` follows on its own line the
   same way (its URL, else its path), when the run has one, and the reply's sentence names it as
   where to watch the run (`submit_findings`: `…; the report now shows them, and walkthrough.html

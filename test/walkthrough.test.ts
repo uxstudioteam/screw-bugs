@@ -160,13 +160,16 @@ describe('walkthrough', () => {
       /(src|href)="https?:\/\/(?!screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
     );
     expect(page).not.toMatch(/src="https?:/);
-    // From the network, the policy allows only Google Fonts' stylesheet and its fonts.
+    // From the network, the policy allows only Google Fonts' stylesheet and its fonts, and posts to
+    // screw-bugs Cloud for the Feedback button.
     expect(WALKTHROUGH_CSP).toBe(
       "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+        'connect-src https://screwbugs.dev; ' +
         "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
         `script-src ${hash}; base-uri 'none'; form-action 'none'`,
     );
     expect(WALKTHROUGH_CSP.match(/https?:\/\/[^\s;]+/g)).toEqual([
+      'https://screwbugs.dev',
       'https://fonts.gstatic.com',
       'https://fonts.googleapis.com',
     ]);

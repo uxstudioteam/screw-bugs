@@ -345,15 +345,18 @@ describe('HTML report', () => {
       /(src|href)="https?:\/\/(?!a\.dev|screwbugs\.dev"|github\.com\/uxstudioteam\/screw-bugs")/,
     );
     expect(page).not.toMatch(/src="https?:/);
-    // The policy: from the network only Google Fonts' stylesheet and fonts; images and video from
-    // the run folder; the script by the SHA-256 of its exact text.
+    // The policy: from the network only Google Fonts' stylesheet and fonts, and posts to screw-bugs
+    // Cloud for the Feedback button; images and video from the run folder; the script by the SHA-256
+    // of its exact text.
     const hash = createHash('sha256').update(REPORT_SCRIPT).digest('base64');
     expect(REPORT_CSP).toBe(
       "default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; " +
+        'connect-src https://screwbugs.dev; ' +
         "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
         `script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`,
     );
     expect(REPORT_CSP.match(/https?:\/\/[^\s;]+/g)).toEqual([
+      'https://screwbugs.dev',
       'https://fonts.gstatic.com',
       'https://fonts.googleapis.com',
     ]);

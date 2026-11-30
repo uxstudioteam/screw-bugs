@@ -2,6 +2,7 @@ import type { ReportBundle, Step } from '../schema/index.js';
 import type { Assets } from './assets.js';
 import type { IconName } from './icons.js';
 import { html, icon, safeRelative, textParts, type Value } from './markup.js';
+import { FEEDBACK_JS } from './feedback.js';
 import { THEME_BUTTON_JS } from './menu-bar.js';
 import { OVERLAY_JS, stepData } from './overlay.js';
 import {
@@ -445,7 +446,9 @@ const pad=n=>String(n).padStart(2,'0');
 const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+pad(m):String(m))+':'+pad(s%60)};
 let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.theme=theme;
 ${THEME_BUTTON_JS}
+${FEEDBACK_JS}
 const chrome=()=>{
+  feedback();
   d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
   if(location.protocol==='http:')d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
   d.querySelectorAll('time.when[datetime]').forEach(e=>{

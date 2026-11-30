@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Schema } from 'effect';
+import { ConfigProvider, Effect, Schema } from 'effect';
 import {
   AssetBaseUrl,
+  FeedbackOrigin,
   renderHtmlReport,
   renderWalkthrough,
   REPORT_CSP,
@@ -16,7 +17,9 @@ import {
   type ReportBundle,
   reportBundleOf,
   runFiles,
+  ReportFeedback,
 } from '../src/schema/index.js';
+import { localFeedback } from '../src/cli/report-feedback.js';
 
 const job: JobRecord = {
   jobId: '20261103-101500-ab12' as never,
@@ -409,4 +412,178 @@ describe('links between the pages', () => {
       });
     });
   }
+});
+
+describe('the Feedback button', () => {
+  const attrs = (page: string) =>
+    [...page.matchAll(/ data-fb-([a-z]+)="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`);
+
+  it('is on both local pages, sending to screw-bugs Cloud anonymously, with no metadata', () => {
+    const plain = pages();
+    for (const page of [plain.report, plain.walkthrough]) {
+      expect(page).toMatch(/<button\s+type="button"\s+class="fb-open"[^>]*hidden\s*>/);
+      expect(page).toContain('data-origin="https://screwbugs.dev"');
+      expect(page).toContain('data-path="/api/report-feedback"');
+      expect(page).toContain(`data-job="${job.jobId}"`);
+      expect(page).not.toMatch(/\sdata-(hosted|credentials)[\s>]/);
+      // A local page says what it sends: nothing of the report but what is pointed at.
+      expect(page).toContain('nothing else from this report');
+      expect(attrs(page)).toEqual([]);
+      expect(cspOf(page)).toContain('connect-src https://screwbugs.dev;');
+    }
+    expect(plain.report).toContain('data-kind="report"');
+    expect(plain.walkthrough).toContain('data-kind="walkthrough"');
+  });
+
+  it('is left out with feedback false, and then the pages connect nowhere', () => {
+    const off = pages({ feedback: false });
+    for (const page of [off.report, off.walkthrough]) {
+      // The script still has the code, which finds no button and does nothing.
+      expect(page).not.toContain('class="fb-open"');
+      expect(page).not.toContain('class="fb"');
+      expect(page).not.toContain('id="fb-bar"');
+      expect(page).not.toContain('.fb-bar {');
+      expect(cspOf(page)).not.toContain('connect-src');
+    }
+    expect(cspOf(off.report)).toBe(reportCsp(undefined, false));
+    expect(cspOf(off.walkthrough)).toBe(walkthroughCsp(undefined, false));
+  });
+
+  it('sends to another Cloud, with its cookies only when asked', () => {
+    const dev = pages({ feedback: { origin: 'http://localhost:3000' } });
+    expect(dev.report).toContain('data-origin="http://localhost:3000"');
+    expect(cspOf(dev.report)).toContain('connect-src http://localhost:3000;');
+    expect(dev.report).not.toMatch(/\sdata-credentials[\s>]/);
+    const hosted = pages({
+      assetBaseUrl,
+      feedback: { origin: 'https://screwbugs.dev', credentials: true },
+    });
+    for (const page of [hosted.report, hosted.walkthrough]) {
+      expect(page).toMatch(/\sdata-hosted\s/);
+      expect(page).toMatch(/\sdata-credentials\s/);
+      expect(page).toContain('this page’s address');
+    }
+  });
+
+  it('takes only an origin of Cloud as where to send', () => {
+    const ok = Schema.is(FeedbackOrigin);
+    for (const good of [
+      'https://screwbugs.dev',
+      'https://staging.screwbugs.dev:8443',
+      'http://127.0.0.1:3000',
+      'http://[::1]:3000',
+      'http://localhost:3000',
+    ])
+      expect(ok(good), good).toBe(true);
+    for (const bad of [
+      'http://screwbugs.dev',
+      'https://screwbugs.dev/',
+      'https://screwbugs.dev/api',
+      'https://a@screwbugs.dev',
+      'https://screwbugs.dev; script-src *',
+      'https://screwbugs.dev"',
+      'ftp://screwbugs.dev',
+      'screwbugs.dev',
+    ])
+      expect(ok(bad), bad).toBe(false);
+    // A caller that skipped decoding cannot get an unchecked origin into the page.
+    expect(() =>
+      renderHtmlReport(bundle, { feedback: { origin: 'https://x.dev; img-src *' } }),
+    ).toThrow();
+  });
+
+  it('marks the parts of the pages with the run metadata only when asked, changing nothing else', () => {
+    const plain = pages({ assetBaseUrl });
+    const meta = pages({ assetBaseUrl, metadata: true });
+    const strip = (page: string) => page.replaceAll(/ data-fb-[a-z]+="[^"]*"/g, '');
+    expect(strip(meta.report)).toBe(plain.report);
+    expect(strip(meta.walkthrough)).toBe(plain.walkthrough);
+    expect(attrs(plain.report)).toEqual([]);
+    const report = attrs(meta.report);
+    // Cases (their cards and Tests rows), steps, screenshots, the failed case's issue, the player.
+    for (const want of [
+      'case=note',
+      'case=saved',
+      'step=1',
+      'step=2',
+      'step=3',
+      'shot=01-01',
+      'shot=02-04',
+      'issue=issue-saved',
+      'player=',
+    ])
+      expect(report, want).toContain(want);
+    const walkthrough = attrs(meta.walkthrough);
+    for (const want of ['case=note', 'case=saved', 'step=1', 'step=2', 'player='])
+      expect(walkthrough, want).toContain(want);
+    // Also on a local page, when a caller asks.
+    expect(attrs(pages({ metadata: true }).report)).toContain('case=note');
+  });
+});
+
+describe('ReportFeedback', () => {
+  const target = {
+    selector: 'article.case[data-id="note"]',
+    tag: 'article',
+    text: 'Adding a note Passed',
+    label: '',
+    html: '<article class="case">…</article>',
+    rect: { x: 0, y: 400, width: 549, height: 120 },
+  };
+  const feedback = {
+    message: 'The second case is hard to read.',
+    page: { kind: 'report', hosted: false, version: '0.1.13' },
+    targets: [target],
+    viewport: { width: 1280, height: 800 },
+    userAgent: 'Mozilla/5.0',
+  };
+
+  it('takes what a local page sends, and a hosted page its address and the parts', () => {
+    expect(Schema.is(ReportFeedback)(feedback)).toBe(true);
+    const hosted = {
+      ...feedback,
+      page: {
+        kind: 'walkthrough',
+        hosted: true,
+        url: 'https://reports.screwbugs.dev/abc123/walkthrough',
+      },
+      targets: [{ ...target, part: { case: 'note', step: '2', session: '1', time: 3.25 } }],
+    };
+    expect(Schema.is(ReportFeedback)(hosted)).toBe(true);
+  });
+
+  it('refuses an empty message, too many things, and an address that is not https', () => {
+    const is = Schema.is(ReportFeedback);
+    expect(is({ ...feedback, message: '  ' })).toBe(false);
+    expect(is({ ...feedback, targets: Array.from({ length: 11 }, () => target) })).toBe(false);
+    expect(
+      is({ ...feedback, page: { ...feedback.page, url: 'file:///home/me/report.html' } }),
+    ).toBe(false);
+    expect(is({ ...feedback, page: { ...feedback.page, kind: 'live' } })).toBe(false);
+  });
+});
+
+describe("the local reports' feedback setting", () => {
+  const withEnv = (env: Record<string, string>) =>
+    localFeedback.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+
+  it.effect('sends to screw-bugs Cloud by default, or the Cloud SCREW_BUGS_CLOUD_URL names', () =>
+    Effect.gen(function* () {
+      expect(yield* withEnv({})).toEqual({ origin: 'https://screwbugs.dev' });
+      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://localhost:3000/' })).toEqual({
+        origin: 'http://localhost:3000',
+      });
+    }),
+  );
+
+  it.effect('is off with SCREW_BUGS_FEEDBACK=0, or a Cloud URL screw-bugs does not allow', () =>
+    Effect.gen(function* () {
+      for (const value of ['0', 'false', 'no', 'OFF'])
+        expect(yield* withEnv({ SCREW_BUGS_FEEDBACK: value })).toBe(false);
+      expect(yield* withEnv({ SCREW_BUGS_FEEDBACK: '1' })).toEqual({
+        origin: 'https://screwbugs.dev',
+      });
+      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://cloud.example' })).toBe(false);
+    }),
+  );
 });

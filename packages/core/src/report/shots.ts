@@ -1,3 +1,4 @@
+import { metaAttributes } from './feedback.js';
 import { clampBox, clipBox, contentWithin, outsetBox, placeLabels } from '../core/index.js';
 import type { Box, PlacedMark } from '../schema/index.js';
 import type { Assets } from './assets.js';
@@ -358,7 +359,9 @@ export const cardShot = (
       `Screenshot of case ${view.entry.title}: ${label}${shot.role === 'shot' ? '' : ` (${shot.step ?? shot.name})`}${zoom ? ', zoomed in on its marks' : ''}`,
     attrs: html` data-shot="${String(n)}"`,
   });
-  return html`<figure class="${`shot thumb${large ? ' large' : ''} role-${shot.role}`}">
+  const fb = metaAttributes(assets.meta, { shot: shot.shot.shot?.id });
+  const attrs = html`class="${`shot thumb${large ? ' large' : ''} role-${shot.role}`}"${fb}`;
+  return html`<figure ${attrs}>
     ${frames} ${large ? html`<figcaption>${label}</figcaption>` : ''}
   </figure>`;
 };
@@ -391,7 +394,9 @@ export const viewerShot = (shot: CaseShot, time: Markup | string, assets: Assets
     alt: () =>
       `Screenshot: ${shot.name}${marks.drawn.length > 0 ? `, with ${marks.drawn.length} marked ${marks.drawn.length === 1 ? 'element' : 'elements'}` : ''}`,
   });
-  return html`<figure class="shot vshot" data-cap="${caption}">
+  const fb = metaAttributes(assets.meta, { shot: shot.shot.shot?.id });
+  const attrs = html`class="shot vshot" data-cap="${caption}"${fb}`;
+  return html`<figure ${attrs}>
     ${hasMarks ? html`<input type="checkbox" class="mk-toggle" id="${toggleId}" checked />` : ''}
     ${frames}
     <figcaption>
@@ -459,7 +464,9 @@ export const evidenceShot = (options: {
       `Screenshot of case ${caseTitle}: ${caption}${zoom ? ', zoomed in on its marks' : ''}`,
     attrs: html` data-shot="${String(n)}"`,
   });
-  return html`<figure class="${`shot ev${red ? ' ev-red' : ''}`}">
+  const fb = metaAttributes(assets.meta, { shot: shot.shot.shot?.id });
+  const attrs = html`class="${`shot ev${red ? ' ev-red' : ''}`}"${fb}`;
+  return html`<figure ${attrs}>
     ${frames}
     <figcaption>
       ${options.time ? html`<span class="ev-time">${options.time}</span>` : ''}<span class="ev-cap"

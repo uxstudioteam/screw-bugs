@@ -4,7 +4,6 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
-import { ReportRendererHtml } from '../report/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
@@ -12,6 +11,7 @@ import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { RunningBuild, short } from './build-info.js';
 import { ReportLinks, ReportServerLauncher, SERVE_REPORTS_COMMAND } from './report-links.js';
+import { ReportRendererLocal } from './report-feedback.js';
 import { ReportServer } from './report-server.js';
 import { PlaywrightDownloads, Setup } from './setup.js';
 import { ShareSource } from './share.js';
@@ -105,7 +105,7 @@ const engineLayer = (projectRoot: string) =>
         StorageLocal(projectRoot),
         AccountBookLocal(projectRoot),
         NotifierSilent,
-        ReportRendererHtml,
+        ReportRendererLocal,
         ProcessIdLive,
         AppVersionLive,
       ),

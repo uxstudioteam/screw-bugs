@@ -1,5 +1,6 @@
 import type { IconName } from './icons.js';
 import { GITHUB_MARK } from './logos.js';
+import { feedbackButton } from './feedback.js';
 import { brandMark, html, icon, Markup, REPO_URL, SITE_URL } from './markup.js';
 import { formatDate } from './view.js';
 
@@ -125,14 +126,16 @@ const yearApart = (date: string) => {
  * The reports' bar (the report's and the walkthrough's): when the run started in the middle, in UTC
  * and saying so until the page's script puts it in the reader's own time (see `PLAYER_JS`); on the
  * right the other page of the run (`other`, when there is one), the project's GitHub, the theme
- * button and, unless `share` is false (`RenderOptions.share`), the Share button (see
- * `shareButton`). The theme button and Share wait for the script.
+ * button, the Feedback button when the page has one (`feedback`, see `feedback.ts`) and, unless
+ * `share` is false (`RenderOptions.share`), the Share button (see `shareButton`). The theme button,
+ * Feedback and Share wait for the script.
  */
 export const topBar = (
   startedAt: string,
   jobId: string,
   other: { readonly href: string; readonly name: string; readonly icon: IconName } | undefined,
   share: boolean,
+  feedback: boolean,
   /** `lean` (the report's): GitHub by its mark alone; on a phone the brand, the date and Share. */
   variant?: 'lean',
 ) =>
@@ -141,7 +144,7 @@ export const topBar = (
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
-    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${share ? shareButton(jobId) : ''}`,
+    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback ? feedbackButton : ''}${share ? shareButton(jobId) : ''}`,
   });
 
 /**

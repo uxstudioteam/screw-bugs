@@ -30,7 +30,14 @@ import {
   toggleButton,
   videoFixPrompt,
 } from './player.js';
-import { assetsOf, contentPolicy, type RenderOptions } from './assets.js';
+import {
+  assetsOf,
+  contentPolicy,
+  DEFAULT_FEEDBACK_ORIGIN,
+  feedbackOf,
+  type RenderOptions,
+} from './assets.js';
+import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
@@ -141,14 +148,22 @@ d.addEventListener('DOMContentLoaded',()=>{
 const scriptTag = new Markup(`<script>${WALKTHROUGH_SCRIPT}</script>`);
 
 /**
- * As the report's: the video by relative path, one script by hash, and from the network only
- * Google Fonts' stylesheet and its fonts.
+ * As the report's: the video by relative path, one script by hash, from the network only Google
+ * Fonts' stylesheet and its fonts, and connections only for the Feedback button's posts; with an
+ * asset base URL, images and media from its origin too, and another feedback origin (or none).
  */
-export const WALKTHROUGH_CSP = contentPolicy(cspHash(WALKTHROUGH_SCRIPT));
+export const walkthroughCsp = (
+  assetOrigin?: string,
+  feedbackOrigin: string | false = DEFAULT_FEEDBACK_ORIGIN,
+): string =>
+  contentPolicy(
+    cspHash(WALKTHROUGH_SCRIPT),
+    assetOrigin,
+    feedbackOrigin === false ? undefined : feedbackOrigin,
+  );
 
-/** The walkthrough's policy when its files load from `assetOrigin` (see `RenderOptions`). */
-export const walkthroughCsp = (assetOrigin?: string): string =>
-  contentPolicy(cspHash(WALKTHROUGH_SCRIPT), assetOrigin);
+/** The local walkthrough's policy (`renderWalkthrough` without options). */
+export const WALKTHROUGH_CSP = walkthroughCsp();
 
 const walkthroughStyles = /* css */ `
 .wt { max-width: 1440px; margin: 0 auto; padding-bottom: 56px; }
@@ -334,17 +349,23 @@ const agentWhy = (view: CaseView) =>
         >
       </p>`;
 
-const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, string>) => {
+const stepRow = (
+  view: CaseView,
+  step: StepView,
+  sessions: ReadonlyMap<number, string>,
+  meta: boolean,
+) => {
   const { entry } = view;
   const session = sessionOf(entry);
   const parts = stepParts(step.step);
   const plain = parts.map((p) => p.text).join('');
   const ms = step.timing?.startMs;
   const decided = step.state === 'decided';
+  const fb = metaAttributes(meta, { step: step.index });
   return html`<li
     class="wt-step st-${step.state}${decided ? ` s-${view.checkStatus}` : ''}"
     id="${`wt-${entry.id}-${step.index}`}"
-    ${stepData(entry, step, sessions)}
+    ${stepData(entry, step, sessions)}${fb}
   >
     ${pill(sessions, session, ms, plain)}
     <span class="wt-text"
@@ -358,7 +379,12 @@ const stepRow = (view: CaseView, step: StepView, sessions: ReadonlyMap<number, s
   </li>`;
 };
 
-const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<number, string>) => {
+const caseBlock = (
+  view: CaseView,
+  position: number,
+  sessions: ReadonlyMap<number, string>,
+  meta: boolean,
+) => {
   const { entry } = view;
   const session = sessionOf(entry);
   const steps = scriptSteps(view);
@@ -369,7 +395,9 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
           Session ${session} has no video, so these times cannot be played.
         </p>`
       : '';
-  return html`<li class="wt-case s-${entry.status}" id="${`wt-${entry.id}`}">
+  const fb = metaAttributes(meta, { case: entry.id });
+  const attrs = html`class="wt-case s-${entry.status}" id="${`wt-${entry.id}`}"${fb}`;
+  return html`<li ${attrs}>
     <div class="wt-case-head">
       <span class="case-n">${String(position).padStart(2, '0')}</span>
       ${statusIcon(entry.status)}
@@ -384,7 +412,7 @@ const caseBlock = (view: CaseView, position: number, sessions: ReadonlyMap<numbe
     ${
       steps.length > 0
         ? html`<ol class="wt-steps">
-            ${steps.map((step) => stepRow(view, step, sessions))}
+            ${steps.map((step) => stepRow(view, step, sessions, meta))}
           </ol>`
         : html`<p class="wt-case-note">No steps recorded for this case.</p>`
     }
@@ -441,6 +469,9 @@ const expandIcon = html`${icon('chevrons-up-down', { size: 13, className: 'i-exp
 export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions): string => {
   const { spec, ledger } = bundle;
   const assets = assetsOf(options);
+  const feedback = feedbackOf(options);
+  const csp = walkthroughCsp(assets.origin, feedback?.origin ?? false);
+  const stageAttrs = html`class="wt-stage fs-stage"${metaAttributes(assets.meta, { player: '' })}`;
   const views = caseViews(bundle);
   const playable = playableSessions(bundle, assets);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
@@ -528,17 +559,17 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         ${generatorMeta(bundle)}
-        <meta http-equiv="Content-Security-Policy" content="${walkthroughCsp(assets.origin)}" />
+        <meta http-equiv="Content-Security-Policy" content="${csp}" />
         ${favicon} ${webFonts}
         <title>${`Walkthrough · screw-bugs ${bundle.jobId}`}</title>
         <style>
-          ${new Markup(styles + walkthroughStyles + floatStyles + fullscreenStyles)}
+          ${new Markup(styles + walkthroughStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : ''))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`wt fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false)}
+          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false, feedback !== undefined)}
           ${promptBlock(askedOf(spec)?.prompt)}
           ${
             ledger.error
@@ -548,7 +579,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
               : ''
           }
           <main class="wt-main fs-main">
-            <div class="wt-stage fs-stage">
+            <div ${stageAttrs}>
               ${stage}
               <ul class="wt-notes">
                 ${notes}
@@ -570,7 +601,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
                 </button>
               </div>
               <ol class="wt-script" id="wt-script">
-                ${views.map((view, i) => caseBlock(view, i + 1, sessions))}
+                ${views.map((view, i) => caseBlock(view, i + 1, sessions, assets.meta))}
               </ol>
             </section>
             ${problemsBlock(views, sessions)}
@@ -582,6 +613,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
             icon: 'file-text',
             image: firstShot(views, assets),
           })}
+          ${feedback ? feedbackMarkup(feedback, bundle, 'walkthrough', options?.assetBaseUrl !== undefined) : ''}
         </div>
       </body>
     </html> `;
