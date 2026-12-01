@@ -6,6 +6,12 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Removed
+
+- The `analytics` command, and the `SCREW_BUGS_ANALYTICS` and `DO_NOT_TRACK` settings it read.
+  screw-bugs never collected anything: `analytics` only said whether those were set, and
+  `analytics on|off` were not implemented.
+
 ## [0.1.13] - 2026-12-01
 
 ### Added

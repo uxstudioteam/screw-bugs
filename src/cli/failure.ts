@@ -14,13 +14,6 @@ export class Failure extends Data.TaggedError('Failure')<{
   readonly details?: Readonly<Record<string, unknown>> | undefined;
 }> {}
 
-export const notImplemented = (command: string) =>
-  new Failure({
-    code: ExitCode.NotImplemented,
-    reason: 'not_implemented',
-    message: `\`screw-bugs ${command}\` is not implemented yet. This release is an early scaffold.`,
-  });
-
 export const fromNotImplemented = (error: NotImplemented) =>
   new Failure({
     code: ExitCode.NotImplemented,

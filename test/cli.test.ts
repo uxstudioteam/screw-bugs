@@ -251,7 +251,9 @@ layer(NodeServices.layer)('cli', (it) => {
 
       // A command that fails keeps its exit code too.
       calls.length = 0;
-      const stub = yield* Effect.forkChild(cli(['analytics', 'on', '--json']));
+      const stub = yield* Effect.forkChild(
+        cli(['answer', '20261029-104857-3f9a01c2', 'q1', 'yes', '--json']),
+      );
       yield* waitUntil(() => calls.includes('check started'));
       yield* TestClock.withLive(Effect.sleep(Duration.millis(30)));
       yield* TestClock.adjust(Duration.seconds(3));
@@ -279,7 +281,7 @@ layer(NodeServices.layer)('cli', (it) => {
       const { run } = capturing();
       const stub = yield* Effect.forkChild(
         run(
-          runCli(['analytics', 'on', '--json']).pipe(
+          runCli(['answer', '20261029-104857-3f9a01c2', 'q1', 'yes', '--json']).pipe(
             Effect.provide(testApp(root, BrowserFound, { updateCheck: update })),
             Effect.provideService(
               ConfigProvider.ConfigProvider,
@@ -395,9 +397,9 @@ layer(NodeServices.layer)('cli', (it) => {
 
   it.effect('stubs exit with the not-implemented code', () =>
     Effect.gen(function* () {
-      for (const setting of ['on', 'off']) {
-        expect(yield* exitCodeOf(['analytics', setting, '--json'])).toBe(ExitCode.NotImplemented);
-      }
+      expect(yield* exitCodeOf(['answer', '20261029-104857-3f9a01c2', 'q1', 'yes', '--json'])).toBe(
+        ExitCode.NotImplemented,
+      );
     }),
   );
 
