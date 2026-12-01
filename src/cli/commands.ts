@@ -16,9 +16,9 @@ import {
 } from '../schema/index.js';
 import { renderPrSummary } from '../report/index.js';
 import { readFindingsFile, readSpecFile } from './config.js';
-import { analyticsEnabled, isCi, isNonInteractive } from './environment.js';
+import { isCi, isNonInteractive } from './environment.js';
 import { ExitCode } from './exit-codes.js';
-import { Failure, notImplemented } from './failure.js';
+import { Failure } from './failure.js';
 import {
   allPassed,
   countsSentence,
@@ -1000,24 +1000,6 @@ const mcp = Command.make('mcp', {}, () => serveMcp).pipe(
   Command.withDescription('Serve the screw-bugs MCP server over stdio, for coding agents'),
 );
 
-const analytics = Command.make(
-  'analytics',
-  { json, setting: Argument.String('on|off').pipe(Argument.optional) },
-  (flags) =>
-    handle(flags.json)(
-      Effect.gen(function* () {
-        if (Option.isSome(flags.setting))
-          return yield* notImplemented(`analytics ${flags.setting.value}`);
-        const enabled = yield* analyticsEnabled;
-        yield* flags.json
-          ? printJson({ ok: true, enabled, envVar: 'SCREW_BUGS_ANALYTICS' })
-          : Console.log(
-              `Analytics are ${enabled ? 'on' : 'off'}. They are opt-in: set SCREW_BUGS_ANALYTICS=1 to turn them on. DO_NOT_TRACK=1 always turns them off.`,
-            );
-      }),
-    ),
-).pipe(Command.withDescription('Show whether anonymous usage analytics are on (off by default)'));
-
 export const root = Command.make('screw-bugs').pipe(
   Command.withDescription('Local browser QA for coding agents, people and CI.'),
   Command.withSubcommands([
@@ -1035,6 +1017,5 @@ export const root = Command.make('screw-bugs').pipe(
     schema,
     share,
     runs,
-    analytics,
   ]),
 );

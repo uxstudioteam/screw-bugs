@@ -4,8 +4,7 @@ The full guide to screw-bugs: setup, the MCP tools, the job format and every ste
 reports and sharing. New here? Start with the [README](../README.md).
 
 > **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts`, `share` and
-> `runs` work. `answer` and `analytics on|off` exit with code 5 and say they are not implemented
-> yet.
+> `runs` work. `answer` exits with code 5 and says it is not implemented yet.
 
 ## Install
 
@@ -846,7 +845,6 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 | `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
 | `share <run> --ticket <ticket> [--api <url>]`  | Share a run on Screw Bugs Cloud with an agent's ticket  |
 | `runs`                                         | List recent runs                                        |
-| `analytics`                                    | Show whether analytics are on (off by default)          |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.
@@ -1302,11 +1300,6 @@ A `next` build (see [Use from a coding agent](#use-from-a-coding-agent-mcp)) ask
 commands use `@next` (`npx -y screw-bugs@next mcp`, `npm i -g screw-bugs@next`, …).
 
 Turn the check off with `SCREW_BUGS_UPDATE_CHECK=0`. It is always off with `CI=true`.
-
-### Analytics
-
-Off by default. Opt in with `SCREW_BUGS_ANALYTICS=1`; `DO_NOT_TRACK=1` always turns them off.
-Nothing is collected yet.
 
 ## Development
 

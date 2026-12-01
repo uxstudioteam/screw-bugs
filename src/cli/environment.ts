@@ -31,15 +31,6 @@ export const isNonInteractive = Effect.gen(function* () {
 });
 
 /**
- * Anonymous usage analytics are off unless `SCREW_BUGS_ANALYTICS=1`. `DO_NOT_TRACK=1` always
- * wins. Nothing is collected yet; this is the switch future collection must respect.
- */
-export const analyticsEnabled = Effect.all([
-  flag('SCREW_BUGS_ANALYTICS'),
-  flag('DO_NOT_TRACK'),
-]).pipe(Effect.map(([optedIn, doNotTrack]) => optedIn && !doNotTrack));
-
-/**
  * The daily check for a newer screw-bugs is on unless `SCREW_BUGS_UPDATE_CHECK=0` (or `false`,
  * `no`, `off`), and always off in CI.
  */

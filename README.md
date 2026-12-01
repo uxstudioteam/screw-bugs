@@ -20,8 +20,7 @@
 
 > [!WARNING]
 > **screw-bugs is early and still in the works.** Expect rough edges and changes between versions.
-> Some commands (`answer`, `analytics on|off`) are not built yet. Please
-> [tell us what breaks](#report-a-bug-or-ask-for-something).
+> Please [tell us what breaks](#report-a-bug-or-ask-for-something).
 
 [![A screw-bugs report on a chat app: the summary, the prompt it was started with, and the first of two issues it found, with its screenshot.](docs/images/report.png)](https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/report)
 
