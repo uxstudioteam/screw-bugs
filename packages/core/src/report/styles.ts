@@ -247,6 +247,14 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .link-said { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
 .link-said:empty { display: none; }
 .link-said.warn { width: max-content; max-width: min(320px, 100%); white-space: normal; line-height: 1.35; padding: 8px 12px; }
+/* Which link the button copies: the moment shown or the whole video. Over the button (the script
+   places it there, kept inside the controls), as the page's other popovers look. */
+.link-menu { position: absolute; z-index: 9; display: grid; gap: 2px; width: max-content; max-width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow); }
+.link-menu[hidden] { display: none; }
+.link-menu button { display: block; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: var(--t-control); text-align: left; cursor: pointer; }
+.link-menu button:hover { background: var(--subtle); }
+.link-menu button:focus-visible { background: var(--subtle); outline: none; box-shadow: var(--focus); }
+.link-menu .link-at { font-variant-numeric: tabular-nums; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 ${overlayStyles}
 

@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-vRJGsGduRi6QAHEUh1JY7abM5WNV2MtDiAMMPDYGLcw=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-OId2zTmT9RMFitlkW16ktfZ+2T+pPaFReOgVAWfNQ2E=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -324,6 +324,14 @@ label.toggle input { appearance: none; margin: 0; cursor: pointer; }
 .link-said { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 2; padding: 4px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font: var(--t-control); white-space: nowrap; pointer-events: none; }
 .link-said:empty { display: none; }
 .link-said.warn { width: max-content; max-width: min(320px, 100%); white-space: normal; line-height: 1.35; padding: 8px 12px; }
+/* Which link the button copies: the moment shown or the whole video. Over the button (the script
+   places it there, kept inside the controls), as the page's other popovers look. */
+.link-menu { position: absolute; z-index: 9; display: grid; gap: 2px; width: max-content; max-width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow); }
+.link-menu[hidden] { display: none; }
+.link-menu button { display: block; min-height: 36px; padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: var(--t-control); text-align: left; cursor: pointer; }
+.link-menu button:hover { background: var(--subtle); }
+.link-menu button:focus-visible { background: var(--subtle); outline: none; box-shadow: var(--focus); }
+.link-menu .link-at { font-variant-numeric: tabular-nums; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--subtle); font: var(--t-mono); color: var(--muted); white-space: nowrap; }
 
 /* Over the video: the cursor, ripples, typing rings and action labels (see overlay.ts). */
@@ -1245,17 +1253,35 @@ const player=(p,o)=>{
   const wanted=()=>{const q=new URLSearchParams(location.hash.slice(1)),a=q.get('t'),t=Number(a),s=q.get('s')||first;return a!==null&&a.trim()!==''&&isFinite(t)&&t>=0&&srcs.has(s)?{s,t}:null};
   const jump=()=>{const w=wanted();if(!w)return false;v.pause();if(o.jump)o.jump(w.s,w.t);else load(w.s,w.t,false);return true};
   addEventListener('hashchange',jump);
-  const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
-  if(lk)lk.addEventListener('click',()=>{
-    const t=T(),h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
+  const lk=c.querySelector('.link'),said=c.querySelector('.link-said'),lm=c.querySelector('.link-menu');let lt=0;
+  const items=lm?[...lm.querySelectorAll('[role=menuitem]')]:[];
+  const opened=()=>!!lm&&!lm.hidden;
+  const shut=back=>{if(!opened())return;lm.hidden=true;lk.setAttribute('aria-expanded','false');if(back)lk.focus()};
+  const place=()=>{const cb=c.getBoundingClientRect(),bb=lk.getBoundingClientRect(),w=lm.offsetWidth;lm.style.left=Math.max(0,Math.min(cb.width-w,bb.left+bb.width/2-cb.left-w/2))+'px';lm.style.bottom=(cb.bottom-bb.top+8)+'px'};
+  const open=()=>{clearTimeout(lt);said.textContent='';lk.classList.remove('copied');const at=lm.querySelector('.link-at');if(at)at.textContent=clock(T());lm.hidden=false;lk.setAttribute('aria-expanded','true');place();items[0].focus()};
+  if(lk&&lm){
+    lk.addEventListener('click',()=>{if(opened())shut(true);else open()});
+    lk.addEventListener('keydown',e=>{if((e.key==='ArrowDown'||e.key==='ArrowUp')&&!opened()){e.preventDefault();open();if(e.key==='ArrowUp')items[items.length-1].focus()}});
+    lm.addEventListener('keydown',e=>{
+      const i=items.indexOf(d.activeElement),k=e.key;
+      if(k==='Escape'){e.preventDefault();e.stopPropagation();shut(true)}
+      else if(k==='Tab')shut(false);
+      else{const to=k==='ArrowDown'?i+1:k==='ArrowUp'?i-1:k==='Home'?0:k==='End'?items.length-1:null;if(to===null)return;e.preventDefault();items[(to+items.length)%items.length].focus()}
+    });
+    d.addEventListener('pointerdown',e=>{if(opened()&&!(e.target instanceof Node&&(lm.contains(e.target)||lk.contains(e.target))))shut(false)},true);
+    addEventListener('resize',()=>{if(opened())place()});
+    items.forEach(b=>b.addEventListener('click',()=>{shut(true);copy(b.dataset.link==='start')}));
+  }
+  const copy=whole=>{
+    const t=whole?0:T(),h='t='+sec(t)+(!whole&&cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
     try{history.replaceState(history.state,'','#'+h)}catch(x){}
     const hn=location.hostname,here=location.protocol==='file:'||hn==='localhost'||hn==='[::1]'||hn.startsWith('127.'),cloud=!!d.querySelector('a.share-btn:not([hidden])');
     const warn=lk.hasAttribute('data-local')?(here?' It opens only on this computer.':' It opens only on devices that reach '+location.host+', while its report server runs.')+(cloud?' To share it with others, use Share to put the run on Screw Bugs Cloud.':''):'';
     const tell=(m,ok)=>{said.textContent=m+warn;said.classList.toggle('warn',!!warn);lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok&&!warn?2500:10000)};
-    const ok=()=>tell('Link to '+clock(t)+' copied.',true);
+    const ok=()=>tell(whole?'Link to the whole video copied.':'Link to '+clock(t)+' copied.',true);
     const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar.',false)};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
-  });
+  };
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
   return {v,load,none,playing,update,len,jump,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };

@@ -374,10 +374,18 @@ export const controlsBlock = (options: {
           type="button"
           class="link"
           ${options.local ? html`data-local` : ''}
-          aria-label="Copy a link to this moment"
-          title="Copy a link to this moment"
+          aria-label="Copy a link"
+          title="Copy a link"
+          aria-haspopup="menu"
+          aria-expanded="false"
         >
           ${linkIcons}</button
+        ><span class="link-menu" role="menu" aria-label="Copy a link" hidden
+          ><button type="button" role="menuitem" data-link="moment">
+            Link to <span class="link-at">this moment</span></button
+          ><button type="button" role="menuitem" data-link="start">
+            Link to the whole video, from 0:00
+          </button></span
         ><span class="link-said" role="status"></span
       ></span>
       <button type="button" class="full" aria-label="Fullscreen">${fullIcon}</button>${
@@ -431,8 +439,10 @@ export const share = (ms: number, of: number | undefined) =>
  * for a session other than the first), opens the player there paused, never playing: the page
  * calls `jump()` once it is set up (it gives whether the address asked for a moment), and a
  * changed address does the same; the page's `jump(session, seconds)` hook, where it has one, does
- * the seeking. The link button under the video (`.link`) puts such a link to the time shown in
- * the address bar and copies it (the Clipboard API in a secure context, else the browser's copy
+ * the seeking. The link button under the video (`.link`) opens a menu (`.link-menu`: arrow keys,
+ * Home and End move in it, Escape or a click elsewhere closes it) of two links: to the time shown,
+ * or to the whole video (`#t=0`, the first session's start). The one chosen goes in the address
+ * bar and is copied (the Clipboard API in a secure context, else the browser's copy
  * command; when neither copies, it says to copy the link from the address bar). On a local page
  * (`data-local`, every page not hosted) it also warns that the link opens only where the page is
  * served (only on this computer for a file or a loopback address, else only on devices that reach
@@ -548,17 +558,35 @@ const player=(p,o)=>{
   const wanted=()=>{const q=new URLSearchParams(location.hash.slice(1)),a=q.get('t'),t=Number(a),s=q.get('s')||first;return a!==null&&a.trim()!==''&&isFinite(t)&&t>=0&&srcs.has(s)?{s,t}:null};
   const jump=()=>{const w=wanted();if(!w)return false;v.pause();if(o.jump)o.jump(w.s,w.t);else load(w.s,w.t,false);return true};
   addEventListener('hashchange',jump);
-  const lk=c.querySelector('.link'),said=c.querySelector('.link-said');let lt=0;
-  if(lk)lk.addEventListener('click',()=>{
-    const t=T(),h='t='+sec(t)+(cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
+  const lk=c.querySelector('.link'),said=c.querySelector('.link-said'),lm=c.querySelector('.link-menu');let lt=0;
+  const items=lm?[...lm.querySelectorAll('[role=menuitem]')]:[];
+  const opened=()=>!!lm&&!lm.hidden;
+  const shut=back=>{if(!opened())return;lm.hidden=true;lk.setAttribute('aria-expanded','false');if(back)lk.focus()};
+  const place=()=>{const cb=c.getBoundingClientRect(),bb=lk.getBoundingClientRect(),w=lm.offsetWidth;lm.style.left=Math.max(0,Math.min(cb.width-w,bb.left+bb.width/2-cb.left-w/2))+'px';lm.style.bottom=(cb.bottom-bb.top+8)+'px'};
+  const open=()=>{clearTimeout(lt);said.textContent='';lk.classList.remove('copied');const at=lm.querySelector('.link-at');if(at)at.textContent=clock(T());lm.hidden=false;lk.setAttribute('aria-expanded','true');place();items[0].focus()};
+  if(lk&&lm){
+    lk.addEventListener('click',()=>{if(opened())shut(true);else open()});
+    lk.addEventListener('keydown',e=>{if((e.key==='ArrowDown'||e.key==='ArrowUp')&&!opened()){e.preventDefault();open();if(e.key==='ArrowUp')items[items.length-1].focus()}});
+    lm.addEventListener('keydown',e=>{
+      const i=items.indexOf(d.activeElement),k=e.key;
+      if(k==='Escape'){e.preventDefault();e.stopPropagation();shut(true)}
+      else if(k==='Tab')shut(false);
+      else{const to=k==='ArrowDown'?i+1:k==='ArrowUp'?i-1:k==='Home'?0:k==='End'?items.length-1:null;if(to===null)return;e.preventDefault();items[(to+items.length)%items.length].focus()}
+    });
+    d.addEventListener('pointerdown',e=>{if(opened()&&!(e.target instanceof Node&&(lm.contains(e.target)||lk.contains(e.target))))shut(false)},true);
+    addEventListener('resize',()=>{if(opened())place()});
+    items.forEach(b=>b.addEventListener('click',()=>{shut(true);copy(b.dataset.link==='start')}));
+  }
+  const copy=whole=>{
+    const t=whole?0:T(),h='t='+sec(t)+(!whole&&cur!==first?'&s='+cur:''),u=location.href.split('#')[0]+'#'+h;
     try{history.replaceState(history.state,'','#'+h)}catch(x){}
     const hn=location.hostname,here=location.protocol==='file:'||hn==='localhost'||hn==='[::1]'||hn.startsWith('127.'),cloud=!!d.querySelector('a.share-btn:not([hidden])');
     const warn=lk.hasAttribute('data-local')?(here?' It opens only on this computer.':' It opens only on devices that reach '+location.host+', while its report server runs.')+(cloud?' To share it with others, use Share to put the run on Screw Bugs Cloud.':''):'';
     const tell=(m,ok)=>{said.textContent=m+warn;said.classList.toggle('warn',!!warn);lk.classList.toggle('copied',ok);clearTimeout(lt);lt=setTimeout(()=>{said.textContent='';lk.classList.remove('copied')},ok&&!warn?2500:10000)};
-    const ok=()=>tell('Link to '+clock(t)+' copied.',true);
+    const ok=()=>tell(whole?'Link to the whole video copied.':'Link to '+clock(t)+' copied.',true);
     const by=()=>{const ta=d.createElement('textarea');ta.value=u;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';lk.parentElement.appendChild(ta);ta.select();let done=false;try{done=d.execCommand('copy')}catch(x){}ta.remove();lk.focus();if(done)ok();else tell('Copy the link from the address bar.',false)};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,by);else by();
-  });
+  };
   d.addEventListener('keydown',e=>{if(e.key!==' '||down!==null||e.defaultPrevented||d.querySelector('dialog[open]')||e.target.closest('button,a,input,textarea,select,summary,[role=slider]'))return;e.preventDefault();play.click()});
   return {v,load,none,playing,update,len,jump,cur:()=>cur,down:()=>down,has:s=>srcs.has(s)};
 };
