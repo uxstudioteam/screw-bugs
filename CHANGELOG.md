@@ -6,12 +6,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-02
+
 ### Added
 
 - The players' link button (report and walkthrough) opens a menu: copy a link to the moment shown,
   or to the whole video from 0:00 (`#t=0`). Arrow keys, Home and End move in it; Escape or a tap
   elsewhere closes it.
-
 - The report's run summary card starts with the tested address: a link, without `https://` and a
   trailing `/` (`staging.copyfol.io`), cut with an ellipsis when it is long, with a divider under
   it. Local reports too.
@@ -570,7 +571,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.10...v0.1.11
