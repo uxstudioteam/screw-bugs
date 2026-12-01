@@ -614,7 +614,7 @@ describe('HTML report', () => {
     expect(page).toContain(':is(.case, .t-row).on .time { background: var(--accent);');
   });
 
-  it('floats the walkthrough at the bottom right, sliding away on a phone as the page scrolls down', () => {
+  it('floats the walkthrough at the bottom right, staying there as the page scrolls', () => {
     const floating = renderHtmlReport({
       ...written,
       files: { ...written.files, walkthrough: 'walkthrough.html' },
