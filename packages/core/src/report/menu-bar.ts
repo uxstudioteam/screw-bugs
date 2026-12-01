@@ -244,7 +244,8 @@ export const menuBarStyles = /* css */ `
   .menubar.lean .brand { padding: 0 12px 0 4px; gap: 6px; }
   .menubar.lean .page, .menubar.lean .gh, .menubar.lean .theme { display: none !important; }
   .menubar.lean .share-btn { width: auto; height: 28px; padding: 0 14px; gap: 6px; font-size: 16px; }
-  .menubar.lean .ends { padding: 4px; }
+  /* Its buttons each stand on their own (Feedback, Sign in, Share), so they keep a gap. */
+  .menubar.lean .ends { gap: 6px; padding: 4px; }
 }
 /* Narrower than the phone design, the brand by its bug alone, so the date and Share keep room. */
 @media (max-width: 379px) {
