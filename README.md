@@ -20,7 +20,9 @@
 > Some commands (`answer`, `analytics on|off`) are not built yet. Please
 > [tell us what breaks](#report-a-bug-or-ask-for-something).
 
-![A screw-bugs report: the run's verdict, the prompt it was started with, and the first issue it found, with the screenshot zoomed in on the problem.](docs/images/report.png)
+[![A screw-bugs report on a chat app: the summary, the prompt it was started with, and the first of two issues it found, with its screenshot.](docs/images/report.png)](https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/report)
+
+<p align="center"><a href="https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/report">See this report live</a> · <a href="https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/walkthrough">and its walkthrough</a></p>
 
 ## What it does
 
@@ -85,7 +87,7 @@ Every run is saved in `.screw-bugs/runs/<job-id>/` in your project:
 The pages open in your browser through a small local server, so their links work in the browsers
 built into coding tools too.
 
-![The walkthrough: the run's video on the left, with the cursor and a "Click Create account" label, and the steps on the right, with the failed ones in red.](docs/images/walkthrough.png)
+[![The walkthrough: the run's video on the left, with a box around what it clicks and the label "Click Honestly, the plain statement", and the steps on the right.](docs/images/walkthrough.png)](https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/walkthrough)
 
 ## Also from the command line
 
