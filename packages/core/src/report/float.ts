@@ -7,7 +7,7 @@ import { type CaseView, caseShots } from './view.js';
  * The card that floats at the bottom right of both pages and leads to the other one: on the report,
  * "Watch the walkthrough"; on the walkthrough, "Check out the report". The run's first screenshot
  * of the page's view in a small window (a screenshot, never the video: a page loads one video at a
- * time, see the README), a round button over it and the card's name. It enters a moment after the
+ * time, see docs/reference.md), a round button over it and the card's name. It enters a moment after the
  * page shows, and on a phone it slides away while the page scrolls down (\`FLOAT_JS\`). Fullscreen
  * leaves it out.
  */
