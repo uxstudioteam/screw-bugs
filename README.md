@@ -37,8 +37,9 @@ flowchart LR
 ```
 
 - **Your agent decides what to test.** screw-bugs has no AI of its own and never calls a model.
-- **Code decides pass or fail.** Every case gets a status from real checks, not a guess.
-- **You see what happened.** Each run is recorded as a video, with screenshots of every step.
+- **Code runs the checks.** Every case gets a status from real checks. Your agent then reviews the
+  evidence and can mark a case failed that the checks missed ([how](docs/reference.md#findings)).
+- **You see what happened.** Each run is recorded as a video, with screenshots of its actions and checks.
 - **It runs on your machine**, against your local app. Runs stay there unless you choose to share one.
 
 ## Quick start
@@ -78,7 +79,7 @@ Every run is saved in `.screw-bugs/runs/<job-id>/` in your project:
 | `report.html`         | The issues found, every case's result, and what was not checked |
 | `walkthrough.html`    | The run's video with each step as a clickable script            |
 | `live.html`           | Follow a run while it is going                                  |
-| `video/`, `evidence/` | The session videos, and screenshots of every step               |
+| `video/`, `evidence/` | The session videos, and screenshots of actions and checks       |
 | `evidence.json`       | Everything your agent needs to review the run                   |
 
 The pages open in your browser through a small local server, so their links work in the browsers
@@ -96,7 +97,7 @@ npx screw-bugs runs                  # list recent runs
 npx screw-bugs report <job-id>       # write the report again
 ```
 
-Every command takes `--json`, and none asks questions in CI. See the [CLI reference](docs/reference.md#cli).
+These commands take `--json`, and none asks questions in CI. See the [CLI reference](docs/reference.md#cli).
 
 ## Learn more
 
