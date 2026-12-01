@@ -67,6 +67,10 @@ export const accountStyles = /* css */ `
 @media (max-width: 639px) {
   .menubar .ends a.acct-btn:not(.share-btn) { width: 32px; padding: 0; justify-content: center; }
   .menubar .acct-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* The report's phone bar keeps Share's word; beside this button, Share too is by its icon alone,
+     so the date keeps its room. */
+  .menubar.lean .ends .share-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean .ends .share-btn { width: 32px; padding: 0; }
 }
 @media print { .menubar .acct-btn { display: none !important; } }
 `;
