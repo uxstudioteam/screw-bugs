@@ -28,6 +28,13 @@ All notable changes to screw-bugs are listed here. The format follows
   Cloud: pass `costUsd`, `reply` and `account` to `renderHtmlReport` for renderer releases from
   this one (screw-bugs-cloud PR #128).
 
+### Fixed
+
+- On a phone, fullscreen in the report's and the walkthrough's player takes the whole screen: no
+  top bar, the video with its overlay as big as fits, centred, and the controls under it. Also on
+  an iPhone, whose browser gives no element the screen, where it only laid the page out again
+  with the video at the top.
+
 ### Removed
 
 - The `analytics` command, and the `SCREW_BUGS_ANALYTICS` and `DO_NOT_TRACK` settings it read.
