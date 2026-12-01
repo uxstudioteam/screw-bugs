@@ -339,8 +339,7 @@ All code must:
   in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
   the player, the two together as tall as the view under the top bar. Its collapse button (and
   Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
-  has one, also floats at the bottom right (on a phone it slides away while the page scrolls
-  down). Nothing that went wrong lives only in a case's card.
+  has one, also floats at the bottom right, staying there while the page scrolls. Nothing that went wrong lives only in a case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
   video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
   still on the session (`Session.still`, `stillStretches`), cut at the video's end

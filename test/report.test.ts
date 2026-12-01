@@ -632,9 +632,11 @@ describe('HTML report', () => {
     expect(float.slice(0, float.indexOf('</a>'))).toMatch(
       /<img src="evidence\/[^"]+\.png" alt="" loading="lazy"/,
     );
-    expect(REPORT_SCRIPT).toContain("fl.classList.add('away')");
-    // It enters smoothly a moment after the page shows, filled backwards only, so its slide away
-    // stays a transition; reduced motion turns it off with every other animation.
+    // It stays while the page scrolls, also on a phone.
+    expect(REPORT_SCRIPT).not.toContain('.float');
+    expect(page).not.toContain('.float.away');
+    // It enters smoothly a moment after the page shows, filled backwards only; reduced motion
+    // turns it off with every other animation.
     expect(page).toContain('.float { animation: float-in .7s var(--ease-out) .6s backwards; }');
     expect(page).toContain(
       '@keyframes float-in { from { opacity: 0; transform: translateY(32px) scale(.94); } }',
@@ -657,11 +659,8 @@ describe('HTML report', () => {
     expect(walkthrough).toContain(
       '.float { animation: float-in .7s var(--ease-out) .6s backwards; }',
     );
-    expect(WALKTHROUGH_SCRIPT).toContain("fl.classList.add('away')");
-    // Also on a walkthrough with no video, whose script stops early.
-    expect(WALKTHROUGH_SCRIPT.indexOf("fl.classList.add('away')")).toBeLessThan(
-      WALKTHROUGH_SCRIPT.indexOf("const v=d.getElementById('wt-video');if(!v)return;"),
-    );
+    // It stays while the page scrolls, also on a phone.
+    expect(WALKTHROUGH_SCRIPT).not.toContain('.float');
   });
 
   it('computes SHA-256 like node:crypto', () => {
