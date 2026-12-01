@@ -6,6 +6,24 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The report's run summary card starts with the tested address: a link, without `https://` and a
+  trailing `/` (`staging.copyfol.io`), cut with an ellipsis when it is long, with a divider under
+  it. Local reports too.
+- `RenderOptions` for the reports Cloud hosts, checked before use (a value that is not what it
+  should be is left out, as if not given), and changing nothing without them: `costUsd` (a pill
+  after the device, `$0.49`, `<$0.01` under a cent, none at 0); `reply` (`{ source: 'github' |
+  'slack', url }`, an `http:` or `https:` URL: the card's link goes there, "Read the report on
+  GitHub" or on Slack, in the place of the link to where the request came from); and `account`
+  (`{ origin }`, a Cloud origin: a "Sign in" button beside Feedback, to
+  `<origin>/sign-in?next=%2Fshares`, which becomes "My shares" (`<origin>/shares`) when `GET
+  <origin>/api/report-viewer` with Cloud's cookies answers `{ "signedIn": true }`; the report's
+  policy then also connects to that origin and allows the button's own script). The walkthrough
+  is unchanged.
+  Cloud: pass `costUsd`, `reply` and `account` to `renderHtmlReport` for renderer releases from
+  this one (screw-bugs-cloud PR #128).
+
 ### Removed
 
 - The `analytics` command, and the `SCREW_BUGS_ANALYTICS` and `DO_NOT_TRACK` settings it read.

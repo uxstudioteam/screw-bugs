@@ -195,7 +195,9 @@ All code must:
   `Origin` header, which Cloud does not keep); it posts to `SCREW_BUGS_CLOUD_URL`'s
   Cloud, and `SCREW_BUGS_FEEDBACK=0` (or a Cloud URL not allowed) leaves the button out
   (`RenderOptions.feedback: false`, `src/cli/report-feedback.ts`), its pages then connecting
-  nowhere. The pages' policy allows `connect-src` to that origin only. Which case, step,
+  nowhere. The pages' policy allows `connect-src` to that origin only (and, on a report Cloud
+  renders with `RenderOptions.account`, to that Cloud app, whose "Sign in" / "My shares" button
+  sits beside Feedback; a local page has neither). Which case, step,
   screenshot, issue or moment of the video a part is (`data-fb-*` attributes, `ReportPart`) is on
   the page only with `RenderOptions.metadata`, which Cloud sets for the pages it hosts (with
   `feedback.credentials`, so its cookies go too); a local page carries none, and with or without
@@ -312,9 +314,12 @@ All code must:
   run whose process is long gone they write `report-interrupted.html`. The path reported is
   `report.html` when it exists, otherwise `report-interrupted.html`.
 - `report.html` (`renderHtmlReport`) is one centred column (549 px on a desktop): the run's
-  title and its run summary card (its length and device as pills, the verdict as its Summary, the
+  title and its run summary card (the tested address first, a link without its scheme and trailing
+  `/`, cut with an ellipsis, under it a divider; its length and device as pills, and on Cloud what
+  the run cost, `RenderOptions.costUsd`; the verdict as its Summary, the
   request it was started with as its Prompt, in italics: its `trigger`'s prompt, for an older run
-  its `instructions`, left out when it has neither; and a link to where the request came from, its
+  its `instructions`, left out when it has neither; and a link to where Cloud posted the report,
+  `RenderOptions.reply`, or else to where the request came from, its
   `trigger`'s URL, when it has one), beside the column on a wide window (sticking under the top
   bar while the title, Issues and Tests scroll by, and hidden while at least half of the open
   report player is on screen)

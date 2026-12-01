@@ -440,6 +440,12 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .sum-src .logo { width: 19px; height: 19px; }
 .sum-src .ext { margin-left: -2px; color: var(--muted); }
 .sum-src:hover span { color: var(--text); }
+/* The tested site's address, first: one line, cut with an ellipsis (whole in its title). */
+.sum-url { display: flex; align-items: center; gap: 8px; max-width: 100%; margin: 0; font: var(--t-mono); color: var(--ink); text-decoration: none; }
+.sum-url .icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.sum-url-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline; text-underline-offset: 2px; }
+.sum-url:hover .sum-url-text { color: var(--text); }
+.sum-hr + .sum-chips { margin-top: 20px; }
 @media (min-width: 1236px) {
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
@@ -795,6 +801,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .sum-k { margin: 16px 0 9px; }
   .sum-hr { margin: 16px -16px 0; }
   .sum-hr + .sum-k, .sum-src { margin-top: 17px; }
+  .sum-hr + .sum-chips { margin-top: 16px; }
   .issues-head { flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
   .issue-foot { flex-direction: column; align-items: flex-start; }
   .block, .rp-stage { margin-top: 32px; }
@@ -1446,6 +1453,16 @@ d.addEventListener('DOMContentLoaded',()=>{
                   <h1>a.dev</h1>
                 </header>
                 <aside class="sum" aria-label="Run summary">
+    <a
+            class="sum-url"
+            href="https://a.dev/"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="https://a.dev/"
+            ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span class="sr">Tested: </span
+    ><span class="sum-url-text">a.dev</span></a
+          >
+    <hr class="sum-hr" />
     <p class="sum-chips">
       <span class="pill mono"
               ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</span

@@ -6,11 +6,14 @@ import {
   renderHtmlReport,
   renderWalkthrough,
   REPORT_CSP,
+  REPORT_SCRIPT,
   reportCsp,
   WALKTHROUGH_CSP,
   walkthroughCsp,
 } from '../src/report/index.js';
 import { videoFixPrompt } from '../packages/core/src/report/player.js';
+import { ACCOUNT_SCRIPT } from '../packages/core/src/report/menu-bar.js';
+import { cspHash } from '../packages/core/src/report/sha256.js';
 import {
   type CaseLedger,
   type JobRecord,
@@ -587,4 +590,154 @@ describe("the local reports' feedback setting", () => {
       expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://cloud.example' })).toBe(false);
     }),
   );
+});
+
+describe("Cloud's extras on the report", () => {
+  /** The run summary card's markup. */
+  const cardOf = (page: string) =>
+    page.slice(page.indexOf('<aside class="sum"'), page.indexOf('</aside>'));
+  const withSpec = (spec: Partial<JobRecord['spec']>) => ({
+    ...bundle,
+    spec: { ...bundle.spec, ...spec },
+  });
+  const slackTrigger = {
+    trigger: {
+      source: 'slack' as const,
+      prompt: 'Check notes.',
+      url: 'https://acme.slack.com/archives/C1/p1',
+    },
+  };
+
+  it('starts the card with the tested address, without its scheme and trailing slash, then a divider', () => {
+    const card = cardOf(renderHtmlReport(bundle));
+    expect(card).toMatch(
+      /^<aside class="sum" aria-label="Run summary">\s*<a\s+class="sum-url"\s+href="https:\/\/a\.dev\/"\s+target="_blank"\s+rel="noopener noreferrer"\s+title="https:\/\/a\.dev\/"/,
+    );
+    expect(card).toContain('<span class="sum-url-text">a.dev</span>');
+    expect(card).toMatch(/<\/a\s*>\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/);
+    const deep = cardOf(
+      renderHtmlReport(withSpec({ url: 'http://staging.copyfol.io/app/?q=<b>&x="1"/' })),
+    );
+    expect(deep).toContain(
+      '<span class="sum-url-text">staging.copyfol.io/app/?q=&lt;b&gt;&amp;x=&quot;1&quot;</span>',
+    );
+    expect(deep).toContain(
+      'title="http://staging.copyfol.io/app/?q=&lt;b&gt;&amp;x=&quot;1&quot;/"',
+    );
+    expect(cardOf(renderHtmlReport(withSpec({ url: 'https://staging.copyfol.io' })))).toContain(
+      '<span class="sum-url-text">staging.copyfol.io</span>',
+    );
+    // An address that is not a web page is text, never a link.
+    const odd = cardOf(renderHtmlReport(withSpec({ url: 'javascript:alert(1)' })));
+    expect(odd).toContain('<p class="sum-url" title="javascript:alert(1)">');
+    expect(odd).not.toContain('href="javascript:');
+  });
+
+  it('shows what the run cost as a pill after the device, only when above 0', () => {
+    const pills = (page: string) => cardOf(page).match(/class="pill[^"]*"/g)?.length ?? 0;
+    const plain = renderHtmlReport(bundle);
+    const cost = renderHtmlReport(bundle, { costUsd: 0.487 });
+    expect(cardOf(cost)).toMatch(
+      /Desktop[^<]*<\/span\s*><span class="pill mono"\s*><span class="sr">Cost: <\/span>\$0\.49<\/span\s*>/,
+    );
+    expect(pills(cost)).toBe(pills(plain) + 1);
+    expect(cardOf(renderHtmlReport(bundle, { costUsd: 12 }))).toContain('$12.00</span');
+    expect(cardOf(renderHtmlReport(bundle, { costUsd: 0.004 }))).toContain(
+      '<span class="sr">Cost: </span>&lt;$0.01</span',
+    );
+    for (const costUsd of [
+      undefined,
+      0,
+      -1,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      '0.5' as never,
+    ]) {
+      expect(renderHtmlReport(bundle, { costUsd })).toBe(plain);
+    }
+  });
+
+  it('links where Cloud posted the report in the place of where the request came from', () => {
+    const asked = withSpec(slackTrigger);
+    const plain = renderHtmlReport(asked);
+    expect(cardOf(plain)).toContain('<span>View on Slack</span>');
+    const github = cardOf(
+      renderHtmlReport(asked, {
+        reply: { source: 'github', url: 'https://github.com/acme/app/pull/7#issuecomment-1' },
+      }),
+    );
+    expect(github).toMatch(
+      /<a class="sum-src" href="https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1" target="_blank" rel="noopener noreferrer"\s*>/,
+    );
+    expect(github).toContain('<span>Read the report on GitHub</span>');
+    expect(github).not.toContain('acme.slack.com');
+    expect(github.match(/class="sum-src"/g)).toHaveLength(1);
+    const slack = cardOf(
+      renderHtmlReport(bundle, {
+        reply: { source: 'slack', url: 'https://acme.slack.com/archives/C1/p2' },
+      }),
+    );
+    expect(slack).toContain('<span>Read the report on Slack</span>');
+    expect(slack).toContain('fill="#36c5f0"');
+    // Without one, or with one that is not what it should be, the request's link as before.
+    for (const reply of [
+      undefined,
+      { source: 'github', url: 'javascript:alert(1)' },
+      { source: 'github', url: 'not a url' },
+      { source: 'gitlab', url: 'https://gitlab.com/a' },
+      { source: 'slack' },
+      'https://github.com/a' as never,
+    ]) {
+      expect(renderHtmlReport(asked, { reply: reply as never })).toBe(plain);
+    }
+  });
+
+  it('puts Sign in beside Feedback for a Cloud app, connecting to it, and nothing without one', () => {
+    const plain = renderHtmlReport(bundle);
+    expect(plain).not.toContain('acct');
+    const hosted = renderHtmlReport(bundle, { account: { origin: 'https://screwbugs.dev' } });
+    expect(hosted).toMatch(
+      /class="fb-open"[\s\S]*?<\/button><a\s+class="acct-btn"\s+id="acct"\s+href="https:\/\/screwbugs\.dev\/sign-in\?next=%2Fshares"\s+data-origin="https:\/\/screwbugs\.dev"/,
+    );
+    expect(hosted).toContain('<span class="acct-word">Sign in</span>');
+    expect(hosted).toContain('.menubar .ends a.acct-btn:not(.share-btn) {');
+    expect(hosted).toContain(`<script>${ACCOUNT_SCRIPT}</script>`);
+    expect(ACCOUNT_SCRIPT).toContain("fetch(o+'/api/report-viewer',{credentials:'include'})");
+    expect(ACCOUNT_SCRIPT).toContain("a.href=o+'/shares'");
+    expect(ACCOUNT_SCRIPT).toContain("textContent='My shares'");
+    // The same origin as Feedback's is in connect-src once, and the button's script is allowed.
+    expect(cspOf(hosted)).toBe(
+      reportCsp(undefined, 'https://screwbugs.dev', 'https://screwbugs.dev'),
+    );
+    expect(cspOf(hosted)).toContain('connect-src https://screwbugs.dev;');
+    expect(cspOf(hosted)).toContain(
+      `script-src ${cspHash(REPORT_SCRIPT)} ${cspHash(ACCOUNT_SCRIPT)};`,
+    );
+    // Another one is added; without Feedback it is the only one.
+    const dev = renderHtmlReport(bundle, { account: { origin: 'http://localhost:3000' } });
+    expect(cspOf(dev)).toContain('connect-src https://screwbugs.dev http://localhost:3000;');
+    const alone = renderHtmlReport(bundle, {
+      feedback: false,
+      account: { origin: 'https://screwbugs.dev' },
+    });
+    expect(cspOf(alone)).toContain('connect-src https://screwbugs.dev;');
+    expect(alone).toContain('class="acct-btn"');
+    // Without one, or with one that is not a Cloud origin, no button and the same policy.
+    for (const account of [
+      undefined,
+      { origin: 'https://screwbugs.dev/' },
+      { origin: 'http://screwbugs.dev' },
+      { origin: 'https://screwbugs.dev; script-src *' },
+      { origin: 42 },
+      {},
+      'https://screwbugs.dev',
+    ]) {
+      expect(renderHtmlReport(bundle, { account: account as never })).toBe(plain);
+    }
+    expect(cspOf(plain)).toBe(REPORT_CSP);
+    // The walkthrough has none of it.
+    expect(renderWalkthrough(bundle, { account: { origin: 'https://screwbugs.dev' } })).toBe(
+      renderWalkthrough(bundle),
+    );
+  });
 });

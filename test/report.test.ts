@@ -598,7 +598,8 @@ describe('HTML report', () => {
       reportBundleOf({ ...job, spec: { version: 1, url: job.spec.url } }, recorded),
     );
     expect(none).not.toContain('class="sum-prompt"');
-    expect(none).not.toContain('class="sum-hr"');
+    // Only the divider under the tested address.
+    expect(none.match(/class="sum-hr"/g)).toHaveLength(1);
     expect(none).toContain('<p class="sum-k">Summary</p>');
   });
 
