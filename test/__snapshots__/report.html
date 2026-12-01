@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-OId2zTmT9RMFitlkW16ktfZ+2T+pPaFReOgVAWfNQ2E=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-OYfxuWGGp24qyzvA3L7CP7lVXsxA0kaoK/APBHgDLZE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -874,10 +874,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
 .rp:is(:fullscreen, .focus) .rp-stage.fit .rp-sticky { --player-cap: none; }
 
 .float { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: grid; justify-items: center; gap: 10px; width: 211px; padding: 12px; border: 1px solid var(--float-border); border-radius: 14px; background: var(--float-bg); box-shadow: var(--float-shadow); color: var(--ink); text-decoration: none; transition: transform .3s var(--ease-out), opacity .2s ease; }
-.float.away { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 /* Its entrance, a moment after the page shows: it rises into place from below as it fades in,
-   settling with a strong ease-out, then its button springs in. Filled backwards only, so
-   once in, sliding away and back is its transition's again. None where the reader prefers less
+   settling with a strong ease-out, then its button springs in. Filled backwards only. None where the reader prefers less
    motion (the shared styles turn animations off). */
 .float { animation: float-in .7s var(--ease-out) .6s backwards; }
 .float-btn { animation: float-pop .5s cubic-bezier(.34, 1.56, .64, 1) 1.05s backwards; }
@@ -1387,8 +1385,6 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
   if(left&&window.IntersectionObserver)new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);
-  const fl=d.querySelector('.float');
-  if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;

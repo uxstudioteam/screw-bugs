@@ -34,6 +34,8 @@ All notable changes to screw-bugs are listed here. The format follows
   top bar, the video with its overlay as big as fits, centred, and the controls under it. Also on
   an iPhone, whose browser gives no element the screen, where it only laid the page out again
   with the video at the top.
+- On a phone, the floating walkthrough card (and the walkthrough's report card) stays in the
+  corner while the page scrolls, where it used to slide away while scrolling down.
 
 ### Removed
 

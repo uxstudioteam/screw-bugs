@@ -40,7 +40,7 @@ import {
 import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
-import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
+import { firstShot, floatCard, floatStyles } from './float.js';
 import { fullscreenStyles, styles } from './styles.js';
 import { cursorToggle, overlayMarkup, stepData } from './overlay.js';
 
@@ -109,7 +109,6 @@ d.addEventListener('DOMContentLoaded',()=>{
   const refit=()=>{if(!fr)fr=requestAnimationFrame(fit)};
   fit();addEventListener('resize',refit);addEventListener('load',refit);addEventListener('scroll',refit,{passive:true});d.addEventListener('fullscreenchange',refit);
   if(window.ResizeObserver)new ResizeObserver(refit).observe(d.body);
-  ${FLOAT_JS}
   const v=d.getElementById('wt-video');if(!v)return;
   const w=d.querySelector('.wt'),panel=d.getElementById('wt-script'),box=d.getElementById('wt-box'),cap=d.getElementById('wt-cap');
   const say=a=>caption(cap,a&&a.querySelector('.wt-text'));

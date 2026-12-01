@@ -8,16 +8,13 @@ import { type CaseView, caseShots } from './view.js';
  * "Watch the walkthrough"; on the walkthrough, "Check out the report". The run's first screenshot
  * of the page's view in a small window (a screenshot, never the video: a page loads one video at a
  * time, see docs/reference.md), a round button over it and the card's name. It enters a moment after the
- * page shows, and on a phone it slides away while the page scrolls down (\`FLOAT_JS\`). Fullscreen
- * leaves it out.
+ * page shows and then stays, also on a phone while the page scrolls. Fullscreen leaves it out.
  */
 
 export const floatStyles = /* css */ `
 .float { position: fixed; right: 24px; bottom: 24px; z-index: 20; display: grid; justify-items: center; gap: 10px; width: 211px; padding: 12px; border: 1px solid var(--float-border); border-radius: 14px; background: var(--float-bg); box-shadow: var(--float-shadow); color: var(--ink); text-decoration: none; transition: transform .3s var(--ease-out), opacity .2s ease; }
-.float.away { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 /* Its entrance, a moment after the page shows: it rises into place from below as it fades in,
-   settling with a strong ease-out, then its button springs in. Filled backwards only, so
-   once in, sliding away and back is its transition's again. None where the reader prefers less
+   settling with a strong ease-out, then its button springs in. Filled backwards only. None where the reader prefers less
    motion (the shared styles turn animations off). */
 .float { animation: float-in .7s var(--ease-out) .6s backwards; }
 .float-btn { animation: float-pop .5s cubic-bezier(.34, 1.56, .64, 1) 1.05s backwards; }
@@ -50,13 +47,6 @@ export const floatStyles = /* css */ `
   .float-label .narrow { display: inline; }
 }
 `;
-
-/**
- * On a phone, the floating card slides away while the page scrolls down and comes back as it
- * scrolls up or reaches its end. Part of each page's script, after \`PLAYER_JS\` (\`d\`, \`r\`).
- */
-export const FLOAT_JS = `const fl=d.querySelector('.float');
-  if(fl){let y0=scrollY;addEventListener('scroll',()=>{const y=scrollY,end=innerHeight+y>=r.scrollHeight-4;if(!matchMedia('(max-width: 900px)').matches||end||y<y0-4)fl.classList.remove('away');else if(y>y0+4)fl.classList.add('away');if(Math.abs(y-y0)>4)y0=y},{passive:true})}`;
 
 /** The run's first screenshot of the page's view (else its first), as a URL; none without one. */
 export const firstShot = (views: ReadonlyArray<CaseView>, assets: Assets): string | undefined => {

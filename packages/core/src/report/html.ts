@@ -44,7 +44,7 @@ import {
   toggleButton,
   videoFixPrompt,
 } from './player.js';
-import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
+import { firstShot, floatCard, floatStyles } from './float.js';
 import { renderLivePage } from './live.js';
 import { githubMark, slackLogo } from './logos.js';
 import { ACCOUNT_SCRIPT, accountStyles, topBar } from './menu-bar.js';
@@ -131,9 +131,7 @@ import { renderWalkthrough } from './walkthrough.js';
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
  * credentials or fragment) and its files' addresses filled in at their marks; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
- * text is selected in a box under the button, and the hint says the keys to press. On a narrow screen the
- * floating walkthrough slides away while the page scrolls down and comes back as it scrolls up or
- * reaches the end.
+ * text is selected in a box under the button, and the hint says the keys to press.
  * Screenshots open in a modal viewer (its previous and next buttons only where there is one) that steps through the shots of their case or
  * issue (arrow
  * keys, Esc, focus back where it was). A screenshot that cannot load says so in its figure, as
@@ -241,7 +239,6 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
   if(left&&window.IntersectionObserver)new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);
-  ${FLOAT_JS}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;

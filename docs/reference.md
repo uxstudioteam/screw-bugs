@@ -936,8 +936,8 @@ the step acted on, the issue's or case's title and the legend of its marks under
 step through the case's screenshots. Last, three folds: what was not checked and why, what to test
 next, and the run's details (what was asked and where from, what it checks, target, device,
 browser, times, video, version, raw files, and which parts are the agent's write-up). The
-walkthrough, when the run has one, floats in the bottom right corner (on a phone it slides away
-while you scroll down). Code lays out the page and decides every status, except that the agent's
+walkthrough, when the run has one, floats in the bottom right corner
+and stays there while you scroll. Code lays out the page and decides every status, except that the agent's
 write-up may mark a case failed (its card then says so, as the agent's verdict, beside the code's
 result); the write-up fills fixed slots and is labelled as its own.
 
