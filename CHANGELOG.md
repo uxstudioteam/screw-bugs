@@ -8,6 +8,10 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Added
 
+- The players' link button (report and walkthrough) opens a menu: copy a link to the moment shown,
+  or to the whole video from 0:00 (`#t=0`). Arrow keys, Home and End move in it; Escape or a tap
+  elsewhere closes it.
+
 - The report's run summary card starts with the tested address: a link, without `https://` and a
   trailing `/` (`staging.copyfol.io`), cut with an ellipsis when it is long, with a divider under
   it. Local reports too.

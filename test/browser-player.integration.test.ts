@@ -1004,8 +1004,40 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // The link button puts the moment shown in the address and copies it.
           await page.evaluate(`document.getElementById('rp-video').currentTime = 0.75`);
           await until<State>(page, state('rp'), (s) => Math.abs(s.t - 0.75) < 0.05);
+          // It first opens a menu: the moment shown, or the whole video.
           await page.locator('#rp-controls .link').click();
+          const menu = await page.evaluate(`(() => {
+            const m = document.querySelector('#rp-controls .link-menu');
+            const b = m.getBoundingClientRect(), c = document.getElementById('rp-controls').getBoundingClientRect();
+            return {
+              open: !m.hidden,
+              expanded: document.querySelector('#rp-controls .link').getAttribute('aria-expanded'),
+              items: [...m.querySelectorAll('[role=menuitem]')].map((x) => x.textContent.replace(/\\s+/g, ' ').trim()),
+              focused: document.activeElement.dataset.link,
+              inside: b.left >= c.left - 0.5 && b.right <= c.right + 0.5,
+            };
+          })()`);
+          // Arrow keys move in it; Escape closes it, focus back on the button.
+          await page.keyboard.press('ArrowDown');
+          const second = await page.evaluate(`document.activeElement.dataset.link`);
+          await page.keyboard.press('Escape');
+          const escaped = await page.evaluate(`({
+            open: !document.querySelector('#rp-controls .link-menu').hidden,
+            focus: document.activeElement.classList.contains('link'),
+          })`);
+          await page.locator('#rp-controls .link').click();
+          await page.locator('#rp-controls [data-link="moment"]').click();
           const linked = await until<State>(page, state('rp'), (s) => s.said !== '');
+          // A click elsewhere closes the menu.
+          await page.locator('#rp-controls .link').click();
+          await page.mouse.click(5, 5);
+          const outside = await page.evaluate(
+            `document.querySelector('#rp-controls .link-menu').hidden`,
+          );
+          // The whole video: from the start of the first session.
+          await page.locator('#rp-controls .link').click();
+          await page.locator('#rp-controls [data-link="start"]').click();
+          const whole = await until<State>(page, state('rp'), (s) => s.said.includes('whole'));
           // The walkthrough, at 1.5 s of the first session: that step marked, paused.
           await page.goto(`file://${walkthrough}#t=1.5`);
           const walked = await until<State>(
@@ -1018,7 +1050,20 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await page.goto('about:blank');
           await page.goto(`file://${walkthrough}#t=`);
           const plain = await until<State>(page, state('wt'), (s) => s.ready > 0);
-          return { errors, opened, still, moved, linked, walked, plain };
+          return {
+            errors,
+            opened,
+            still,
+            moved,
+            menu,
+            second,
+            escaped,
+            linked,
+            outside,
+            whole,
+            walked,
+            plain,
+          };
         });
         expect(result.errors).toEqual([]);
         expect(result.opened).toMatchObject({ paused: true, big: true, title: 'Second' });
@@ -1029,6 +1074,20 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         // A local page warns that the link opens only here (a file: on this computer).
         expect(result.linked.said).toMatch(
           /^(Link to 0:00 copied\.|Copy the link from the address bar\.) It opens only on this computer\.$/,
+        );
+        expect(result.menu).toEqual({
+          open: true,
+          expanded: 'true',
+          items: ['Link to 0:00', 'Link to the whole video, from 0:00'],
+          focused: 'moment',
+          inside: true,
+        });
+        expect(result.second).toBe('start');
+        expect(result.escaped).toEqual({ open: false, focus: true });
+        expect(result.outside).toBe(true);
+        expect(result.whole.hash).toBe('#t=0');
+        expect(result.whole.said).toMatch(
+          /^(Link to the whole video copied\.|Copy the link from the address bar\.) It opens only on this computer\.$/,
         );
         expect(result.walked).toMatchObject({ paused: true, big: true, step: '1.3', session: '1' });
         expect(result.plain.t).toBeCloseTo(0.4, 1);
