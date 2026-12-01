@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="" width="72" height="72">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="" width="72" height="72">
+  </picture>
 </p>
 
 <h1 align="center">screw-bugs</h1>
