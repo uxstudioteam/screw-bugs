@@ -372,7 +372,13 @@ export const fullscreenStyles = /* css */ `/* Fullscreen, in both pages, is the 
 .fs:is(:fullscreen, .focus) .fs-cap .fs-ico svg { display: block; }
 .fs:is(:fullscreen, .focus) .player.broken .fs-cap { display: none; }
 .fs:is(:fullscreen, .focus) .fs-stage .controls { width: min(810px, 100%); }
+/* On a phone it takes the whole screen, also where the browser lays the page out instead of
+   giving it the screen (an iPhone): no top bar, the video with its overlay as big as fits,
+   centred, the controls under it. */
 @media (max-width: 900px) {
+  .fs:is(:fullscreen, .focus) { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; justify-content: center; height: 100dvh; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); overflow: hidden; box-sizing: border-box; }
+  .fs:is(:fullscreen, .focus) .menubar { display: none; }
+  .fs:is(:fullscreen, .focus) .fs-stage { --fs-top: 0px; --fit-top: 0px; max-height: calc(100dvh - 24px); }
   .fs:is(:fullscreen, .focus) .fs-main { padding: 0 12px; }
   .fs:is(:fullscreen, .focus) .fs-cap:not([hidden]) { bottom: 14px; padding: 8px 16px; font: var(--t-body); }
 }

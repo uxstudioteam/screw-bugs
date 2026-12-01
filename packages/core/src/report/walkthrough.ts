@@ -91,7 +91,7 @@ import {
  * nothing happened (`idleStretches`) while it plays.
  * "Expand" shows the whole script and makes the video smaller. Fullscreen takes the whole page
  * (`.wt`), not only the video; on a wide screen (a desktop) it never takes the browser's screen,
- * only lays the page out again (`.focus`, see `PLAYER_JS`): the top bar, the video as big as fits with its address over it and
+ * only lays the page out again (`.focus`, see `PLAYER_JS`; on a phone over the whole screen, without the top bar): the top bar, the video as big as fits with its address over it and
  * the step playing now as a caption under it, and the controls; the prompt and the script are left
  * out. A session video that does not load
  * is remembered as broken on its own (see `PLAYER_JS`). Without script, timecodes open the video

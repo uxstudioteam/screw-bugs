@@ -1096,6 +1096,80 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'both players: on a phone, fullscreen takes the whole screen, also where the browser has no fullscreen',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        const video = yield* recorded(browser, path.join(dir, 'raw'), 1500);
+        yield* fs.copyFile(video, path.join(dir, 'video', 'session-1.webm'));
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [caseIn('a', 'First', 1)],
+        };
+        const bundle = reportBundleOf(job([{ id: 'a', title: 'First' }]), ledger);
+        yield* fs.writeFileString(path.join(dir, 'report.html'), renderHtmlReport(bundle));
+        yield* fs.writeFileString(path.join(dir, 'walkthrough.html'), renderWalkthrough(bundle));
+        const state = (p: string) => `(() => {
+          const f = document.querySelector('.fs').getBoundingClientRect();
+          const s = document.querySelector('#${p}-video').closest('.screen').getBoundingClientRect();
+          const c = document.getElementById('${p}-controls').getBoundingClientRect();
+          return {
+            whole: f.top === 0 && f.left === 0 && f.width === innerWidth && f.height === innerHeight,
+            bar: getComputedStyle(document.querySelector('.menubar')).display !== 'none',
+            shown: s.top >= 0 && c.bottom <= innerHeight && s.width > innerWidth * 0.9,
+            centred: Math.abs(s.top - (innerHeight - c.bottom)) < 40,
+          };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const out: Record<string, unknown> = {};
+          for (const page of ['report', 'walkthrough'])
+            for (const api of [true, false]) {
+              const tab = await browser.newPage({
+                viewport: { width: 402, height: 874 },
+                isMobile: true,
+                hasTouch: true,
+              });
+              // An iPhone: no fullscreen for anything but a video.
+              if (!api)
+                await tab.addInitScript(`Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false });
+                  Element.prototype.requestFullscreen = undefined;`);
+              await withoutGoogleFonts(tab);
+              await tab.goto(
+                `file://${path.join(dir, `${page}.html`)}${page === 'report' ? '#t=0.5' : ''}`,
+              );
+              const p = page === 'report' ? 'rp' : 'wt';
+              await until<{ ready: number }>(
+                tab,
+                `({ ready: document.getElementById('${p}-video').readyState })`,
+                (s) => s.ready > 0,
+              );
+              await tab.evaluate(`scrollTo(0, 200)`);
+              await tab.locator(`#${p}-controls .full`).click();
+              await tab.waitForTimeout(300);
+              out[`${page}-${api ? 'api' : 'page'}`] = await tab.evaluate(state(p));
+              await tab.close();
+            }
+          return out;
+        });
+        const full = { whole: true, bar: false, shown: true, centred: true };
+        expect(result).toEqual({
+          'report-api': full,
+          'report-page': full,
+          'walkthrough-api': full,
+          'walkthrough-page': full,
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'both players: paused before the first page loaded, they show it loaded, and play from the start',
     () =>
       Effect.gen(function* () {
