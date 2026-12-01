@@ -1037,7 +1037,11 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // The whole video: from the start of the first session.
           await page.locator('#rp-controls .link').click();
           await page.locator('#rp-controls [data-link="start"]').click();
-          const whole = await until<State>(page, state('rp'), (s) => s.said.includes('whole'));
+          const whole = await until<State>(
+            page,
+            state('rp'),
+            (s) => s.hash === '#t=0' && s.said !== '',
+          );
           // The walkthrough, at 1.5 s of the first session: that step marked, paused.
           await page.goto(`file://${walkthrough}#t=1.5`);
           const walked = await until<State>(
