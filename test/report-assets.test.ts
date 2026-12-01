@@ -701,6 +701,9 @@ describe("Cloud's extras on the report", () => {
     );
     expect(hosted).toContain('<span class="acct-word">Sign in</span>');
     expect(hosted).toContain('.menubar .ends a.acct-btn:not(.share-btn) {');
+    // On a phone, beside it, Share is by its icon alone so the date keeps its room.
+    expect(hosted).toContain('.menubar.lean .ends .share-btn { width: 32px; padding: 0; }');
+    expect(plain).not.toContain('.menubar.lean .ends .share-btn');
     expect(hosted).toContain(`<script>${ACCOUNT_SCRIPT}</script>`);
     expect(ACCOUNT_SCRIPT).toContain("fetch(o+'/api/report-viewer',{credentials:'include'})");
     expect(ACCOUNT_SCRIPT).toContain("a.href=o+'/shares'");

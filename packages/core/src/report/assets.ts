@@ -201,40 +201,45 @@ export interface CloudExtras {
   readonly account: string | undefined;
 }
 
-/** An absolute `http:` or `https:` URL as the URL parser writes it, or nothing. */
-const webHref = (text: unknown): string | undefined => {
-  if (typeof text !== 'string') return undefined;
-  try {
-    const url = new URL(text);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
-};
+/** What a run on Cloud cost (`RenderOptions.costUsd`): a finite number of US dollars above 0. */
+export const CostUsd = Schema.Number.check(
+  Schema.makeFilter((n: number) => (Number.isFinite(n) && n > 0) || 'A cost is a number above 0'),
+);
 
-/** A field of an object Cloud passed as it is, whatever it turns out to be. */
-const field = (value: unknown, name: string): unknown =>
-  typeof value === 'object' && value !== null
-    ? (value as Record<string, unknown>)[name]
-    : undefined;
+/** An absolute `http:` or `https:` URL. */
+const WebUrl = Schema.String.check(
+  Schema.makeFilter((text: string) => {
+    try {
+      const { protocol } = new URL(text);
+      return protocol === 'https:' || protocol === 'http:' || 'A link must use http: or https:';
+    } catch {
+      return 'A link must be an absolute URL';
+    }
+  }),
+);
+
+/** Where Cloud posted a run's report (`RenderOptions.reply`). */
+export const Reply = Schema.Struct({ source: Schema.Literals(['github', 'slack']), url: WebUrl });
+
+/** The Cloud app of a hosted report (`RenderOptions.account`). */
+export const Account = Schema.Struct({ origin: FeedbackOrigin });
 
 /**
- * Cloud's extras for `options`, checked here because Cloud passes them as they are (cast, never
- * decoded): a value that is not what it should be is left out, as if not given, rather than put on
- * the page or failing the render.
+ * Cloud's extras for `options`, checked here with their schemas because Cloud passes them as they
+ * are (cast, never decoded): a value that is not what it should be is left out, as if not given,
+ * rather than put on the page or failing the render. A reply's URL is used as the URL parser
+ * writes it.
  */
 export const cloudExtrasOf = (options: RenderOptions | undefined): CloudExtras => {
   const cost: unknown = options?.costUsd;
-  const source = field(options?.reply, 'source');
-  const href = webHref(field(options?.reply, 'url'));
-  const origin = field(options?.account, 'origin');
+  const reply: unknown = options?.reply;
+  const account: unknown = options?.account;
   return {
-    costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : undefined,
-    reply:
-      (source === 'github' || source === 'slack') && href !== undefined
-        ? { source, url: href }
-        : undefined,
-    account: Schema.is(FeedbackOrigin)(origin) ? origin : undefined,
+    costUsd: Schema.is(CostUsd)(cost) ? cost : undefined,
+    reply: Schema.is(Reply)(reply)
+      ? { source: reply.source, url: new URL(reply.url).href }
+      : undefined,
+    account: Schema.is(Account)(account) ? account.origin : undefined,
   };
 };
 
