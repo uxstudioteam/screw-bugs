@@ -37,6 +37,41 @@ export const shareButton = (jobId: string) =>
   >`;
 
 /**
+ * The account button of a report screw-bugs Cloud hosts (`RenderOptions.account`), beside Feedback
+ * and styled like it: "Sign in" (to Cloud, then to the reader's shares) until the page's script
+ * (`ACCOUNT_SCRIPT`) finds the reader signed in there, then "My shares". `origin` is a checked
+ * `FeedbackOrigin`.
+ */
+export const accountButton = (origin: string) =>
+  html`<a
+    class="acct-btn"
+    id="acct"
+    href="${`${origin}/sign-in?next=%2Fshares`}"
+    data-origin="${origin}"
+    >${icon('circle-user', { size: 16 })}<span class="acct-word">Sign in</span></a
+  >`;
+
+/**
+ * The account button's script (a page's second script, only on a page with the button, allowed by
+ * its own hash): it asks Cloud whether the reader is signed in (`GET <origin>/api/report-viewer`
+ * with Cloud's cookies, answering `{ "signedIn": boolean }`), and when so links the reader's shares
+ * as "My shares". Anything else (no answer, an error, another answer) leaves "Sign in".
+ */
+export const ACCOUNT_SCRIPT = `(()=>{const a=document.getElementById('acct');if(!a||!window.fetch)return;const o=a.dataset.origin;fetch(o+'/api/report-viewer',{credentials:'include'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.signedIn===true){a.href=o+'/shares';a.querySelector('.acct-word').textContent='My shares'}}).catch(()=>{})})();`;
+
+/** The account button's styles: the Feedback button's (see `feedbackStyles`), as a link. */
+export const accountStyles = /* css */ `
+.menubar .ends a.acct-btn:not(.share-btn) { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--l-text, var(--text)); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; text-decoration: none; white-space: nowrap; }
+.menubar .ends a.acct-btn:not(.share-btn):hover { background: var(--subtle-hover); color: var(--l-text, var(--text)); }
+.menubar .ends a.acct-btn:not(.share-btn):focus-visible { outline: none; box-shadow: var(--focus); }
+@media (max-width: 639px) {
+  .menubar .ends a.acct-btn:not(.share-btn) { width: 32px; padding: 0; justify-content: center; }
+  .menubar .acct-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media print { .menubar .acct-btn { display: none !important; } }
+`;
+
+/**
  * The theme button: light, dark or the system's, in turn, as on Cloud's menu bar; it shows the
  * current one (`THEME_BUTTON_JS` names it and switches). `hidden` until a script shows it, where a
  * page's script may not run.
@@ -126,7 +161,8 @@ const yearApart = (date: string) => {
  * The reports' bar (the report's and the walkthrough's): when the run started in the middle, in UTC
  * and saying so until the page's script puts it in the reader's own time (see `PLAYER_JS`); on the
  * right the other page of the run (`other`, when there is one), the project's GitHub, the theme
- * button, the Feedback button when the page has one (`feedback`, see `feedback.ts`) and, unless
+ * button, the Feedback button when the page has one (`feedback`, see `feedback.ts`), the account
+ * button when a hosted report has one (`account`, a Cloud origin, see `accountButton`) and, unless
  * `share` is false (`RenderOptions.share`), the Share button (see `shareButton`). The theme button,
  * Feedback and Share wait for the script.
  */
@@ -138,13 +174,14 @@ export const topBar = (
   feedback: boolean,
   /** `lean` (the report's): GitHub by its mark alone; on a phone the brand, the date and Share. */
   variant?: 'lean',
+  account?: string,
 ) =>
   menuBar({
     className: `with-mid solid${variant ? ` ${variant}` : ''}`,
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
-    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback ? feedbackButton : ''}${share ? shareButton(jobId) : ''}`,
+    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback ? feedbackButton : ''}${account === undefined ? '' : accountButton(account)}${share ? shareButton(jobId) : ''}`,
   });
 
 /**

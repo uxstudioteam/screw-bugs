@@ -12,6 +12,8 @@ import {
 import {
   type Assets,
   assetsOf,
+  type CloudExtras,
+  cloudExtrasOf,
   contentPolicy,
   DEFAULT_FEEDBACK_ORIGIN,
   feedbackOf,
@@ -45,7 +47,7 @@ import {
 import { FLOAT_JS, firstShot, floatCard, floatStyles } from './float.js';
 import { renderLivePage } from './live.js';
 import { githubMark, slackLogo } from './logos.js';
-import { topBar } from './menu-bar.js';
+import { ACCOUNT_SCRIPT, accountStyles, topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { cardShot, evidenceShot, viewerShot } from './shots.js';
 import { fullscreenStyles, styles } from './styles.js';
@@ -283,6 +285,7 @@ d.addEventListener('DOMContentLoaded',()=>{
 
 /** Built outside `html` so no formatter ever adds whitespace inside: the hash is of exact text. */
 const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
+const accountScriptTag = new Markup(`<script>${ACCOUNT_SCRIPT}</script>`);
 
 /**
  * Images and video load from the run folder by relative path (`'self'`, and `file:` for a report
@@ -290,16 +293,22 @@ const scriptTag = new Markup(`<script>${REPORT_SCRIPT}</script>`);
  * its font host; the only script is {@link REPORT_SCRIPT}, by its hash. Nothing else loads from
  * the network, but for the Feedback button's posts to screw-bugs Cloud (`connect-src`). A report
  * rendered with an asset base URL also allows images and media (only) from its origin, and one
- * with another feedback origin (or none) connects there (or nowhere) instead (`reportCsp`).
+ * with another feedback origin (or none) connects there (or nowhere) instead (`reportCsp`). One
+ * Cloud hosts with its account button (`accountOrigin`, see `RenderOptions.account`) also runs
+ * that button's script, by its own hash, and connects to that origin too.
  */
 export const reportCsp = (
   assetOrigin?: string,
   feedbackOrigin: string | false = DEFAULT_FEEDBACK_ORIGIN,
+  accountOrigin?: string,
 ): string =>
   contentPolicy(
-    cspHash(REPORT_SCRIPT),
+    accountOrigin === undefined
+      ? cspHash(REPORT_SCRIPT)
+      : `${cspHash(REPORT_SCRIPT)} ${cspHash(ACCOUNT_SCRIPT)}`,
     assetOrigin,
     feedbackOrigin === false ? undefined : feedbackOrigin,
+    accountOrigin,
   );
 
 /** The local report's policy (`renderHtmlReport` without options). */
@@ -338,6 +347,12 @@ const reportStyles = /* css */ `
 .sum-src .logo { width: 19px; height: 19px; }
 .sum-src .ext { margin-left: -2px; color: var(--muted); }
 .sum-src:hover span { color: var(--text); }
+/* The tested site's address, first: one line, cut with an ellipsis (whole in its title). */
+.sum-url { display: flex; align-items: center; gap: 8px; max-width: 100%; margin: 0; font: var(--t-mono); color: var(--ink); text-decoration: none; }
+.sum-url .icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.sum-url-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline; text-underline-offset: 2px; }
+.sum-url:hover .sum-url-text { color: var(--text); }
+.sum-hr + .sum-chips { margin-top: 20px; }
 @media (min-width: 1236px) {
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
@@ -693,6 +708,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .sum-k { margin: 16px 0 9px; }
   .sum-hr { margin: 16px -16px 0; }
   .sum-hr + .sum-k, .sum-src { margin-top: 17px; }
+  .sum-hr + .sum-chips { margin-top: 16px; }
   .issues-head { flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
   .issue-foot { flex-direction: column; align-items: flex-start; }
   .block, .rp-stage { margin-top: 32px; }
@@ -1521,6 +1537,19 @@ const triggerIcon = (source: TriggerSource | undefined) =>
       ? new Markup(githubMark(19))
       : icon(source === 'local-agent' ? 'bot' : 'file-text', { size: 19 });
 
+/** Where the reply link goes, by where Cloud posted the report (`RenderOptions.reply`). */
+const replyLabel: Record<'github' | 'slack', string> = {
+  github: 'Read the report on GitHub',
+  slack: 'Read the report on Slack',
+};
+
+/** The tested address as the card shows it: without its scheme and a trailing `/`. */
+export const shortUrl = (url: string): string =>
+  url.replace(/^https?:[/][/]/i, '').replace(/[/]$/, '');
+
+/** What a run cost, for its pill: `$0.49`, or `<$0.01` above 0 but under a cent. */
+export const formatCost = (usd: number): string => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
+
 /** Where the source link goes, by where the request came from: "View on Slack" or on GitHub. */
 const sourceLabel: Record<TriggerSource, string> = {
   github: 'View on GitHub',
@@ -1529,16 +1558,35 @@ const sourceLabel: Record<TriggerSource, string> = {
 };
 
 /**
- * The run summary card: how long the run took and on what device (pills), the verdict as its
- * "Summary", the request it was started with as its "Prompt" (in italics; for a run recorded
- * before triggers, its `instructions`), and a link to where the request came from (the GitHub
- * comment or Slack message). A part with nothing to say is left out, with the divider above it. On
- * a wide window it stands left of the column, beside the title; narrower, under the title, its
- * prompt on one line until tapped (the page's script).
+ * The run summary card: the tested site's address (a link, without its scheme and trailing `/`,
+ * cut with an ellipsis) and a divider; how long the run took, on what device and, on Cloud, what
+ * it cost (pills, `CloudExtras.costUsd`); the verdict as its "Summary"; the request it was started
+ * with as its "Prompt" (in italics; for a run recorded before triggers, its `instructions`); and a
+ * link to where Cloud posted the report (`CloudExtras.reply`: "Read the report on GitHub" or on
+ * Slack) or, without one, to where the request came from (the GitHub comment or Slack message). A
+ * part with nothing to say is left out, with the divider above it. On a wide window it stands left
+ * of the column, beside the title; narrower, under the title, its prompt on one line until tapped
+ * (the page's script).
  */
-const summaryCard = (bundle: ReportBundle, length: number | undefined) => {
+const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: CloudExtras) => {
   const asked = askedOf(bundle.spec);
+  const site = bundle.spec.url;
+  const siteRow = html`${icon('globe', { size: 15 })}<span class="sr">Tested: </span
+    ><span class="sum-url-text">${shortUrl(site)}</span>`;
   return html`<aside class="sum" aria-label="Run summary">
+    ${
+      isWebUrl(site)
+        ? html`<a
+            class="sum-url"
+            href="${site}"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="${site}"
+            >${siteRow}</a
+          >`
+        : html`<p class="sum-url" title="${site}">${siteRow}</p>`
+    }
+    <hr class="sum-hr" />
     <p class="sum-chips">
       ${
         length !== undefined
@@ -1551,7 +1599,13 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined) => {
           class="sr"
           >Device: </span
         >${bundle.device.label}</span
-      >
+      >${
+        extras.costUsd === undefined
+          ? ''
+          : html`<span class="pill mono"
+              ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
+            >`
+      }
     </p>
     <p class="sum-k">Summary</p>
     ${verdictBlock(bundle)}
@@ -1563,15 +1617,23 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined) => {
             <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
     }
     ${
-      asked?.url === undefined || asked.source === undefined
-        ? ''
-        : html`<hr class="sum-hr" />
-            <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
-              >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+      extras.reply !== undefined
+        ? html`<hr class="sum-hr" />
+            <a class="sum-src" href="${extras.reply.url}" target="_blank" rel="noopener noreferrer"
+              >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
                 'external-link',
                 { size: 15, className: 'ext' },
               )}</a
             >`
+        : asked?.url === undefined || asked.source === undefined
+          ? ''
+          : html`<hr class="sum-hr" />
+              <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
+                >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                  'external-link',
+                  { size: 15, className: 'ext' },
+                )}</a
+              >`
     }
   </aside>`;
 };
@@ -1833,7 +1895,8 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   const { ledger, findings } = bundle;
   const assets = assetsOf(options);
   const feedback = feedbackOf(options);
-  const csp = reportCsp(assets.origin, feedback?.origin ?? false);
+  const extras = cloudExtrasOf(options);
+  const csp = reportCsp(assets.origin, feedback?.origin ?? false, extras.account);
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
   const playable = playableSessions(bundle, assets);
@@ -1843,6 +1906,8 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   const walkthrough = safeRelative(bundle.files.walkthrough);
   const length = runMs(bundle);
   const ended = ledger.state === 'finished' || ledger.state === 'errored';
+  // The account button's script, after the button and Feedback's markup (nothing without it).
+  const accountTag = extras.account === undefined ? '' : accountScriptTag;
   const page = html`<!doctype html>
     <html lang="en">
       <head>
@@ -1856,20 +1921,20 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : ''))}
+          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : '') + (extras.account === undefined ? '' : accountStyles))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback !== undefined, 'lean')}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback !== undefined, 'lean', extras.account)}
           <main class="rp-main fs-main">
             <div class="rp-col">
               <div class="rp-top">
                 <header class="rp-head">
                   <h1>${reportHeading(bundle)}</h1>
                 </header>
-                ${summaryCard(bundle, length)}
+                ${summaryCard(bundle, length, extras)}
                 <div class="rp-rest">
                   ${
                     ledger.error
@@ -1909,7 +1974,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
             </div>
           </main>
           ${walkthrough ? walkthroughFloat(walkthrough, views, assets) : ''} ${viewerDialog}
-          ${feedback ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : ''}
+          ${[feedback ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : '', accountTag]}
         </div>
       </body>
     </html> `;

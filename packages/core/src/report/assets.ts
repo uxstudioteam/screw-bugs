@@ -108,6 +108,36 @@ export interface RenderOptions {
    * pages it hosts; a local page carries none.
    */
   readonly metadata?: boolean | undefined;
+  /**
+   * What a run on screw-bugs Cloud was charged, in US dollars: the report's summary card shows it
+   * as a pill (`$0.49`, `<$0.01` under a cent) when it is a finite number above 0. A local run has
+   * none.
+   */
+  readonly costUsd?: number | undefined;
+  /**
+   * Where Cloud posted the report (its bot's comment on the pull request, or its Slack thread): the
+   * summary card's link goes there ("Read the report on GitHub"), in the place of the link to where
+   * the request came from. Only an `http:` or `https:` URL counts.
+   */
+  readonly reply?: ReplyOptions | undefined;
+  /**
+   * The Cloud app a hosted report belongs to: the report's top bar gets "Sign in", which turns into
+   * "My shares" when the reader is signed in there (`<origin>/api/report-viewer`), and the page's
+   * policy lets it connect to that origin. Only a `FeedbackOrigin` counts; a local page has none.
+   */
+  readonly account?: AccountOptions | undefined;
+}
+
+/** Where Cloud posted a run's report (see `RenderOptions.reply`). */
+export interface ReplyOptions {
+  readonly source: 'github' | 'slack';
+  readonly url: string;
+}
+
+/** The Cloud app of a hosted report (see `RenderOptions.account`). */
+export interface AccountOptions {
+  /** The app's origin, such as `https://screwbugs.dev` (`FeedbackOrigin`). */
+  readonly origin: string;
 }
 
 /** Where a page's Feedback button sends, and how (see `RenderOptions.feedback`). */
@@ -162,6 +192,52 @@ export const feedbackOf = (options: RenderOptions | undefined): Feedback | undef
   return { origin, credentials: given?.credentials === true };
 };
 
+/** What Cloud adds to a report it hosts (`RenderOptions`' `costUsd`, `reply` and `account`). */
+export interface CloudExtras {
+  /** The run's cost in US dollars, above 0. */
+  readonly costUsd: number | undefined;
+  readonly reply: ReplyOptions | undefined;
+  /** The Cloud app's origin. */
+  readonly account: string | undefined;
+}
+
+/** An absolute `http:` or `https:` URL as the URL parser writes it, or nothing. */
+const webHref = (text: unknown): string | undefined => {
+  if (typeof text !== 'string') return undefined;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A field of an object Cloud passed as it is, whatever it turns out to be. */
+const field = (value: unknown, name: string): unknown =>
+  typeof value === 'object' && value !== null
+    ? (value as Record<string, unknown>)[name]
+    : undefined;
+
+/**
+ * Cloud's extras for `options`, checked here because Cloud passes them as they are (cast, never
+ * decoded): a value that is not what it should be is left out, as if not given, rather than put on
+ * the page or failing the render.
+ */
+export const cloudExtrasOf = (options: RenderOptions | undefined): CloudExtras => {
+  const cost: unknown = options?.costUsd;
+  const source = field(options?.reply, 'source');
+  const href = webHref(field(options?.reply, 'url'));
+  const origin = field(options?.account, 'origin');
+  return {
+    costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : undefined,
+    reply:
+      (source === 'github' || source === 'slack') && href !== undefined
+        ? { source, url: href }
+        : undefined,
+    account: Schema.is(FeedbackOrigin)(origin) ? origin : undefined,
+  };
+};
+
 /** Where a page's links to the run's files point, and the origin its policy lets them load from. */
 export interface Assets {
   /** The URL of a file of the run, from its (already safe) path relative to the run folder. */
@@ -196,16 +272,19 @@ export const assetsOf = (options: RenderOptions | undefined): Assets => {
 /**
  * Both pages' Content Security Policy: nothing by default; images and media from the page's own
  * origin, from disk and (images) data URLs, plus the asset origin when there is one; Google Fonts'
- * stylesheet and fonts; the one script by its hash; connections only to where the Feedback button
- * sends, when the page has one.
+ * stylesheet and fonts; the page's scripts by their hashes (`scriptHash`, one or more separated by
+ * spaces); connections only to where the Feedback button sends, when the page has one, and to the
+ * Cloud app a hosted report asks whether its reader is signed in to (`accountOrigin`), each once.
  */
 export const contentPolicy = (
   scriptHash: string,
   assetOrigin?: string,
   feedbackOrigin?: string,
+  accountOrigin?: string,
 ): string => {
   const extra = assetOrigin === undefined ? '' : ` ${assetOrigin}`;
-  const connect = feedbackOrigin === undefined ? '' : `connect-src ${feedbackOrigin}; `;
+  const origins = [...new Set([feedbackOrigin, accountOrigin])].filter((o) => o !== undefined);
+  const connect = origins.length === 0 ? '' : `connect-src ${origins.join(' ')}; `;
   return (
     `default-src 'none'; img-src 'self' file: data:${extra}; media-src 'self' file:${extra}; ${connect}` +
     "font-src https://fonts.gstatic.com; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
