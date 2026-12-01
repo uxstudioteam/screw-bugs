@@ -68,9 +68,9 @@ export const accountStyles = /* css */ `
   .menubar .ends a.acct-btn:not(.share-btn) { width: 32px; padding: 0; justify-content: center; }
   .menubar .acct-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   /* The report's phone bar keeps Share's word; beside this button, Share too is by its icon alone,
-     so the date keeps its room. */
+     so the date keeps its room, a circle as tall as the other two. */
   .menubar.lean .ends .share-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .menubar.lean .ends .share-btn { width: 32px; padding: 0; }
+  .menubar.lean .ends .share-btn { width: 32px; height: 32px; padding: 0; }
   /* Three round buttons side by side (Feedback, this one, Share) keep a gap between them. */
   .menubar.lean nav.ends { gap: 6px; }
 }
