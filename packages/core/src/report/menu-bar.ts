@@ -74,6 +74,12 @@ export const accountStyles = /* css */ `
   /* Three round buttons side by side (Feedback, this one, Share) keep a gap between them. */
   .menubar.lean nav.ends { gap: 6px; }
 }
+/* With three buttons the date needs more room: the brand goes by its bug alone below 400 px, not
+   only below 380 (the lean bar's own rule), so a long date in a fallback font still fits. */
+@media (max-width: 399px) {
+  .menubar.lean a.brand .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean a.brand { padding: 0 4px; }
+}
 @media print { .menubar .acct-btn { display: none !important; } }
 `;
 
