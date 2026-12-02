@@ -71,8 +71,6 @@ export const accountStyles = /* css */ `
      so the date keeps its room, a circle as tall as the other two. */
   .menubar.lean .ends .share-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.lean .ends .share-btn { width: 32px; height: 32px; padding: 0; }
-  /* Three round buttons side by side (Feedback, this one, Share) keep a gap between them. */
-  .menubar.lean nav.ends { gap: 6px; }
 }
 /* With three buttons the date needs more room: the brand goes by its bug alone below 400 px, not
    only below 380 (the lean bar's own rule), so a long date in a fallback font still fits. */
@@ -252,7 +250,8 @@ export const menuBarStyles = /* css */ `
   .menubar.lean .brand { padding: 0 12px 0 4px; gap: 6px; }
   .menubar.lean .page, .menubar.lean .gh, .menubar.lean .theme { display: none !important; }
   .menubar.lean .share-btn { width: auto; height: 28px; padding: 0 14px; gap: 6px; font-size: 16px; }
-  .menubar.lean .ends { padding: 4px; }
+  /* Its buttons each stand on their own (Feedback, Sign in, Share), so they keep a gap. */
+  .menubar.lean .ends { gap: 6px; padding: 4px; }
 }
 /* Narrower than the phone design, the brand by its bug alone, so the date and Share keep room. */
 @media (max-width: 379px) {
