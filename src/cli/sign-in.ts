@@ -1,4 +1,4 @@
-import { NodeHttpServer } from '@effect/platform-node';
+import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 // Boundary: NodeHttpServer serves a Node `http.Server`, made here.
 import { createServer } from 'node:http';
 import {

@@ -123,6 +123,12 @@
                 "group": ["../*", "../*/*", "!../schema/index.js", "!../core/index.js"],
                 "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
               }
+            ],
+            "paths": [
+              {
+                "name": "@effect/platform-node",
+                "message": "Import the module itself (@effect/platform-node/NodeServices and so on): the package's index loads every module, NodeRedis's ~800 modules of redis among them, in every process."
+              }
             ]
           }
         ]
@@ -146,6 +152,12 @@
                   "!../report/index.js"
                 ],
                 "message": "Import other modules only through their public entry (../<module>/index.js), and only modules this one may depend on."
+              }
+            ],
+            "paths": [
+              {
+                "name": "@effect/platform-node",
+                "message": "Import the module itself (@effect/platform-node/NodeServices and so on): the package's index loads every module, NodeRedis's ~800 modules of redis among them, in every process."
               }
             ]
           }
