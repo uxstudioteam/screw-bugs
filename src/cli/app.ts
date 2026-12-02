@@ -42,14 +42,27 @@ const UpdateCheckLive = UpdateCheck.layer(process.platform).pipe(
 );
 
 /**
+ * V8's young generation for the detached report server, in MB per semi-space. Left to V8, it grows
+ * to 64 MB each while the program loads and keeps them for good, empty: about 57 MB of resident
+ * memory for a process that then mostly sleeps. At 1 it stays at 2 MB in all, at no measurable cost
+ * in CPU for serving files.
+ */
+export const SERVE_REPORTS_SEMI_SPACE_MB = 1;
+
+/**
  * Starts the detached report server (see `ReportLinks` and `ReportServer`) as this same program: this Node
- * executable running `main.js` beside this file. Boundary: `process.execPath`, the running Node
- * executable, has no Effect service.
+ * executable running `main.js` beside this file, with a small young generation
+ * (`SERVE_REPORTS_SEMI_SPACE_MB`). Boundary: `process.execPath`, the running Node executable, has
+ * no Effect service.
  */
 const ReportServerLauncherLive = Layer.unwrap(
   Path.Path.use((path) => path.fromFileUrl(new URL('./main.js', import.meta.url))).pipe(
     Effect.map((main) =>
-      ReportServerLauncher.layer(process.execPath, [main, SERVE_REPORTS_COMMAND]),
+      ReportServerLauncher.layer(process.execPath, [
+        `--max-semi-space-size=${SERVE_REPORTS_SEMI_SPACE_MB}`,
+        main,
+        SERVE_REPORTS_COMMAND,
+      ]),
     ),
   ),
 );
