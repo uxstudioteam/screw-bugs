@@ -16,6 +16,10 @@ All notable changes to screw-bugs are listed here. The format follows
 - The detached report server runs with a small V8 young generation
   (`--max-semi-space-size=1`): about 57 MB less memory per server (225 MB to 168 MB measured on
   Linux), which V8 otherwise kept reserved, empty, for as long as the server ran.
+- Every screw-bugs process (the MCP server, CLI commands, the report server) starts faster: it
+  imports only the parts of `@effect/platform-node` it uses, no longer the package's index, which
+  loaded about 1,160 modules it never used (redis's client among them). The detached report server
+  measured 1.07 s of CPU at start instead of 1.36 s, and 11 MB less memory.
 
 ## [0.1.14] - 2026-12-02
 

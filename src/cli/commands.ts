@@ -1,4 +1,4 @@
-import { NodeHttpClient } from '@effect/platform-node';
+import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
 import { Console, Data, Duration, Effect, Option, Path, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import {

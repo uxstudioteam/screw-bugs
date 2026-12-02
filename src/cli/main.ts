@@ -1,4 +1,4 @@
-import { NodeServices } from '@effect/platform-node';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Effect, Option, Path, Schema, Stdio } from 'effect';
 import { appLayer, detachedShareLayer, runCli } from './app.js';
 import { ExitCode } from './exit-codes.js';

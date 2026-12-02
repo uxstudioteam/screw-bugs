@@ -1,4 +1,5 @@
-import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
+import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
+import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 // Boundary: NodeHttpServer serves a Node `http.Server`, made here (see `holdingServer`).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';

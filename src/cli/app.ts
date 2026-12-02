@@ -1,4 +1,4 @@
-import { NodeHttpClient } from '@effect/platform-node';
+import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
 import { Console, Duration, Effect, type FileSystem, Layer, Option, Path } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
