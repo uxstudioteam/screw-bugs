@@ -3,6 +3,7 @@ import { expect, layer } from '@effect/vitest';
 import {
   ConfigProvider,
   Context,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -18,6 +19,7 @@ import { TestClock } from 'effect/testing';
 import { createServer } from 'node:http';
 import {
   IDLE_TIMEOUT,
+  STOP_GRACE,
   makeIdleTimer,
   ReportLinks,
   ReportServerLauncher,
@@ -157,6 +159,30 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       yield* TestClock.adjust(Duration.minutes(2));
       expect(yield* Fiber.join(served)).toBe(true);
       // Its socket is closed: nothing answers.
+      expect(yield* fetchText(url)).toBeUndefined();
+    }),
+  );
+
+  it.effect('the detached server ends a moment after it is told to stop, long before idling', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const port = yield* freePort;
+      const stop = yield* Deferred.make<void>();
+      const served = yield* Effect.forkChild(
+        serveDetached(runs, { preferredPort: port, stop: Deferred.await(stop) }),
+      );
+      const url = `http://127.0.0.1:${port}/job-1/report.html`;
+      let page: string | undefined;
+      for (let i = 0; i < 100 && page === undefined; i++) {
+        yield* TestClock.withLive(Effect.sleep('10 millis'));
+        page = yield* fetchText(url);
+      }
+      expect(page).toBe('<title>report</title>');
+      yield* Deferred.succeed(stop, undefined);
+      // It still answers the request that stopped it.
+      expect(yield* fetchText(url)).toBe('<title>report</title>');
+      yield* TestClock.adjust(STOP_GRACE);
+      expect(yield* Fiber.join(served)).toBe(true);
       expect(yield* fetchText(url)).toBeUndefined();
     }),
   );

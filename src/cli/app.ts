@@ -48,7 +48,7 @@ const UpdateCheckLive = UpdateCheck.layer(process.platform).pipe(
  * memory for a process that then mostly sleeps. At 1 it stays at 2 MB in all, at no measurable cost
  * in CPU for serving files.
  */
-export const SERVE_REPORTS_SEMI_SPACE_MB = 1;
+const SERVE_REPORTS_SEMI_SPACE_MB = 1;
 
 /**
  * Starts the detached report server (see `ReportLinks` and `ReportServer`) as this same program: this Node
@@ -126,18 +126,25 @@ const engineLayer = (projectRoot: string) =>
     ),
   );
 
-/** What runs of the project whose folder is `projectRoot` are shared with: its engine. */
-const shareSourceLayer = (projectRoot: string) =>
-  ShareSource.layer.pipe(Layer.provide(engineLayer(projectRoot)), Layer.provide(PackageInfo.layer));
+/**
+ * What runs of the project whose folder is `projectRoot` are shared with: its engine, which names
+ * the version in `info` (read now when not given).
+ */
+const shareSourceLayer = (projectRoot: string, info?: PackageInfo['Service']) =>
+  ShareSource.layer.pipe(
+    Layer.provide(engineLayer(projectRoot)),
+    Layer.provide(info ? Layer.succeed(PackageInfo, info) : PackageInfo.layer),
+  );
 
 /**
  * The report bundle of the run `jobId` of the project whose folder is `projectRoot`, read by that
  * project's engine, built for the read. For `share`, and for the detached report server's Share
- * button (`detachedShareLayer`), which loads this module only then.
+ * button (`detachedShareLayer`), which loads this module only then and gives the package as it was
+ * when the server started (`info`), so a bundle names the version of the code that serves it.
  */
-export const projectBundle = (projectRoot: string, jobId: JobId) =>
+export const projectBundle = (projectRoot: string, jobId: JobId, info?: PackageInfo['Service']) =>
   ShareSource.use((source) => source.bundle(jobId)).pipe(
-    Effect.provide(shareSourceLayer(projectRoot)),
+    Effect.provide(shareSourceLayer(projectRoot, info)),
   );
 
 /**

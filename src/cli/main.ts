@@ -1,5 +1,5 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Effect, Option, Path, Schema, Stdio } from 'effect';
+import { Deferred, Effect, Option, Path, Schema, Stdio } from 'effect';
 import { ExitCode } from './exit-codes.js';
 import { SERVE_REPORTS_COMMAND, serveDetached } from './report-links.js';
 import { detachedShareLayer } from './serve-reports.js';
@@ -24,8 +24,10 @@ runMain(
       const decoded = yield* Schema.decodeUnknownEffect(ServeReportsArgs)(args).pipe(Effect.option);
       if (Option.isNone(decoded)) return ExitCode.Usage;
       const runs = decoded.value[1];
-      yield* serveDetached(runs).pipe(
-        Effect.provide(detachedShareLayer(path.dirname(path.dirname(runs)))),
+      // Completed when the server cannot share any more (see `detachedShareLayer`): it then ends.
+      const stop = yield* Deferred.make<void>();
+      yield* serveDetached(runs, { stop: Deferred.await(stop) }).pipe(
+        Effect.provide(detachedShareLayer(path.dirname(path.dirname(runs)), stop)),
       );
       return ExitCode.Ok;
     }
