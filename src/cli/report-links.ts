@@ -49,16 +49,24 @@ export const makeIdleTimer = (timeout: Duration.Duration) =>
     return { touch, idle };
   });
 
+/** How long the detached report server keeps serving after it was told to stop: for the answer. */
+export const STOP_GRACE = Duration.seconds(1);
+
 /**
  * The detached report server: serves the runs folder `root` on its stable port until
- * `IDLE_TIMEOUT` passes without a request (or the process is stopped). Ends at once when the folder
+ * `IDLE_TIMEOUT` passes without a request, `stop` ends (then `STOP_GRACE` later, so the request
+ * that stopped it gets its answer) or the process is stopped. Ends at once when the folder
  * has no secret (Windows, see `noProofs`; nothing could reuse it) or the port is taken (the server
  * there is this folder's, started at the same time, or something else's: the command that started
  * this one then gives paths). `preferredPort` is for tests.
  */
 export const serveDetached = (
   root: string,
-  options: { readonly preferredPort?: number; readonly windows?: boolean } = {},
+  options: {
+    readonly preferredPort?: number;
+    readonly windows?: boolean;
+    readonly stop?: Effect.Effect<void>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const folder = yield* folderOf(root, options);
@@ -69,7 +77,9 @@ export const serveDetached = (
       Effect.option,
     );
     if (Option.isNone(bound)) return false;
-    yield* timer.idle;
+    yield* options.stop === undefined
+      ? timer.idle
+      : Effect.raceFirst(timer.idle, options.stop.pipe(Effect.andThen(Effect.sleep(STOP_GRACE))));
     return true;
   }).pipe(
     Effect.scoped,

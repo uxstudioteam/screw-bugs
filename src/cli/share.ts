@@ -12,6 +12,7 @@ import {
   Path,
   Queue,
   Ref,
+  Result,
   Schema,
   Stream,
 } from 'effect';
@@ -260,6 +261,15 @@ export class ShareFailed extends Data.TaggedError('ShareFailed')<{
   readonly message: string;
   readonly status?: number | undefined;
   readonly code?: string | undefined;
+}> {}
+
+/**
+ * A `ShareSource` that cannot read runs at all, as opposed to one without the run asked for: the
+ * detached report server whose code for reading runs failed to load (`detachedShareLayer`), as when
+ * screw-bugs was updated or rebuilt on disk while it ran. Its page says so, never "No such run".
+ */
+export class ShareUnavailable extends Data.TaggedError('ShareUnavailable')<{
+  readonly cause: unknown;
 }> {}
 
 /**
@@ -747,10 +757,16 @@ export const makeShareRoutes = (root: string) =>
         const jobId = Schema.decodeUnknownOption(JobId)(query.get('run'));
         if (Option.isNone(jobId))
           return sharePage('No such run', 'This link does not name a run.', { status: 404 });
-        const bundle = yield* source.value.bundle(jobId.value).pipe(Effect.option);
-        if (Option.isNone(bundle))
-          return sharePage('No such run', `There is no run ${jobId.value} here.`, { status: 404 });
-        const ended = ['finished', 'errored'].includes(bundle.value.ledger.state);
+        const bundle = yield* source.value.bundle(jobId.value).pipe(Effect.result);
+        if (Result.isFailure(bundle))
+          return bundle.failure instanceof ShareUnavailable
+            ? sharePage(
+                'Share is not available here',
+                'screw-bugs changed on this computer since this report server started, so it cannot read runs to share them. The server stops now: open the report again from a new link (`screw-bugs status` prints one) and share from there.',
+                { status: 503 },
+              )
+            : sharePage('No such run', `There is no run ${jobId.value} here.`, { status: 404 });
+        const ended = ['finished', 'errored'].includes(bundle.success.ledger.state);
         if (!ended)
           return sharePage(
             'The run has not ended',
