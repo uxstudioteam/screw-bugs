@@ -4,6 +4,7 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
+import type { JobId } from '../schema/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
@@ -130,11 +131,14 @@ const shareSourceLayer = (projectRoot: string) =>
   ShareSource.layer.pipe(Layer.provide(engineLayer(projectRoot)), Layer.provide(PackageInfo.layer));
 
 /**
- * What the detached report server (`serveDetached`) shares runs with: the engine of the project whose
- * folder is `projectRoot`.
+ * The report bundle of the run `jobId` of the project whose folder is `projectRoot`, read by that
+ * project's engine, built for the read. For `share`, and for the detached report server's Share
+ * button (`detachedShareLayer`), which loads this module only then.
  */
-export const detachedShareLayer = (projectRoot: string) =>
-  shareSourceLayer(projectRoot).pipe(Layer.merge(TailnetLive));
+export const projectBundle = (projectRoot: string, jobId: JobId) =>
+  ShareSource.use((source) => source.bundle(jobId)).pipe(
+    Effect.provide(shareSourceLayer(projectRoot)),
+  );
 
 /**
  * `share`'s runs, for the CLI in `cliProject`: each read by the engine of its own project, built
@@ -150,10 +154,7 @@ const projectSharesLayer = (cliProject: string) =>
       return {
         projectRoot: cliProject,
         bundle: (projectRoot, jobId) =>
-          ShareSource.use((source) => source.bundle(jobId)).pipe(
-            Effect.provide(shareSourceLayer(projectRoot)),
-            Effect.provide(platform),
-          ),
+          projectBundle(projectRoot, jobId).pipe(Effect.provide(platform)),
       };
     }),
   );
