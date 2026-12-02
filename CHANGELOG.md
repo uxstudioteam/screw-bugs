@@ -20,6 +20,12 @@ All notable changes to screw-bugs are listed here. The format follows
   imports only the parts of `@effect/platform-node` it uses, no longer the package's index, which
   loaded about 1,160 modules it never used (redis's client among them). The detached report server
   measured 1.07 s of CPU at start instead of 1.36 s, and 11 MB less memory.
+- The detached report server no longer loads the run engine (the browser adapter, storage, account
+  book and renderer) when it starts, only when someone presses Share in one of its pages. It
+  starts with 476 modules instead of about 1,170, in 0.5 s of CPU instead of 1.07 s, and with the
+  smaller young generation above uses 101 MB of memory instead of 168 MB (154 MB once a share
+  loaded the engine). Together with the two changes above, a server that used 225 MB now uses
+  101 MB.
 
 ## [0.1.14] - 2026-12-02
 
