@@ -13,6 +13,9 @@ All notable changes to screw-bugs are listed here. The format follows
   `--help`, `screw-bugs --version` printing `v<version> (beta, commit <short>)`, and the README,
   the reference and both packages' descriptions. Cloud: the hosted reports get the pill from the
   new renderer; nothing else to change.
+- The detached report server runs with a small V8 young generation
+  (`--max-semi-space-size=1`): about 57 MB less memory per server (225 MB to 168 MB measured on
+  Linux), which V8 otherwise kept reserved, empty, for as long as the server ran.
 
 ## [0.1.14] - 2026-12-02
 
