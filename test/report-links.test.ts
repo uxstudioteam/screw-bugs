@@ -75,6 +75,19 @@ const logOf = (runs: string) =>
       .pipe(Effect.catch(() => Effect.succeed('')));
   });
 
+/**
+ * Waits (real time) until the log of `runs` has `text`: a log line's write gives up after a second
+ * on the Effect clock, so a test moves the test clock on only once the line it checks is written.
+ */
+const logged = (runs: string, text: string) =>
+  TestClock.withLive(
+    Effect.gen(function* () {
+      for (let i = 0; i < 200 && !(yield* logOf(runs)).includes(text); i++) {
+        yield* Effect.sleep('10 millis');
+      }
+    }),
+  );
+
 /** Whether this folder's server answers the identity check on `port`. */
 const answers = (runs: string, port: number) =>
   Effect.gen(function* () {
@@ -162,6 +175,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       }
       expect(page).toBe('<title>report</title>');
       expect(yield* answers(runs, port)).toBe(true);
+      yield* logged(runs, `report server started at http://127.0.0.1:${port}\n`);
       // Each request (the identity check too) restarts the idle time.
       const almost = Duration.subtract(IDLE_TIMEOUT, Duration.minutes(1));
       yield* TestClock.adjust(almost);
@@ -194,6 +208,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         page = yield* fetchText(url);
       }
       expect(page).toBe('<title>report</title>');
+      yield* logged(runs, 'report server started at');
       yield* Deferred.succeed(stop, undefined);
       // It still answers the request that stopped it.
       expect(yield* fetchText(url)).toBe('<title>report</title>');
