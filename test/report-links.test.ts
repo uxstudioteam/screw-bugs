@@ -381,6 +381,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         '--user',
         '--quiet',
         '--collect',
+        '--expand-environment=no',
         '--unit=screw-bugs-reports-1a2b3c4d',
         '--description=screw-bugs report server for /p/.screw-bugs/runs',
         '--working-directory=/p/.screw-bugs/runs',
@@ -562,6 +563,46 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         yield* Scope.close(detached, Exit.void);
       }),
     ),
+  );
+
+  it.effect(
+    'a starting MCP server keeps trying when the report server does not start at once',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { projectRoot, runs, report } = yield* project;
+          const port = yield* freePort;
+          // Links were given before: the folder has its secret.
+          yield* folderOf(runs);
+          const scope = yield* Scope.make();
+          let starts = 0;
+          // The first launch fails; later ones serve.
+          const launcher = fakeLauncher((root) =>
+            starts++ === 0
+              ? Effect.fail('not now')
+              : serveDetached(root, { preferredPort: port }).pipe(
+                  Effect.forkIn(scope),
+                  Effect.asVoid,
+                ),
+          );
+          const mcp = yield* Scope.make();
+          const server = yield* mcpServer(projectRoot, launcher.layer, mcp, {
+            preferredPort: port,
+          });
+          yield* server.restore!;
+          let page: string | undefined;
+          for (let i = 0; i < 60 && page === undefined; i++) {
+            yield* Effect.sleep('100 millis');
+            page = yield* fetchText(`http://127.0.0.1:${port}/job-1/report.html`);
+          }
+          expect(page).toBe('<title>report</title>');
+          expect(launcher.launched.length).toBeGreaterThanOrEqual(2);
+          expect(launcher.launched.every((root) => root === runs)).toBe(true);
+          expect(yield* server.urlOf(report)).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+          yield* Scope.close(mcp, Exit.void);
+          yield* Scope.close(scope, Exit.void);
+        }),
+      ),
   );
 
   it.effect('the MCP server logs when it serves links in its own process', () =>

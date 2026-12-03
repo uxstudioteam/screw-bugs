@@ -815,6 +815,9 @@ export const systemdRunArgs = (options: {
   '--user',
   '--quiet',
   '--collect',
+  // Arguments as they are: a `$` in a folder's name is not a variable (systemd 254 and later;
+  // an older systemd-run refuses the option, and the launcher then spawns the server).
+  '--expand-environment=no',
   `--unit=${options.unit}`,
   `--description=screw-bugs report server for ${options.root}`,
   `--working-directory=${options.root}`,
@@ -964,17 +967,22 @@ export const detachedServer = (
     return { base, port, secret };
   }).pipe(
     Effect.timeoutOption(options.wait ?? LINK_WAIT),
+    // Logged in the background, so the wait stays within `LINK_WAIT` whatever the disk does.
     Effect.tap((found) =>
       Option.isNone(found)
-        ? logServer(
-            root,
-            `no report server answered within ${Duration.format(options.wait ?? LINK_WAIT)}`,
+        ? Effect.forkDetach(
+            logServer(
+              root,
+              `no report server answered within ${Duration.format(options.wait ?? LINK_WAIT)}`,
+            ),
           )
         : Effect.void,
     ),
     Effect.map(Option.getOrUndefined),
     Effect.catch(() =>
-      logServer(root, 'could not find or launch a report server').pipe(Effect.as(undefined)),
+      Effect.forkDetach(logServer(root, 'could not find or launch a report server')).pipe(
+        Effect.as(undefined),
+      ),
     ),
   );
 
@@ -1184,13 +1192,20 @@ export class ReportServer extends Context.Service<
          * its host ended with it) work again without waiting for a call that gives a link.
          */
         const restore = Effect.gen(function* () {
-          if (Option.isNone(launcher) || !(yield* fs.exists(root))) return;
+          if (Option.isNone(launcher) || (yield* isCi) || !(yield* fs.exists(root))) return;
           const secretFile = path.join(path.dirname(yield* fs.realPath(root)), SECRET_FILE);
           if (!(yield* fs.exists(secretFile))) return;
-          const detached = yield* detachedServer(root, launcher.value, options);
-          if (detached === undefined || watching || preferred !== undefined) return;
+          const folder = yield* folderOf(root, options);
+          if (Option.isNone(folder.secret)) return;
+          yield* detachedServer(root, launcher.value, options);
+          // Watched also when that start failed (the watch starts it again once it can).
+          if (watching || preferred !== undefined) return;
           watching = true;
-          yield* watch(launcher.value, detached.port, detached.secret);
+          yield* watch(
+            launcher.value,
+            options.preferredPort ?? stablePortOf(folder.rootId),
+            folder.secret.value,
+          );
         }).pipe(
           Semaphore.withPermit(lock),
           Effect.provide(services),
