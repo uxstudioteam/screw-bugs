@@ -179,8 +179,8 @@ const VERSION_FLAGS: ReadonlySet<string> = new Set(['--version', '-v']);
 
 /**
  * What `--version` shows after the name: the version, then the commit of the build when it is
- * known (`0.1.1-next.57.gfa82ee8 (commit fa82ee8)`), so the first word after the name stays the
- * plain version. With `--json` (and nothing else), the same as one JSON object instead.
+ * known, after "beta" (`0.1.1-next.57.gfa82ee8 (beta, commit fa82ee8)`; `0.3.2 (beta)` without),
+ * so the first word after the name stays the plain version. With `--json` (and nothing else), the same as one JSON object instead.
  */
 const versionOutput = Effect.gen(function* () {
   const { name, version } = yield* PackageInfo;
@@ -188,7 +188,7 @@ const versionOutput = Effect.gen(function* () {
   const build = Option.getOrUndefined(running)?.build;
   const loaded = Option.match(running, { onNone: () => version, onSome: (r) => r.version });
   return {
-    label: build?.commit ? `${loaded} (commit ${short(build.commit)})` : loaded,
+    label: build?.commit ? `${loaded} (beta, commit ${short(build.commit)})` : `${loaded} (beta)`,
     json: {
       name,
       version: loaded,

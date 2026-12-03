@@ -6,6 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- screw-bugs is in beta, and says so: a "Beta" pill after the name in the bar of every page (the
+  report, the walkthrough, the share pages and the sign-in page), "screw-bugs is in beta." in
+  `--help`, `screw-bugs --version` printing `v<version> (beta, commit <short>)`, and the README,
+  the reference and both packages' descriptions. Cloud: the hosted reports get the pill from the
+  new renderer; nothing else to change.
+
 ## [0.1.14] - 2026-12-02
 
 ### Added

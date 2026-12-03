@@ -429,7 +429,10 @@ describe('HTML report', () => {
     expect(brand).toMatch(
       /^<a class="brand capsule" href="https:\/\/screwbugs\.dev" target="_blank" rel="noopener noreferrer"/,
     );
-    expect(brand).toContain('<span class="brand-name">screw bugs</span></a');
+    // screw-bugs is in beta: the pill is part of the name, hidden with it on a narrow phone.
+    expect(brand).toContain(
+      '<span class="brand-name">screw bugs <span class="beta">Beta</span></span></a',
+    );
     // With less motion, the first frame as an SVG in the GIF's color.
     for (const color of [BUG_DARK, BUG_LIME])
       expect(brand).toContain(

@@ -15,11 +15,12 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/screw-bugs"><img alt="npm" src="https://img.shields.io/npm/v/screw-bugs"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Beta" src="https://img.shields.io/badge/status-beta-orange">
   <img alt="Node 22.19+" src="https://img.shields.io/badge/node-%3E%3D22.19-brightgreen">
 </p>
 
 > [!WARNING]
-> **screw-bugs is early and still in the works.** Expect rough edges and changes between versions.
+> **screw-bugs is in beta.** Expect rough edges and changes between versions.
 > Please [tell us what breaks](#report-a-bug-or-ask-for-something).
 
 [![A screw-bugs report on a chat app: the summary, the prompt it was started with, and the first of two issues it found, with its screenshot.](docs/images/report.png)](https://reports.screwbugs.dev/tWR6URsAZ7qlCT7mgqGHNpiutmo4sSCgCHlzv_CfwYA/report)

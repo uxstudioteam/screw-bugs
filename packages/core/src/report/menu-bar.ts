@@ -145,8 +145,9 @@ export const pageLink = (href: string, name: string, mark: IconName, from: 640 |
   endLink(href, icon(mark, { size: 16 }), name, from, { className: 'page' });
 
 /**
- * The bar: the brand (a link to the website), the middle capsule when there is one, and the right
- * capsule (`ends`). `className` adds the page's own classes to the header.
+ * The bar: the brand (a link to the website, with its "Beta" pill: screw-bugs is in beta), the middle
+ * capsule when there is one, and the right capsule (`ends`). The pill is part of the brand's name,
+ * so it goes wherever the name goes (a phone's bar may keep the bug alone). `className` adds the page's own classes to the header.
  */
 export const menuBar = (options: {
   readonly middle?: Markup;
@@ -155,7 +156,7 @@ export const menuBar = (options: {
 }) =>
   html`<header class="${`menubar ${options.className ?? ''}`.trim()}">
     <a class="brand capsule" href="${SITE_URL}" target="_blank" rel="noopener noreferrer"
-      >${brandMark}<span class="brand-name">screw bugs</span></a
+      >${brandMark}<span class="brand-name">screw bugs <span class="beta">Beta</span></span></a
     >
     ${options.middle ? html`<div class="mid capsule">${options.middle}</div>` : ''}
     <nav class="ends capsule" aria-label="Links">${options.ends}</nav>
@@ -208,6 +209,7 @@ export const menuBarStyles = /* css */ `
 .menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 12px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
 .capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .menubar .brand { grid-column: 1; justify-self: start; gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; color: inherit; text-decoration: none; }
+.menubar .brand .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--subtle); color: var(--muted); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; }
 .menubar .mid { grid-column: 2; min-width: 0; padding: 0 16px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; white-space: nowrap; }
 .menubar .ends { grid-column: 3; justify-self: end; flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
 .menubar .ends a:not(.share-btn) { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
