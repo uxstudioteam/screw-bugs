@@ -18,7 +18,9 @@ from the repository root on an up-to-date `main`.
 Every bundle records the screw-bugs version that built it in `generator` (`ReportBundle` in
 `packages/core/src/schema/ledger.ts`; the bundle schema and the renderer are in
 `@screw-bugs/core`, so a local run and Cloud make the same bundle). Screw Bugs Cloud keeps a renderer for each release
-from 0.1.10 on (the first with `@screw-bugs/core`) and shows a shared report in two ways:
+from 0.1.10 on (the first with `@screw-bugs/core`) and, apart from them, runs its own jobs on one
+release, the newest (step 6 of "Every later release" updates both). It shows a shared report in
+two ways:
 
 - `https://reports.screwbugs.dev/<slug>/report` (and `/latest/<slug>/report`): with the newest
   renderer of the report's line, so a 0.1.10 report shows with 0.1.11 once Cloud has 0.1.11.
@@ -163,20 +165,38 @@ no `@screw-bugs/core` at their version.
    ```
 
 6. Add the release to Screw Bugs Cloud (`uxstudioteam/screw-bugs-cloud`; its `docs/deploy.md`,
-   "Adding a renderer", has the details): a PR that adds the alias
-   `"report-<x>-<y>-<z>": "npm:@screw-bugs/core@<x.y.z>"` to `apps/web/package.json` and the
-   `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. `@screw-bugs/core` has the same
-   `./report` and `./schema` entries as `screw-bugs`, so the renderer imports
-   (`report-<x>-<y>-<z>/report`) stay the same, and it brings no Playwright or Node code into
-   Cloud. Always alias `@screw-bugs/core`, never `screw-bugs`: Cloud has no renderer for releases
-   before it existed (0.1.9 and older), whose reports show with the line's newest renderer and
-   whose `/v<x>-<y>-<z>/` links show the not-found page. A release under a day old also goes in
-   its `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`. Until that PR is deployed, a
-   release of a line Cloud already has still shares, but its reports show with the line's newest
-   renderer Cloud has, and their `/v<x>-<y>-<z>/` links show the not-found page. The first release
-   of a new line (0.2.0) cannot share at all until then: Cloud refuses it as an unsupported version.
-   The PR's description lists every `Cloud:` note in the version's CHANGELOG section: changes
-   Cloud should act on, such as a step field its planner should start using.
+   "Adding a renderer", has the details) with one PR. Cloud uses `@screw-bugs/core` in two
+   different ways, and the PR updates both:
+
+   - **The renderer** (one per release, all kept): it adds the alias
+     `"report-<x>-<y>-<z>": "npm:@screw-bugs/core@<x.y.z>"` to `apps/web/package.json` and the
+     `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. `@screw-bugs/core` has the same
+     `./report` and `./schema` entries as `screw-bugs`, so the renderer imports
+     (`report-<x>-<y>-<z>/report`) stay the same, and it brings no Playwright or Node code into
+     Cloud. Always alias `@screw-bugs/core`, never `screw-bugs`: Cloud has no renderer for
+     releases before it existed (0.1.9 and older), whose reports show with the line's newest
+     renderer and whose `/v<x>-<y>-<z>/` links show the not-found page. Older aliases stay, so
+     older reports keep their own renderer.
+   - **The engine** (one, always the newest release): Cloud's planner, runner and reviewer import
+     the plain `@screw-bugs/core` (`"@screw-bugs/core": "catalog:"` in `apps/web/package.json`),
+     pinned in the `catalog` of Cloud's `pnpm-workspace.yaml`. The PR moves that entry to
+     `<x.y.z>`, and fixes whatever the new version needs in Cloud's engine code (its planner,
+     runner and reviewer, such as `apps/web/src/server/jobs/planner.ts`): the version's `Cloud:`
+     notes in `CHANGELOG.md` say what. Adding a renderer never moves the engine: until this entry
+     moves, Cloud keeps running jobs on an older release.
+   - **`effect`**: Cloud keeps one `effect` for its whole workspace, the renderers included (the
+     `effect` entry in its `catalog`, applied everywhere by its `overrides`), so their schemas are
+     the same classes. When a release raises `@screw-bugs/core`'s `effect` dependency
+     (`packages/core/package.json`), the PR moves Cloud's `effect` to a version it allows.
+
+   A release under a day old (and a new `effect` under a day old) also goes in Cloud's
+   `pnpm-workspace.yaml` under `minimumReleaseAgeExclude`, and the PR updates Cloud's lockfile.
+   Until that PR is deployed, a release of a line Cloud already has still shares, but its reports
+   show with the line's newest renderer Cloud has, and their `/v<x>-<y>-<z>/` links show the
+   not-found page. The first release of a new line (0.2.0) cannot share at all until then: Cloud
+   refuses it as an unsupported version. The PR's description lists every `Cloud:` note in the
+   version's CHANGELOG section: changes Cloud should act on, such as a step field its planner
+   should start using.
 
 If the workflow fails before publishing, fix it on `main`, move the tag
 (`git tag -f v<x.y.z> && git push -f origin v<x.y.z>`) and start it again. A version that reached
