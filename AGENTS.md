@@ -600,7 +600,7 @@ All code must:
 - Once a release you were asked to make is on npm (the Release workflow succeeded), open its
   Screw Bugs Cloud PR in
   `uxstudioteam/screw-bugs-cloud` (`RELEASING.md` step 6): the renderer (the `report-<x>-<y>-<z>`
-  alias and the `renderers.ts` entry, one kept per release) and the engine (the `@screw-bugs/core`
+  alias and the `renderers.ts` entry, one per release) and the engine (the `@screw-bugs/core`
   entry in the `catalog` of Cloud's `pnpm-workspace.yaml`, which its planner, runner and reviewer
   use, moved to the new version, with whatever Cloud's engine code needs for it, as the version's
   `Cloud:` notes say), Cloud's one `effect` (catalog and overrides) moved too when the release
