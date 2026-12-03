@@ -137,8 +137,9 @@ All code must:
   Windows), or none answers in time, or something else holds the stable port, does the MCP server
   serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
   file like the others). When it served the stable port that way (with a launcher, so not in CI
-  or on Windows), it starts the detached server as it ends (`launchDetached`), which takes the
-  port over, so those links outlive it too. It binds
+  or on Windows), it starts the detached server as it ends, which takes the
+  port over, so those links outlive it too; whether it does is decided when it starts serving
+  there, so ending reads no files. It binds
   `SCREW_BUGS_REPORT_HOST` (unset: the machine's tailnet host when Tailscale is running, as for
   `tailnet` below but silent, never in CI (`CI=true`), else 127.0.0.1; `127.0.0.1` turns the
   tailnet off; one address or a name such as the machine's

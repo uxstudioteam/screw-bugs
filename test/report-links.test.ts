@@ -377,6 +377,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       readonly windows?: boolean;
       readonly env?: Record<string, string>;
       readonly wait?: Duration.Duration;
+      /** Instead of the real filesystem. */
+      readonly fileSystem?: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>;
     },
   ) =>
     Layer.buildWithScope(
@@ -386,6 +388,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         ...(options.wait === undefined ? {} : { wait: options.wait }),
       }).pipe(
         Layer.provide(launcher),
+        Layer.provide(options.fileSystem ?? Layer.empty),
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
       ),
       scope,
@@ -472,17 +475,45 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
                   Effect.asVoid,
                 ),
           );
+          // The real filesystem, until the MCP server ends: then no call to it ends, so the
+          // handover must read no files.
+          let stalled = false;
+          const stalling = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(
+              FileSystem.FileSystem,
+              (fs) =>
+                Object.fromEntries(
+                  Object.entries(fs).map(([name, value]) => [
+                    name,
+                    typeof value === 'function'
+                      ? (...args: Array<unknown>) =>
+                          Effect.suspend(() =>
+                            stalled
+                              ? Effect.never
+                              : (value as (...a: Array<unknown>) => Effect.Effect<unknown>).apply(
+                                  fs,
+                                  args,
+                                ),
+                          )
+                      : value,
+                  ]),
+                ) as unknown as FileSystem.FileSystem,
+            ),
+          );
           const mcp = yield* Scope.make();
           const server = yield* mcpServer(projectRoot, launcher.layer, mcp, {
             preferredPort: port,
             wait: Duration.millis(300),
+            fileSystem: stalling,
           });
           const url = yield* server.urlOf(report);
           expect(url).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
           expect(yield* server.detached!).toBe(false);
           expect(launcher.launched).toEqual([runs]);
           // The MCP server stops or restarts: it starts the detached server, which takes the port.
-          yield* Scope.close(mcp, Exit.void);
+          stalled = true;
+          yield* Scope.close(mcp, Exit.void).pipe(Effect.timeout('3 seconds'));
           expect(launcher.launched).toEqual([runs, runs]);
           let page: string | undefined;
           for (let i = 0; i < 50 && page === undefined; i++) {
