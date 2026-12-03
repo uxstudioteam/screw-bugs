@@ -139,7 +139,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
 .menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 12px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
 .capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .menubar .brand { grid-column: 1; justify-self: start; gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; color: inherit; text-decoration: none; }
-.menubar .brand .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--subtle); color: var(--muted); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; }
+.menubar .brand .beta { display: inline-block; margin-left: -2px; padding: 0 6px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--subtle); color: var(--muted); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; }
 .menubar .mid { grid-column: 2; min-width: 0; padding: 0 16px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; white-space: nowrap; }
 .menubar .ends { grid-column: 3; justify-self: end; flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
 .menubar .ends a:not(.share-btn) { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
@@ -158,7 +158,7 @@ h1, h2, h3, h4 { text-wrap: balance; }
    icon (each still named for screen readers). */
 @media (max-width: 639px) {
   .menubar.with-mid .brand { padding: 0 8px; }
-  .menubar.with-mid :is(.brand-name, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.with-mid :is(.brand-name, .beta, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.with-mid .share-btn { width: 32px; padding: 0; }
   /* Icon-only links get the theme button's 32 px cell, a target a finger can hit, with the
      capsule's padding and gaps taken in by as much, so it stays as wide. */
@@ -178,16 +178,21 @@ h1, h2, h3, h4 { text-wrap: balance; }
    date and Share with its word, and none of the links or the theme button. */
 .menubar.lean .gh .words { display: none; }
 @media (max-width: 639px) {
-  .menubar.lean .brand-name, .menubar.lean .share-word { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .menubar.lean :is(.brand-name, .beta, .share-word) { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
   .menubar.lean .brand { padding: 0 12px 0 4px; gap: 6px; }
   .menubar.lean .page, .menubar.lean .gh, .menubar.lean .theme { display: none !important; }
   .menubar.lean .share-btn { width: auto; height: 28px; padding: 0 14px; gap: 6px; font-size: 16px; }
   /* Its buttons each stand on their own (Feedback, Sign in, Share), so they keep a gap. */
   .menubar.lean .ends { gap: 6px; padding: 4px; }
 }
+/* Below 480 px the name and the pill do not both fit beside the date and the buttons: the bug and
+   the pill, the name only for screen readers. */
+@media (max-width: 479px) {
+  .menubar.lean .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* Narrower than the phone design, the brand by its bug alone, so the date and Share keep room. */
 @media (max-width: 379px) {
-  .menubar.lean .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean :is(.brand-name, .beta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.lean .brand { padding: 0 4px; }
 }
 @media print { .menubar .theme, .menubar .share-btn { display: none; } }
@@ -1436,7 +1441,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   /></picture><picture class="bug bug-dark"
     ><source media="(prefers-reduced-motion: reduce)" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2015%2015%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%2396F011%22%20d%3D%22M5%202h5v2H5zM4%204h7v1H4zM4%205h2v2H4zM4%207h7v5H4zM2%208h11v2H2zM4%2012h3v2H4zM9%2012h2v2H9z%22%2F%3E%3C%2Fsvg%3E" />
     <img src="data:image/gif;base64,R0lGODlhPAA8AIEAAAAAAJbwEQAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJkAEAACwAAAAAPAA8AAAI3AABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjwQDiBxJsmRJkAhNqlSJ8uDKlyNbGoQJU2ZBmi9thsTJUqdAnj19AjVpcyhPkEZxIk1a8yPTph5X+nQodSrDqlYVYs2aMihXl16/3gwrduDWsmafnt2odq3GtmTfwj15cW5biHbV4s3LdC9fo37/Ag0sWOnDwkMJI85Z9+9Svo/zRrY7eW5luJfvOnW8GepYop0Zz4yb0fBo0FFpdkXd0fRnuqk972TN0fVs2K1Vg6WNtrfv38AXBgQAIfkECQ8AAAAsCAAMACwALACBAAAAlvARAAAAAAAACKAAAQgcSFBggIMIEypUWLChw4YLI0Z8SNGhxIsIK2ociBHjxo0dL37UGFLiyIolJ558mHLhSoItS66MGXImTY8nb+IcafKlz54+bboMKpQh0Zwqj34EqpRk0qYon0JlqZMpyKpSnWI1ynMr14Jew4odS7as2bNo06pduxMs2aJh4XqVu5UuVrtV8erUe5NvAKpDu7aFmTXqYI6FKda0mDggACH5BAktAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAixAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHGnypc+ePm26DCqUIdGcKo9+BKqUZNKmKJ9CZamTKciqUp1iNcpzK9eCXsOKHUu2rNmzaNOqXbsTLNmiYeF6lbuVLla7VfHq1HuTbwCqQ7u2hZk16mCOhSnWtJgYsEjGgZd2dJzQL+WMSA8bTBwQACH5BAkPAAAALAgACAAsADAAgQAAAJbwEQAAAAAAAAiwAAEIHEhQYICDCBMqVFiwocOGCyNGfEjRocSLCCtqHIgR48aNHS9+1BhS4siKJSeefJhy4UqCLUuujBlyJk2PJ2/iHKlTZM6eKnkCdflzaEKbRF++NKl0adCmQpNC/WiUYdGqAZBi1VqVJdavYMOKHUu2rNmzaIF6/crVaNuhb9Ve7TrXbV24d+VG9QnxKciOa63uZdpX6t+dBQlTBWzRL0nGhQUvRgzTMUrIiS0DCAgAOw==" alt=""
-  /></picture><span class="brand-name">screw bugs <span class="beta">Beta</span></span></a
+  /></picture><span class="brand-name">screw bugs</span><span class="beta">Beta</span></a
     >
     <div class="mid capsule"><time class="when" datetime="2026-10-29T10:48:58.000Z"
       >Oct 29<span class="year">, 2026</span> · 10:48 UTC</time

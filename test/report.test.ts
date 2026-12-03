@@ -429,9 +429,21 @@ describe('HTML report', () => {
     expect(brand).toMatch(
       /^<a class="brand capsule" href="https:\/\/screwbugs\.dev" target="_blank" rel="noopener noreferrer"/,
     );
-    // screw-bugs is in beta: the pill is part of the name, hidden with it on a narrow phone.
+    // screw-bugs is in beta: the pill follows the name.
     expect(brand).toContain(
-      '<span class="brand-name">screw bugs <span class="beta">Beta</span></span></a',
+      '<span class="brand-name">screw bugs</span><span class="beta">Beta</span></a',
+    );
+    // On a phone the pill must not push the brand into the date: the walkthrough's bar hides it
+    // with the name, and the report's lean bar keeps the bug and the pill without the name below
+    // 480 px, then the bug alone below 380 px.
+    expect(menuBarStyles).toContain(
+      '.menubar.with-mid :is(.brand-name, .beta, .share-word) { position: absolute;',
+    );
+    expect(menuBarStyles).toMatch(
+      /@media \(max-width: 479px\) \{\s*\.menubar\.lean \.brand-name \{ position: absolute;/,
+    );
+    expect(menuBarStyles).toMatch(
+      /@media \(max-width: 379px\) \{\s*\.menubar\.lean :is\(\.brand-name, \.beta\) \{ position: absolute;/,
     );
     // With less motion, the first frame as an SVG in the GIF's color.
     for (const color of [BUG_DARK, BUG_LIME])
