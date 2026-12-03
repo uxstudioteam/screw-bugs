@@ -182,7 +182,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(yield* fetchText(url)).toBe('<title>report</title>');
       yield* TestClock.adjust(almost);
       expect(served.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust(Duration.minutes(2));
+      // Exactly to the idle deadline, no further: the stop line's write must not time out.
+      yield* TestClock.adjust(Duration.minutes(1));
       expect(yield* Fiber.join(served)).toBe(true);
       // Its socket is closed: nothing answers.
       expect(yield* fetchText(url)).toBeUndefined();
