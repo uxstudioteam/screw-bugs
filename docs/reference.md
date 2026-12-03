@@ -3,7 +3,7 @@
 The full guide to screw-bugs: setup, the MCP tools, the job format and every step, the CLI,
 reports and sharing. New here? Start with the [README](../README.md).
 
-> **Status: early.** `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts`, `share` and
+> **Status: beta.** screw-bugs is in beta. `setup`, `doctor`, `init`, `run`, `status`, `report`, `accounts`, `share` and
 > `runs` work. `answer` exits with code 5 and says it is not implemented yet.
 
 ## Install

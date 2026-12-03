@@ -1,7 +1,7 @@
 {
   "name": "@screw-bugs/core",
   "version": "0.1.14",
-  "description": "The platform-free part of screw-bugs: its schemas, run engine and report renderer. Depends only on effect.",
+  "description": "The platform-free part of screw-bugs: its schemas, run engine and report renderer. Depends only on effect. In beta.",
   "keywords": [
     "browser",
     "e2e",

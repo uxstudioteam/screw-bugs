@@ -333,9 +333,9 @@ layer(NodeServices.layer)('cli', (it) => {
       };
       expect(yield* versionOf(['--version'], true)).toEqual({
         code: ExitCode.Ok,
-        out: `screw-bugs v${version} (commit 0123456)`,
+        out: `screw-bugs v${version} (beta, commit 0123456)`,
       });
-      expect((yield* versionOf(['--version'], false)).out).toBe(`screw-bugs v${version}`);
+      expect((yield* versionOf(['--version'], false)).out).toBe(`screw-bugs v${version} (beta)`);
       const json = yield* versionOf(['--version', '--json'], true);
       expect(json.code).toBe(ExitCode.Ok);
       expect(JSON.parse(json.out)).toEqual({ name: 'screw-bugs', version, commit, builtAt });

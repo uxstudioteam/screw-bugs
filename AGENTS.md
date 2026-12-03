@@ -547,8 +547,8 @@ All code must:
 - `pnpm build` stamps `dist/build-info.json` (a build ID, time and commit). Doctor's first check,
   `version`, always passes and names what this process loaded: `screw-bugs <version> (commit
   <short>, built <UTC time to the minute>)`, the version alone without a stamp.
-  `screw-bugs --version` prints `screw-bugs v<version> (commit <short>)` (the commit only when
-  known); with `--json`, `{ name, version, commit?, builtAt? }`. Doctor's `update`
+  `screw-bugs --version` prints `screw-bugs v<version> (beta, commit <short>)` (`(beta)` when the
+  commit is not known); with `--json`, `{ name, version, commit?, builtAt? }`. Doctor's `update`
   check (a warning) says, first that applies: restart the MCP server (it runs an older build or
   version than is installed now), `cd <checkout> && pnpm build` (a git checkout whose `dist/` was
   built from another commit; skipped without a stamp), or the update command.

@@ -1,7 +1,7 @@
 {
   "name": "screw-bugs",
   "version": "0.1.14",
-  "description": "Local browser QA for coding agents (MCP), people and CI.",
+  "description": "Local browser QA for coding agents (MCP), people and CI. In beta.",
   "keywords": [
     "browser",
     "coding-agent",

@@ -1001,7 +1001,9 @@ const mcp = Command.make('mcp', {}, () => serveMcp).pipe(
 );
 
 export const root = Command.make('screw-bugs').pipe(
-  Command.withDescription('Local browser QA for coding agents, people and CI.'),
+  Command.withDescription(
+    'Local browser QA for coding agents, people and CI. screw-bugs is in beta.',
+  ),
   Command.withSubcommands([
     doctor,
     run,
