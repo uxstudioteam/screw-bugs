@@ -75,7 +75,7 @@ export const accountStyles = /* css */ `
 /* With three buttons the date needs more room: the brand goes by its bug alone below 400 px, not
    only below 380 (the lean bar's own rule), so a long date in a fallback font still fits. */
 @media (max-width: 399px) {
-  .menubar.lean a.brand .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean a.brand :is(.brand-name, .beta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.lean a.brand { padding: 0 4px; }
 }
 @media print { .menubar .acct-btn { display: none !important; } }
@@ -146,8 +146,8 @@ export const pageLink = (href: string, name: string, mark: IconName, from: 640 |
 
 /**
  * The bar: the brand (a link to the website, with its "Beta" pill: screw-bugs is in beta), the middle
- * capsule when there is one, and the right capsule (`ends`). The pill is part of the brand's name,
- * so it goes wherever the name goes (a phone's bar may keep the bug alone). `className` adds the page's own classes to the header.
+ * capsule when there is one, and the right capsule (`ends`). On a phone the pill goes with the name,
+ * except on the report's lean bar, which below 480 px keeps the bug and the pill without the name. `className` adds the page's own classes to the header.
  */
 export const menuBar = (options: {
   readonly middle?: Markup;
@@ -156,7 +156,7 @@ export const menuBar = (options: {
 }) =>
   html`<header class="${`menubar ${options.className ?? ''}`.trim()}">
     <a class="brand capsule" href="${SITE_URL}" target="_blank" rel="noopener noreferrer"
-      >${brandMark}<span class="brand-name">screw bugs <span class="beta">Beta</span></span></a
+      >${brandMark}<span class="brand-name">screw bugs</span><span class="beta">Beta</span></a
     >
     ${options.middle ? html`<div class="mid capsule">${options.middle}</div>` : ''}
     <nav class="ends capsule" aria-label="Links">${options.ends}</nav>
@@ -209,7 +209,7 @@ export const menuBarStyles = /* css */ `
 .menubar { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; height: 56px; padding: 0 12px; background: transparent; font: 600 12px/16px var(--sans); letter-spacing: -0.03em; color: var(--l-text); }
 .capsule { display: flex; align-items: center; height: 40px; box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .menubar .brand { grid-column: 1; justify-self: start; gap: 8px; padding: 0 16px 0 12px; white-space: nowrap; color: inherit; text-decoration: none; }
-.menubar .brand .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--subtle); color: var(--muted); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; }
+.menubar .brand .beta { display: inline-block; margin-left: -2px; padding: 0 6px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--subtle); color: var(--muted); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; }
 .menubar .mid { grid-column: 2; min-width: 0; padding: 0 16px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; white-space: nowrap; }
 .menubar .ends { grid-column: 3; justify-self: end; flex: none; gap: 6px; padding: 4px 4px 4px 12px; }
 .menubar .ends a:not(.share-btn) { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--mono); letter-spacing: -0.038em; color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
@@ -228,7 +228,7 @@ export const menuBarStyles = /* css */ `
    icon (each still named for screen readers). */
 @media (max-width: 639px) {
   .menubar.with-mid .brand { padding: 0 8px; }
-  .menubar.with-mid :is(.brand-name, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.with-mid :is(.brand-name, .beta, .share-word) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.with-mid .share-btn { width: 32px; padding: 0; }
   /* Icon-only links get the theme button's 32 px cell, a target a finger can hit, with the
      capsule's padding and gaps taken in by as much, so it stays as wide. */
@@ -248,16 +248,21 @@ export const menuBarStyles = /* css */ `
    date and Share with its word, and none of the links or the theme button. */
 .menubar.lean .gh .words { display: none; }
 @media (max-width: 639px) {
-  .menubar.lean .brand-name, .menubar.lean .share-word { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .menubar.lean :is(.brand-name, .beta, .share-word) { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
   .menubar.lean .brand { padding: 0 12px 0 4px; gap: 6px; }
   .menubar.lean .page, .menubar.lean .gh, .menubar.lean .theme { display: none !important; }
   .menubar.lean .share-btn { width: auto; height: 28px; padding: 0 14px; gap: 6px; font-size: 16px; }
   /* Its buttons each stand on their own (Feedback, Sign in, Share), so they keep a gap. */
   .menubar.lean .ends { gap: 6px; padding: 4px; }
 }
+/* Below 480 px the name and the pill do not both fit beside the date and the buttons: the bug and
+   the pill, the name only for screen readers. */
+@media (max-width: 479px) {
+  .menubar.lean .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* Narrower than the phone design, the brand by its bug alone, so the date and Share keep room. */
 @media (max-width: 379px) {
-  .menubar.lean .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .menubar.lean :is(.brand-name, .beta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .menubar.lean .brand { padding: 0 4px; }
 }
 @media print { .menubar .theme, .menubar .share-btn { display: none; } }
