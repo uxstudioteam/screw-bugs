@@ -29,6 +29,16 @@ All notable changes to screw-bugs are listed here. The format follows
   instead of 168 MB (154 MB once a share loaded the engine). Together with the two changes above, a
   server that used 225 MB now uses 101 MB.
 
+### Fixed
+
+- Report, walkthrough and live page links an MCP server served from its own process, on the
+  project's stable port, no longer stop working when that MCP server stops or restarts (as a
+  client does when it ends or reconnects a session). That happened when the detached report server
+  did not answer within its 2 seconds, as on a busy machine during a run: the MCP server then
+  served the links itself, and the detached server started late found the port taken and ended.
+  Now the MCP server starts the detached server as it ends, which takes the port over and serves
+  those links until it idles out.
+
 ## [0.1.14] - 2026-12-02
 
 ### Added

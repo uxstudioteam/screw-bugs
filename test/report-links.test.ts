@@ -336,7 +336,22 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             return false;
           }
         };
+        // It leads a process group of its own (POSIX), so a signal to the group of the process
+        // that started it (a client stopping its MCP server with `kill 0`) never reaches it.
+        const leadsItsGroup = () => {
+          try {
+            process.kill(-pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
         yield* Effect.sleep('200 millis').pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (process.platform !== 'win32') expect(leadsItsGroup()).toBe(true);
+            }),
+          ),
           Effect.map(alive),
           Effect.ensuring(
             Effect.sync(() => {
@@ -361,12 +376,14 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       readonly preferredPort: number;
       readonly windows?: boolean;
       readonly env?: Record<string, string>;
+      readonly wait?: Duration.Duration;
     },
   ) =>
     Layer.buildWithScope(
       ReportServer.layer(projectRoot, {
         preferredPort: options.preferredPort,
         ...(options.windows === undefined ? {} : { windows: options.windows }),
+        ...(options.wait === undefined ? {} : { wait: options.wait }),
       }).pipe(
         Layer.provide(launcher),
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
@@ -432,6 +449,68 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         expect(page).toBe('<title>report</title>');
         yield* Scope.close(mcp, Exit.void);
         yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect(
+    'the MCP server that served the port itself hands it to a detached server as it ends',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { projectRoot, runs, report } = yield* project;
+          const port = yield* freePort;
+          const detached = yield* Scope.make();
+          // The first detached server never answers in time (a busy machine, say); the one started
+          // as the MCP server ends serves.
+          let starts = 0;
+          const launcher = fakeLauncher((root) =>
+            starts++ === 0
+              ? Effect.void
+              : serveDetached(root, { preferredPort: port }).pipe(
+                  Effect.forkIn(detached),
+                  Effect.asVoid,
+                ),
+          );
+          const mcp = yield* Scope.make();
+          const server = yield* mcpServer(projectRoot, launcher.layer, mcp, {
+            preferredPort: port,
+            wait: Duration.millis(300),
+          });
+          const url = yield* server.urlOf(report);
+          expect(url).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+          expect(yield* server.detached!).toBe(false);
+          expect(launcher.launched).toEqual([runs]);
+          // The MCP server stops or restarts: it starts the detached server, which takes the port.
+          yield* Scope.close(mcp, Exit.void);
+          expect(launcher.launched).toEqual([runs, runs]);
+          let page: string | undefined;
+          for (let i = 0; i < 50 && page === undefined; i++) {
+            page = yield* fetchText(url!);
+            if (page === undefined) yield* Effect.sleep('20 millis');
+          }
+          expect(page).toBe('<title>report</title>');
+          expect(yield* answers(runs, port)).toBe(true);
+          yield* Scope.close(detached, Exit.void);
+        }),
+      ),
+  );
+
+  it.effect('the MCP server on the detached server starts nothing as it ends', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const detached = yield* Scope.make();
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(detached), Effect.asVoid),
+        );
+        const mcp = yield* Scope.make();
+        const server = yield* mcpServer(projectRoot, launcher.layer, mcp, { preferredPort: port });
+        expect(yield* server.urlOf(report)).toBeDefined();
+        yield* Scope.close(mcp, Exit.void);
+        expect(launcher.launched).toEqual([runs]);
+        yield* Scope.close(detached, Exit.void);
       }),
     ),
   );

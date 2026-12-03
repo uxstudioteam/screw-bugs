@@ -820,6 +820,26 @@ export const detachedServer = (
   );
 
 /**
+ * Starts the project's detached report server for the runs folder `root` without waiting for it,
+ * where `detachedServer` would start one: not with `SCREW_BUGS_SERVE=0`, in CI or on Windows. It
+ * serves only if the stable port is free by the time it binds; failures are ignored.
+ */
+export const launchDetached = (
+  root: string,
+  launcher: ReportServerLauncher['Service'],
+  options: { readonly windows?: boolean | undefined } = {},
+) =>
+  Effect.gen(function* () {
+    if (!(yield* serveEnabled) || (yield* isCi)) return;
+    const folder = yield* folderOf(
+      root,
+      options.windows === undefined ? {} : { windows: options.windows },
+    );
+    if (Option.isNone(folder.secret)) return;
+    yield* launcher.launch(root);
+  }).pipe(Effect.ignore);
+
+/**
  * Report URLs for a long-lived process (the MCP server). With a `ReportServerLauncher` (as in
  * production), they are on the project's detached report server, the one CLI commands use (see
  * `detachedServer`): found on the stable port or started there on first need, it outlives this
@@ -829,7 +849,9 @@ export const detachedServer = (
  * again when nothing holds it (the server it reused belonged to a process that ended, or stopped
  * idling), so it lives at least as long as this process. Where there can be no detached server
  * (`SCREW_BUGS_SERVE=0` aside: in CI and on Windows), or none answers in time, or something else
- * holds the stable port, it serves in this process, as follows.
+ * holds the stable port, it serves in this process, as follows. When that server is on the stable
+ * port, this process starts the detached server as it ends (`launchDetached`), which takes the
+ * port over, so those links outlive it too.
  *
  * The in-process server starts on first need, on the
  * project's stable port, and lives as long as the process. While this folder's server in another
@@ -884,6 +906,21 @@ export class ReportServer extends Context.Service<
         let preferred: string | undefined;
         /** This process's server on a free port, once it needed one; kept for links given. */
         let fallback: string | undefined;
+
+        // When this process serves the stable port itself (the detached server did not answer in
+        // time, or the server it reused went away and it took the port over), it hands the port
+        // to a detached server as it ends, so the links it gave outlive it as the detached
+        // server's do. Added before any server's scope, so it runs after they closed (finalizers
+        // run in reverse) and the port is free; it does not wait for the server to answer.
+        if (Option.isSome(launcher)) {
+          yield* Effect.addFinalizer(() =>
+            Effect.suspend(() =>
+              preferred === undefined
+                ? Effect.void
+                : launchDetached(root, launcher.value, options).pipe(Effect.provide(services)),
+            ),
+          );
+        }
 
         const fallbackServer = Effect.suspend(() =>
           fallback !== undefined
