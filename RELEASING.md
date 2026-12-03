@@ -168,15 +168,16 @@ no `@screw-bugs/core` at their version.
    "Adding a renderer", has the details) with one PR. Cloud uses `@screw-bugs/core` in two
    different ways, and the PR updates both:
 
-   - **The renderer** (one per release, all kept): it adds the alias
+   - **The renderer** (one per release): it adds the alias
      `"report-<x>-<y>-<z>": "npm:@screw-bugs/core@<x.y.z>"` to `apps/web/package.json` and the
      `'<x.y.z>'` entry to `apps/web/src/server/renderers.ts`. `@screw-bugs/core` has the same
      `./report` and `./schema` entries as `screw-bugs`, so the renderer imports
      (`report-<x>-<y>-<z>/report`) stay the same, and it brings no Playwright or Node code into
      Cloud. Always alias `@screw-bugs/core`, never `screw-bugs`: Cloud has no renderer for
      releases before it existed (0.1.9 and older), whose reports show with the line's newest
-     renderer and whose `/v<x>-<y>-<z>/` links show the not-found page. Older aliases stay, so
-     older reports keep their own renderer.
+     renderer and whose `/v<x>-<y>-<z>/` links show the not-found page. Adding one leaves the older
+     aliases as they are, so older reports keep their own renderer (Cloud drops a release's only
+     once its shares have expired, as its `docs/deploy.md` says).
    - **The engine** (one, always the newest release): Cloud's planner, runner and reviewer import
      the plain `@screw-bugs/core` (`"@screw-bugs/core": "catalog:"` in `apps/web/package.json`),
      pinned in the `catalog` of Cloud's `pnpm-workspace.yaml`. The PR moves that entry to
