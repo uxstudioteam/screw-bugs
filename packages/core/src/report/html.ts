@@ -80,6 +80,8 @@ import {
   statuses,
   statusLabel,
   stepParts,
+  type StepView,
+  stopOf,
   uploadNotes,
   previewMs,
   urlAt,
@@ -559,6 +561,12 @@ const reportStyles = /* css */ `
 .agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
 .agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 35px; max-width: 330px; color: var(--st); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+.stop { margin: 6px 0 0 35px; max-width: 360px; color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
+.stop .k { margin-right: 6px; color: var(--text); font: var(--t-small-strong); }
+.stop .tc { margin-left: 4px; }
+.issue .stop, .skip .stop { max-width: none; }
+.issue .stop { margin-left: 0; }
+.skip .stop { margin-left: 28px; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 35px; }
 .thumb { margin: 0; width: 92px; }
 .thumb.large { width: auto; }
@@ -735,7 +743,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head .st { width: 20px; height: 20px; margin-top: 0; }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
-  .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
+  .case-body > .time, .reason, .stop, .agent-verdict, .thumbs { margin-left: 28px; }
+  .issue .stop { margin-left: 0; }
   .case-more { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
@@ -792,6 +801,39 @@ const timecode = (
     aria-label="${`Play the video from ${text}${label ? `: ${label}` : ''}`}"
     >${text}</a
   >`;
+};
+
+/** `Step 4: ` before a step's words; nothing for the opening navigation the engine adds. */
+const stepNumber = (step: StepView) => (step.implicit ? '' : `Step ${step.index}: `);
+
+/**
+ * Where a failed or blocked case stopped, under its reason: the step it stopped at (its words name
+ * the element it looked for) and the last step that worked, with a timecode that plays the
+ * video from it, so the reader sees the flow go another way without scrubbing. Nothing for a case
+ * with no known deciding step.
+ */
+const stopLines = (view: CaseView, sessions: ReadonlyMap<number, string>) => {
+  const stop = stopOf(view);
+  if (stop === undefined) return '';
+  const { decided, lastWorked } = stop;
+  return html`<p class="stop">
+      <span class="k">Stopped at</span>${stepNumber(decided)}${textParts(stepParts(decided.step))}
+    </p>
+    ${
+      lastWorked?.timing !== undefined
+        ? html`<p class="stop">
+            <span class="k">Last step that worked</span>${stepNumber(lastWorked)}${textParts(
+              stepParts(lastWorked.step),
+            )}
+            ${timecode(
+              sessions,
+              view.entry.session ?? 1,
+              lastWorked.timing.startMs,
+              'the last step that worked',
+            )}
+          </p>`
+        : ''
+    }`;
 };
 
 const stepStateLabel: Record<StepState, string> = {
@@ -1021,6 +1063,7 @@ const caseCard = (
             : ''
       }
       ${entry.reason && view.agentPassed === undefined ? html`<p class="reason">${entry.reason}</p>` : ''}
+      ${stopLines(view, sessions)}
     </div>
     ${shotStack(view, shots, assets)}
     <details class="case-more">
@@ -1272,6 +1315,7 @@ const issuesBlock = (
           html`<article ${caseAttrs}>
             <h3 class="issue-title">${n}. ${view.entry.title}</h3>
             ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
+            ${stopLines(view, sessions)}
             ${
               view.agentFailed !== undefined
                 ? html`<p class="issue-by">Agent's verdict · ${checksNote(view.checkStatus)}</p>`
@@ -1352,6 +1396,7 @@ const uncheckedBlock = (
             ${spanLink(spans.get(view.entry.id), sessions)}
           </p>
           ${view.entry.reason ? html`<p class="reason">${view.entry.reason}</p>` : ''}
+          ${stopLines(view, sessions)}
           <p class="skip-links">
             ${left.map((n) => html`<span class="k">Left untested</span> ${n.what} · `)}<a
               href="${`#${caseAnchor(view.entry.id)}`}"

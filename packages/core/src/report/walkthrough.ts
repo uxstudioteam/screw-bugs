@@ -64,6 +64,7 @@ import {
   stepParts,
   type StepView,
   statusLabel,
+  stopOf,
   previewMs,
   urlAt,
   urlTimeline,
@@ -239,6 +240,8 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-problems .wt-pill { min-width: 64px; padding: 4px 8px; }
 .wt-problems .why { overflow-wrap: anywhere; color: var(--muted); }
 .wt-problems .why a { color: var(--text); }
+.wt-problems .wt-last { white-space: nowrap; }
+.wt-problems .wt-last .wt-pill { margin-left: 4px; }
 
 /* The box of the element a step acted on, drawn over the video (the rest: \`overlayStyles\`). */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
@@ -418,7 +421,24 @@ const caseBlock = (
   </li>`;
 };
 
-/** Cases that did not pass, each with a link to where it was decided. */
+/**
+ * ` · last step that worked: Step 3 0:12` after a failed or blocked case's reason, its pill playing
+ * from that step, so the reader watches the flow go another way; nothing when no step worked.
+ */
+const lastWorkedNote = (view: CaseView, sessions: ReadonlyMap<number, string>) => {
+  const last = stopOf(view)?.lastWorked;
+  const ms = last?.timing?.startMs;
+  if (last === undefined || ms === undefined || !sessions.has(sessionOf(view.entry))) return '';
+  const words = stepParts(last.step)
+    .map((p) => p.text)
+    .join('');
+  return html`<span class="wt-last">
+    · last step that worked${last.implicit ? '' : ` (step ${last.index})`}
+    ${pill(sessions, sessionOf(view.entry), ms, `the last step that worked: ${words}`)}</span
+  >`;
+};
+
+/** Cases that did not pass, each with a link to where it was decided and to the last step that worked. */
 const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<number, string>) => {
   const failing = views.filter((v) => v.entry.status !== 'passed');
   if (failing.length === 0) return '';
@@ -443,7 +463,7 @@ const problemsBlock = (views: ReadonlyArray<CaseView>, sessions: ReadonlyMap<num
                 : entry.reason
                   ? html`: ${entry.reason}`
                   : ''
-            }</span
+            }${lastWorkedNote(view, sessions)}</span
           >
         </li>`;
       })}
