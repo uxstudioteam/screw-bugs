@@ -240,8 +240,7 @@ a.wt-pill:hover { background: var(--accent); color: var(--on-accent); }
 .wt-problems .wt-pill { min-width: 64px; padding: 4px 8px; }
 .wt-problems .why { overflow-wrap: anywhere; color: var(--muted); }
 .wt-problems .why a { color: var(--text); }
-.wt-problems .wt-last { white-space: nowrap; }
-.wt-problems .wt-last .wt-pill { margin-left: 4px; }
+.wt-problems .wt-last .wt-pill { margin-left: 4px; white-space: nowrap; }
 
 /* The box of the element a step acted on, drawn over the video (the rest: \`overlayStyles\`). */
 .wt-box { position: absolute; outline: 3px solid var(--mark-step); outline-offset: 3px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); pointer-events: none; }
