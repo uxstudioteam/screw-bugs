@@ -750,6 +750,8 @@ export const UNIT_ENVIRONMENT = [
   'SCREW_BUGS_REPORT_HOST',
   'SCREW_BUGS_CLOUD_URL',
   'SCREW_BUGS_FEEDBACK',
+  // Whether the report host may be the tailnet (`hostSettingOf`).
+  'CI',
   // Node's TLS and proxy settings, for the requests a share makes to Cloud.
   'NODE_OPTIONS',
   'NODE_EXTRA_CA_CERTS',
