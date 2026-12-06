@@ -802,7 +802,9 @@ export class ReportServerLauncher extends Context.Service<
    * `systemd-run` older than 254, a unit of that name still loaded, whose server then holds the
    * port), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
-   * unreferenced child alone when its scope closes.
+   * unreferenced child alone when its scope closes. It keeps this process's working directory: a
+   * `cwd` would make the spawner check the folder first, a filesystem call the MCP server's
+   * handover as it ends must not wait on (the server gets the runs folder as its argument).
    */
   static readonly layer = (
     command: string,
@@ -824,7 +826,6 @@ export class ReportServerLauncher extends Context.Service<
           spawner
             .spawn(
               ChildProcess.make(command, [...args, root], {
-                cwd: root,
                 detached: true,
                 stdin: 'ignore',
                 stdout: 'ignore',
