@@ -513,12 +513,14 @@ All code must:
   findings sentence names the walkthrough as `run_status` and `submit_findings` do. The server is
   the one already on the project's stable port when it passes the identity check (an MCP server's
   or an earlier command's); otherwise the command starts one as a detached process (the hidden
-  command `screw-bugs __serve-reports <runs folder>`, `src/cli/report-links.ts`; started as a
-  transient systemd user unit, `systemd-run --user` (`reportUnitName`, one per runs folder, with
-  only the variables it reads that are set, `UNIT_ENVIRONMENT`), so it leaves the caller's cgroup:
-  a client that runs each session in a systemd scope (T3 Code) kills every process in it when it
-  closes the session; where that fails (no `systemd-run`, as on macOS, or no user manager) spawned
-  through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
+  command `screw-bugs __serve-reports <runs folder>`, `src/cli/report-links.ts`; from a process under the systemd user
+  manager (`underUserManager`: a client's scope for its session, as T3 Code makes, which it
+  stops with everything in it when it closes the session) started as a transient systemd user
+  unit, `systemd-run --user --expand-environment=no` (`reportUnitName`, one per runs folder, with
+  only the variables it reads that are set, `UNIT_ENVIRONMENT`, Node's TLS and proxy ones
+  included), so it leaves that cgroup; otherwise (a login session's scope, whose detached process
+  outlives a logout without linger; macOS) or where that fails (a `systemd-run` older than 254)
+  spawned through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
   MCP servers use the same server and start it again while they run (see the MCP contract). The

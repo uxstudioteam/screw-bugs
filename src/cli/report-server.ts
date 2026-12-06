@@ -748,10 +748,29 @@ export const UNIT_ENVIRONMENT = [
   'SCREW_BUGS_REPORT_HOST',
   'SCREW_BUGS_CLOUD_URL',
   'SCREW_BUGS_FEEDBACK',
+  // Node's TLS and proxy settings, for the requests a share makes to Cloud.
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_USE_SYSTEM_CA',
+  'NODE_USE_ENV_PROXY',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
 ] as const;
 
 /** How long `systemd-run` may take to start the report server's unit before a plain spawn. */
 export const UNIT_START_TIMEOUT = Duration.seconds(2);
+
+/**
+ * Whether the process whose `/proc/self/cgroup` reads `cgroup` runs under the systemd user
+ * manager (`user@<uid>.service`), as in a scope a client made for its session, which it may stop
+ * with everything in it. A login session's own scope (`session-<n>.scope`) is not.
+ */
+export const underUserManager = (cgroup: string) => /\/user@[^/]+\.service\//.test(cgroup);
 
 /** The systemd user unit a runs folder's report server runs as: one per folder. */
 export const reportUnitName = (root: string) =>
@@ -765,24 +784,33 @@ export class ReportServerLauncher extends Context.Service<
   /**
    * Runs `command` with `args`, then the runs folder, so it outlives this process.
    *
-   * With `systemdRun` (production: `systemd-run`), first as a transient systemd user unit (`systemd-run --user`,
-   * `reportUnitName`), outside this process's cgroup: a client that runs each session in a
-   * systemd scope of its own (T3 Code) stops that scope when it closes the session, which kills
-   * every process in it, process group and session notwithstanding. Where that fails (no
-   * `systemd-run`, as on macOS; no user manager; a unit of that name still loaded, whose server
-   * then holds the port), and without `systemdRun`, as a detached process with no stdio,
+   * With `systemdRun` (production: `systemd-run`), when this process runs under the systemd user
+   * manager (`underUserManager`, read from `cgroupFile`), first as a transient systemd user unit
+   * (`systemd-run --user`, `reportUnitName`, with no `${…}` expansion of its arguments), outside
+   * this process's cgroup: a client that runs each session in a systemd scope of its own (T3
+   * Code) stops that scope when it closes the session, which kills every process in it, process
+   * group and session notwithstanding. A process already under the user manager loses nothing by
+   * it, as both end with the manager; one in a login session's scope (an SSH session, without
+   * linger) does not move there, as its detached server outlives a logout. Where that fails (a
+   * `systemd-run` older than 254, a unit of that name still loaded, whose server then holds the
+   * port), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
    * unreferenced child alone when its scope closes.
    */
   static readonly layer = (
     command: string,
     args: ReadonlyArray<string>,
-    options: { readonly systemdRun?: string } = {},
+    options: { readonly systemdRun?: string; readonly cgroupFile?: string } = {},
   ) =>
     Layer.effect(
       ReportServerLauncher,
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fs = yield* FileSystem.FileSystem;
+        const asUnitHere = fs.readFileString(options.cgroupFile ?? '/proc/self/cgroup').pipe(
+          Effect.map(underUserManager),
+          Effect.catch(() => Effect.succeed(false)),
+        );
         const detached = (root: string) =>
           spawner
             .spawn(
@@ -813,6 +841,7 @@ export class ReportServerLauncher extends Context.Service<
                     '--user',
                     '--quiet',
                     '--collect',
+                    '--expand-environment=no',
                     `--unit=${reportUnitName(root)}`,
                     `--working-directory=${root}`,
                     '--property=StandardOutput=null',
@@ -835,9 +864,14 @@ export class ReportServerLauncher extends Context.Service<
           }).pipe(Effect.timeout(UNIT_START_TIMEOUT));
         return {
           launch: (root: string) =>
-            options.systemdRun !== undefined
-              ? asUnit(options.systemdRun, root).pipe(Effect.catch(() => detached(root)))
-              : detached(root),
+            Effect.gen(function* () {
+              if (options.systemdRun === undefined || !(yield* asUnitHere)) {
+                return yield* detached(root);
+              }
+              return yield* asUnit(options.systemdRun, root).pipe(
+                Effect.catch(() => detached(root)),
+              );
+            }),
         };
       }),
     );
