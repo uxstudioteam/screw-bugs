@@ -53,17 +53,18 @@ const SERVE_REPORTS_SEMI_SPACE_MB = 1;
 /**
  * Starts the detached report server (see `ReportLinks` and `ReportServer`) as this same program: this Node
  * executable running `main.js` beside this file, with a small young generation
- * (`SERVE_REPORTS_SEMI_SPACE_MB`). Boundary: `process.execPath`, the running Node executable, has
+ * (`SERVE_REPORTS_SEMI_SPACE_MB`), as a systemd user unit where it can be (see
+ * `ReportServerLauncher.layer`). Boundary: `process.execPath`, the running Node executable, has
  * no Effect service.
  */
 const ReportServerLauncherLive = Layer.unwrap(
   Path.Path.use((path) => path.fromFileUrl(new URL('./main.js', import.meta.url))).pipe(
     Effect.map((main) =>
-      ReportServerLauncher.layer(process.execPath, [
-        `--max-semi-space-size=${SERVE_REPORTS_SEMI_SPACE_MB}`,
-        main,
-        SERVE_REPORTS_COMMAND,
-      ]),
+      ReportServerLauncher.layer(
+        process.execPath,
+        [`--max-semi-space-size=${SERVE_REPORTS_SEMI_SPACE_MB}`, main, SERVE_REPORTS_COMMAND],
+        { systemdRun: 'systemd-run' },
+      ),
     ),
   ),
 );

@@ -28,6 +28,7 @@ import {
 import {
   folderOf,
   ReportServer,
+  reportUnitName,
   servesSameRoot,
   startReportServer,
 } from '../src/cli/report-server.js';
@@ -362,6 +363,94 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         );
       }),
     ),
+  );
+
+  /**
+   * Launches through `ReportServerLauncher.layer` with a fake `systemd-run` (a shell script that
+   * writes its arguments to `args` and exits with `exit`, or none at all), whose plain spawn
+   * writes `spawned` in the runs folder; with exactly the environment `env`.
+   */
+  const launchWith = (systemdExit: number | 'missing', env: Record<string, string>) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const bin = yield* tempRoot;
+      const argsFile = path.join(bin, 'args');
+      const systemdRun = path.join(bin, 'systemd-run');
+      if (systemdExit !== 'missing') {
+        yield* fs.writeFileString(
+          systemdRun,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit ${systemdExit}\n`,
+        );
+        yield* fs.chmod(systemdRun, 0o755);
+      }
+      // Boundary (test): a plain Node child that marks that it ran, in the folder it is given.
+      const pid = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+        Effect.provide(
+          ReportServerLauncher.layer(
+            process.execPath,
+            ['-e', "require('fs').writeFileSync(process.argv[1] + '/spawned', '')"],
+            { systemdRun },
+          ).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      );
+      const spawned = path.join(root, 'spawned');
+      for (let i = 0; i < 100 && pid !== 0 && !(yield* fs.exists(spawned)); i++) {
+        yield* Effect.sleep('20 millis');
+      }
+      const args = (yield* fs.exists(argsFile))
+        ? (yield* fs.readFileString(argsFile)).trimEnd().split('\n')
+        : undefined;
+      return { root, pid, args, spawned: yield* fs.exists(spawned) };
+    });
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher starts the server as a systemd user unit, outside the caller’s scope',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { root, pid, args, spawned } = yield* launchWith(0, {
+            PATH: '/usr/bin',
+            SCREW_BUGS_REPORT_HOST: 'pop-os',
+          });
+          expect(pid).toBe(0);
+          expect(spawned).toBe(false);
+          expect(args).toEqual([
+            '--user',
+            '--quiet',
+            '--collect',
+            `--unit=${reportUnitName(root)}`,
+            `--working-directory=${root}`,
+            '--property=StandardOutput=null',
+            '--property=StandardError=null',
+            // Only the variables that are set: an empty one is not the same as none.
+            '--setenv=PATH=/usr/bin',
+            '--setenv=SCREW_BUGS_REPORT_HOST=pop-os',
+            '--',
+            process.execPath,
+            '-e',
+            "require('fs').writeFileSync(process.argv[1] + '/spawned', '')",
+            root,
+          ]);
+          expect(reportUnitName(root)).toMatch(/^screw-bugs-reports-[0-9a-f]{16}$/);
+        }),
+      ),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns the server itself when systemd-run fails or is missing',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          for (const exit of [1, 'missing'] as const) {
+            const { pid, spawned } = yield* launchWith(exit, {});
+            expect(pid).toBeGreaterThan(0);
+            expect(spawned).toBe(true);
+          }
+        }),
+      ),
   );
 
   /**
