@@ -38,6 +38,11 @@ All notable changes to screw-bugs are listed here. The format follows
   served the links itself, and the detached server started late found the port taken and ended.
   Now the MCP server starts the detached server as it ends, which takes the port over and serves
   those links until it idles out.
+- On Linux the detached report server now runs as a systemd user unit of its own (`systemd-run
+  --user`, one per project), no longer in the cgroup of the process that started it. A client
+  that runs each session in a systemd scope (T3 Code does) stops that scope when it closes an idle
+  session, which killed the report server with it, minutes after its links were given. Where
+  there is no `systemd-run` or user manager (macOS, containers), it is spawned as before.
 
 ## [0.1.14] - 2026-12-02
 

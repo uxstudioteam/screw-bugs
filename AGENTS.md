@@ -513,8 +513,12 @@ All code must:
   findings sentence names the walkthrough as `run_status` and `submit_findings` do. The server is
   the one already on the project's stable port when it passes the identity check (an MCP server's
   or an earlier command's); otherwise the command starts one as a detached process (the hidden
-  command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
-  detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
+  command `screw-bugs __serve-reports <runs folder>`, `src/cli/report-links.ts`; started as a
+  transient systemd user unit, `systemd-run --user` (`reportUnitName`, one per runs folder, with
+  only the variables it reads that are set, `UNIT_ENVIRONMENT`), so it leaves the caller's cgroup:
+  a client that runs each session in a systemd scope (T3 Code) kills every process in it when it
+  closes the session; where that fails (no `systemd-run`, as on macOS, or no user manager) spawned
+  through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
   MCP servers use the same server and start it again while they run (see the MCP contract). The

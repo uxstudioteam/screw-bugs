@@ -736,37 +736,108 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
  */
 export const TAKEOVER_INTERVAL = Duration.seconds(2);
 
-/** Starts a detached report server for a runs folder; the process ID. */
+/**
+ * The environment variables a report server reads (with `PATH`, for `tailscale`), passed to it
+ * when it runs as a systemd user unit, which starts from the user manager's environment, not
+ * this process's. Only the ones set: an empty value is not the same as none.
+ */
+export const UNIT_ENVIRONMENT = [
+  'PATH',
+  'HOME',
+  'SCREW_BUGS_SERVE',
+  'SCREW_BUGS_REPORT_HOST',
+  'SCREW_BUGS_CLOUD_URL',
+  'SCREW_BUGS_FEEDBACK',
+] as const;
+
+/** How long `systemd-run` may take to start the report server's unit before a plain spawn. */
+export const UNIT_START_TIMEOUT = Duration.seconds(2);
+
+/** The systemd user unit a runs folder's report server runs as: one per folder. */
+export const reportUnitName = (root: string) =>
+  `screw-bugs-reports-${hex(sha256(new TextEncoder().encode(root))).slice(0, 16)}`;
+
+/** Starts a detached report server for a runs folder; the process ID, or 0 for a systemd unit. */
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
   { readonly launch: (root: string) => Effect.Effect<number, unknown> }
 >()('screw-bugs/ReportServerLauncher') {
   /**
-   * Runs `command` with `args`, then the runs folder, as a detached process with no stdio,
+   * Runs `command` with `args`, then the runs folder, so it outlives this process.
+   *
+   * With `systemdRun` (production: `systemd-run`), first as a transient systemd user unit (`systemd-run --user`,
+   * `reportUnitName`), outside this process's cgroup: a client that runs each session in a
+   * systemd scope of its own (T3 Code) stops that scope when it closes the session, which kills
+   * every process in it, process group and session notwithstanding. Where that fails (no
+   * `systemd-run`, as on macOS; no user manager; a unit of that name still loaded, whose server
+   * then holds the port), and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
    * unreferenced child alone when its scope closes.
    */
-  static readonly layer = (command: string, args: ReadonlyArray<string>) =>
+  static readonly layer = (
+    command: string,
+    args: ReadonlyArray<string>,
+    options: { readonly systemdRun?: string } = {},
+  ) =>
     Layer.effect(
       ReportServerLauncher,
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        return {
-          launch: (root: string) =>
-            spawner
+        const detached = (root: string) =>
+          spawner
+            .spawn(
+              ChildProcess.make(command, [...args, root], {
+                cwd: root,
+                detached: true,
+                stdin: 'ignore',
+                stdout: 'ignore',
+                stderr: 'ignore',
+              }),
+            )
+            .pipe(
+              Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+              Effect.scoped,
+            );
+        const asUnit = (systemdRun: string, root: string) =>
+          Effect.gen(function* () {
+            const environment: Array<string> = [];
+            for (const name of UNIT_ENVIRONMENT) {
+              const value = yield* Config.option(Config.String(name));
+              if (Option.isSome(value)) environment.push(`--setenv=${name}=${value.value}`);
+            }
+            const code = yield* spawner
               .spawn(
-                ChildProcess.make(command, [...args, root], {
-                  cwd: root,
-                  detached: true,
-                  stdin: 'ignore',
-                  stdout: 'ignore',
-                  stderr: 'ignore',
-                }),
+                ChildProcess.make(
+                  systemdRun,
+                  [
+                    '--user',
+                    '--quiet',
+                    '--collect',
+                    `--unit=${reportUnitName(root)}`,
+                    `--working-directory=${root}`,
+                    '--property=StandardOutput=null',
+                    '--property=StandardError=null',
+                    ...environment,
+                    '--',
+                    command,
+                    ...args,
+                    root,
+                  ],
+                  { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+                ),
               )
               .pipe(
-                Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+                Effect.flatMap((handle) => handle.exitCode),
                 Effect.scoped,
-              ),
+              );
+            if (code !== 0) return yield* Effect.fail(`systemd-run exited with ${code}`);
+            return 0;
+          }).pipe(Effect.timeout(UNIT_START_TIMEOUT));
+        return {
+          launch: (root: string) =>
+            options.systemdRun !== undefined
+              ? asUnit(options.systemdRun, root).pipe(Effect.catch(() => detached(root)))
+              : detached(root),
         };
       }),
     );
