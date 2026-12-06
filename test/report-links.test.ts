@@ -30,6 +30,7 @@ import {
   ReportServer,
   reportUnitName,
   servesSameRoot,
+  underUserManager,
   startReportServer,
 } from '../src/cli/report-server.js';
 import { tempRoot } from './fakes.js';
@@ -370,7 +371,11 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
    * writes its arguments to `args` and exits with `exit`, or none at all), whose plain spawn
    * writes `spawned` in the runs folder; with exactly the environment `env`.
    */
-  const launchWith = (systemdExit: number | 'missing', env: Record<string, string>) =>
+  const launchWith = (
+    systemdExit: number | 'missing',
+    env: Record<string, string>,
+    cgroup = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
+  ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -378,6 +383,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const bin = yield* tempRoot;
       const argsFile = path.join(bin, 'args');
       const systemdRun = path.join(bin, 'systemd-run');
+      const cgroupFile = path.join(bin, 'cgroup');
+      yield* fs.writeFileString(cgroupFile, cgroup);
       if (systemdExit !== 'missing') {
         yield* fs.writeFileString(
           systemdRun,
@@ -391,7 +398,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           ReportServerLauncher.layer(
             process.execPath,
             ['-e', "require('fs').writeFileSync(process.argv[1] + '/spawned', '')"],
-            { systemdRun },
+            { systemdRun, cgroupFile },
           ).pipe(Layer.provide(NodeServices.layer)),
         ),
         Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
@@ -421,6 +428,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             '--user',
             '--quiet',
             '--collect',
+            '--expand-environment=no',
             `--unit=${reportUnitName(root)}`,
             `--working-directory=${root}`,
             '--property=StandardOutput=null',
@@ -437,6 +445,35 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           expect(reportUnitName(root)).toMatch(/^screw-bugs-reports-[0-9a-f]{16}$/);
         }),
       ),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns the server itself from a login session, which may outlive a logout',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { pid, args, spawned } = yield* launchWith(
+            0,
+            {},
+            '0::/user.slice/user-1000.slice/session-4.scope\n',
+          );
+          expect(args).toBeUndefined();
+          expect(pid).toBeGreaterThan(0);
+          expect(spawned).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect('tells a scope under the user manager from a login session', () =>
+    Effect.sync(() => {
+      expect(
+        underUserManager(
+          '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
+        ),
+      ).toBe(true);
+      expect(underUserManager('0::/user.slice/user-1000.slice/session-4.scope\n')).toBe(false);
+      expect(underUserManager('0::/\n')).toBe(false);
+    }),
   );
 
   it.effect.skipIf(process.platform === 'win32')(
