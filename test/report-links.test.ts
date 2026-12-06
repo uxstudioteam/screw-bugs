@@ -15,6 +15,7 @@ import {
   Scope,
 } from 'effect';
 import { HttpClient } from 'effect/http';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { createServer } from 'node:http';
 import {
@@ -467,6 +468,37 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           expect(spawned).toBe(true);
         }),
       ),
+  );
+
+  it.effect('the launcher spawns the server with no working directory to check first', () =>
+    Effect.gen(function* () {
+      // The spawner checks a `cwd` on the filesystem before it spawns, which the MCP server's
+      // handover as it ends must not wait on; this one only keeps the commands it is given.
+      const commands: Array<ChildProcess.Command> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.die('not spawned'))),
+      );
+      yield* ReportServerLauncher.use((launcher) => launcher.launch('/runs')).pipe(
+        Effect.provide(
+          ReportServerLauncher.layer(process.execPath, ['main.js', '__serve-reports']).pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          ),
+        ),
+        Effect.exit,
+      );
+      expect(commands).toHaveLength(1);
+      const command = commands[0]!;
+      expect(command._tag).toBe('StandardCommand');
+      if (command._tag !== 'StandardCommand') return;
+      expect([command.command, ...command.args]).toEqual([
+        process.execPath,
+        'main.js',
+        '__serve-reports',
+        '/runs',
+      ]);
+      expect(command.options.cwd).toBeUndefined();
+      expect(command.options.detached).toBe(true);
+    }),
   );
 
   it.effect('tells a scope under the user manager from a login session', () =>
