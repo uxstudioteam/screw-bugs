@@ -754,6 +754,8 @@ export const UNIT_ENVIRONMENT = [
   'CI',
   // Node's TLS and proxy settings, for the requests a share makes to Cloud.
   'NODE_OPTIONS',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  'OPENSSL_CONF',
   'NODE_EXTRA_CA_CERTS',
   'NODE_USE_SYSTEM_CA',
   'NODE_USE_ENV_PROXY',
@@ -790,7 +792,7 @@ export class ReportServerLauncher extends Context.Service<
    * Runs `command` with `args`, then the runs folder, so it outlives this process.
    *
    * With `systemdRun` (production: `systemd-run`), when this process runs under the systemd user
-   * manager (`underUserManager`, read from `cgroupFile`), first as a transient systemd user unit
+   * manager (`underUserManager`, read from `cgroupFile` once, as the layer is built), first as a transient systemd user unit
    * (`systemd-run --user`, `reportUnitName`, with no `${…}` expansion of its arguments), outside
    * this process's cgroup: a client that runs each session in a systemd scope of its own (T3
    * Code) stops that scope when it closes the session, which kills every process in it, process
@@ -812,7 +814,9 @@ export class ReportServerLauncher extends Context.Service<
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const fs = yield* FileSystem.FileSystem;
-        const asUnitHere = fs.readFileString(options.cgroupFile ?? '/proc/self/cgroup').pipe(
+        // Read once, as the layer is built, so a launch (also the MCP server's as it ends) reads
+        // no files.
+        const asUnitHere = yield* fs.readFileString(options.cgroupFile ?? '/proc/self/cgroup').pipe(
           Effect.map(underUserManager),
           Effect.catch(() => Effect.succeed(false)),
         );
@@ -876,7 +880,7 @@ export class ReportServerLauncher extends Context.Service<
         return {
           launch: (root: string) =>
             Effect.gen(function* () {
-              if (options.systemdRun === undefined || !(yield* asUnitHere)) {
+              if (options.systemdRun === undefined || !asUnitHere) {
                 return yield* detached(root);
               }
               return yield* asUnit(options.systemdRun, root).pipe(
