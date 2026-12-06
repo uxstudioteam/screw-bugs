@@ -517,8 +517,8 @@ All code must:
   manager (`underUserManager`: a client's scope for its session, as T3 Code makes, which it
   stops with everything in it when it closes the session) started as a transient systemd user
   unit, `systemd-run --user --expand-environment=no` (`reportUnitName`, one per runs folder, with
-  only the variables it reads that are set, `UNIT_ENVIRONMENT`, Node's TLS and proxy ones
-  included), so it leaves that cgroup; otherwise (a login session's scope, whose detached process
+  each variable it reads, `UNIT_ENVIRONMENT`, Node's TLS and proxy ones and `NODE_OPTIONS`
+  included, set to this process's value or unset as here), so it leaves that cgroup; otherwise (a login session's scope, whose detached process
   outlives a logout without linger; macOS) or where that fails (a `systemd-run` older than 254)
   spawned through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the

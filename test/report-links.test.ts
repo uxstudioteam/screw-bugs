@@ -32,6 +32,7 @@ import {
   servesSameRoot,
   underUserManager,
   startReportServer,
+  UNIT_ENVIRONMENT,
 } from '../src/cli/report-server.js';
 import { tempRoot } from './fakes.js';
 
@@ -433,9 +434,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             `--working-directory=${root}`,
             '--property=StandardOutput=null',
             '--property=StandardError=null',
-            // Only the variables that are set: an empty one is not the same as none.
+            // Each variable set here with its value; every other unset there, so the user
+            // manager's own value never takes its place.
             '--setenv=PATH=/usr/bin',
+            '--property=UnsetEnvironment=HOME',
+            '--property=UnsetEnvironment=SCREW_BUGS_SERVE',
             '--setenv=SCREW_BUGS_REPORT_HOST=pop-os',
+            ...UNIT_ENVIRONMENT.slice(4).map((name) => `--property=UnsetEnvironment=${name}`),
             '--',
             process.execPath,
             '-e',

@@ -42,8 +42,9 @@ All notable changes to screw-bugs are listed here. The format follows
   server now runs as a systemd user unit of its own (`systemd-run --user`, one per project), no
   longer in the cgroup of the process that started it. A client that runs each session in a
   systemd scope (T3 Code does) stops that scope when it closes an idle session, which killed the
-  report server with it, minutes after its links were given. It passes the server only the
-  variables it reads that are set (Node's TLS and proxy settings included). From a login session
+  report server with it, minutes after its links were given. Each variable the server reads
+  (Node's TLS and proxy settings and `NODE_OPTIONS` included) is set as in the process that
+  started it, or unset when unset there. From a login session
   (as over SSH, where a detached process outlives a logout), on macOS, or with a `systemd-run`
   older than 254, it is spawned as before.
 

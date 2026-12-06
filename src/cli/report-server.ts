@@ -739,7 +739,9 @@ export const TAKEOVER_INTERVAL = Duration.seconds(2);
 /**
  * The environment variables a report server reads (with `PATH`, for `tailscale`), passed to it
  * when it runs as a systemd user unit, which starts from the user manager's environment, not
- * this process's. Only the ones set: an empty value is not the same as none.
+ * this process's: each one set here with its value, every other unset there (`UnsetEnvironment`),
+ * as `Config` reads an empty one as unset too. `--setenv=NAME=` would give an empty value, not
+ * none.
  */
 export const UNIT_ENVIRONMENT = [
   'PATH',
@@ -749,6 +751,7 @@ export const UNIT_ENVIRONMENT = [
   'SCREW_BUGS_CLOUD_URL',
   'SCREW_BUGS_FEEDBACK',
   // Node's TLS and proxy settings, for the requests a share makes to Cloud.
+  'NODE_OPTIONS',
   'NODE_EXTRA_CA_CERTS',
   'NODE_USE_SYSTEM_CA',
   'NODE_USE_ENV_PROXY',
@@ -831,7 +834,13 @@ export class ReportServerLauncher extends Context.Service<
             const environment: Array<string> = [];
             for (const name of UNIT_ENVIRONMENT) {
               const value = yield* Config.option(Config.String(name));
-              if (Option.isSome(value)) environment.push(`--setenv=${name}=${value.value}`);
+              // One not set here is unset there too, so the user manager's own value (its
+              // environment is not this process's) never takes its place.
+              environment.push(
+                Option.isSome(value)
+                  ? `--setenv=${name}=${value.value}`
+                  : `--property=UnsetEnvironment=${name}`,
+              );
             }
             const code = yield* spawner
               .spawn(
