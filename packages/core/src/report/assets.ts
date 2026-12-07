@@ -99,9 +99,11 @@ export interface RenderOptions {
    * Where the Feedback button sends (see `feedback.ts`): by default screw-bugs Cloud
    * (`DEFAULT_FEEDBACK_ORIGIN`), anonymously; `false` leaves the button out, and the page's policy
    * then allows no connection at all. `credentials` sends the page's cookies too, for a page Cloud
-   * hosts on a site of its own, so Cloud knows who sent it.
+   * hosts on a site of its own, so Cloud knows who sent it. `'issues'` (the local pages') makes the
+   * button a plain link to the project's GitHub issues (`ISSUES_URL`), opened in a new tab, with no
+   * form and no connection either.
    */
-  readonly feedback?: FeedbackOptions | false | undefined;
+  readonly feedback?: FeedbackOptions | 'issues' | false | undefined;
   /**
    * Whether the parts of the page carry which case, step, screenshot, issue or video they are, for
    * the Feedback button to send with what is pointed at (default false). Cloud turns it on for the
@@ -185,9 +187,10 @@ export interface Feedback {
  * The page's Feedback button for `options`, checked again here as `assetsOf` checks its base: a
  * caller that skipped decoding cannot get anything unchecked into the page.
  */
-export const feedbackOf = (options: RenderOptions | undefined): Feedback | undefined => {
+export const feedbackOf = (options: RenderOptions | undefined): Feedback | 'issues' | undefined => {
   const given = options?.feedback;
   if (given === false) return undefined;
+  if (given === 'issues') return 'issues';
   const origin = Schema.decodeUnknownSync(FeedbackOrigin)(given?.origin ?? DEFAULT_FEEDBACK_ORIGIN);
   return { origin, credentials: given?.credentials === true };
 };

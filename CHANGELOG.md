@@ -23,6 +23,12 @@ All notable changes to screw-bugs are listed here. The format follows
   out any setting the case runs under ("In dark mode: create a repository", not "Dark: create a
   repository"). Cloud: have the planner (`apps/web/src/server/jobs/planner.ts`) write titles the
   same way.
+- The Feedback button of the reports and walkthroughs screw-bugs writes locally opens the project's
+  GitHub issues in a new tab, instead of a form that sent to Screw Bugs Cloud; those pages no
+  longer connect anywhere for it, and `SCREW_BUGS_CLOUD_URL` no longer decides whether they have
+  the button (`SCREW_BUGS_FEEDBACK=0` still leaves it out). The pages Cloud hosts keep the form,
+  byte for byte (`RenderOptions.feedback` takes `'issues'` for the link; unset or a
+  `FeedbackOptions`, it is the form as before). Cloud: nothing to change.
 
 ## [0.1.15] - 2026-12-08
 

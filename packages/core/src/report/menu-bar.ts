@@ -1,6 +1,6 @@
 import type { IconName } from './icons.js';
 import { GITHUB_MARK } from './logos.js';
-import { feedbackButton } from './feedback.js';
+import { feedbackButton, feedbackLink } from './feedback.js';
 import { brandMark, html, icon, Markup, REPO_URL, SITE_URL } from './markup.js';
 import { formatDate } from './view.js';
 
@@ -172,7 +172,7 @@ const yearApart = (date: string) => {
  * The reports' bar (the report's and the walkthrough's): when the run started in the middle, in UTC
  * and saying so until the page's script puts it in the reader's own time (see `PLAYER_JS`); on the
  * right the other page of the run (`other`, when there is one), the project's GitHub, the theme
- * button, the Feedback button when the page has one (`feedback`, see `feedback.ts`), the account
+ * button, the Feedback button or link when the page has one (`feedback`, see `feedback.ts`), the account
  * button when a hosted report has one (`account`, a Cloud origin, see `accountButton`) and, unless
  * `share` is false (`RenderOptions.share`), the Share button (see `shareButton`). The theme button,
  * Feedback and Share wait for the script.
@@ -182,7 +182,8 @@ export const topBar = (
   jobId: string,
   other: { readonly href: string; readonly name: string; readonly icon: IconName } | undefined,
   share: boolean,
-  feedback: boolean,
+  /** The Feedback button (`'form'`), the link to the project's issues (`'issues'`) or none. */
+  feedback: 'form' | 'issues' | undefined,
   /** `lean` (the report's): GitHub by its mark alone; on a phone the brand, the date and Share. */
   variant?: 'lean',
   account?: string,
@@ -192,7 +193,7 @@ export const topBar = (
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
-    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback ? feedbackButton : ''}${account === undefined ? '' : accountButton(account)}${share ? shareButton(jobId) : ''}`,
+    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback === 'form' ? feedbackButton : feedback === 'issues' ? feedbackLink : ''}${account === undefined ? '' : accountButton(account)}${share ? shareButton(jobId) : ''}`,
   });
 
 /**
