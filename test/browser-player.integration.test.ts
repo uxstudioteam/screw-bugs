@@ -637,8 +637,9 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // A click on the row (not on the address's link) opens it too.
           await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
           const byRow = await until<State>(page, state, (s) => s.more && s.moreHeight === result0);
-          await page.locator('.sum-tog').click();
-          await until<State>(page, state, (s) => !s.more);
+          // And folds it again.
+          await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
+          const byRowFolded = await until<State>(page, state, (s) => !s.more && s.moreHeight === 0);
           // On a wide window the card is beside the column, open, with no button, even folded.
           await page.setViewportSize({ width: 1280, height: 800 });
           const wide = await page.evaluate<State>(state);
@@ -659,6 +660,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             folding,
             folded,
             byRow,
+            byRowFolded,
             wide,
             noScriptMore,
             noScriptButton,
@@ -680,6 +682,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.opened).toMatchObject({ button: true, expanded: 'true', more: true });
         expect(result.folded).toMatchObject({ expanded: 'false', more: false });
         expect(result.byRow).toMatchObject({ expanded: 'true', more: true });
+        expect(result.byRowFolded).toMatchObject({ expanded: 'false', more: false });
         expect(result.wide).toMatchObject({ button: false, more: true, address: true });
         expect(result.noScriptMore).toBe(true);
         expect(result.noScriptButton).toBe(false);

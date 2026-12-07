@@ -128,7 +128,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * video and controls, `.rp-left`) is on screen (`player-seen` on the page, from an
  * IntersectionObserver), and is back whenever less of it is, whichever way the reader scrolls.
  * On a narrower window the summary card starts folded to its address row: its button (shown only
- * by the script, and only there) or a click on the row opens it, the button folds it again.
+ * by the script, and only there) or a click on the row (beside the address's link) opens it, and
+ * folds it again.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
@@ -235,7 +236,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
   if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f));if(!f)spCut()};
     sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
-    sum.querySelector('.sum-top').addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&sum.classList.contains('folded')&&getComputedStyle(sumB).display!=='none')fold(false)})}
+    sum.querySelector('.sum-top').addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&getComputedStyle(sumB).display!=='none')fold(!sum.classList.contains('folded'))})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
   const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
   const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
@@ -378,7 +379,7 @@ const reportStyles = /* css */ `
   .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
   .sum-tog .icon { transition: transform .25s var(--ease-out); }
   .sum-tog[aria-expanded="true"] .icon { transform: rotate(180deg); }
-  .sum.folded .sum-top { cursor: pointer; }
+  .sum-top:has(> .sum-tog:not([hidden])) { cursor: pointer; }
   /* Folding and opening is one motion: the card's height (its rows, 0fr to 1fr, so no measuring),
      its contents fading with it and the chevron turning, together, with one curve. Folded, the
      contents are hidden once the card has closed, so nothing in them can be reached. The page's
