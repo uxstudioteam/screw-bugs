@@ -577,8 +577,8 @@ describe('HTML report', () => {
     // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.
     expect(card.match(/class="pill/g)).toHaveLength(2);
     expect(card).toMatch(/<p class="sum-k">Summary<\/p>\s*<p class="verdict" id="verdict">/);
-    expect(card).toContain(
-      '<p class="sum-k">Prompt</p>\n            <div class="sum-prompt"><p class="sum-prompt-text">check  signup\nafter my refactor</p></div>',
+    expect(card).toMatch(
+      /<p class="sum-k">Prompt<\/p>\s*<div class="sum-prompt"><p class="sum-prompt-text">check {2}signup\nafter my refactor<\/p><\/div>/,
     );
     expect(triggered).toMatch(/\.sum-prompt-text \{[^}]*font-style: italic;/);
     expect(card).toMatch(
@@ -591,6 +591,16 @@ describe('HTML report', () => {
       '.sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
     );
     expect(REPORT_SCRIPT).toContain("sp.setAttribute('role','button');sp.tabIndex=0;");
+    // Narrower, it is folded to its address row by the script (open without it), with a button
+    // that only the script shows; on a wide window the button never shows and it never folds.
+    expect(card).toContain(
+      '<button class="sum-tog" type="button" aria-expanded="true" aria-controls="sum-more" hidden>',
+    );
+    expect(card).toContain('<div class="sum-more" id="sum-more">');
+    expect(card).not.toContain('class="sum folded"');
+    expect(REPORT_SCRIPT).toContain('fold(true);sumB.hidden=false;');
+    expect(triggered).toMatch(/@media \(min-width: 1236px\) \{\s*\.sum-tog \{ display: none; \}/);
+    expect(triggered).toContain('  .sum.folded .sum-more { display: none; }');
     // Run details say it too.
     const details = triggered.slice(triggered.indexOf('id="details"'));
     expect(details).toMatch(

@@ -127,6 +127,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * On a wide window the run summary card steps aside while at least half of the open player (its
  * video and controls, `.rp-left`) is on screen (`player-seen` on the page, from an
  * IntersectionObserver), and is back whenever less of it is, whichever way the reader scrolls.
+ * On a narrower window the summary card starts folded to its address row: its button (shown only
+ * by the script, and only there) or a click on the row opens it, the button folds it again.
  * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
  * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
@@ -225,11 +227,15 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const sp=d.querySelector('.sum-prompt');
+  const sp=d.querySelector('.sum-prompt');let spCut=()=>{};
   if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
     const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
-    cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
+    spCut=cut;cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
     sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
+  const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
+  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f));if(!f)spCut()};
+    fold(true);sumB.hidden=false;sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
+    sum.querySelector('.sum-top').addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&sum.classList.contains('folded')&&getComputedStyle(sumB).display!=='none')fold(false)})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
   const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
   const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
@@ -350,7 +356,11 @@ const reportStyles = /* css */ `
 .sum-url-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline; text-underline-offset: 2px; }
 .sum-url:hover .sum-url-text { color: var(--text); }
 .sum-hr + .sum-chips { margin-top: 20px; }
+/* The address row, with the button that folds the card on a narrower window (the script shows it). */
+.sum-top { display: flex; align-items: center; gap: 12px; }
+.sum-top > .sum-url { flex: 0 1 auto; min-width: 0; }
 @media (min-width: 1236px) {
+  .sum-tog { display: none; }
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
@@ -361,8 +371,16 @@ const reportStyles = /* css */ `
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
   .rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
-/* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
+/* Narrower, the card is in the column, under the title, folded to its address row until its
+   button (or the row) opens it (\`folded\`: the script's, so without script it is open), its prompt
+   on one line until tapped. */
 @media (max-width: 1235px) {
+  .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
+  .sum-tog:hover { background: var(--subtle); color: var(--text); }
+  .sum-tog .icon { transition: transform .2s var(--ease-out); }
+  .sum-tog[aria-expanded="true"] .icon { transform: rotate(180deg); }
+  .sum.folded .sum-more { display: none; }
+  .sum.folded .sum-top { cursor: pointer; }
   .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
   .sum-prompt[role="button"] { cursor: pointer; }
@@ -1562,8 +1580,9 @@ const sourceLabel: Record<TriggerSource, string> = {
  * link to where Cloud posted the report (`CloudExtras.reply`: "Read the report on GitHub" or on
  * Slack) or, without one, to where the request came from (the GitHub comment or Slack message). A
  * part with nothing to say is left out, with the divider above it. On a wide window it stands left
- * of the column, beside the title; narrower, under the title, its prompt on one line until tapped
- * (the page's script).
+ * of the column, beside the title, always open; narrower, under the title, folded to its address
+ * row until its button opens it, its prompt on one line until tapped (both the page's script, so
+ * without script it is open in full).
  */
 const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: CloudExtras) => {
   const asked = askedOf(bundle.spec);
@@ -1571,67 +1590,78 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: C
   const siteRow = html`${icon('globe', { size: 15 })}<span class="sr">Tested: </span
     ><span class="sum-url-text">${shortUrl(site)}</span>`;
   return html`<aside class="sum" aria-label="Run summary">
-    ${
-      isWebUrl(site)
-        ? html`<a
-            class="sum-url"
-            href="${site}"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="${site}"
-            >${siteRow}</a
-          >`
-        : html`<p class="sum-url" title="${site}">${siteRow}</p>`
-    }
-    <hr class="sum-hr" />
-    <p class="sum-chips">
+    <div class="sum-top">
       ${
-        length !== undefined
-          ? html`<span class="pill mono"
-              >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
+        isWebUrl(site)
+          ? html`<a
+              class="sum-url"
+              href="${site}"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="${site}"
+              >${siteRow}</a
             >`
-          : ''
-      }<span class="pill"
-        >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
-          class="sr"
-          >Device: </span
-        >${bundle.device.label}</span
-      >${
-        extras.costUsd === undefined
-          ? ''
-          : html`<span class="pill mono"
-              ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
-            >`
+          : html`<p class="sum-url" title="${site}">${siteRow}</p>`
       }
-    </p>
-    <p class="sum-k">Summary</p>
-    ${verdictBlock(bundle)}
-    ${
-      asked === undefined
-        ? ''
-        : html`<hr class="sum-hr" />
-            <p class="sum-k">Prompt</p>
-            <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
-    }
-    ${
-      extras.reply !== undefined
-        ? html`<hr class="sum-hr" />
-            <a class="sum-src" href="${extras.reply.url}" target="_blank" rel="noopener noreferrer"
-              >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
-                'external-link',
-                { size: 15, className: 'ext' },
-              )}</a
-            >`
-        : asked?.url === undefined || asked.source === undefined
+      <button class="sum-tog" type="button" aria-expanded="true" aria-controls="sum-more" hidden>
+        <span class="sr">Run summary</span>${icon('chevron-down', { size: 18 })}
+      </button>
+    </div>
+    <div class="sum-more" id="sum-more">
+      <hr class="sum-hr" />
+      <p class="sum-chips">
+        ${
+          length !== undefined
+            ? html`<span class="pill mono"
+                >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
+              >`
+            : ''
+        }<span class="pill"
+          >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
+            class="sr"
+            >Device: </span
+          >${bundle.device.label}</span
+        >${
+          extras.costUsd === undefined
+            ? ''
+            : html`<span class="pill mono"
+                ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
+              >`
+        }
+      </p>
+      <p class="sum-k">Summary</p>
+      ${verdictBlock(bundle)}
+      ${
+        asked === undefined
           ? ''
           : html`<hr class="sum-hr" />
-              <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
-                >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+              <p class="sum-k">Prompt</p>
+              <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
+      }
+      ${
+        extras.reply !== undefined
+          ? html`<hr class="sum-hr" />
+              <a
+                class="sum-src"
+                href="${extras.reply.url}"
+                target="_blank"
+                rel="noopener noreferrer"
+                >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
                   'external-link',
                   { size: 15, className: 'ext' },
                 )}</a
               >`
-    }
+          : asked?.url === undefined || asked.source === undefined
+            ? ''
+            : html`<hr class="sum-hr" />
+                <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
+                  >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                    'external-link',
+                    { size: 15, className: 'ext' },
+                  )}</a
+                >`
+      }
+    </div>
   </aside>`;
 };
 

@@ -323,7 +323,9 @@ All code must:
   `trigger`'s URL, when it has one), beside the column on a wide window (sticking under the top
   bar while the title, Issues and Tests scroll by, and hidden while at least half of the open
   report player is on screen)
-  and under the title, its prompt on one line until tapped, on a narrower one; then Issues (every fix of the findings, most
+  and under the title on a narrower one, folded to its address row until its button (or the row) opens
+  it (the page's script; open in full without script; on a wide window never folded), its prompt on
+  one line until tapped; then Issues (every fix of the findings, most
   severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file

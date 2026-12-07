@@ -576,6 +576,92 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    'report: the run summary card starts folded on a narrower window, never on a wide one or without script',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [],
+          cases: [caseIn('a', 'First', 1)],
+        };
+        const asked =
+          'Sign up with a new account, confirm the email from the inbox, then log in, change the password and log out again.';
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          file,
+          renderHtmlReport(reportBundleOf(job([{ id: 'a', title: 'First' }], asked), ledger)),
+        );
+        interface State {
+          readonly button: boolean;
+          readonly expanded: string | null;
+          readonly more: boolean;
+          readonly address: boolean;
+          readonly promptButton: boolean;
+        }
+        const state = `(() => {
+          const b = document.querySelector('.sum-tog'), m = document.querySelector('.sum-more');
+          const seen = (e) => !!e && e.getClientRects().length > 0;
+          return {
+            button: seen(b),
+            expanded: b.getAttribute('aria-expanded'),
+            more: seen(m),
+            address: seen(document.querySelector('.sum-url')),
+            promptButton: document.querySelector('.sum-prompt').getAttribute('role') === 'button',
+          };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await page.evaluate('document.fonts.ready.then(() => true)');
+          const narrow = await page.evaluate<State>(state);
+          await page.locator('.sum-tog').click();
+          // Opened, its prompt is measured again: cut to one line, so it can be tapped open.
+          const opened = await until<State>(page, state, (s) => s.more && s.promptButton);
+          await page.locator('.sum-tog').click();
+          const folded = await page.evaluate<State>(state);
+          // A click on the row (not on the address's link) opens it too.
+          await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
+          const byRow = await page.evaluate<State>(state);
+          await page.locator('.sum-tog').click();
+          // On a wide window the card is beside the column, open, with no button, even folded.
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const wide = await page.evaluate<State>(state);
+          await page.close();
+          const bare = await browser.newPage({
+            viewport: { width: 390, height: 800 },
+            javaScriptEnabled: false,
+          });
+          await bare.goto(`file://${file}`);
+          const noScriptMore = await bare.locator('.sum-more').isVisible();
+          const noScriptButton = await bare.locator('.sum-tog').isVisible();
+          await bare.close();
+          return { errors, narrow, opened, folded, byRow, wide, noScriptMore, noScriptButton };
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.narrow).toMatchObject({
+          button: true,
+          expanded: 'false',
+          more: false,
+          address: true,
+        });
+        expect(result.opened).toMatchObject({ button: true, expanded: 'true', more: true });
+        expect(result.folded).toMatchObject({ expanded: 'false', more: false });
+        expect(result.byRow).toMatchObject({ expanded: 'true', more: true });
+        expect(result.wide).toMatchObject({ button: false, more: true, address: true });
+        expect(result.noScriptMore).toBe(true);
+        expect(result.noScriptButton).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
     'report: "Copy for agent" copies the issue with the report\'s address, and says so',
     () =>
       Effect.gen(function* () {
