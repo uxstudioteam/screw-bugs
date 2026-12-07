@@ -123,8 +123,8 @@ We'd love to hear what works and what doesn't.
 - **[Open an issue on GitHub](https://github.com/uxstudioteam/screw-bugs/issues/new)**. Please
   include what you ran, what you expected, what happened, and the output of
   `npx screw-bugs doctor`. Leave out anything private from your app.
-- **Use the Feedback button** in any report or walkthrough to tell us about the pages themselves.
-  You can point at the parts you mean. [What it sends](docs/reference.md#feedback).
+- **Use the Feedback button** in any report or walkthrough to tell us about the pages themselves:
+  it opens our GitHub issues. [More](docs/reference.md#feedback).
 - [Browse open issues](https://github.com/uxstudioteam/screw-bugs/issues) to see if someone has
   already reported it.
 

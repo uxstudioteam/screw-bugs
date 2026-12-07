@@ -187,15 +187,17 @@ All code must:
   screenshot's exact size and smaller, and the share holds it as `<name>.webp` (`renameFiles`).
   The upload never depends on the page: whatever it has not handed back by `ENCODE_FIRST_WAIT`,
   `ENCODE_IDLE` or `ENCODE_WINDOW` goes up as the original PNG, also with the tab closed.
-- The Feedback button (both pages, local and hosted; `packages/core/src/report/feedback.ts`) sends
-  what a person writes, and the parts of the page they point at (selector, text, label, a short
-  piece of HTML, where it was), to Cloud's `POST /api/report-feedback` (`ReportFeedback`,
-  `packages/core/src/schema/feedback.ts`), only when they press Send. A local page sends it
-  anonymously and names neither its address nor its job (no `Referer`; only the browser's own
-  `Origin` header, which Cloud does not keep); it posts to `SCREW_BUGS_CLOUD_URL`'s
-  Cloud, and `SCREW_BUGS_FEEDBACK=0` (or a Cloud URL not allowed) leaves the button out
-  (`RenderOptions.feedback: false`, `src/cli/report-feedback.ts`), its pages then connecting
-  nowhere. The pages' policy allows `connect-src` to that origin only (and, on a report Cloud
+- The Feedback button (both pages) differs between local and hosted pages. On the local pages
+  (`RenderOptions.feedback: 'issues'`, `src/cli/report-feedback.ts`) it is a plain link to the
+  project's GitHub issues (`ISSUES_URL`), opened in a new tab and shown without script: no form,
+  and the pages connect nowhere for it; `SCREW_BUGS_FEEDBACK=0` leaves it out (`feedback: false`).
+  On the pages Cloud hosts (and with `feedback` unset or a `FeedbackOptions`) it is the in-page form
+  (`packages/core/src/report/feedback.ts`), which sends what a person writes, and the parts of the
+  page they point at (selector, text, label, a short piece of HTML, where it was), to Cloud's
+  `POST /api/report-feedback` (`ReportFeedback`, `packages/core/src/schema/feedback.ts`), only when
+  they press Send, naming neither the page's address nor its job unless hosted (no `Referer`; only
+  the browser's own `Origin` header, which Cloud does not keep); a `FeedbackOrigin` not allowed is
+  refused. Those pages' policy allows `connect-src` to that origin only (and, on a report Cloud
   renders with `RenderOptions.account`, to that Cloud app, whose "Sign in" / "My shares" button
   sits beside Feedback; a local page has neither). Which case, step,
   screenshot, issue or moment of the video a part is (`data-fb-*` attributes, `ReportPart`) is on

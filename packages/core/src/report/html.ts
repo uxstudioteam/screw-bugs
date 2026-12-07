@@ -19,7 +19,7 @@ import {
   feedbackOf,
   type RenderOptions,
 } from './assets.js';
-import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
+import { feedbackLinkStyles, feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import {
   favicon,
   generatorMeta,
@@ -1990,7 +1990,11 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   const assets = assetsOf(options);
   const feedback = feedbackOf(options);
   const extras = cloudExtrasOf(options);
-  const csp = reportCsp(assets.origin, feedback?.origin ?? false, extras.account);
+  const csp = reportCsp(
+    assets.origin,
+    typeof feedback === 'object' ? feedback.origin : false,
+    extras.account,
+  );
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
   const playable = playableSessions(bundle, assets);
@@ -2015,13 +2019,13 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : '') + (extras.account === undefined ? '' : accountStyles))}
+          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback === 'issues' ? feedbackLinkStyles : feedback ? feedbackStyles : '') + (extras.account === undefined ? '' : accountStyles))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback !== undefined, 'lean', extras.account)}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback === 'issues' ? 'issues' : feedback ? 'form' : undefined, 'lean', extras.account)}
           <main class="rp-main fs-main">
             <div class="rp-col">
               <div class="rp-top">
@@ -2068,7 +2072,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
             </div>
           </main>
           ${walkthrough ? walkthroughFloat(walkthrough, views, assets) : ''} ${viewerDialog}
-          ${[feedback ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : '', accountTag]}
+          ${[typeof feedback === 'object' ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : '', accountTag]}
         </div>
       </body>
     </html> `;
