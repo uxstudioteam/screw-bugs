@@ -264,11 +264,6 @@ export const REVEAL = {
   settleMs: 400,
   budgetMs: 3_000,
 } as const;
-/**
- * How long the video holds the page at most while `revealPage` has not scrolled it back: longer
- * than the step waits for it, as a page busy in its scroll handlers can delay that.
- */
-export const REVEAL_HOLD_MS = 15_000;
 
 /** The page, or the document of a frame in it. */
 type Scope = Page | Frame | FrameLocator;
@@ -1481,6 +1476,8 @@ const pageOperations = (
    * page's rendering; `reveal`, the scrolling before a full-page one.
    */
   holds: { readonly capture: Recorder['hold']; readonly reveal: Recorder['hold'] },
+  /** The session's scope, which work that outlasts a step (a reveal's hold) runs in. */
+  scope: Scope.Scope,
 ): BrowserPage => {
   const { settle, refused } = watch;
 
@@ -2646,33 +2643,19 @@ const pageOperations = (
         // blank in it: scroll through the page first. Best effort, and bounded. Nobody scrolled,
         // so the video holds the page as it was meanwhile, until the page is back there: also
         // past the step's wait, as a page busy in its scroll handlers can keep `revealPage`
-        // from scrolling back for longer (`REVEAL_HOLD_MS` at most).
+        // from scrolling back for longer. So the hold runs in the session's scope, ending when
+        // the reveal does or the session ends.
         if (fullPage) {
-          const started = yield* Deferred.make<Promise<void>>();
-          yield* Effect.forkDetach(
-            holds.reveal(
-              Effect.suspend(() => {
-                // Boundary: Playwright's promise, awaited twice (here and by the step below).
-                const reveal = page.evaluate(revealPage, REVEAL);
-                return Deferred.succeed(started, reveal).pipe(
-                  Effect.andThen(
-                    Effect.promise(() =>
-                      reveal.then(
-                        () => undefined,
-                        () => undefined,
-                      ),
-                    ),
-                  ),
-                  Effect.timeoutOption(REVEAL_HOLD_MS),
-                );
-              }),
-            ),
-          );
-          const reveal = yield* Deferred.await(started);
-          yield* within(
-            REVEAL.budgetMs + 500,
-            attempt(() => reveal, firstLine),
-          );
+          const revealed = yield* Deferred.make<void, PageActionFailed>();
+          yield* holds
+            .reveal(
+              attempt(() => page.evaluate(revealPage, REVEAL), firstLine).pipe(
+                Effect.exit,
+                Effect.flatMap((exit) => Deferred.done(revealed, exit)),
+              ),
+            )
+            .pipe(Effect.forkIn(scope));
+          yield* within(REVEAL.budgetMs + 500, Deferred.await(revealed));
         }
         // What the page holds is read right before the image, so the two match.
         const state = yield* within(
@@ -3246,16 +3229,23 @@ export const newSession = (
       atOrigin: device === 'mobile' && observed ? yield* widgetAtOrigin(browser) : false,
     };
     return {
-      page: pageOperations(page, watch, input, drawn, {
-        // Only a capture in device pixels disturbs the screencast, also in a browser rendering
-        // at that scale: one at 1x (a desktop's) sends the page as it is, and holding would only
-        // drop frames of what it does meanwhile.
-        capture:
-          recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
-        // The scrolling before a full-page screenshot is screw-bugs', never the page's or a
-        // user's: on every device.
-        reveal: recorder?.hold ?? ((effect) => effect),
-      }),
+      page: pageOperations(
+        page,
+        watch,
+        input,
+        drawn,
+        {
+          // Only a capture in device pixels disturbs the screencast, also in a browser rendering
+          // at that scale: one at 1x (a desktop's) sends the page as it is, and holding would only
+          // drop frames of what it does meanwhile.
+          capture:
+            recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
+          // The scrolling before a full-page screenshot is screw-bugs', never the page's or a
+          // user's: on every device.
+          reveal: recorder?.hold ?? ((effect) => effect),
+        },
+        yield* Effect.scope,
+      ),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
           for (const other of context.pages()) if (other !== page) await other.close();
