@@ -9,11 +9,11 @@ All notable changes to screw-bugs are listed here. The format follows
 ### Changed
 
 - On a narrower window the report's run summary card (under the title) starts folded to the
-  tested address, with a button to open it, so the issues come into view sooner. It opens and
-  folds in one quick motion (its height, its contents fading with it and the chevron turning), at
-  once with reduced motion. On a wide window,
-  where it stands beside the column, it stays open as before, and without script it is open in
-  full. Cloud: the hosted reports get it from the new renderer; nothing else to change.
+  tested address, so the issues come into view sooner; its chevron, or a tap on the row beside the
+  address, opens and folds it in one quick motion (its height, its contents fading with it and the
+  chevron turning; at once with reduced motion). On a wide window, where it stands beside the
+  column, it stays open as before, and without script it is open in full. Cloud: the hosted
+  reports get it from the new renderer; nothing else to change.
 - screw-bugs is in beta, and says so: a "Beta" pill after the name in the bar of every page (the
   report, the walkthrough, the share pages and the sign-in page), "screw-bugs is in beta." in
   `--help`, `screw-bugs --version` printing `v<version> (beta, commit <short>)`, and the README,
