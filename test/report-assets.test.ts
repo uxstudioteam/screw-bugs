@@ -611,10 +611,12 @@ describe("Cloud's extras on the report", () => {
   it('starts the card with the tested address, without its scheme and trailing slash, then a divider', () => {
     const card = cardOf(renderHtmlReport(bundle));
     expect(card).toMatch(
-      /^<aside class="sum" aria-label="Run summary">\s*<a\s+class="sum-url"\s+href="https:\/\/a\.dev\/"\s+target="_blank"\s+rel="noopener noreferrer"\s+title="https:\/\/a\.dev\/"/,
+      /^<aside class="sum" aria-label="Run summary">\s*<div class="sum-top">\s*<a\s+class="sum-url"\s+href="https:\/\/a\.dev\/"\s+target="_blank"\s+rel="noopener noreferrer"\s+title="https:\/\/a\.dev\/"/,
     );
     expect(card).toContain('<span class="sum-url-text">a.dev</span>');
-    expect(card).toMatch(/<\/a\s*>\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/);
+    expect(card).toMatch(
+      /<\/a\s*>\s*<button class="sum-tog"[^>]*>[\s\S]*?<\/button>\s*<\/div>\s*<div class="sum-more" id="sum-more">\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/,
+    );
     const deep = cardOf(
       renderHtmlReport(withSpec({ url: 'http://staging.copyfol.io/app/?q=<b>&x="1"/' })),
     );
@@ -667,7 +669,7 @@ describe("Cloud's extras on the report", () => {
       }),
     );
     expect(github).toMatch(
-      /<a class="sum-src" href="https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1" target="_blank" rel="noopener noreferrer"\s*>/,
+      /<a\s+class="sum-src"\s+href="https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1"\s+target="_blank"\s+rel="noopener noreferrer"\s*>/,
     );
     expect(github).toContain('<span>Read the report on GitHub</span>');
     expect(github).not.toContain('acme.slack.com');
