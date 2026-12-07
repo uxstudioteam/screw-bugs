@@ -7,6 +7,7 @@ export * from './css.js';
 export * from './marks.js';
 export * from './services.js';
 export * from './steps.js';
+export * from './plain-failure.js';
 export * from './liveness.js';
 export * from './video.js';
 export * from './uploads.js';

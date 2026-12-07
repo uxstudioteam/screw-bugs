@@ -512,6 +512,16 @@ const reportStyles = /* css */ `
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
+/* What the run said, word for word, folded under a short reason a person reads first. */
+.more-info { margin: 6px 0 0; }
+.case .more-info { margin-left: 35px; max-width: 330px; }
+.skip .more-info { margin-left: 28px; }
+.more-info summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font: 400 12px/16px var(--sans); width: fit-content; border-radius: 4px; }
+.more-info summary::-webkit-details-marker { display: none; }
+.more-info summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.more-info .chev { margin-left: -2px; transition: transform .2s ease; }
+.more-info[open] .chev { transform: rotate(90deg); }
+.more-text { margin: 6px 0 0; color: var(--muted); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
    card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
 .ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
@@ -766,7 +776,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
   .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
-  .case-more { margin-left: 28px; }
+  .case-more, .case .more-info { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
   .after { padding-inline: 0; }
@@ -995,6 +1005,29 @@ const shotTemplate = (
     )}</template
   >`;
 
+/**
+ * Why a case did not pass, as a person reads it first: the plain reason (`CaseView.plainReason`,
+ * or `lead`, the agent's own words), in `className`; then what the run said word for word, folded
+ * under "More info", when that says more. Just the run's reason when there is nothing plainer.
+ */
+const reasonLead = (view: CaseView, className: string, lead?: string) => {
+  const said = view.entry.reason;
+  const plain = lead ?? view.plainReason;
+  const first = plain ?? said;
+  return first === undefined ? '' : html`<p class="${className}">${first}</p>`;
+};
+
+const reasonMore = (view: CaseView, lead?: string) => {
+  const said = view.entry.reason;
+  const plain = lead ?? view.plainReason;
+  return plain === undefined || said === undefined || said === plain
+    ? ''
+    : html`<details class="more-info">
+        <summary>${icon('chevron-right', { size: 14, className: 'chev' })}More info</summary>
+        <p class="more-text">${said}</p>
+      </details>`;
+};
+
 /** One case: what it is, how it ended, its screenshots, and (folded) its steps and write-up. */
 const caseCard = (
   view: CaseView,
@@ -1050,7 +1083,9 @@ const caseCard = (
               </p>`
             : ''
       }
-      ${entry.reason && view.agentPassed === undefined ? html`<p class="reason">${entry.reason}</p>` : ''}
+      ${
+        view.agentPassed === undefined ? html`${reasonLead(view, 'reason')}${reasonMore(view)}` : ''
+      }
     </div>
     ${shotStack(view, shots, assets)}
     <details class="case-more">
@@ -1250,7 +1285,16 @@ const issuesBlock = (
               assets,
             }),
           )
-        : fallback.map((h, n) => cardShot(h.view, h.shot, n, true, assets));
+        : fallback.map((h, n) =>
+            cardShot(
+              h.view,
+              h.shot,
+              n,
+              true,
+              assets,
+              fallback.some((f) => f.shot.role === 'expected'),
+            ),
+          );
     const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
     const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
@@ -1282,7 +1326,6 @@ const issuesBlock = (
     .map((view) => {
       const shots = caseShots(view);
       const { large } = cardShots(shots);
-      const reason = view.agentFailed ?? view.entry.reason;
       const issueId = `issue-${view.entry.id}`;
       const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });
       const caseAttrs = html`class="issue" id="${issueId}"${caseMeta}`;
@@ -1301,16 +1344,26 @@ const issuesBlock = (
         card: (n: number) =>
           html`<article ${caseAttrs}>
             <h3 class="issue-title">${n}. ${view.entry.title}</h3>
-            ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
+            ${reasonLead(view, 'issue-reason', view.agentFailed)}
             ${
               view.agentFailed !== undefined
                 ? html`<p class="issue-by">Agent's verdict · ${checksNote(view.checkStatus)}</p>`
                 : ''
             }
+            ${reasonMore(view, view.agentFailed)}
             ${
               large.length > 0
                 ? html`<div class="${`ev-grid${large.length > 1 ? ' two' : ''}`}">
-                    ${large.map((s) => cardShot(view, s, shots.indexOf(s), true, assets))}
+                    ${large.map((s) =>
+                      cardShot(
+                        view,
+                        s,
+                        shots.indexOf(s),
+                        true,
+                        assets,
+                        large.some((l) => l.role === 'expected'),
+                      ),
+                    )}
                   </div>`
                 : ''
             }
@@ -1381,7 +1434,7 @@ const uncheckedBlock = (
             >
             ${spanLink(spans.get(view.entry.id), sessions)}
           </p>
-          ${view.entry.reason ? html`<p class="reason">${view.entry.reason}</p>` : ''}
+          ${reasonLead(view, 'reason')}${reasonMore(view)}
           <p class="skip-links">
             ${left.map((n) => html`<span class="k">Left untested</span> ${n.what} · `)}<a
               href="${`#${caseAnchor(view.entry.id)}`}"

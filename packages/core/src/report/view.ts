@@ -4,6 +4,7 @@ import {
   drawableAction,
   drawableShot,
   MISMATCH_ALLOWED,
+  plainFailure,
   withStartPage,
 } from '../core/index.js';
 import {
@@ -272,6 +273,11 @@ export interface CaseView {
   readonly agentFailed: string | undefined;
   /** Why the code's failure came from the test, when the agent's findings mark it passed. */
   readonly agentPassed: string | undefined;
+  /**
+   * Why the code did not pass it, in one short sentence a person understands (`plainFailure`),
+   * when it can be said more plainly than `entry.reason`, which keeps the detail.
+   */
+  readonly plainReason: string | undefined;
   readonly video: VideoView | undefined;
 }
 
@@ -365,6 +371,17 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
     const failurePath = entry.evidence.findLast(
       (path) => records.get(path)?.kind === 'failure' || isFailureShot(checked, path),
     );
+    const decided = entry.step === undefined ? -1 : entry.step - 1 + offset;
+    const plainReason =
+      entry.reason === undefined || decided < 0
+        ? undefined
+        : plainFailure({
+            steps,
+            at: decided,
+            reason: entry.reason,
+            jobUrl: bundle.spec.url,
+            pageUrl: entry.facts?.url,
+          });
     return {
       entry,
       spec,
@@ -381,6 +398,7 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
       checkStatus,
       agentFailed,
       agentPassed,
+      plainReason,
       video: videoOf(bundle, entry),
     };
   });

@@ -333,7 +333,8 @@ export const shotCaption = (shot: CaseShot): string =>
 /**
  * A screenshot in a case card: a frame zoomed in on its marks (whole when it has none) that opens
  * the screenshot viewer at it (`n`, its place in the case), or the image itself without script.
- * `large` ones (Actual, Expected) carry their label under them.
+ * `large` ones carry their label under them, except Actual with no Expected beside it (`paired`):
+ * every screenshot is of the page as it was, so alone it needs no label.
  */
 export const cardShot = (
   view: CaseView,
@@ -341,6 +342,7 @@ export const cardShot = (
   n: number,
   large: boolean,
   assets: Assets,
+  paired = false,
 ) => {
   const file = safeRelative(shot.shot.path);
   const label = shotCaption(shot);
@@ -362,7 +364,8 @@ export const cardShot = (
   const fb = metaAttributes(assets.meta, { shot: shot.shot.shot?.id });
   const attrs = html`class="${`shot thumb${large ? ' large' : ''} role-${shot.role}`}"${fb}`;
   return html`<figure ${attrs}>
-    ${frames} ${large ? html`<figcaption>${label}</figcaption>` : ''}
+    ${frames}
+    ${large && (shot.role !== 'actual' || paired) ? html`<figcaption>${label}</figcaption>` : ''}
   </figure>`;
 };
 

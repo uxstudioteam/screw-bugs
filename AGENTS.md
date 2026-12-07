@@ -330,7 +330,9 @@ All code must:
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
   addresses, the runner's error, the test and the report's address, scrubbed again as text;
-  `agent-copy.ts`), then Tests (the counts per status, with how many the agent's
+  `agent-copy.ts`; a case's reason, there, in its card and in "What I didn't check", is said
+  plainly from the step that decided it, `plainFailure`, naming elements as a person sees them,
+  with the run's own reason folded under "More info"), then Tests (the counts per status, with how many the agent's
   review decided, and one compact row per case with its times), then the report's player, then
   three folds, each closed: "What I didn't check" (every blocked or not verified case with its
   reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details

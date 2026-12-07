@@ -6,6 +6,19 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The report says why a case did not pass in plain words a person understands, made from the step
+  that decided it: `The "docktest/dock-demo" button never showed up (waited 10 s).` rather than
+  `Waiting for the element [data-dock-root] button[aria-label="docktest/dock-demo"]… to show: No
+  element matching css "…" became visible within 10 s.`, and `The address should include
+  "/dock-demo", but the page was at /new.` An element is named as a person sees it (its label,
+  name or text, and what kind it is), never by a css selector. The run's own reason, word for
+  word, stays one click away under "More info" (in Issues, the case cards and "What I didn't
+  check"), and in `ledger.json`, `evidence.json`, `run_status` and "Copy for agent", which are
+  unchanged. A screenshot in an issue no longer carries an "Actual" label when no Expected
+  screenshot stands beside it.
+
 ## [0.1.15] - 2026-12-08
 
 ### Changed

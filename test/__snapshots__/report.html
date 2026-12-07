@@ -615,6 +615,16 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
+/* What the run said, word for word, folded under a short reason a person reads first. */
+.more-info { margin: 6px 0 0; }
+.case .more-info { margin-left: 35px; max-width: 330px; }
+.skip .more-info { margin-left: 28px; }
+.more-info summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font: 400 12px/16px var(--sans); width: fit-content; border-radius: 4px; }
+.more-info summary::-webkit-details-marker { display: none; }
+.more-info summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.more-info .chev { margin-left: -2px; transition: transform .2s ease; }
+.more-info[open] .chev { transform: rotate(90deg); }
+.more-text { margin: 6px 0 0; color: var(--muted); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
    card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
 .ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
@@ -869,7 +879,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
   .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
-  .case-more { margin-left: 28px; }
+  .case-more, .case .more-info { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
   .after { padding-inline: 0; }
@@ -1586,8 +1596,12 @@ Test: taken · Report: report</template
         >
         <div class="issue-list"><article class="issue" id="issue-taken">
             <h3 class="issue-title">1. A taken email gets an error</h3>
-            <p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+            <p class="issue-reason">The text &quot;already registered&quot; did not appear on the page.</p>
             
+            <details class="more-info">
+        <summary><svg class="icon chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>More info</summary>
+        <p class="more-text">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+      </details>
             <div class="ev-grid">
                     <figure class="shot thumb large role-actual">
     <button
@@ -1603,7 +1617,8 @@ Test: taken · Report: report</template
         loading="lazy"
         
       /></button
-    > <figcaption>Actual</figcaption>
+    >
+    
   </figure>
                   </div>
             <template class="shots"
@@ -1860,7 +1875,10 @@ Test: taken · Report: report</template>
       </div>
       
       
-      <p class="reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+      <p class="reason">The text &quot;already registered&quot; did not appear on the page.</p><details class="more-info">
+        <summary><svg class="icon chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>More info</summary>
+        <p class="more-text">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+      </details>
     </div>
     <button
     type="button"
