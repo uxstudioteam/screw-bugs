@@ -234,7 +234,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
   const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
   if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f));if(!f)spCut()};
-    fold(true);sumB.hidden=false;sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
+    sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
     sum.querySelector('.sum-top').addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&sum.classList.contains('folded')&&getComputedStyle(sumB).display!=='none')fold(false)})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
   const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
@@ -376,14 +376,24 @@ const reportStyles = /* css */ `
    on one line until tapped. */
 @media (max-width: 1235px) {
   .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
-  .sum-tog:hover { background: var(--subtle); color: var(--text); }
-  .sum-tog .icon { transition: transform .2s var(--ease-out); }
+  .sum-tog .icon { transition: transform .25s var(--ease-out); }
   .sum-tog[aria-expanded="true"] .icon { transform: rotate(180deg); }
-  .sum.folded .sum-more { display: none; }
   .sum.folded .sum-top { cursor: pointer; }
+  /* Folding and opening is one motion: the card's height (its rows, 0fr to 1fr, so no measuring),
+     its contents fading with it and the chevron turning, together, with one curve. Folded, the
+     contents are hidden once the card has closed, so nothing in them can be reached. The page's
+     first fold is instant (\`still\`), and reduced motion turns every transition off. */
+  .sum-more { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s; }
+  .sum-in { min-width: 0; min-height: 0; overflow-x: visible; overflow-y: clip; }
+  .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s .25s; }
+  .sum.still .sum-more, .sum.still .sum-tog .icon { transition: none; }
   .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
   .sum-prompt[role="button"] { cursor: pointer; }
+}
+/* Only a real pointer hovers: a tap leaves no hover background behind. */
+@media (max-width: 1235px) and (hover: hover) and (pointer: fine) {
+  .sum-tog:hover { background: var(--subtle); color: var(--text); }
 }
 
 /* Copying an issue for the reader's coding agent: "Copy all for agent" by the Issues heading, and
@@ -1608,59 +1618,61 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: C
       </button>
     </div>
     <div class="sum-more" id="sum-more">
-      <hr class="sum-hr" />
-      <p class="sum-chips">
+      <div class="sum-in">
+        <hr class="sum-hr" />
+        <p class="sum-chips">
+          ${
+            length !== undefined
+              ? html`<span class="pill mono"
+                  >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
+                >`
+              : ''
+          }<span class="pill"
+            >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
+              class="sr"
+              >Device: </span
+            >${bundle.device.label}</span
+          >${
+            extras.costUsd === undefined
+              ? ''
+              : html`<span class="pill mono"
+                  ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
+                >`
+          }
+        </p>
+        <p class="sum-k">Summary</p>
+        ${verdictBlock(bundle)}
         ${
-          length !== undefined
-            ? html`<span class="pill mono"
-                >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
-              >`
-            : ''
-        }<span class="pill"
-          >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
-            class="sr"
-            >Device: </span
-          >${bundle.device.label}</span
-        >${
-          extras.costUsd === undefined
-            ? ''
-            : html`<span class="pill mono"
-                ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
-              >`
-        }
-      </p>
-      <p class="sum-k">Summary</p>
-      ${verdictBlock(bundle)}
-      ${
-        asked === undefined
-          ? ''
-          : html`<hr class="sum-hr" />
-              <p class="sum-k">Prompt</p>
-              <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
-      }
-      ${
-        extras.reply !== undefined
-          ? html`<hr class="sum-hr" />
-              <a
-                class="sum-src"
-                href="${extras.reply.url}"
-                target="_blank"
-                rel="noopener noreferrer"
-                >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
-                  'external-link',
-                  { size: 15, className: 'ext' },
-                )}</a
-              >`
-          : asked?.url === undefined || asked.source === undefined
+          asked === undefined
             ? ''
             : html`<hr class="sum-hr" />
-                <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
-                  >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                <p class="sum-k">Prompt</p>
+                <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
+        }
+        ${
+          extras.reply !== undefined
+            ? html`<hr class="sum-hr" />
+                <a
+                  class="sum-src"
+                  href="${extras.reply.url}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
                     'external-link',
                     { size: 15, className: 'ext' },
                   )}</a
                 >`
-      }
+            : asked?.url === undefined || asked.source === undefined
+              ? ''
+              : html`<hr class="sum-hr" />
+                  <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
+                    >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                      'external-link',
+                      { size: 15, className: 'ext' },
+                    )}</a
+                  >`
+        }
+      </div>
     </div>
   </aside>`;
 };

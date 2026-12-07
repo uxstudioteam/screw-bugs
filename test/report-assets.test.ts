@@ -615,7 +615,7 @@ describe("Cloud's extras on the report", () => {
     );
     expect(card).toContain('<span class="sum-url-text">a.dev</span>');
     expect(card).toMatch(
-      /<\/a\s*>\s*<button class="sum-tog"[^>]*>[\s\S]*?<\/button>\s*<\/div>\s*<div class="sum-more" id="sum-more">\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/,
+      /<\/a\s*>\s*<button class="sum-tog"[^>]*>[\s\S]*?<\/button>\s*<\/div>\s*<div class="sum-more" id="sum-more">\s*<div class="sum-in">\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/,
     );
     const deep = cardOf(
       renderHtmlReport(withSpec({ url: 'http://staging.copyfol.io/app/?q=<b>&x="1"/' })),
