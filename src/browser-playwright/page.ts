@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema, type Scope } from 'effect';
+import { Clock, Deferred, Effect, Option, Schema, type Scope } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import {
   type BrowserContext,
@@ -264,6 +264,11 @@ export const REVEAL = {
   settleMs: 400,
   budgetMs: 3_000,
 } as const;
+/**
+ * How long the video holds the page at most while `revealPage` has not scrolled it back: longer
+ * than the step waits for it, as a page busy in its scroll handlers can delay that.
+ */
+export const REVEAL_HOLD_MS = 15_000;
 
 /** The page, or the document of a frame in it. */
 type Scope = Page | Frame | FrameLocator;
@@ -2639,14 +2644,36 @@ const pageOperations = (
           );
         // A full-page screenshot does not scroll, so what shows only once scrolled to would be
         // blank in it: scroll through the page first. Best effort, and bounded. Nobody scrolled,
-        // so the video holds the page as it was meanwhile (it is back there after).
-        if (fullPage)
-          yield* holds.reveal(
-            within(
-              REVEAL.budgetMs + 500,
-              attempt(() => page.evaluate(revealPage, REVEAL), firstLine),
+        // so the video holds the page as it was meanwhile, until the page is back there: also
+        // past the step's wait, as a page busy in its scroll handlers can keep `revealPage`
+        // from scrolling back for longer (`REVEAL_HOLD_MS` at most).
+        if (fullPage) {
+          const started = yield* Deferred.make<Promise<void>>();
+          yield* Effect.forkDetach(
+            holds.reveal(
+              Effect.suspend(() => {
+                // Boundary: Playwright's promise, awaited twice (here and by the step below).
+                const reveal = page.evaluate(revealPage, REVEAL);
+                return Deferred.succeed(started, reveal).pipe(
+                  Effect.andThen(
+                    Effect.promise(() =>
+                      reveal.then(
+                        () => undefined,
+                        () => undefined,
+                      ),
+                    ),
+                  ),
+                  Effect.timeoutOption(REVEAL_HOLD_MS),
+                );
+              }),
             ),
           );
+          const reveal = yield* Deferred.await(started);
+          yield* within(
+            REVEAL.budgetMs + 500,
+            attempt(() => reveal, firstLine),
+          );
+        }
         // What the page holds is read right before the image, so the two match.
         const state = yield* within(
           CAPTURE_TIMEOUT_MS,

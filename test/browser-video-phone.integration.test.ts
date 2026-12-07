@@ -213,6 +213,53 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
   );
 
   it.live(
+    'holds the page until it is scrolled back, also after the step stopped waiting for it',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-slow-reveal-' });
+        const file = path.join(dir, 'session-1.webm');
+        const browser = yield* launchedFor('desktop');
+        // Every scroll keeps the page busy, so the reveal takes longer than the step waits for it
+        // (`REVEAL`) and the page is scrolled back only after the step went on.
+        const url = servedPage(
+          `<style>body { margin: 0 } .top { height: 100vh; background: #fff }` +
+            ` .rest { height: 3000px; background: #000 }</style>` +
+            `<div class="top"></div><div class="rest"></div>` +
+            `<script>addEventListener('scroll', () => {` +
+            ` const end = Date.now() + 1500; while (Date.now() < end); })</script>`,
+        );
+        const settledS = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* newSession(
+              browser,
+              'desktop',
+              yield* recording(dir, file),
+              true,
+              undefined,
+              1,
+            );
+            yield* session.page.goto(url);
+            yield* Effect.sleep('1 second');
+            const settledS = ((yield* Clock.currentTimeMillis) - session.videoStartedAt) / 1000;
+            yield* session.page.screenshot(path.join(dir, 'full.png'), { fullPage: true });
+            // Until the page was scrolled back, and a while after.
+            yield* Effect.sleep('6 seconds');
+            const { videoProblem } = yield* session.close;
+            expect(videoProblem).toBeUndefined();
+            return settledS;
+          }),
+        );
+        const frames = yield* framesOf(file, settledS);
+        expect(frames.length).toBeGreaterThan(5 * VIDEO_FPS);
+        for (const frame of frames)
+          expect(changed(frames[0]!, frame)).toBeLessThan((frame.width * frame.height) / 10_000);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
     'fails, and runs nothing unrecorded, when ffmpeg cannot write the video',
     () =>
       Effect.gen(function* () {
