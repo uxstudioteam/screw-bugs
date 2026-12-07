@@ -65,8 +65,8 @@ const closing = (css: string, from: number): number => {
 };
 
 /**
- * The last compound selector of a css selector's first alternative, such as
- * `button[aria-label="Save"]` of `nav > button[aria-label="Save"], .x`: the element it matches.
+ * The last compound selector of a css selector, such as `button[aria-label="Save"]` of
+ * `nav > button[aria-label="Save"]`: the element it matches; empty for a list of selectors.
  * Escaped characters (`.a\+b`) and what is inside brackets are never taken for combinators.
  */
 const lastCompound = (css: string): string => {
@@ -76,7 +76,8 @@ const lastCompound = (css: string): string => {
     if (c === '\\') i++;
     else if (c === '"' || c === "'") return '';
     else if (c === '[' || c === '(') i = closing(css, i);
-    else if (c === ',') return css.slice(start, i).trim();
+    // A list of selectors may match any of them, so no one of them names the element.
+    else if (c === ',') return '';
     else if (/\s/.test(c) || c === '>' || c === '+' || c === '~') start = i + 1;
   }
   return css.slice(start).trim();
@@ -137,6 +138,8 @@ const partsOf = (compound: string) => {
 const plainCss = (css: string): string | undefined => {
   // A hex escape (`\53 ave` for `Save`) is not read; such a selector names nothing here.
   if (/\\[0-9a-fA-F]/.test(css)) return undefined;
+  // Nor is a comment, whose text is no part of what the selector matches.
+  if (css.includes('/*')) return undefined;
   const { tag, attributes, text } = partsOf(lastCompound(css));
   const name = [...NAME_ATTRIBUTES.map((a) => attributes.get(a)), text]
     .map((v) => v?.trim())

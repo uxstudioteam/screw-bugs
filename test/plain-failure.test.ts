@@ -62,8 +62,11 @@ describe('plainFailure', () => {
     expect(named('.foo\\+button')).toBe(
       'The element the test looked for never showed up (waited 5 s).',
     );
-    expect(named('nav a[title="Home"], button')).toBe(
-      'The "Home" link never showed up (waited 5 s).',
+    expect(named('button[aria-label="Missing"], button[aria-label="Cancel"]')).toBe(
+      'The element the test looked for never showed up (waited 5 s).',
+    );
+    expect(named('button/*[aria-label="Cancel"]*/[aria-label="Save"]')).toBe(
+      'The element the test looked for never showed up (waited 5 s).',
     );
     expect(named('button:has-text("Save")')).toBe(
       'The "Save" button never showed up (waited 5 s).',
