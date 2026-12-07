@@ -70,6 +70,53 @@ describe('plainFailure', () => {
     );
   });
 
+  it('reads css whitespace as a combinator and names nothing a hex escape spells', () => {
+    const named = (css: string) =>
+      plain(
+        [open, { action: 'waitFor', target: { css } }],
+        `No element matching css "${css}" became visible within 5 s.`,
+      );
+    expect(named('nav\tbutton[aria-label="Save"]')).toBe(
+      'The "Save" button never showed up (waited 5 s).',
+    );
+    expect(named('button\nspan[title="Status"]')).toBe(
+      'The "Status" element never showed up (waited 5 s).',
+    );
+    expect(named('button[aria-label="\\53 ave"]')).toBe(
+      'The element the test looked for never showed up (waited 5 s).',
+    );
+    expect(named('.foo\\20 button')).toBe(
+      'The element the test looked for never showed up (waited 5 s).',
+    );
+  });
+
+  it('rewords only a message as the run ends it', () => {
+    expect(
+      plain(
+        [open, { action: 'expectText', text: 'Saved' }],
+        'The text did not appear within 5 s; check was interrupted.',
+      ),
+    ).toBeUndefined();
+    expect(
+      plain(
+        [open, { action: 'expectText', text: 'Saved' }],
+        'The text did not appear within 5 s; it is in an iframe: add "frame":{"css":"iframe"}.',
+      ),
+    ).toBe('The text "Saved" did not appear on the page (waited 5 s).');
+    expect(
+      plain(
+        [open, { action: 'expectNoText', text: 'Error' }],
+        '"Error" is on the page somewhere, the browser said.',
+      ),
+    ).toBeUndefined();
+    expect(
+      plain(
+        [open, { action: 'waitFor', target: { css: '.x' }, state: 'hidden' }],
+        'An element matching css ".x" was still visible after 5 s; and more.',
+      ),
+    ).toBeUndefined();
+  });
+
   it('says an element is there but hidden', () => {
     expect(
       plain(
@@ -128,7 +175,7 @@ describe('plainFailure', () => {
         'The page went to a data: URL; only http and https pages are tested, so nothing from it was saved.',
       ),
     ).toBe(
-      'After clicking the "Next" link, the page went to a data: address, which is not tested (only http and https pages are).',
+      'The page went to a data: address, which is not tested (only http and https pages are), so the case stopped at clicking the "Next" link.',
     );
   });
 

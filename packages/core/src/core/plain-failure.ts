@@ -77,7 +77,7 @@ const lastCompound = (css: string): string => {
     else if (c === '"' || c === "'") return '';
     else if (c === '[' || c === '(') i = closing(css, i);
     else if (c === ',') return css.slice(start, i).trim();
-    else if (c === ' ' || c === '>' || c === '+' || c === '~') start = i + 1;
+    else if (/\s/.test(c) || c === '>' || c === '+' || c === '~') start = i + 1;
   }
   return css.slice(start).trim();
 };
@@ -135,6 +135,8 @@ const partsOf = (compound: string) => {
  * `the "docktest/dock-demo" button`; undefined when it says neither.
  */
 const plainCss = (css: string): string | undefined => {
+  // A hex escape (`\53 ave` for `Save`) is not read; such a selector names nothing here.
+  if (/\\[0-9a-fA-F]/.test(css)) return undefined;
   const { tag, attributes, text } = partsOf(lastCompound(css));
   const name = [...NAME_ATTRIBUTES.map((a) => attributes.get(a)), text]
     .map((v) => v?.trim())
@@ -182,16 +184,23 @@ const shortUrl = (url: string, jobUrl: string): string => {
   return at.origin === new URL(jobUrl).origin ? `${at.pathname}${at.search}${at.hash}` : at.href;
 };
 
+/** The end of a message the run ended as it is. */
+const ENDED = /^\.$/;
+/** The end `withHint` gives a message: where else it is (see `frameHint`). */
+const HINTED = /^; it is .+\.$/;
+/** The end of a not-found message whose element is in the page but hidden (see `hiddenWhy`). */
+const HIDDEN = /^; (?:one is|\d+ are) in the page, but .+\.$/;
+
 /**
- * What follows `prefix` at the start of `message` when that is a wait of some seconds, such as
- * `{ seconds: '10', rest: '; one is in the page, but …' }`; undefined otherwise.
+ * How long `message` says was waited when it is `prefix`, some seconds, then one of the `ends`
+ * the run gives such a message, such as `{ seconds: '10', rest: '.' }`; undefined otherwise.
  */
-const waitedFor = (message: string, prefix: string) => {
+const waitedFor = (message: string, prefix: string, ends: ReadonlyArray<RegExp>) => {
   if (!message.startsWith(prefix)) return undefined;
-  const m = /^(\d+(?:\.\d+)?) s(?=[.;]|$)/.exec(message.slice(prefix.length));
-  return m === null
-    ? undefined
-    : { seconds: m[1]!, rest: message.slice(prefix.length + m[0].length) };
+  const m = /^(\d+(?:\.\d+)?) s/.exec(message.slice(prefix.length));
+  if (m === null) return undefined;
+  const rest = message.slice(prefix.length + m[0].length);
+  return ends.some((end) => end.test(rest)) ? { seconds: m[1]!, rest } : undefined;
 };
 
 /** ` (waited 10 s)`. */
@@ -211,12 +220,8 @@ const missingElement = (message: string, target: Target) => {
     'Not visible within ',
     'No file input or file chooser within ',
   ]) {
-    const waited = waitedFor(message, prefix);
-    if (waited !== undefined)
-      return {
-        seconds: waited.seconds,
-        hidden: /^; (?:one is|\d+ are) in the page, but /.test(waited.rest),
-      };
+    const waited = waitedFor(message, prefix, [ENDED, HINTED, HIDDEN]);
+    if (waited !== undefined) return { seconds: waited.seconds, hidden: HIDDEN.test(waited.rest) };
   }
   return undefined;
 };
@@ -312,11 +317,13 @@ export const plainFailure = (input: {
       message,
     );
   if (offWeb !== null)
-    return `After ${doing}, ${lower(offWeb[1]!)} went to a ${offWeb[2]} address, which is not tested (only http and https pages are).`;
+    return `${offWeb[1]} went to a ${offWeb[2]} address, which is not tested (only http and https pages are), so the case stopped at ${doing}.`;
 
   switch (step.action) {
     case 'goto': {
-      const refused = /^Refused to open a (\S+) URL; /.exec(message);
+      const refused = /^Refused to open a (\S+) URL; only http and https pages are tested\.$/.exec(
+        message,
+      );
       if (refused !== null)
         return `The test asked to open a ${refused[1]} address, which is not tested (only http and https pages are).`;
       if (message === 'No new page loaded, so its HTTP status could not be checked.')
@@ -335,7 +342,10 @@ export const plainFailure = (input: {
       const verb = ACTION_VERBS[step.action]!;
       if (step.target === undefined) return "Couldn't scroll the page.";
       const el = plainTarget(step.target);
-      const linked = /^It links to a (\S+) URL, so it was not clicked; /.exec(message);
+      const linked =
+        /^It links to a (\S+) URL, so it was not clicked; only http and https pages are tested\.$/.exec(
+          message,
+        );
       if (linked !== null)
         return `${capital(el)} links to a ${linked[1]} address, so it was not clicked (only http and https pages are tested).`;
       // A file the run did not check is already said plainly.
@@ -351,7 +361,9 @@ export const plainFailure = (input: {
     case 'press':
       return `Couldn't press ${step.key}.`;
     case 'expectText': {
-      const waited = waitedFor(message, 'The text did not appear within ');
+      const waited =
+        waitedFor(message, 'The text did not appear within ', [ENDED, HINTED]) ??
+        waitedFor(message, 'Not found within ', [HINTED]);
       const where = framesOf(step.frame).length > 0 ? 'in the embedded frame' : 'on the page';
       return waited === undefined
         ? undefined
@@ -364,15 +376,19 @@ export const plainFailure = (input: {
           : framesOf(step.frame).length > 0
             ? 'in the embedded frame'
             : 'on the page';
+      const said = `"${step.text}" is ${step.target !== undefined ? 'in that element' : framesOf(step.frame).length > 0 ? 'in that frame' : 'on the page'}`;
       if (
-        message.startsWith(
-          `"${step.text}" is ${step.target !== undefined ? 'in that element' : framesOf(step.frame).length > 0 ? 'in that frame' : 'on the page'}`,
+        message.startsWith(said) &&
+        /^(?:, in iframe .+)? \((?:text|image alt|ARIA label) ".*"(?: in .+)?\)\.$/.test(
+          message.slice(said.length),
         )
       )
         return `"${step.text}" was shown ${where}, but it should not be.`;
       if (
-        message.startsWith('Not everything could be looked at (') ||
-        message.startsWith('Nothing showed ')
+        (message.startsWith('Not everything could be looked at (') &&
+          message.endsWith(`), so it cannot be told that "${step.text}" is not there.`)) ||
+        (message.startsWith('Nothing showed ') &&
+          message.endsWith(`, so there was nothing to look for "${step.text}" in.`))
       )
         return `Couldn't check that "${step.text}" is not shown ${where}.`;
       const missing = step.target === undefined ? undefined : missingElement(message, step.target);
@@ -393,14 +409,20 @@ export const plainFailure = (input: {
         }
         case 'attached': {
           const waited =
-            waitedFor(message, `No element matching ${what} appeared in the page within `) ??
-            waitedFor(message, 'Not in the page within ');
+            waitedFor(message, `No element matching ${what} appeared in the page within `, [
+              ENDED,
+              HINTED,
+            ]) ?? waitedFor(message, 'Not in the page within ', [HINTED]);
           return waited === undefined
             ? undefined
             : `${el} never appeared on the page${took(waited.seconds)}.`;
         }
         case 'hidden': {
-          const waited = waitedFor(message, `An element matching ${what} was still visible after `);
+          const waited = waitedFor(
+            message,
+            `An element matching ${what} was still visible after `,
+            [ENDED],
+          );
           return waited === undefined
             ? undefined
             : `${el} was still showing${took(waited.seconds)}.`;
@@ -409,6 +431,7 @@ export const plainFailure = (input: {
           const waited = waitedFor(
             message,
             `An element matching ${what} was still in the page after `,
+            [ENDED],
           );
           return waited === undefined
             ? undefined
@@ -419,20 +442,29 @@ export const plainFailure = (input: {
     }
     case 'expectUrl': {
       const tail = `, which does not contain "${step.includes}".`;
-      return message.startsWith('The URL was ') && message.endsWith(tail)
+      return message.startsWith('The URL was ') &&
+        message.endsWith(tail) &&
+        /^\S+$/.test(message.slice('The URL was '.length, -tail.length))
         ? `The address should include "${step.includes}", but the page was at ${short(message.slice('The URL was '.length, -tail.length))}.`
         : undefined;
     }
     case 'expectLink': {
       const el = plainTarget(step.target);
-      if (message.startsWith(`The element matching ${describeTarget(step.target)} is not a link: `))
+      if (
+        message ===
+        `The element matching ${describeTarget(step.target)} is not a link: neither it nor an element around it has an address.`
+      )
         return `${capital(el)} is not a link.`;
       const goes = 'The link goes to ';
       const exact = `, not ${step.href}.`;
-      if (message.startsWith(goes) && message.endsWith(exact))
+      const href = (end: string) =>
+        message.startsWith(goes) &&
+        message.endsWith(end) &&
+        /^\S+$/.test(message.slice(goes.length, -end.length));
+      if (href(exact))
         return `${capital(el)} goes to ${short(message.slice(goes.length, -exact.length))}, not to ${step.href}.`;
       const contains = `, which does not contain "${step.href}".`;
-      if (message.startsWith(goes) && message.endsWith(contains))
+      if (href(contains))
         return `${capital(el)} goes to ${short(message.slice(goes.length, -contains.length))}, which does not include "${step.href}".`;
       const missing = missingElement(message, step.target);
       return missing === undefined ? undefined : `Couldn't find ${el}${took(missing.seconds)}.`;
