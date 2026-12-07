@@ -18,6 +18,11 @@ All notable changes to screw-bugs are listed here. The format follows
   check"), and in `ledger.json`, `evidence.json`, `run_status` and "Copy for agent", which are
   unchanged. A screenshot in an issue no longer carries an "Actual" label when no Expected
   screenshot stands beside it.
+- A case's `title` has a description in the job's schema (`start_run`, `screw-bugs schema job`):
+  the report shows a title on its own as an issue's heading, so the agent writing it should spell
+  out any setting the case runs under ("In dark mode: create a repository", not "Dark: create a
+  repository"). Cloud: have the planner (`apps/web/src/server/jobs/planner.ts`) write titles the
+  same way.
 
 ## [0.1.15] - 2026-12-08
 
