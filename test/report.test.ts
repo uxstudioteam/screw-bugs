@@ -118,6 +118,35 @@ const bundle = reportBundleOf(job, ledger);
 describe('HTML report', () => {
   const page = renderHtmlReport(bundle);
 
+  it("leads an issue with a plain reason, the run's own folded under More info", () => {
+    const said =
+      'Looking for "already registered" after pressing Enter: The text did not appear within 5 s.';
+    const plainPage = renderHtmlReport(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: ledger.cases.map((c) => (c.id === 'taken' ? { ...c, reason: said } : c)),
+      }),
+    );
+    const issues = plainPage.slice(
+      plainPage.indexOf('id="issues"'),
+      plainPage.indexOf('</section>', plainPage.indexOf('id="issues"')),
+    );
+    expect(issues).toContain(
+      '<p class="issue-reason">The text &quot;already registered&quot; did not appear on the page (waited 5 s).</p>',
+    );
+    expect(issues).toMatch(
+      /<details class="more-info">\s*<summary>[\s\S]*?More info<\/summary>\s*<p class="more-text">Looking for &quot;already registered&quot; after pressing Enter: The text did not appear within 5 s\.<\/p>/,
+    );
+    // The screenshot is of the page as it was, as every one is: alone, it needs no label.
+    expect(issues).not.toContain('<figcaption>Actual</figcaption>');
+    // A reason worded as no step of this run words it is shown as it is, with nothing folded.
+    const old = page.slice(page.indexOf('id="issues"'));
+    expect(old).toContain(
+      '<p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>',
+    );
+    expect(old.slice(0, old.indexOf('</article>'))).not.toContain('more-info');
+  });
+
   it('shows the summary, what was asked, the target and every case with its status', () => {
     expect(page).toMatch(/^<!doctype html>/);
     expect(page).toContain('New users can sign up, and a taken email gets a clear error.');
