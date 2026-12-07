@@ -600,7 +600,10 @@ describe('HTML report', () => {
     expect(card).not.toContain('class="sum folded"');
     expect(REPORT_SCRIPT).toContain('fold(true);sumB.hidden=false;');
     expect(triggered).toMatch(/@media \(min-width: 1236px\) \{\s*\.sum-tog \{ display: none; \}/);
-    expect(triggered).toContain('  .sum.folded .sum-more { display: none; }');
+    expect(triggered).toContain(
+      '  .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden;',
+    );
+    expect(REPORT_SCRIPT).toContain("sum.classList.add('still');fold(true);");
     // Run details say it too.
     const details = triggered.slice(triggered.indexOf('id="details"'));
     expect(details).toMatch(
