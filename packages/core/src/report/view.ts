@@ -380,7 +380,6 @@ export const caseViews = (bundle: ReportBundle): ReadonlyArray<CaseView> => {
             at: decided,
             reason: entry.reason,
             jobUrl: bundle.spec.url,
-            pageUrl: entry.facts?.url,
           });
     return {
       entry,
