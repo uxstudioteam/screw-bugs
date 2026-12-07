@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-08
+
 ### Changed
 
 - On a narrower window the report's run summary card (under the title) starts folded to the
@@ -607,7 +609,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...v0.1.12
