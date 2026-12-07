@@ -54,6 +54,13 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Fixed
 
+- A full-page `screenshot` step no longer shows on the video and in the walkthrough as the page
+  jumping to its bottom and back. Before such a screenshot screw-bugs scrolls through the page (so
+  what loads or fades in only once scrolled to is in the image), and the video recorded that
+  scrolling, which the app and the person never did. The video now holds the page as it was until
+  the scrolling is done and the page is back where it was. Timecodes, the steps' times and the
+  screenshots are unchanged. Step screenshots (of the viewport) never scrolled and are unchanged.
+
 - On a phone, fullscreen in the report's and the walkthrough's player takes the whole screen: no
   top bar, the video with its overlay as big as fits, centred, and the controls under it. Also on
   an iPhone, whose browser gives no element the screen, where it only laid the page out again

@@ -8,7 +8,7 @@ import type { Page } from 'playwright-core';
  * Matroska on its stdin, which writes VP9 WebM at a constant frame rate, as Playwright's own
  * recorder does (same container, encoder settings, frame times and last frame).
  *
- * Two frames are left out, so the video only ever shows the page as it renders on its own:
+ * Two kinds of frames are left out, so the video only ever shows the page as it renders on its own:
  *
  * - A frame that does not fit the video's size (`fits`). Chromium sends frames at the browser's
  *   own scale whatever size is asked for, except around a device-pixel capture on an emulated
@@ -18,6 +18,8 @@ import type { Page } from 'playwright-core';
  *   screenshots) changes how the page renders for a moment: on a phone, text comes out crisper
  *   and darker, then pale again, a flicker at every step. Such a frame is painted during the
  *   capture and often only arrives after it, so frames are judged by when they were painted.
+ *   The scrolling through the page before a full-page screenshot is held the same way, on every
+ *   device: screw-bugs scrolls there, never the page or a person.
  *
  * The video then holds the last frame it kept, as for any frame the browser does not send.
  */
