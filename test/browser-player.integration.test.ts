@@ -637,6 +637,18 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // A click on the row (not on the address's link) opens it too.
           await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
           const byRow = await until<State>(page, state, (s) => s.more && s.moreHeight === result0);
+          // Selecting the address, by dragging from the row's blank space into it, leaves it open.
+          const row = await page.locator('.sum-top').boundingBox();
+          if (row === null) throw new Error('The address row has no box.');
+          await page.mouse.move(row.x + 230, row.y + 10);
+          await page.mouse.down();
+          await page.mouse.move(row.x + 40, row.y + 10, { steps: 5 });
+          await page.mouse.up();
+          await page.waitForTimeout(400);
+          const selecting = await page.evaluate<State & { selected: string }>(
+            `Object.assign(${state}, { selected: String(getSelection()) })`,
+          );
+          await page.evaluate('getSelection().removeAllRanges()');
           // And folds it again.
           await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
           const byRowFolded = await until<State>(page, state, (s) => !s.more && s.moreHeight === 0);
@@ -660,6 +672,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             folding,
             folded,
             byRow,
+            selecting,
             byRowFolded,
             wide,
             noScriptMore,
@@ -682,6 +695,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.opened).toMatchObject({ button: true, expanded: 'true', more: true });
         expect(result.folded).toMatchObject({ expanded: 'false', more: false });
         expect(result.byRow).toMatchObject({ expanded: 'true', more: true });
+        expect(result.selecting).toMatchObject({ expanded: 'true', more: true });
+        expect(result.selecting.selected).not.toBe('');
         expect(result.byRowFolded).toMatchObject({ expanded: 'false', more: false });
         expect(result.wide).toMatchObject({ button: false, more: true, address: true });
         expect(result.noScriptMore).toBe(true);
