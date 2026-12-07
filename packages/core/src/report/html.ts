@@ -1581,8 +1581,8 @@ const sourceLabel: Record<TriggerSource, string> = {
  * Slack) or, without one, to where the request came from (the GitHub comment or Slack message). A
  * part with nothing to say is left out, with the divider above it. On a wide window it stands left
  * of the column, beside the title, always open; narrower, under the title, folded to its address
- * row until its button opens it, its prompt on one line until tapped (both the page's script, so
- * without script it is open in full).
+ * row until its button opens it (the page's script, so without script the card is open), its
+ * prompt on one line until tapped (the script makes it tappable; without script it stays cut).
  */
 const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: CloudExtras) => {
   const asked = askedOf(bundle.spec);
