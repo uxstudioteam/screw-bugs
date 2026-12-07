@@ -6,6 +6,15 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A case the checks failed or blocked says where it stopped: its card in the report (and its entry
+  in Issues or "What I didn't check") shows the step it stopped at, in words that name the element
+  it looked for (`Stopped at Step 4: Click the button "Start for free"`), and the last step that
+  worked, with a timecode that plays the video from that step; the walkthrough's "Did not pass"
+  list links that step beside where the case was decided. No more scrubbing to find where the flow
+  went another way. Cloud: the hosted reports get it from the new renderer; nothing else to change.
+
 ### Changed
 
 - screw-bugs is in beta, and says so: a "Beta" pill after the name in the bar of every page (the

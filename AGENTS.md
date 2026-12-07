@@ -340,6 +340,11 @@ All code must:
   the player, the two together as tall as the view under the top bar. Its collapse button (and
   Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
   has one, also floats at the bottom right, staying there while the page scrolls. Nothing that went wrong lives only in a case's card.
+  A case the checks failed or blocked at a known step (and no review passed) shows, under its
+  reason, the step it stopped at in its own words (which name its target) and the last step before
+  it that ran, with a timecode that plays from that step's start (`stopOf`), on its card and its
+  entry in Issues or "What I didn't check"; the walkthrough's "Did not pass" list links that step
+  too.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
   video as small grey frames (`STILL_FPS`, `STILL_WIDTH`) and code records where the picture stood
   still on the session (`Session.still`, `stillStretches`), cut at the video's end

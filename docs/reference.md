@@ -928,7 +928,12 @@ segment per case, and the case playing now) with every case's card beside it, in
 the player that scrolls on its own (on a narrower screen, under it, the two together as tall as the
 screen). A card shows the case's status (an icon and its word), its time on the video, why it did
 not pass, and its screenshots as a pile (for a case that did not pass, the page when it stopped, in
-red); "Steps and details" opens its steps with their timecodes and the agent's write-up of it. The
+red). For a case the checks failed or blocked it also shows the step it stopped at, in words that
+name what it looked for (such as `Stopped at Step 4: Click the button "Start for free"`), and the
+last step that worked, with a timecode that plays the video from there, so you see where the flow
+went another way without scrubbing; the case's entry in Issues or in "What I didn't check" shows
+the same, and the walkthrough's "Did not pass" list links that step beside where the case was
+decided. "Steps and details" opens its steps with their timecodes and the agent's write-up of it. The
 case playing is marked in its card and its Tests row, and the list keeps it in view; with "Loop
 case" on (it starts off) it plays in a loop. A button at the end of the controls (or Esc) closes
 the player again. A screenshot opens in a viewer with the highlights drawn over it and the element

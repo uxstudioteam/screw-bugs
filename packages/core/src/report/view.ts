@@ -275,6 +275,32 @@ export interface CaseView {
   readonly video: VideoView | undefined;
 }
 
+/** Where a case the checks failed or blocked stopped (see `stopOf`). */
+export interface StopView {
+  /** The step that decided the result: for a blocked case, the one whose target was not found. */
+  readonly decided: StepView;
+  /** The last step before it that ran to its end, with a time to play it from; none when none did. */
+  readonly lastWorked: StepView | undefined;
+}
+
+/**
+ * Where `view` stopped, when the checks failed or blocked it at a known step and no review passed
+ * it: the deciding step, and the last step that worked before it, so a reader can play from there
+ * and see where the flow went another way.
+ */
+export const stopOf = (view: CaseView): StopView | undefined => {
+  if (view.checkStatus !== 'failed' && view.checkStatus !== 'blocked') return undefined;
+  if (view.agentPassed !== undefined) return undefined;
+  const at = view.steps.findIndex((s) => s.state === 'decided');
+  const decided = view.steps[at];
+  if (decided === undefined) return undefined;
+  const lastWorked = view.steps
+    .slice(0, at)
+    .toReversed()
+    .find((s) => s.state === 'done' && s.timing !== undefined);
+  return { decided, lastWorked };
+};
+
 const stateOf = (entry: CaseEntry, index: number): StepState => {
   switch (entry.status) {
     case 'passed':

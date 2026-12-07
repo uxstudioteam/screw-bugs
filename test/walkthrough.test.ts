@@ -734,3 +734,75 @@ describe('report link to the walkthrough', () => {
     );
   });
 });
+
+describe('where a failed or blocked case stopped', () => {
+  const [note, saved] = ledger.cases;
+  const blocked: ReportBundle = reportBundleOf(job, {
+    ...ledger,
+    cases: [
+      note!,
+      {
+        ...saved!,
+        status: 'blocked',
+        reason: 'Step 2 (expectText "this is a new line"): No visible element matched within 5 s.',
+      },
+    ],
+  });
+  const card = (report: string) => {
+    const start = report.indexOf('id="case-saved"');
+    return report.slice(start, report.indexOf('</article>', start));
+  };
+
+  it('names the step it stopped at and plays from the last step that worked, on the card', () => {
+    const report = renderHtmlReport(blocked);
+    const saved = card(report);
+    expect(saved).toMatch(
+      /<p class="stop">\s*<span class="k">Stopped at<\/span>Step 2: Expect the text <q class="value">this is a new line<\/q> to appear\s*<\/p>/,
+    );
+    // Step 1 started 50 ms into session 2's video: its timecode plays from there.
+    expect(saved).toMatch(
+      /<span class="k">Last step that worked<\/span>Step 1: Go to <code>\/notes<\/code>\s*<a\s+class="tc"\s+href="video\/session-2.webm#t=0.05"\s+data-s="2"\s+data-t="0.05"\s+aria-label="Play the video from 0:00\.1: the last step that worked"/,
+    );
+    // And in "What I didn't check", where a blocked case is listed.
+    const skip = report.slice(report.indexOf('id="skip-saved"'));
+    expect(skip.slice(0, skip.indexOf('skip-links'))).toContain('Last step that worked');
+  });
+
+  it('shows it on a failed case in Issues too', () => {
+    const report = renderHtmlReport(bundle);
+    const issue = report.slice(report.indexOf('id="issue-saved"'));
+    expect(issue.slice(0, issue.indexOf('</article>'))).toContain(
+      '<span class="k">Last step that worked</span>Step 1: Go to',
+    );
+  });
+
+  it('links the last step that worked in the walkthrough, beside where it was decided', () => {
+    const walk = renderWalkthrough(blocked);
+    const start = walk.indexOf('class="wt-problems"');
+    const problems = walk.slice(start, walk.indexOf('</section>', start));
+    expect(problems).toMatch(
+      /last step that worked \(step 1\)\s*<a\s+class="wt-pill"\s+href="video\/session-2.webm#t=0.05"\s+data-s="2"\s+data-t="0.05"\s+aria-label="Play from 0:00\.1: the last step that worked: Go to \/notes"/,
+    );
+  });
+
+  it('has no last step when the first step decided it, and nothing for a case the review passed', () => {
+    const first = reportBundleOf(job, {
+      ...ledger,
+      cases: [note!, { ...saved!, status: 'blocked', step: 1 }],
+    });
+    expect(card(renderHtmlReport(first))).toContain(
+      '<span class="k">Stopped at</span>Step 1: Go to',
+    );
+    expect(renderHtmlReport(first)).not.toContain('Last step that worked');
+    expect(renderWalkthrough(first)).not.toContain('last step that worked');
+    const reviewed = renderHtmlReport({
+      ...blocked,
+      findings: {
+        headline: 'The note was saved.',
+        fixes: [],
+        cases: [{ id: 'saved', passed: 'The check looked for the wrong text.' }],
+      },
+    });
+    expect(card(reviewed)).not.toContain('class="stop"');
+  });
+});
