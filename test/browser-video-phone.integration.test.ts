@@ -148,6 +148,70 @@ describe.skipIf(!found)('the video of an emulated phone in a real browser', () =
     60_000,
   );
 
+  it.live.each([
+    { device: 'desktop', launch: 'desktop', scale: 1 },
+    { device: 'mobile', launch: 'mobile', scale: deviceScale('mobile') },
+  ] as const)(
+    'on a $device, never shows the scrolling before a full-page screenshot',
+    ({ device, launch, scale }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-full-page-video-' });
+        const file = path.join(dir, 'session-1.webm');
+        const browser = yield* launchedFor(launch);
+        // A tall page, white at the top and black below, under an open dialog (as a command
+        // palette): any scrolling shows on the video as a page gone dark. The page notes how far
+        // it was scrolled, to show the reveal ran.
+        const url = servedPage(
+          `<style>body { margin: 0 } .top { height: 100vh; background: #fff }` +
+            ` .rest { height: 3000px; background: #000 }` +
+            ` dialog { position: fixed; top: 40px; width: 60%; font: 16px sans-serif }</style>` +
+            `<div class="top"></div><div class="rest"></div>` +
+            `<dialog open>Search repositories, pages and actions</dialog>` +
+            `<script>window.deepest = 0; addEventListener('scroll', () => ` +
+            `{ window.deepest = Math.max(window.deepest, scrollY) })</script>`,
+        );
+        const { settledS, deepest, height } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* newSession(
+              browser,
+              device,
+              yield* recording(dir, file),
+              true,
+              undefined,
+              scale,
+            );
+            yield* session.page.goto(url);
+            yield* Effect.sleep('1 second');
+            const settledS = ((yield* Clock.currentTimeMillis) - session.videoStartedAt) / 1000;
+            const shot = path.join(dir, 'full.png');
+            yield* session.page.screenshot(shot, { fullPage: true });
+            yield* Effect.sleep('600 millis');
+            const pw = browser.contexts().at(-1)!.pages()[0]!;
+            const deepest = yield* Effect.tryPromise(
+              () => pw.evaluate('window.deepest') as Promise<number>,
+            );
+            const { videoProblem } = yield* session.close;
+            expect(videoProblem).toBeUndefined();
+            const bytes = yield* fs.readFile(shot);
+            // A PNG's height, from its header.
+            const height = new DataView(bytes.buffer, bytes.byteOffset).getUint32(20);
+            return { settledS, deepest, height };
+          }),
+        );
+        // The page was scrolled through, and the image is the whole page.
+        expect(deepest).toBeGreaterThan(1000);
+        expect(height).toBeGreaterThan(3000 * scale);
+        const frames = yield* framesOf(file, settledS);
+        expect(frames.length).toBeGreaterThan(VIDEO_FPS);
+        // The video shows the page as nobody scrolled it: the same frame throughout.
+        for (const frame of frames)
+          expect(changed(frames[0]!, frame)).toBeLessThan((frame.width * frame.height) / 10_000);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
   it.live(
     'fails, and runs nothing unrecorded, when ffmpeg cannot write the video',
     () =>

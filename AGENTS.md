@@ -426,8 +426,9 @@ All code must:
   at 1x, the full-size frame a device-pixel capture sends, which would show the page's corner
   magnified) and, on a device above 1x, every frame painted while a step's screenshot is taken
   (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the page
-  differently for a moment (a flicker), also in a browser at the device's scale; the video holds
-  its last kept frame meanwhile.
+  differently for a moment (a flicker), also in a browser at the device's scale; and, on every
+  device, every frame painted while screw-bugs scrolls through the page before a full-page
+  screenshot (`revealPage`), which nobody else did; the video holds its last kept frame meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
   recorded. The screencast is started again whenever the tab loads a document (`domcontentloaded`
   and `load`, one restart after another), as Chrome's headless mode on macOS (158) may send no
