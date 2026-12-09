@@ -6,6 +6,19 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `screw-bugs setup` registers the MCP server with Google Antigravity (`--agent antigravity`), in
+  its workspace config `.agents/mcp_config.json` (under `mcpServers`, as Cursor's). Without
+  `--agent`, it is set up when that file is in the project or Antigravity's CLI, `agy`, is on the
+  PATH; an `.agents/` folder alone (which other tools keep skills in) does not count. Antigravity
+  does not say which folder it starts a server in (its CLI starts plugin servers in the plugin's
+  own folder), and `screw-bugs mcp` takes its project from its working directory, so the entry
+  also sets `cwd` to the project folder, by its full path: run `setup` again on another machine or
+  after moving the project. Setup's closing hint says how Antigravity loads it (refresh its MCP
+  servers; `/mcp` in `agy`). Cloud: the landing page's setup prompt can list Antigravity as
+  `--agent antigravity` (config file `.agents/mcp_config.json`, entry under `mcpServers`).
+
 ## [0.1.16] - 2026-12-09
 
 ### Changed

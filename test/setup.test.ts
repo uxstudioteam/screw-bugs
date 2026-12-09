@@ -107,6 +107,30 @@ describe('mergeJsonConfig', () => {
     });
   });
 
+  it("sets the folder to start in when the launch names one, replacing the entry's own", () => {
+    const pinned = { ...launch, cwd: '/work/app' };
+    const added = mergeJsonConfig(undefined, 'mcpServers', 'screw-bugs', pinned);
+    expect(added.change !== 'unreadable' && JSON.parse(added.text)).toEqual({
+      mcpServers: {
+        'screw-bugs': { command: 'npx', args: ['-y', 'screw-bugs@next', 'mcp'], cwd: '/work/app' },
+      },
+    });
+    const moved = JSON.stringify({
+      mcpServers: { 'screw-bugs': { command: 'npx', args: launch.args, cwd: '/old', env: {} } },
+    });
+    const updated = mergeJsonConfig(moved, 'mcpServers', 'screw-bugs', pinned);
+    expect(updated.change).toBe('updated');
+    expect(updated.change !== 'unreadable' && JSON.parse(updated.text)).toEqual({
+      mcpServers: {
+        'screw-bugs': { command: 'npx', args: launch.args, cwd: '/work/app', env: {} },
+      },
+    });
+    expect(
+      updated.change !== 'unreadable' &&
+        mergeJsonConfig(updated.text, 'mcpServers', 'screw-bugs', pinned).change,
+    ).toBe('unchanged');
+  });
+
   it('leaves alone what is not a plain JSON object of the expected shape', () => {
     for (const text of [
       '// comment\n{}',
@@ -342,6 +366,9 @@ describe('entryToAdd', () => {
     expect(entryToAdd(vscode, launch)).toBe(
       '"screw-bugs": {"type":"stdio","command":"npx","args":["-y","screw-bugs@next","mcp"]}',
     );
+    expect(entryToAdd(agent('antigravity'), { ...launch, cwd: '/work/app' })).toBe(
+      '"screw-bugs": {"command":"npx","args":["-y","screw-bugs@next","mcp"],"cwd":"/work/app"}',
+    );
   });
 });
 
@@ -429,6 +456,20 @@ layer(NodeServices.layer)('setup', (it) => {
       ]);
       // Nothing found: Claude Code.
       expect(yield* detectAgents(bin).pipe(withPath(''))).toEqual(['claude']);
+      // Antigravity: its MCP config, not just an `.agents/` folder (other tools keep skills
+      // there), or its CLI on the PATH.
+      const other = yield* tempRoot;
+      yield* fs.makeDirectory(path.join(other, '.agents', 'skills'), { recursive: true });
+      expect(yield* detectAgents(other).pipe(withPath(''))).toEqual(['claude']);
+      yield* fs.writeFileString(path.join(other, '.agents', 'mcp_config.json'), '{}');
+      expect(yield* detectAgents(other).pipe(withPath(''))).toEqual(['antigravity']);
+      yield* fs.writeFileString(path.join(bin, 'agy'), '');
+      expect(yield* detectAgents(root).pipe(withPath(bin))).toEqual([
+        'claude',
+        'codex',
+        'cursor',
+        'antigravity',
+      ]);
     }),
   );
 });

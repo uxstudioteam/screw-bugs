@@ -654,6 +654,9 @@ const formatSetupHuman = (result: SetupResult): string => {
               : '') +
             (set.some((agent) => agent.id === 'codex')
               ? ' Codex reads .codex/config.toml only in a project it trusts.'
+              : '') +
+            (set.some((agent) => agent.id === 'antigravity')
+              ? ' Antigravity loads .agents/mcp_config.json when you refresh its MCP servers (/mcp in agy); its entry names this folder by its full path, so run setup again on another machine or after moving the project.'
               : ''),
         ]
       : []),
@@ -704,7 +707,7 @@ const setup = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code, OpenCode), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
+    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code, OpenCode, Antigravity), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
   ),
 );
 

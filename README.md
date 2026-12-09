@@ -29,7 +29,7 @@
 
 ## What it does
 
-You ask your coding agent (Claude Code, Codex, Cursor, VS Code Copilot or OpenCode) something like
+You ask your coding agent (Claude Code, Codex, Cursor, VS Code Copilot, OpenCode or Antigravity) something like
 _"check that sign-up still works"_. The agent uses screw-bugs to test it:
 
 ```mermaid
