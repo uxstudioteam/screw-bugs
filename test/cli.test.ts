@@ -544,6 +544,8 @@ layer(NodeServices.layer)('cli', (it) => {
         'vscode',
         '--agent',
         'opencode',
+        '--agent',
+        'antigravity',
       ];
       const { printed, run } = capturing();
       expect(
@@ -561,6 +563,10 @@ layer(NodeServices.layer)('cli', (it) => {
       });
       expect(yield* readJson(path.join(root, 'opencode.json'))).toEqual({
         mcp: { 'screw-bugs': { type: 'local', command: ['npx', ...args] } },
+      });
+      // Antigravity's names the project to start in: its docs do not say which folder it uses.
+      expect(yield* readJson(path.join(root, '.agents', 'mcp_config.json'))).toEqual({
+        mcpServers: { 'screw-bugs': { command: 'npx', args, cwd: root } },
       });
       expect(yield* readText(path.join(root, '.codex', 'config.toml'))).toBe(
         '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@latest", "mcp"]\n',
@@ -583,12 +589,14 @@ layer(NodeServices.layer)('cli', (it) => {
         'added',
         'added',
         'added',
+        'added',
       ]);
 
       printed.length = 0;
       expect(yield* run(exitCodeIn(root, ['setup', ...all, '--json']))).toBe(ExitCode.Ok);
       const second = JSON.parse(printed.join('\n'));
       expect(second.agents.map((a: { change: string }) => a.change)).toEqual([
+        'unchanged',
         'unchanged',
         'unchanged',
         'unchanged',
@@ -610,6 +618,19 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* readJson(mcp)).toEqual({
         mcpServers: { other: { command: 'x' }, 'screw-bugs': { command: 'npx', args } },
       });
+    }),
+  );
+
+  it.effect('setup says how Antigravity loads its entry and that the entry names this folder', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { printed, run } = capturing();
+      expect(yield* run(exitCodeIn(root, ['setup', '--agent', 'antigravity']))).toBe(ExitCode.Ok);
+      const out = printed.join('\n');
+      expect(out).toContain('✓ Antigravity');
+      expect(out).toContain('Restart Antigravity in this project');
+      expect(out).toContain('when you refresh its MCP servers (/mcp in agy)');
+      expect(out).toContain('run setup again on another machine');
     }),
   );
 

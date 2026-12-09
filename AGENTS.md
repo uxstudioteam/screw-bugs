@@ -568,8 +568,12 @@ All code must:
   mcp`, the channel of the copy running it; `cmd /c npx …` for Claude Code on Windows) to each
   agent's project config (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`,
   `.vscode/mcp.json`, `opencode.json` (`opencode.jsonc` when only it is there; the file's own
-  `mcp` or `mcp.servers` layout kept, the flat `mcp` for a new file); the agents found by a marker in the project (`.claude/`, `CLAUDE.md`,
-  `.codex/`, …) or their command on the PATH, or `--agent`), writes `screw-bugs.json` when missing
+  `mcp` or `mcp.servers` layout kept, the flat `mcp` for a new file), `.agents/mcp_config.json`
+  (Antigravity, whose entry also sets `cwd` to the project's absolute path, as Antigravity does
+  not say which folder it starts a server in and `screw-bugs mcp` takes its project from its
+  working directory; found by that file, never by `.agents/` alone, which other tools use for
+  skills); the agents found by a marker in the project (`.claude/`, `CLAUDE.md`,
+  `.codex/`, …) or their command on the PATH (`agy` for Antigravity), or `--agent`), writes `screw-bugs.json` when missing
   (exit 3 when it cannot), downloads what doctor finds missing (ffmpeg;
   Chromium only without a browser) with the bundled Playwright's CLI unless `--no-downloads`, and
   ends with doctor's report (exit 4 when not ready). It never prompts. It keeps every other key

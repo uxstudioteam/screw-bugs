@@ -17,13 +17,17 @@ npx -y screw-bugs@latest setup
 That one command:
 
 - adds the screw-bugs MCP server (`npx -y screw-bugs@latest mcp`) to the project config of each
-  coding agent it finds, in this project (`.claude/`, `CLAUDE.md`, `.cursor/`, `.opencode/`, …)
-  or on the PATH: Claude Code (`.mcp.json`), Codex (`.codex/config.toml`), Cursor
-  (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`) and OpenCode (`opencode.json`). With none
-  found, Claude Code. Choose them yourself with `--agent claude`, `--agent codex`, `--agent cursor`,
-  `--agent vscode` or `--agent opencode` (repeatable). Other servers and settings in
-  those files are kept. A file it cannot edit safely (JSON with comments, say) is left as it is,
-  and it prints the entry to add yourself (exit code 8);
+  coding agent it finds, in this project (`.claude/`, `CLAUDE.md`, `.cursor/`, `.opencode/`,
+  `.agents/mcp_config.json`, …) or on the PATH: Claude Code (`.mcp.json`), Codex
+  (`.codex/config.toml`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), OpenCode
+  (`opencode.json`) and Antigravity (`.agents/mcp_config.json`). With none found, Claude Code.
+  Choose them yourself with `--agent claude`, `--agent codex`, `--agent cursor`, `--agent vscode`,
+  `--agent opencode` or `--agent antigravity` (repeatable). Antigravity's entry also names the
+  project folder as its `cwd` (by its full path), because Antigravity does not say which folder it
+  starts a server in: run `setup` again on each machine, or after moving the project, rather
+  than sharing that file. Other servers and settings in those files are kept. A file it cannot
+  edit safely (JSON with comments, say) is left as it is, and it prints the entry to add yourself
+  (exit code 8);
 - writes `screw-bugs.json` when there is none (`--url <url>` sets its default URL; exit code 3
   when it cannot);
 - downloads Playwright's ffmpeg when it is missing, and Playwright's Chromium when there is no
@@ -32,7 +36,8 @@ That one command:
 
 It never asks anything, and running it again changes only what is out of date. Then restart your
 agent in the project. Claude Code asks once to approve the servers in `.mcp.json`; Codex reads
-`.codex/config.toml` only in a project it trusts. Run `npx -y screw-bugs@next setup` to set the
+`.codex/config.toml` only in a project it trusts; Antigravity loads `.agents/mcp_config.json` when
+you refresh its MCP servers. Run `npx -y screw-bugs@next setup` to set the
 project up with the `next` channel instead (see below).
 
 ### Or ask your coding agent to do it
@@ -51,6 +56,8 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    - VS Code / Copilot: vscode  (config file: .vscode/mcp.json, entry under "servers")
    - OpenCode: opencode     (config file: opencode.json or opencode.jsonc, entry under "mcp",
                              or under "mcp.servers" if the file already uses that)
+   - Antigravity: antigravity  (config file: .agents/mcp_config.json, entry under "mcpServers",
+                             with "cwd" set to this project's folder)
    If you are none of these, stop and tell me.
    Run it outside any sandbox (ask me to approve that): it needs network access for npx and its
    downloads, writes your config file (which sandboxes often make read-only) and starts a
@@ -75,6 +82,8 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    - VS Code: open .vscode/mcp.json and click "Start" above "screw-bugs" (or run "MCP: List
      Servers"), then use it from Copilot Chat in Agent mode.
    - OpenCode: restart in this project.
+   - Antigravity: in the IDE, open the agent panel's "…" > MCP Servers > Manage MCP Servers and
+     refresh; in the CLI (agy), run /mcp. Check "screw-bugs" is listed and turned on.
 ```
 
 ## Requirements
