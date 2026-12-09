@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-09
+
 ### Changed
 
 - The report says why a case did not pass in plain words a person understands, made from the step
@@ -33,7 +35,7 @@ All notable changes to screw-bugs are listed here. The format follows
   code: the report shows the code, Screw Bugs Cloud's confirm page shows its own, and you share
   there once you see they are the same. The Copy button is gone. The protocol is unchanged. Cloud:
   the confirm page (`/share/new?request=<id>`) shows the request's code and approves it without
-  the person typing it (the `share-code-compare` PR in screw-bugs-cloud); ship that first.
+  the person typing it, done in screw-bugs-cloud#163.
 
 ## [0.1.15] - 2026-12-08
 
@@ -638,7 +640,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.12...v0.1.13
