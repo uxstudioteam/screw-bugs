@@ -79,7 +79,8 @@ import {
  * takes. A report opened from another device (`http://pop-os:<port>`, over a tailnet) can only use
  * the pairing hand-off instead (see `ShareRequestCreated`): start asks Cloud for a share request
  * with the SHA-256 of a secret it keeps and sends the browser to `progress`, which shows the pairing
- * code and a link to Cloud's confirm page; in the background the server claims the request with
+ * code and a link to Cloud's confirm page, which shows the same code for the person to compare
+ * before they approve; in the background the server claims the request with
  * the secret until Cloud gives the ticket, and uploads as above.
  *
  * The upload is the run's report bundle with secrets taken out (`scrubBundle`) and the screenshots
@@ -148,7 +149,7 @@ export const FILE_UPLOAD_TIMEOUT = Duration.minutes(15);
 /** How long a whole upload may take: Cloud refuses files once an upload is an hour old. */
 export const UPLOAD_DEADLINE = Duration.hours(1);
 
-/** How often the page with the pairing code reloads itself, to move on once it was typed. */
+/** How often the page with the pairing code reloads itself, to move on once it was approved. */
 export const PAIRING_REFRESH_S = 2;
 
 /** The longest and shortest wait between claims of a share request, whatever Cloud asks. */
@@ -275,7 +276,7 @@ export class ShareUnavailable extends Data.TaggedError('ShareUnavailable')<{
 /**
  * A page of these routes (`renderSharePage`: the reports' look, one card), `text` plain text. A
  * status of 400 or more shows as a failure. With `code`, `refresh` is how often it checks whether
- * the code was used. A page with a form sends its origin as its referrer, so its post carries this
+ * the share was approved. A page with a form sends its origin as its referrer, so its post carries this
  * server's `Origin` (`no-referrer` would make it `null`), and may follow the post's redirect to
  * `form.cloud`. No page is ever shown in a frame.
  */
@@ -286,7 +287,7 @@ export const sharePage = (
     readonly status?: number;
     readonly refresh?: number;
     readonly back?: string | undefined;
-    /** A pairing code to show large, with a Copy button. */
+    /** A pairing code to show large, for the person to compare with Cloud's. */
     readonly code?: string;
     /** A link to open in a new tab, as the main button. */
     readonly link?: { readonly href: string; readonly text: string };
@@ -885,7 +886,7 @@ export const makeShareRoutes = (root: string) =>
 
     /**
      * Claims the share request `request` with `secret` every `interval` seconds while its entry
-     * `state` waits for the person to type the code, then uploads with the ticket Cloud gives.
+     * `state` waits for the person to approve it on Cloud, then uploads with the ticket Cloud gives.
      * Stops when the entry is gone (dropped for newer shares) or no longer pairing, and fails the
      * share on Cloud's refusal (a 4xx: expired, cancelled, a limit). An unreachable Cloud or a
      * 5xx is tried again, until the share has waited `SHARE_WAIT_MS`.
@@ -904,7 +905,7 @@ export const makeShareRoutes = (root: string) =>
           if (entry === undefined || entry.phase._tag !== 'pairing') return;
           if ((yield* Clock.currentTimeMillis) - entry.created >= SHARE_WAIT_MS)
             return yield* fail(
-              'The code was not typed on Screw Bugs Cloud in time. Click Share in the report again.',
+              'The share was not approved on Screw Bugs Cloud in time. Click Share in the report again.',
             );
           // One claim, its answer read whole within `CLOUD_ANSWER_TIMEOUT`: the ticket, Cloud's
           // refusal, or nothing yet (pending, unreachable, a 5xx, too slow), to try again.
@@ -1201,8 +1202,8 @@ export const makeShareRoutes = (root: string) =>
         switch (phase._tag) {
           case 'pairing':
             return sharePage(
-              'Enter this code on Screw Bugs Cloud',
-              'Open Screw Bugs Cloud (that copies this code), sign in, and paste the code there to share the report. This page moves on by itself once you confirm there.',
+              'Check this code on Screw Bugs Cloud',
+              'Open Screw Bugs Cloud and sign in. Share the report there only if it shows this same code. This page moves on by itself once you do.',
               {
                 code: phase.code,
                 link: { href: phase.confirmUrl, text: 'Open Screw Bugs Cloud' },

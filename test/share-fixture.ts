@@ -123,7 +123,7 @@ export const fakeCloud = (
     // How many files were going up at once, now and at most.
     const puts = { now: 0, most: 0 };
     // The pairing hand-off: the challenge it was asked with, every claim's secret, and whether
-    // the person typed the code yet.
+    // the person approved it on Cloud yet.
     const pairing = { challenge: '', claims: [] as Array<string>, approved: false, held: 0 };
     const REQUEST = 'R'.repeat(43);
     yield* server.serve(

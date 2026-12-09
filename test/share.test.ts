@@ -655,14 +655,17 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         const codePage = yield* get(progress);
         const waiting = yield* codePage.text;
         expect(waiting).toMatch(/<output[^>]*>K7QM-4MDX<\/output>/);
-        expect(waiting).toMatch(/<button[^>]*id="copy"[^>]*data-code="K7QM-4MDX"/);
+        // Shown to compare with Cloud's, never copied: no Copy button, no copying script.
+        expect(waiting).not.toContain('id="copy"');
+        expect(waiting).not.toContain('data-code');
+        expect(SHARE_PAGE_SCRIPT).not.toContain('clipboard');
+        expect(waiting).toContain('Check this code on Screw Bugs Cloud');
         expect(waiting).toMatch(
           new RegExp(
             `href="${cloud.origin}/share/new\\?request=${'R'.repeat(43)}"\\s+target="_blank"`,
           ),
         );
-        // Opening Cloud copies the code (the script, by the link's id); the link never carries it.
-        expect(waiting).toMatch(/<a\s+id="open"\s+class="pill primary"/);
+        // The link never carries the code: Cloud shows the request's own.
         expect(waiting).not.toMatch(/href="[^"]*K7QM/);
         expect(waiting).toMatch(/<body[^>]*\sdata-phase="pairing"/);
         expect(waiting).toContain('http-equiv="refresh"');
@@ -670,7 +673,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
         const csp = codePage.headers['content-security-policy'] ?? '';
         expect(csp).toContain(`script-src ${cspHash(SHARE_PAGE_SCRIPT)};`);
         expect(csp).toContain("frame-ancestors 'none'");
-        // Claims while the code is not typed yet, with the secret behind its challenge.
+        // Claims while the share is not approved yet, with the secret behind its challenge.
         while (cloud.pairing.claims.length < 2) yield* tick;
         expect(cloud.pairing.claims[0]).toMatch(/^[A-Za-z0-9_-]{43}$/);
         expect(challengeOf(cloud.pairing.claims[0]!)).toBe(cloud.pairing.challenge);

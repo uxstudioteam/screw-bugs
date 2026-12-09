@@ -1182,10 +1182,11 @@ from disk, or on Cloud itself, the page has no server to share it, so the button
 
 Opened from another device (with `SCREW_BUGS_REPORT_HOST`, above), Cloud cannot send the browser
 back to this machine, so Share works as `stripe login` does: the report server asks Cloud for a
-share request and shows a pairing code with a link to `screwbugs.dev`. Type the code there and
-confirm; meanwhile the server asks Cloud for the ticket every couple of seconds, gets it once you
-confirmed, and uploads as above, and the page with the code moves on to the share. Only that page
-shows the code, so a share link someone else sends you cannot upload into your account.
+share request and shows a pairing code with a link to `screwbugs.dev`, which shows a code too.
+Check that the two codes are the same, then confirm there; meanwhile the server asks Cloud for the ticket every couple of seconds, gets it once you
+confirmed, and uploads as above, and the page with the code moves on to the share. Confirm only a
+share you started yourself, whose code your own report shows: a share link someone else sends you
+shows their code, not yours.
 
 Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
 starts only from a click in a page of the same server. Where the browser does not say where a

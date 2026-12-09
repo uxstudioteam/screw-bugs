@@ -168,11 +168,11 @@ All code must:
   start, taken only with this server's own `Origin` (one of the two POSTs the server takes; the
   other is the upload page's WebP screenshots, below). The share
   pages (`renderSharePage`, in the reports' look) send `frame-ancestors 'none'`; their one script, allowed by its
-  hash, keeps the theme, copies the pairing code (with its Copy button, and when the person opens Cloud's confirm page from it, so they only paste it there; never in that link) and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
+  hash, keeps the theme and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
   localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
   tailnet address, where the button would not work any other way) it uses the pairing hand-off:
   the server makes a share request with the challenge of a secret it keeps, shows its pairing
-  code with a link to Cloud's confirm page, where the person pastes or types it, and claims the ticket with
+  code with a link to Cloud's confirm page, which shows the same code for the person to compare by eye before they approve (the code is never copied, nor put in that link), and claims the ticket with
   the secret every `interval` seconds (an unreachable Cloud or a 5xx is tried again, a 4xx ends
   it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
