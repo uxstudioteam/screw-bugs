@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-09
+
 ### Added
 
 - `screw-bugs setup` registers the MCP server with Google Antigravity (`--agent antigravity`), in
@@ -653,7 +655,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.17...HEAD
+[0.1.17]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...v0.1.14
