@@ -29,6 +29,11 @@ All notable changes to screw-bugs are listed here. The format follows
   the button (`SCREW_BUGS_FEEDBACK=0` still leaves it out). The pages Cloud hosts keep the form,
   byte for byte (`RenderOptions.feedback` takes `'issues'` for the link; unset or a
   `FeedbackOptions`, it is the form as before). Cloud: nothing to change.
+- Sharing a report opened from another device no longer asks you to copy and paste its pairing
+  code: the report shows the code, Screw Bugs Cloud's confirm page shows its own, and you share
+  there once you see they are the same. The Copy button is gone. The protocol is unchanged. Cloud:
+  the confirm page (`/share/new?request=<id>`) shows the request's code and approves it without
+  the person typing it (the `share-code-compare` PR in screw-bugs-cloud); ship that first.
 
 ## [0.1.15] - 2026-12-08
 
