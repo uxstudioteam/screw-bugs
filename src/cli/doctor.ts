@@ -23,6 +23,7 @@ const browserNames: Record<BrowserKind, string> = {
   chrome: 'Google Chrome',
   msedge: 'Microsoft Edge',
   'playwright-chromium': "Playwright's Chromium",
+  cdp: 'An app attached over CDP (SCREW_BUGS_CDP_URL)',
 };
 
 /**

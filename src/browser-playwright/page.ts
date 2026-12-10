@@ -3108,6 +3108,13 @@ export const newSession = (
   savedSession?: string,
   /** The scale `browser` renders at (see `launchArgs`): its screencast frames, so its videos. */
   renderScale = 1,
+  /**
+   * Whether `browser` is a running app attached over CDP (`SCREW_BUGS_CDP_URL`, such as an
+   * Electron app): the session then runs in the app's own first window, in its own context, at
+   * the device's viewport (emulated on that window), and never closes that context or the app's
+   * other windows.
+   */
+  attached = false,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Effect.clockWith((clock) => Effect.succeed(clock));
@@ -3126,30 +3133,45 @@ export const newSession = (
             ),
           );
     /** A context with its tab. Boundary: Playwright promises. */
-    const { context, page } = yield* Effect.acquireRelease(
-      attempt(
-        () =>
-          browser.newContext({
-            ...options,
-            ...(storageState !== undefined
-              ? {
-                  storageState: storageState as Exclude<
-                    BrowserContextOptions['storageState'],
-                    undefined
-                  >,
-                }
-              : {}),
-          }),
-        failed,
-      ),
-      // Only reached when opening it went wrong, or once the session closed it already
-      // (`close`): a failure to close it again cannot change what the session found.
-      (context) => attempt(() => context.close(), firstLine).pipe(Effect.ignore),
-    ).pipe(
-      Effect.flatMap((context) =>
-        attempt(() => context.newPage(), failed).pipe(Effect.map((page) => ({ context, page }))),
-      ),
-    );
+    const { context, page } = attached
+      ? yield* attempt(async () => {
+          const context = browser.contexts()[0];
+          if (context === undefined) throw new Error('the app has no window to attach to');
+          const windows = context.pages();
+          // The app's own window: the first that shows a web page, not DevTools or a blank one.
+          const page =
+            windows.find((window) => /^https?:/.test(window.url())) ??
+            windows[0] ??
+            (await context.newPage());
+          await page.setViewportSize(options.viewport);
+          return { context, page };
+        }, failed)
+      : yield* Effect.acquireRelease(
+          attempt(
+            () =>
+              browser.newContext({
+                ...options,
+                ...(storageState !== undefined
+                  ? {
+                      storageState: storageState as Exclude<
+                        BrowserContextOptions['storageState'],
+                        undefined
+                      >,
+                    }
+                  : {}),
+              }),
+            failed,
+          ),
+          // Only reached when opening it went wrong, or once the session closed it already
+          // (`close`): a failure to close it again cannot change what the session found.
+          (context) => attempt(() => context.close(), firstLine).pipe(Effect.ignore),
+        ).pipe(
+          Effect.flatMap((context) =>
+            attempt(() => context.newPage(), failed).pipe(
+              Effect.map((page) => ({ context, page })),
+            ),
+          ),
+        );
     // The screencast sends what the window's contents show, which must hold the whole viewport.
     const window = video === undefined ? undefined : yield* fitWindow(page, options.viewport);
     // Video is not optional: a session that cannot be recorded does not run.
@@ -3205,7 +3227,8 @@ export const newSession = (
     const closeAll = yield* Effect.cached(
       Effect.gen(function* () {
         closing = true;
-        yield* attempt(() => context.close(), firstLine).pipe(Effect.ignore);
+        // An attached app's context is the app's own: it stays open, and the app keeps running.
+        if (!attached) yield* attempt(() => context.close(), firstLine).pipe(Effect.ignore);
         return recorder === undefined ? undefined : yield* recorder.finish;
       }),
     );
@@ -3248,6 +3271,8 @@ export const newSession = (
       ),
       beginCase: (options) =>
         Effect.tryPromise(async () => {
+          // An attached app's other windows are its own (an Electron app's hidden ones too).
+          if (attached) return;
           for (const other of context.pages()) if (other !== page) await other.close();
         }).pipe(
           Effect.timeoutOption(ACTION_TIMEOUT_MS),

@@ -26,7 +26,7 @@ import type {
 } from '../schema/index.js';
 import type { BrowserNotFound, PageActionFailed, RunNotFound, StorageFailed } from './errors.js';
 
-export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium';
+export type BrowserKind = 'chrome' | 'msedge' | 'playwright-chromium' | 'cdp';
 
 export interface BrowserInfo {
   readonly kind: BrowserKind;

@@ -1,4 +1,4 @@
-import { Context, Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { Config, Context, Effect, FileSystem, Layer, Option, Path, Schema } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { chromium, type Browser as PlaywrightBrowser } from 'playwright-core';
 import type { Device } from '../schema/index.js';
@@ -54,6 +54,25 @@ const launch = (candidate: Candidate, headed: boolean, device: Device) =>
     }),
   );
 
+/**
+ * An app that is already running with a debug port (`SCREW_BUGS_CDP_URL`, such as an Electron app
+ * started with `--remote-debugging-port`), attached over CDP instead of a browser launched here.
+ * Its sessions run in the app's own window (`newSession`'s `attached`); letting go of it only
+ * disconnects, leaving the app running.
+ */
+const attach = (cdpUrl: string) =>
+  Effect.acquireRelease(
+    // Boundary: Playwright's connect is a promise.
+    Effect.tryPromise({
+      try: () => chromium.connectOverCDP(cdpUrl, { timeout: LAUNCH_TIMEOUT_MS }),
+      catch: (cause) => new BrowserNotFound({ tried: ['cdp'], cause: [cause] }),
+    }),
+    // A browser connected over CDP only disconnects on close: the app keeps running.
+    (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
+  ).pipe(Effect.map((browser) => ({ candidate: cdpCandidate, browser })));
+
+const cdpCandidate: Candidate = { kind: 'cdp', channel: undefined };
+
 /** The first browser that launches, for sessions on `device`; closed with the scope. */
 const launchAny = (headed: boolean, device: Device = 'desktop') =>
   Effect.gen(function* () {
@@ -95,8 +114,9 @@ const recording = (video: { readonly dir: string; readonly path: string }) =>
 const open = (
   options: { readonly headed: boolean; readonly device?: Device | undefined },
   platform: Context.Context<FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner>,
+  cdpUrl: string | undefined,
 ) =>
-  launchAny(options.headed, options.device).pipe(
+  (cdpUrl === undefined ? launchAny(options.headed, options.device) : attach(cdpUrl)).pipe(
     Effect.map(({ candidate, browser }: { candidate: Candidate; browser: PlaywrightBrowser }) => ({
       info: {
         kind: candidate.kind,
@@ -121,6 +141,7 @@ const open = (
             true,
             session.session,
             deviceScale(options.device ?? 'desktop'),
+            cdpUrl !== undefined,
           );
         }),
     })),
@@ -145,6 +166,7 @@ const testRecording = (
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >,
   readBack: (file: string) => Effect.Effect<unknown>,
+  cdpUrl: string | undefined,
 ): Effect.Effect<RecordingCheck> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -152,7 +174,7 @@ const testRecording = (
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: 'screw-bugs-doctor-' });
     const videoDir = path.join(dir, 'video');
     const file = path.join(videoDir, 'session-1.webm');
-    const browser = yield* open({ headed: false, device }, platform);
+    const browser = yield* open({ headed: false, device }, platform, cdpUrl);
     const session = yield* browser.newSession({
       device,
       video: { dir: videoDir, path: file },
@@ -214,11 +236,12 @@ const checkRecording = (
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >,
   readBack: (file: string) => Effect.Effect<unknown>,
+  cdpUrl: string | undefined,
 ): Effect.Effect<RecordingCheck> =>
   Effect.gen(function* () {
-    const desktop = yield* testRecording('desktop', platform, readBack);
+    const desktop = yield* testRecording('desktop', platform, readBack, cdpUrl);
     if (!desktop.ok) return desktop;
-    const phone = yield* testRecording('mobile', platform, readBack);
+    const phone = yield* testRecording('mobile', platform, readBack, cdpUrl);
     if (!phone.ok)
       return {
         ...phone,
@@ -243,6 +266,14 @@ export const BrowserPlaywright = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // A running app to attach to instead of launching a browser (`attach`); unset or empty: launch.
+    const cdpUrl: string | undefined = yield* Config.String('SCREW_BUGS_CDP_URL').pipe(
+      Config.map((value) => value.trim()),
+      Config.option,
+      Effect.map(Option.filter((value) => value !== '')),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
     const platform = yield* Effect.context<
       FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
     >();
@@ -266,13 +297,13 @@ export const BrowserPlaywright = Layer.effect(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
     return {
-      detect: Effect.scoped(open({ headed: false }, platform)).pipe(
+      detect: Effect.scoped(open({ headed: false }, platform, cdpUrl)).pipe(
         Effect.map((session) => session.info),
       ),
       videoSupport,
-      checkRecording: checkRecording(Context.add(platform, Path.Path, path), still),
+      checkRecording: checkRecording(Context.add(platform, Path.Path, path), still, cdpUrl),
       stillVideo: still,
-      open: (options) => open(options, platform),
+      open: (options) => open(options, platform, cdpUrl),
       deviceLabel,
       annotate: (jobs) =>
         Effect.scoped(
