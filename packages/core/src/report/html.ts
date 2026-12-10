@@ -132,8 +132,8 @@ import { renderWalkthrough } from './walkthrough.js';
  * On a narrower window the summary card starts folded to its address row: its button (shown only
  * by the script, and only there) or a click on the row (beside the address's link) opens it, and
  * folds it again; a click that ends selecting text in the row does neither.
- * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
- * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
+ * The summary card's prompt is always in full: on a narrower window, whenever the card is open.
+ * "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
  * credentials or fragment) and its files' addresses filled in at their marks; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
  * text is selected in a box under the button, and the hint says the keys to press.
@@ -230,13 +230,8 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const sp=d.querySelector('.sum-prompt');let spCut=()=>{};
-  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
-    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
-    spCut=cut;cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
-    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
   const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
-  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f));if(!f)spCut()};
+  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f))};
     sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
     const row=sum.querySelector('.sum-top'),picked=()=>{const sl=getSelection();return !!sl&&!sl.isCollapsed&&sl.rangeCount>0&&sl.getRangeAt(0).intersectsNode(row)};
     row.addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&!picked()&&getComputedStyle(sumB).display!=='none')fold(!sum.classList.contains('folded'))})}
@@ -381,7 +376,7 @@ const reportStyles = /* css */ `
 }
 /* Narrower, the card is in the column, under the title, folded to its address row until its
    button (or the row) opens it (\`folded\`: the script's, so without script it is open), its prompt
-   on one line until tapped. */
+   then in full. */
 @media (max-width: 1235px) {
   .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
   .sum-tog .icon { transition: transform .25s var(--ease-out); }
@@ -395,9 +390,6 @@ const reportStyles = /* css */ `
   .sum-in { min-width: 0; min-height: 0; overflow-x: visible; overflow-y: clip; }
   .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s .25s; }
   .sum.still .sum-more, .sum.still .sum-tog .icon { transition: none; }
-  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
-  .sum-prompt[role="button"] { cursor: pointer; }
 }
 /* Only a real pointer hovers: a tap leaves no hover background behind. */
 @media (max-width: 1235px) and (hover: hover) and (pointer: fine) {
@@ -1652,8 +1644,8 @@ const sourceLabel: Record<TriggerSource, string> = {
  * Slack) or, without one, to where the request came from (the GitHub comment or Slack message). A
  * part with nothing to say is left out, with the divider above it. On a wide window it stands left
  * of the column, beside the title, always open; narrower, under the title, folded to its address
- * row until its button opens it (the page's script, so without script the card is open), its
- * prompt on one line until tapped (the script makes it tappable; without script it stays cut).
+ * row until its button opens it (the page's script, so without script the card is open), and open
+ * it shows the prompt in full.
  */
 const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: CloudExtras) => {
   const asked = askedOf(bundle.spec);
