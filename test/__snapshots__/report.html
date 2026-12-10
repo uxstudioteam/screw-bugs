@@ -33,7 +33,7 @@
   --scrim: rgba(29, 33, 28, .55);
   --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
-  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --segment: #c7c8c7;
+  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --warn: #d18a00; --segment: #c7c8c7;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
   --ok: #99d52a; --ok-mark: #ffffff; --bad: #e54d2e; --bad-mark: #ffffff; --trig-border: #bababa;
   --float-bg: #ffffff; --float-border: #1d211c1a; --float-shadow: 0 8px 24px #1d211c26;
@@ -84,7 +84,7 @@
   --scrim: rgba(0, 0, 0, .7);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
-  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
+  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --warn: #ffc53d; --segment: #454843;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
@@ -103,7 +103,7 @@
   --scrim: rgba(0, 0, 0, .7);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
-  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
+  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --warn: #ffc53d; --segment: #454843;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
@@ -709,6 +709,9 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .case-issue:focus-visible, .step-issue:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus); }
 .ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
 .ci-t { min-width: 0; }
+/* A passed case with an issue: a warning sign after its check. */
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -6px; color: var(--warn); cursor: help; }
+.st-warn svg { width: 18px; height: 18px; }
 .step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
 .step-issue { text-decoration: none; }
 .step-issue:hover { text-decoration: underline; text-underline-offset: 3px; }

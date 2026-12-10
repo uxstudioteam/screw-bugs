@@ -347,7 +347,7 @@ All code must:
   its row in Tests) names every issue that concerns it, a fix that names the case or whose
   evidence is on one of its screenshots, also for a case that passed its checks, by its number in
   Issues and its title, linking there; the steps whose screenshots are that evidence carry its
-  number. Its collapse button (and
+  number; a passed case with one gets a warning sign after its check ("Unrelated issue found"). Its collapse button (and
   Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
   has one, also floats at the bottom right, staying there while the page scrolls. Nothing that went wrong lives only in a case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved

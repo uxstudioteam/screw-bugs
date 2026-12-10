@@ -3,6 +3,7 @@ import { ReportRenderer, SESSION_NOTE, scrubBundle, scrubUrl } from '../core/ind
 import { allIssuesMarkdown, type CopyEvidence, issueMarkdown } from './agent-copy.js';
 import {
   askedOf,
+  type CaseStatus,
   type Fix,
   isWebUrl,
   type ReportBundle,
@@ -607,6 +608,9 @@ const reportStyles = /* css */ `
 .case-issue:focus-visible, .step-issue:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus); }
 .ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
 .ci-t { min-width: 0; }
+/* A passed case with an issue: a warning sign after its check. */
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -6px; color: var(--warn); cursor: help; }
+.st-warn svg { width: 18px; height: 18px; }
 .step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
 .step-issue { text-decoration: none; }
 .step-issue:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -1078,6 +1082,22 @@ const caseIssueList = (issues: ReadonlyArray<CaseIssue>, meta: boolean) =>
         )}
       </ul>`;
 
+/**
+ * After the check of a case that passed its checks but in which the agent found an issue (outside
+ * what the case checks): a warning sign, saying so as its tooltip and its label. Nothing for a case
+ * that did not pass, whose status already says something went wrong.
+ */
+const unrelatedIssue = (status: CaseStatus, issues: ReadonlyArray<CaseIssue>) =>
+  status !== 'passed' || issues.length === 0
+    ? ''
+    : html`<span
+        class="st-warn"
+        role="img"
+        aria-label="Unrelated issue found"
+        title="Unrelated issue found"
+        >${icon('triangle-alert', { size: 18, strokeWidth: 2.25 })}</span
+      >`;
+
 /** How many issues were found in a case, on its row in Tests (nothing when none). */
 const issueCount = ([first, ...rest]: ReadonlyArray<CaseIssue>) =>
   first === undefined
@@ -1118,7 +1138,7 @@ const caseCard = (
   >
     <div class="case-body">
       <div class="case-head">
-        ${statusIcon(entry.status)}
+        ${statusIcon(entry.status)}${unrelatedIssue(entry.status, issues)}
         <h3>
           <button type="button" class="case-go">${entry.title}</button
           ><span class="${entry.status === 'passed' ? 'sr' : 'st-label'}"
@@ -1904,7 +1924,10 @@ const testsBlock = (
                     class="t-row s-${view.entry.status}"
                     href="#${caseAnchor(view.entry.id)}"
                     ${caseAttr(view)}
-                    >${statusIcon(view.entry.status)}<span class="t-title"
+                    >${statusIcon(view.entry.status)}${unrelatedIssue(
+                      view.entry.status,
+                      caseIssues.get(view.entry.id) ?? [],
+                    )}<span class="t-title"
                       >${view.entry.title}<span class="sr"
                         >: ${statusLabel[view.entry.status]}</span
                       ></span
