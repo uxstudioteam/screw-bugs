@@ -24,6 +24,8 @@ All notable changes to screw-bugs are listed here. The format follows
   how many). A test that passed with an issue gets a warning sign after its check, on its card and
   its row ("Unrelated issue found"). A fix concerns a case when it names the case or its evidence is on one of the case's
   screenshots. The walkthrough is unchanged.
+- Two red-tinted screenshots side by side in an issue have a clear gap between them (12 px);
+  the tint, which reaches past each one, had left them almost touching.
 
 ## [0.1.17] - 2026-12-09
 
