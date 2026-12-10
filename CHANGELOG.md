@@ -21,7 +21,8 @@ All notable changes to screw-bugs are listed here. The format follows
 - The report names the issues found in a test on that test, also when it passed its checks: its
   card beside the player lists each issue (its number in Issues and its title, linking to it), the
   step whose screenshot shows it carries the issue's number, and its row in Tests says `Issue 1` (or
-  how many). A fix concerns a case when it names the case or its evidence is on one of the case's
+  how many). A test that passed with an issue gets a warning sign after its check, on its card and
+  its row ("Unrelated issue found"). A fix concerns a case when it names the case or its evidence is on one of the case's
   screenshots. The walkthrough is unchanged.
 
 ## [0.1.17] - 2026-12-09
