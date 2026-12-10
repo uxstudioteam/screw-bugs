@@ -6,6 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- On a wide window the report's run summary card no longer disappears when the report player is
+  opened. It hid while at least half of the open player was on screen, so on a short report in a
+  tall window, which cannot scroll the player away, it stayed hidden. It now steps aside only while
+  its box overlaps the open player's, which the card, sticking only beside the title, Issues and
+  Tests, never does in the current layout.
+
 ## [0.1.17] - 2026-12-09
 
 ### Added

@@ -124,9 +124,11 @@ import { renderWalkthrough } from './walkthrough.js';
  * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
  * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
  * loading its first frames is at 0:00.
- * On a wide window the run summary card steps aside while at least half of the open player (its
- * video and controls, `.rp-left`) is on screen (`player-seen` on the page, from an
- * IntersectionObserver), and is back whenever less of it is, whichever way the reader scrolls.
+ * On a wide window the run summary card steps aside only while its box overlaps the open player's
+ * (`sum-covered` on the page, compared again on scroll, resize, the player opening or closing and
+ * any change of size of the card, the player or what is above it, once a frame at most), and is
+ * back as soon as they part. The card sticks only within
+ * the title, Issues and Tests, above the player, so in this layout it never steps aside.
  * On a narrower window the summary card starts folded to its address row: its button (shown only
  * by the script, and only there) or a click on the row (beside the address's link) opens it, and
  * folds it again; a click that ends selecting text in the row does neither.
@@ -246,7 +248,10 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  if(left&&window.IntersectionObserver)new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);
+  const sumW=d.querySelector('.rp-top > .sum');
+  if(stage&&sumW){let raf=0;const cover=()=>{raf=0;const a=sumW.getBoundingClientRect(),b=stage.getBoundingClientRect();rp.classList.toggle('sum-covered',a.width>0&&a.height>0&&b.width>0&&b.height>0&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)};
+    const soon=()=>{if(!raf)raf=requestAnimationFrame(cover)};addEventListener('scroll',soon,{passive:true});addEventListener('resize',soon);
+    if(window.ResizeObserver){const ro=new ResizeObserver(soon);for(const x of [stage,sumW,sumW.parentElement,sumW.closest('.rp-col')])if(x)ro.observe(x)}if(window.MutationObserver)new MutationObserver(soon).observe(stage,{attributes:true,attributeFilter:['class']});cover()}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;
@@ -366,12 +371,13 @@ const reportStyles = /* css */ `
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
-     area ends with them), no taller than the view, and fades away while the report's player is
-     open and on screen (\`.openable\`: the page's script gives it to a stage with a player to
-     open, so without script, or on a run with no video, it stays; \`.player-seen\`: the script's,
-     while at least half of the player is in view), and back as soon as less of it is. */
+     area ends with them), no taller than the view, and fades away only while it overlaps the
+     report's open player (\`.openable\`: the page's script gives it to a stage with a player to
+     open, so without script, or on a run with no video, it stays; \`.sum-covered\`: the script's,
+     while the card's box and the player's overlap), and back as soon as they part. Its grid area
+     keeps it above the player, so this is only a guard for a layout where they could meet. */
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
-  .rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
+  .rp.sum-covered:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
 /* Narrower, the card is in the column, under the title, folded to its address row until its
    button (or the row) opens it (\`folded\`: the script's, so without script it is open), its prompt

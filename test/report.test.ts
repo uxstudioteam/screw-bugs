@@ -590,16 +590,18 @@ describe('HTML report', () => {
     expect(triggered).toMatch(
       /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
     );
-    // It fades away while the open player is on screen: only where the script runs and there is a
-    // player to open, never on a run with no video; and only while at least half of the player is in
-    // view.
+    // It fades away only while its box overlaps the open player's: only where the script runs and
+    // there is a player to open, never on a run with no video; never merely because the player is
+    // open and in view (a short report on a tall window could not scroll it away again).
     expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
-      '.rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+      '.rp.sum-covered:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
     );
     expect(REPORT_SCRIPT).toContain(
-      "new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);",
+      "rp.classList.toggle('sum-covered',a.width>0&&a.height>0&&b.width>0&&b.height>0&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)",
     );
+    expect(REPORT_SCRIPT).toContain('const soon=()=>{if(!raf)raf=requestAnimationFrame(cover)}');
+    expect(REPORT_SCRIPT).not.toContain('player-seen');
     expect(REPORT_SCRIPT).not.toContain('sum-up');
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');

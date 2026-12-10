@@ -323,8 +323,8 @@ All code must:
   its `instructions`, left out when it has neither; and a link to where Cloud posted the report,
   `RenderOptions.reply`, or else to where the request came from, its
   `trigger`'s URL, when it has one), beside the column on a wide window (sticking under the top
-  bar while the title, Issues and Tests scroll by, and hidden while at least half of the open
-  report player is on screen)
+  bar while the title, Issues and Tests scroll by, and hidden only while its box overlaps the
+  open report player's, which its grid area keeps from happening)
   and under the title on a narrower one, folded to its address row until its button (or the row) opens
   it, and folds it again, in one quick motion (the page's script; open in full without script; on a wide window never folded), its prompt on
   one line until tapped; then Issues (every fix of the findings, most
