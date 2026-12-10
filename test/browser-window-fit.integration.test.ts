@@ -12,7 +12,6 @@ import {
   RecordingFailed,
   sizeText,
   startRecorder,
-  VIDEO_FPS,
 } from '../src/browser-playwright/recorder.js';
 import { Browser, grayPng } from '../src/core/index.js';
 import { found, useFixtureSite } from './browser-fixture.js';
@@ -305,8 +304,9 @@ describe.skipIf(!found)('a window wider than the viewport', () => {
 const TOOLBAR = { width: 1280, height: 887 };
 
 /**
- * `browser`, whose tabs' windows say they are as much taller than their contents as `TOOLBAR` is
- * than `VIEWPORT`, as such a window does (see `fitWindow`). Boundary: Playwright promises.
+ * `browser`, whose tabs' windows say they are `TOOLBAR`'s size, taller than their contents, as
+ * such a window does (see `fitWindow`): whatever size the platform's are. Boundary: Playwright
+ * promises.
  */
 const toolbarred = (browser: PlaywrightBrowser): PlaywrightBrowser =>
   new Proxy(browser, {
@@ -320,14 +320,8 @@ const toolbarred = (browser: PlaywrightBrowser): PlaywrightBrowser =>
               const send = session.send.bind(session);
               session.send = (async (method: string, params?: object) => {
                 const reply = await send(method as 'Browser.getWindowForTarget', params);
-                return method === 'Browser.getWindowForTarget' && reply.bounds.height !== undefined
-                  ? {
-                      ...reply,
-                      bounds: {
-                        ...reply.bounds,
-                        height: reply.bounds.height + TOOLBAR.height - VIEWPORT.height,
-                      },
-                    }
+                return method === 'Browser.getWindowForTarget'
+                  ? { ...reply, bounds: { ...reply.bounds, ...TOOLBAR } }
                   : reply;
               }) as typeof session.send;
               return session;
@@ -353,9 +347,8 @@ const cornerOfEveryFrame = (file: string, x: number, y: number, fromS: number) =
         [
           ...'-hide_banner -loglevel error -nostdin -i'.split(' '),
           file,
-          // Sampled at the most frames a second it has: it has a frame only where the page
-          // changed, so each is repeated until the next.
-          ...`-ss ${fromS} -r ${VIDEO_FPS} -fps_mode cfr -pix_fmt gray -f image2`.split(' '),
+          // Every frame it has from then on, once each.
+          ...`-ss ${fromS} -fps_mode passthrough -pix_fmt gray -f image2`.split(' '),
           path.join(dir, 'f%05d.png'),
         ],
         { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' },
