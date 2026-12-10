@@ -33,7 +33,7 @@
   --scrim: rgba(29, 33, 28, .55);
   --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
-  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --warn: #d18a00; --segment: #c7c8c7;
+  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --warn: #ab6400; --segment: #c7c8c7;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
   --ok: #99d52a; --ok-mark: #ffffff; --bad: #e54d2e; --bad-mark: #ffffff; --trig-border: #bababa;
   --float-bg: #ffffff; --float-border: #1d211c1a; --float-shadow: 0 8px 24px #1d211c26;
@@ -710,7 +710,8 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
 .ci-t { min-width: 0; }
 /* A passed case with an issue: a warning sign after its check. */
-.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -6px; color: var(--warn); cursor: help; }
+.st-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; color: var(--warn); cursor: help; }
 .st-warn svg { width: 18px; height: 18px; }
 .step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
 .step-issue { text-decoration: none; }
@@ -875,7 +876,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
   /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
   .t-list { border-radius: 12px; }
-  .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
+  .t-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
   .t-title { white-space: normal; overflow: visible; }
   .t-row .time, .t-row .t-issues { grid-column: 2; justify-self: start; }
   .rp-open span { width: 52px; height: 52px; }
@@ -1694,7 +1695,8 @@ Test: taken · Report: report</template>
                     class="t-row s-passed"
                     href="#case-signup"
                     data-case="signup"
-                    ><span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t-title"
+                    ><span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span
+                      class="t-title"
                       >Signing up reaches the dashboard<span class="sr"
                         >: Passed</span
                       ></span
@@ -1705,7 +1707,8 @@ Test: taken · Report: report</template>
                     class="t-row s-failed"
                     href="#case-taken"
                     data-case="taken"
-                    ><span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="t-title"
+                    ><span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span
+                      class="t-title"
                       >A taken email gets an error<span class="sr"
                         >: Failed</span
                       ></span
@@ -1716,7 +1719,8 @@ Test: taken · Report: report</template>
                     class="t-row s-not_verified"
                     href="#case-later"
                     data-case="later"
-                    ><span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span><span class="t-title"
+                    ><span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span><span
+                      class="t-title"
                       >Never reached<span class="sr"
                         >: Not verified</span
                       ></span

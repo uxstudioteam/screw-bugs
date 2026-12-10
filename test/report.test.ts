@@ -1334,9 +1334,10 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     expect(tests).toMatch(/data-case="signup"[^]*?<span class="t-issues"\s*>Issue 2<\/span\s*>/);
     expect(tests.match(/class="t-issues"/g)).toHaveLength(2);
     // A case that passed its checks but has an issue gets a warning sign after its check, on its
-    // card and its row; a case that failed does not (its status already says so).
+    // card and its row, kept with it as one item (a phone's Tests row places them as one); a case
+    // that failed does not (its status already says so).
     const warning =
-      /class="st s-passed"[^]*?<\/span\s*><span\s+class="st-warn"\s+role="img"\s+aria-label="Unrelated issue found"\s+title="Unrelated issue found"/;
+      /<span class="st-pair"\s*><span class="st s-passed"[^]*?<\/span\s*><span\s+class="st-warn"\s+role="img"\s+aria-label="Unrelated issue found"\s+title="Unrelated issue found"/;
     expect(signup).toMatch(warning);
     expect(taken).not.toContain('st-warn');
     expect(tests.slice(tests.indexOf('data-case="signup"'))).toMatch(warning);

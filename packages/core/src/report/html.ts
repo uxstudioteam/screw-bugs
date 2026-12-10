@@ -609,7 +609,8 @@ const reportStyles = /* css */ `
 .ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
 .ci-t { min-width: 0; }
 /* A passed case with an issue: a warning sign after its check. */
-.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; margin-left: -6px; color: var(--warn); cursor: help; }
+.st-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; color: var(--warn); cursor: help; }
 .st-warn svg { width: 18px; height: 18px; }
 .step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
 .step-issue { text-decoration: none; }
@@ -774,7 +775,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
   /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
   .t-list { border-radius: 12px; }
-  .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
+  .t-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
   .t-title { white-space: normal; overflow: visible; }
   .t-row .time, .t-row .t-issues { grid-column: 2; justify-self: start; }
   .rp-open span { width: 52px; height: 52px; }
@@ -1083,19 +1084,23 @@ const caseIssueList = (issues: ReadonlyArray<CaseIssue>, meta: boolean) =>
       </ul>`;
 
 /**
- * After the check of a case that passed its checks but in which the agent found an issue (outside
- * what the case checks): a warning sign, saying so as its tooltip and its label. Nothing for a case
- * that did not pass, whose status already says something went wrong.
+ * A case's status icon, as on its card and its row in Tests. A case that passed its checks but in
+ * which the agent found an issue (outside what the case checks) gets a warning sign after its
+ * check, saying so as its tooltip and its label, the two kept together as one item so a layout
+ * that places the icon places both. A case that did not pass gets none: its status already says
+ * something went wrong.
  */
-const unrelatedIssue = (status: CaseStatus, issues: ReadonlyArray<CaseIssue>) =>
+const caseStatusIcon = (status: CaseStatus, issues: ReadonlyArray<CaseIssue>) =>
   status !== 'passed' || issues.length === 0
-    ? ''
-    : html`<span
-        class="st-warn"
-        role="img"
-        aria-label="Unrelated issue found"
-        title="Unrelated issue found"
-        >${icon('triangle-alert', { size: 18, strokeWidth: 2.25 })}</span
+    ? statusIcon(status)
+    : html`<span class="st-pair"
+        >${statusIcon(status)}<span
+          class="st-warn"
+          role="img"
+          aria-label="Unrelated issue found"
+          title="Unrelated issue found"
+          >${icon('triangle-alert', { size: 18, strokeWidth: 2.25 })}</span
+        ></span
       >`;
 
 /** How many issues were found in a case, on its row in Tests (nothing when none). */
@@ -1138,7 +1143,7 @@ const caseCard = (
   >
     <div class="case-body">
       <div class="case-head">
-        ${statusIcon(entry.status)}${unrelatedIssue(entry.status, issues)}
+        ${caseStatusIcon(entry.status, issues)}
         <h3>
           <button type="button" class="case-go">${entry.title}</button
           ><span class="${entry.status === 'passed' ? 'sr' : 'st-label'}"
@@ -1924,10 +1929,8 @@ const testsBlock = (
                     class="t-row s-${view.entry.status}"
                     href="#${caseAnchor(view.entry.id)}"
                     ${caseAttr(view)}
-                    >${statusIcon(view.entry.status)}${unrelatedIssue(
-                      view.entry.status,
-                      caseIssues.get(view.entry.id) ?? [],
-                    )}<span class="t-title"
+                    >${caseStatusIcon(view.entry.status, caseIssues.get(view.entry.id) ?? [])}<span
+                      class="t-title"
                       >${view.entry.title}<span class="sr"
                         >: ${statusLabel[view.entry.status]}</span
                       ></span
