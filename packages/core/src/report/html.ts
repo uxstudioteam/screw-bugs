@@ -3,6 +3,7 @@ import { ReportRenderer, SESSION_NOTE, scrubBundle, scrubUrl } from '../core/ind
 import { allIssuesMarkdown, type CopyEvidence, issueMarkdown } from './agent-copy.js';
 import {
   askedOf,
+  type Fix,
   isWebUrl,
   type ReportBundle,
   runFiles,
@@ -597,6 +598,18 @@ const reportStyles = /* css */ `
 .agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
 .agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 35px; max-width: 330px; color: var(--st); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The issues found in a case (also one that passed its checks), each a link to it in Issues: its
+   number as a red pill, then its title; the same pill on the steps that showed it and the row in
+   Tests. */
+.case-issues { list-style: none; display: grid; gap: 6px; margin: 10px 0 0 35px; padding: 0; max-width: 330px; }
+.case-issue { display: flex; align-items: baseline; gap: 8px; color: var(--fail-text); font: 400 12px/16px var(--sans); text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
+.case-issue:hover .ci-t { text-decoration: underline; text-underline-offset: 3px; }
+.case-issue:focus-visible, .step-issue:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus); }
+.ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
+.ci-t { min-width: 0; }
+.step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
+.step-issue { text-decoration: none; }
+.step-issue:hover { text-decoration: underline; text-underline-offset: 3px; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 35px; }
 .thumb { margin: 0; width: 92px; }
 .thumb.large { width: auto; }
@@ -759,7 +772,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .t-list { border-radius: 12px; }
   .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
   .t-title { white-space: normal; overflow: visible; }
-  .t-row .time { grid-column: 2; justify-self: start; }
+  .t-row .time, .t-row .t-issues { grid-column: 2; justify-self: start; }
   .rp-open span { width: 52px; height: 52px; }
   .rp-open svg { width: 22px; height: 22px; margin-left: 3px; }
   .rp-sticky .window { box-shadow: none; }
@@ -773,7 +786,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head .st { width: 20px; height: 20px; margin-top: 0; }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
-  .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
+  .case-body > .time, .reason, .agent-verdict, .thumbs, .case-issues { margin-left: 28px; }
   .case-more, .case .more-info { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
@@ -863,9 +876,11 @@ const uploadFiles = (step: CaseView['steps'][number]) => {
 const stepRow = (
   view: CaseView,
   step: CaseView['steps'][number],
+  issues: ReadonlyArray<CaseIssue>,
   sessions: ReadonlyMap<number, string>,
   meta: boolean,
 ) => {
+  const seen = issues.filter((issue) => issue.steps.has(step.index));
   const wait = waitNote(step.step, step.state === 'done' || step.state === 'decided');
   const decided = step.state === 'decided';
   const fb = metaAttributes(meta, { step: step.index });
@@ -879,7 +894,13 @@ const stepRow = (
         step.implicit
           ? html` <span class="note">(added: every case starts at the job URL)</span>`
           : ''
-      }${wait !== undefined ? html` <span class="note">(${wait})</span>` : ''}${uploadFiles(step)}</span
+      }${wait !== undefined ? html` <span class="note">(${wait})</span>` : ''}${uploadFiles(step)}${
+        seen.length > 0
+          ? html`<span class="step-issues"
+              >${seen.map((issue) => issueLink(issue, 'step-issue', meta, `Issue ${issue.n}`))}</span
+            >`
+          : ''
+      }</span
     >
     <span class="step-time"
       >${step.timing ? timecode(sessions, view.entry.session ?? 1, step.timing.startMs) : ''}</span
@@ -1026,11 +1047,51 @@ const reasonMore = (view: CaseView, lead?: string) => {
       </details>`;
 };
 
+/** A link to an issue in Issues, as a case's card, step or row names it. */
+const issueLink = (issue: CaseIssue, className: string, meta: boolean, text: string | Markup) => {
+  const attrs = html`class="${className}"
+  href="${`#${issue.anchor}`}"${metaAttributes(meta, {
+    issue: issue.anchor,
+  })}`;
+  return html`<a ${attrs}>${text}</a>`;
+};
+
+/**
+ * The issues found in a case, under how it ended: each its number and title, linking to it in
+ * Issues, so a case that passed its checks still shows what the agent found in it.
+ */
+const caseIssueList = (issues: ReadonlyArray<CaseIssue>, meta: boolean) =>
+  issues.length === 0
+    ? ''
+    : html`<ul class="case-issues" aria-label="Issues found in this test">
+        ${issues.map(
+          (issue) =>
+            html`<li>
+              ${issueLink(
+                issue,
+                'case-issue',
+                meta,
+                html`<span class="ci-n">Issue ${String(issue.n)}</span
+                  ><span class="ci-t">${issue.title}</span>`,
+              )}
+            </li>`,
+        )}
+      </ul>`;
+
+/** How many issues were found in a case, on its row in Tests (nothing when none). */
+const issueCount = ([first, ...rest]: ReadonlyArray<CaseIssue>) =>
+  first === undefined
+    ? ''
+    : html`<span class="t-issues"
+        >${rest.length === 0 ? `Issue ${first.n}` : `${rest.length + 1} issues`}</span
+      >`;
+
 /** One case: what it is, how it ended, its screenshots, and (folded) its steps and write-up. */
 const caseCard = (
   view: CaseView,
   position: number,
   span: CaseSpan | undefined,
+  issues: ReadonlyArray<CaseIssue>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
 ) => {
@@ -1084,6 +1145,7 @@ const caseCard = (
       ${
         view.agentPassed === undefined ? html`${reasonLead(view, 'reason')}${reasonMore(view)}` : ''
       }
+      ${caseIssueList(issues, assets.meta)}
     </div>
     ${shotStack(view, shots, assets)}
     <details class="case-more">
@@ -1105,7 +1167,7 @@ const caseCard = (
       ${
         view.steps.length > 0
           ? html`<ol class="steps">
-              ${view.steps.map((step) => stepRow(view, step, sessions, assets.meta))}
+              ${view.steps.map((step) => stepRow(view, step, issues, sessions, assets.meta))}
             </ol>`
           : ''
       }
@@ -1146,6 +1208,81 @@ const shotHomes = (views: ReadonlyArray<CaseView>): ReadonlyMap<string, ShotHome
       ),
     ),
   );
+
+/**
+ * The agent's fixes as Issues lists them: most severe first, numbered from 1 in that order, each
+ * with its evidence (the screenshots it gave that carry its marks, in its order).
+ */
+interface FixIssue {
+  readonly fix: Fix;
+  /** Its place in the findings: marks' `fixes` and its anchor (`issue-<i + 1>`) count by it. */
+  readonly i: number;
+  readonly n: number;
+  readonly evidence: ReadonlyArray<ShotHome>;
+}
+
+const fixIssues = (
+  bundle: ReportBundle,
+  homes: ReadonlyMap<string, ShotHome>,
+): ReadonlyArray<FixIssue> =>
+  (bundle.findings?.fixes ?? [])
+    .map((fix, i) => ({ fix, i }))
+    .toSorted((a, b) => severityRank(a.fix.severity) - severityRank(b.fix.severity))
+    .map(({ fix, i }, k) => ({
+      fix,
+      i,
+      n: k + 1,
+      evidence: [...new Set((fix.evidence ?? []).map((e) => e.shot))].flatMap((id) => {
+        const home = homes.get(id);
+        return home !== undefined && home.shot.shot.marks.some((m) => m.fixes?.includes(i))
+          ? [home]
+          : [];
+      }),
+    }));
+
+/** An issue as a case's card names it, linked to it in Issues. */
+interface CaseIssue {
+  readonly n: number;
+  readonly anchor: string;
+  readonly title: string;
+  /** The case's steps whose screenshots are the issue's evidence. */
+  readonly steps: ReadonlySet<number>;
+}
+
+/**
+ * For each case, the issues that concern it, in Issues' order: every fix that names the case, or
+ * whose evidence is on one of its screenshots, so a case that passed its checks still says what
+ * was found in it.
+ */
+const issuesByCase = (
+  issues: ReadonlyArray<FixIssue>,
+): ReadonlyMap<string, ReadonlyArray<CaseIssue>> => {
+  const pairs = issues.flatMap(({ fix, i, n, evidence }) =>
+    [...new Set([...fix.caseIds, ...evidence.map((h) => h.view.entry.id)])].map(
+      (id) =>
+        [
+          id,
+          {
+            n,
+            anchor: `issue-${i + 1}`,
+            title: fix.title,
+            steps: new Set(
+              evidence.flatMap((h) => {
+                const step = h.shot.shot.shot?.step;
+                return h.view.entry.id === id && step !== undefined ? [step] : [];
+              }),
+            ),
+          },
+        ] as const,
+    ),
+  );
+  return new Map(
+    [...new Set(pairs.map(([id]) => id))].map((id) => [
+      id,
+      pairs.flatMap(([at, issue]) => (at === id ? [issue] : [])),
+    ]),
+  );
+};
 
 /** When a screenshot was taken, as a timecode that plays the video from there; none without a time. */
 const shotTime = (home: ShotHome, sessions: ReadonlyMap<number, string>) => {
@@ -1229,7 +1366,7 @@ const copyEvidence = (
 const issuesBlock = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView>,
-  spans: ReadonlyMap<string, CaseSpan>,
+  issues: ReadonlyArray<FixIssue>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
 ) => {
@@ -1243,19 +1380,8 @@ const issuesBlock = (
       return view === undefined ? [] : [view];
     });
   const where = scrubUrl(bundle.spec.url);
-  const homes = shotHomes(views);
   const named = new Set(fixes.flatMap((f) => f.caseIds));
-  const order = fixes
-    .map((fix, i) => ({ fix, i }))
-    .toSorted((a, b) => severityRank(a.fix.severity) - severityRank(b.fix.severity));
-  const fixCards = order.map(({ fix, i }) => {
-    const given = [...new Set((fix.evidence ?? []).map((e) => e.shot))];
-    const evidence = given.flatMap((id) => {
-      const home = homes.get(id);
-      return home !== undefined && home.shot.shot.marks.some((m) => m.fixes?.includes(i))
-        ? [home]
-        : [];
-    });
+  const fixCards = issues.map(({ fix, i, evidence }) => {
     const fallback =
       evidence.length > 0
         ? []
@@ -1370,13 +1496,13 @@ const issuesBlock = (
           </article>`,
       };
     });
-  const issues = [...fixCards, ...caseCards];
-  return issues.length === 0
+  const cards = [...fixCards, ...caseCards];
+  return cards.length === 0
     ? ''
     : html`<section class="block" id="issues" aria-labelledby="issues-title">
         <div class="issues-head">
           <h2 id="issues-title" class="v4i">
-            ${statusIcon('failed')}<span>Issues <span class="n">(${issues.length})</span></span>
+            ${statusIcon('failed')}<span>Issues <span class="n">(${cards.length})</span></span>
           </h2>
           <button
             type="button"
@@ -1390,10 +1516,10 @@ const issuesBlock = (
         <template id="copy-all"
           >${allIssuesMarkdown(
             reportHeading(bundle),
-            issues.map((x) => x.markdown),
+            cards.map((x) => x.markdown),
           )}</template
         >
-        <div class="issue-list">${issues.map((x, n) => x.card(n + 1))}</div>
+        <div class="issue-list">${cards.map((x, n) => x.card(n + 1))}</div>
         <p class="sr" id="copy-said" aria-live="polite"></p>
       </section>`;
 };
@@ -1737,6 +1863,7 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: C
 const testsBlock = (
   views: ReadonlyArray<CaseView>,
   spans: ReadonlyMap<string, CaseSpan>,
+  caseIssues: ReadonlyMap<string, ReadonlyArray<CaseIssue>>,
   { meta }: Assets,
 ) => {
   const caseAttr = (view: CaseView) =>
@@ -1781,7 +1908,7 @@ const testsBlock = (
                       >${view.entry.title}<span class="sr"
                         >: ${statusLabel[view.entry.status]}</span
                       ></span
-                    >${timeChip(spans.get(view.entry.id))}</a
+                    >${issueCount(caseIssues.get(view.entry.id) ?? [])}${timeChip(spans.get(view.entry.id))}</a
                   >
                 </li>`,
             )}
@@ -1799,6 +1926,7 @@ const stageBlock = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView>,
   spans: ReadonlyMap<string, CaseSpan>,
+  caseIssues: ReadonlyMap<string, ReadonlyArray<CaseIssue>>,
   playable: ReadonlyArray<Playable>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
@@ -1812,7 +1940,16 @@ const stageBlock = (
     </div>
     <div class="rp-right">
       <div class="rp-list" id="rp-list" role="region" aria-label="Tests" tabindex="0">
-        ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions, assets))}
+        ${views.map((view, i) =>
+          caseCard(
+            view,
+            i + 1,
+            spans.get(view.entry.id),
+            caseIssues.get(view.entry.id) ?? [],
+            sessions,
+            assets,
+          ),
+        )}
       </div>
       <div class="rp-fade top" aria-hidden="true"></div>
       <div class="rp-fade bottom" aria-hidden="true"></div>
@@ -1995,6 +2132,8 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   );
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
+  const issues = fixIssues(bundle, shotHomes(views));
+  const caseIssues = issuesByCase(issues);
   const playable = playableSessions(bundle, assets);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
   const nextTests = findings?.nextTests ?? [];
@@ -2043,11 +2182,11 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                             <strong>In progress.</strong> This report shows the run so far.
                           </div>`
                   }
-                  ${issuesBlock(bundle, views, spans, sessions, assets)}
-                  ${testsBlock(views, spans, assets)}
+                  ${issuesBlock(bundle, views, issues, sessions, assets)}
+                  ${testsBlock(views, spans, caseIssues, assets)}
                 </div>
               </div>
-              ${stageBlock(bundle, views, spans, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
+              ${stageBlock(bundle, views, spans, caseIssues, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
               <div class="after">
                 ${uncheckedBlock(bundle, views, spans, sessions)}
                 ${
