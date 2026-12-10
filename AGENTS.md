@@ -136,7 +136,10 @@ All code must:
   project's MCP servers that gave links to it. Only where there is no detached server (in CI, on
   Windows), or none answers in time, or something else holds the stable port, does the MCP server
   serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
-  file like the others). It binds
+  file like the others). When it served the stable port that way (with a launcher, so not in CI
+  or on Windows), it starts the detached server as it ends, which takes the
+  port over, so those links outlive it too; whether it does is decided when it starts serving
+  there, so ending reads no files. It binds
   `SCREW_BUGS_REPORT_HOST` (unset: the machine's tailnet host when Tailscale is running, as for
   `tailnet` below but silent, never in CI (`CI=true`), else 127.0.0.1; `127.0.0.1` turns the
   tailnet off; one address or a name such as the machine's
@@ -517,8 +520,14 @@ All code must:
   findings sentence names the walkthrough as `run_status` and `submit_findings` do. The server is
   the one already on the project's stable port when it passes the identity check (an MCP server's
   or an earlier command's); otherwise the command starts one as a detached process (the hidden
-  command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
-  detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
+  command `screw-bugs __serve-reports <runs folder>`, `src/cli/report-links.ts`; from a process under the systemd user
+  manager (`underUserManager`: a client's scope for its session, as T3 Code makes, which it
+  stops with everything in it when it closes the session) started as a transient systemd user
+  unit, `systemd-run --user --expand-environment=no` (`reportUnitName`, one per runs folder, with
+  each variable it reads, `UNIT_ENVIRONMENT`, Node's TLS and proxy ones and `NODE_OPTIONS`
+  included, set to this process's value or unset as here), so it leaves that cgroup; otherwise (a login session's scope, whose detached process
+  outlives a logout without linger; macOS) or where that fails (a `systemd-run` older than 254)
+  spawned through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
   MCP servers use the same server and start it again while they run (see the MCP contract). The

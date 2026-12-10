@@ -15,6 +15,7 @@ import {
   Scope,
 } from 'effect';
 import { HttpClient } from 'effect/http';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { createServer } from 'node:http';
 import {
@@ -28,8 +29,11 @@ import {
 import {
   folderOf,
   ReportServer,
+  reportUnitName,
   servesSameRoot,
+  underUserManager,
   startReportServer,
+  UNIT_ENVIRONMENT,
 } from '../src/cli/report-server.js';
 import { tempRoot } from './fakes.js';
 
@@ -336,7 +340,22 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             return false;
           }
         };
+        // It leads a process group of its own (POSIX), so a signal to the group of the process
+        // that started it (a client stopping its MCP server with `kill 0`) never reaches it.
+        const leadsItsGroup = () => {
+          try {
+            process.kill(-pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
         yield* Effect.sleep('200 millis').pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (process.platform !== 'win32') expect(leadsItsGroup()).toBe(true);
+            }),
+          ),
           Effect.map(alive),
           Effect.ensuring(
             Effect.sync(() => {
@@ -347,6 +366,165 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         );
       }),
     ),
+  );
+
+  /**
+   * Launches through `ReportServerLauncher.layer` with a fake `systemd-run` (a shell script that
+   * writes its arguments to `args` and exits with `exit`, or none at all), whose plain spawn
+   * writes `spawned` in the runs folder; with exactly the environment `env`.
+   */
+  const launchWith = (
+    systemdExit: number | 'missing',
+    env: Record<string, string>,
+    cgroup = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
+  ) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const bin = yield* tempRoot;
+      const argsFile = path.join(bin, 'args');
+      const systemdRun = path.join(bin, 'systemd-run');
+      const cgroupFile = path.join(bin, 'cgroup');
+      yield* fs.writeFileString(cgroupFile, cgroup);
+      if (systemdExit !== 'missing') {
+        yield* fs.writeFileString(
+          systemdRun,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit ${systemdExit}\n`,
+        );
+        yield* fs.chmod(systemdRun, 0o755);
+      }
+      // Boundary (test): a plain Node child that marks that it ran, in the folder it is given.
+      const pid = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+        Effect.provide(
+          ReportServerLauncher.layer(
+            process.execPath,
+            ['-e', "require('fs').writeFileSync(process.argv[1] + '/spawned', '')"],
+            { systemdRun, cgroupFile },
+          ).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      );
+      const spawned = path.join(root, 'spawned');
+      for (let i = 0; i < 100 && pid !== 0 && !(yield* fs.exists(spawned)); i++) {
+        yield* Effect.sleep('20 millis');
+      }
+      const args = (yield* fs.exists(argsFile))
+        ? (yield* fs.readFileString(argsFile)).trimEnd().split('\n')
+        : undefined;
+      return { root, pid, args, spawned: yield* fs.exists(spawned) };
+    });
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher starts the server as a systemd user unit, outside the caller’s scope',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { root, pid, args, spawned } = yield* launchWith(0, {
+            PATH: '/usr/bin',
+            SCREW_BUGS_REPORT_HOST: 'pop-os',
+          });
+          expect(pid).toBe(0);
+          expect(spawned).toBe(false);
+          expect(args).toEqual([
+            '--user',
+            '--quiet',
+            '--collect',
+            '--expand-environment=no',
+            `--unit=${reportUnitName(root)}`,
+            `--working-directory=${root}`,
+            '--property=StandardOutput=null',
+            '--property=StandardError=null',
+            // Each variable set here with its value; every other unset there, so the user
+            // manager's own value never takes its place.
+            '--setenv=PATH=/usr/bin',
+            '--property=UnsetEnvironment=HOME',
+            '--property=UnsetEnvironment=SCREW_BUGS_SERVE',
+            '--setenv=SCREW_BUGS_REPORT_HOST=pop-os',
+            ...UNIT_ENVIRONMENT.slice(4).map((name) => `--property=UnsetEnvironment=${name}`),
+            '--',
+            process.execPath,
+            '-e',
+            "require('fs').writeFileSync(process.argv[1] + '/spawned', '')",
+            root,
+          ]);
+          expect(reportUnitName(root)).toMatch(/^screw-bugs-reports-[0-9a-f]{16}$/);
+        }),
+      ),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns the server itself from a login session, which may outlive a logout',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { pid, args, spawned } = yield* launchWith(
+            0,
+            {},
+            '0::/user.slice/user-1000.slice/session-4.scope\n',
+          );
+          expect(args).toBeUndefined();
+          expect(pid).toBeGreaterThan(0);
+          expect(spawned).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect('the launcher spawns the server with no working directory to check first', () =>
+    Effect.gen(function* () {
+      // The spawner checks a `cwd` on the filesystem before it spawns, which the MCP server's
+      // handover as it ends must not wait on; this one only keeps the commands it is given.
+      const commands: Array<ChildProcess.Command> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.die('not spawned'))),
+      );
+      yield* ReportServerLauncher.use((launcher) => launcher.launch('/runs')).pipe(
+        Effect.provide(
+          ReportServerLauncher.layer(process.execPath, ['main.js', '__serve-reports']).pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          ),
+        ),
+        Effect.exit,
+      );
+      expect(commands).toHaveLength(1);
+      const command = commands[0]!;
+      expect(command._tag).toBe('StandardCommand');
+      if (command._tag !== 'StandardCommand') return;
+      expect([command.command, ...command.args]).toEqual([
+        process.execPath,
+        'main.js',
+        '__serve-reports',
+        '/runs',
+      ]);
+      expect(command.options.cwd).toBeUndefined();
+      expect(command.options.detached).toBe(true);
+    }),
+  );
+
+  it.effect('tells a scope under the user manager from a login session', () =>
+    Effect.sync(() => {
+      expect(
+        underUserManager(
+          '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
+        ),
+      ).toBe(true);
+      expect(underUserManager('0::/user.slice/user-1000.slice/session-4.scope\n')).toBe(false);
+      expect(underUserManager('0::/\n')).toBe(false);
+    }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns the server itself when systemd-run fails or is missing',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          for (const exit of [1, 'missing'] as const) {
+            const { pid, spawned } = yield* launchWith(exit, {});
+            expect(pid).toBeGreaterThan(0);
+            expect(spawned).toBe(true);
+          }
+        }),
+      ),
   );
 
   /**
@@ -361,14 +539,19 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       readonly preferredPort: number;
       readonly windows?: boolean;
       readonly env?: Record<string, string>;
+      readonly wait?: Duration.Duration;
+      /** Instead of the real filesystem. */
+      readonly fileSystem?: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>;
     },
   ) =>
     Layer.buildWithScope(
       ReportServer.layer(projectRoot, {
         preferredPort: options.preferredPort,
         ...(options.windows === undefined ? {} : { windows: options.windows }),
+        ...(options.wait === undefined ? {} : { wait: options.wait }),
       }).pipe(
         Layer.provide(launcher),
+        Layer.provide(options.fileSystem ?? Layer.empty),
         Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: options.env ?? {} }))),
       ),
       scope,
@@ -432,6 +615,96 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         expect(page).toBe('<title>report</title>');
         yield* Scope.close(mcp, Exit.void);
         yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect(
+    'the MCP server that served the port itself hands it to a detached server as it ends',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { projectRoot, runs, report } = yield* project;
+          const port = yield* freePort;
+          const detached = yield* Scope.make();
+          // The first detached server never answers in time (a busy machine, say); the one started
+          // as the MCP server ends serves.
+          let starts = 0;
+          const launcher = fakeLauncher((root) =>
+            starts++ === 0
+              ? Effect.void
+              : serveDetached(root, { preferredPort: port }).pipe(
+                  Effect.forkIn(detached),
+                  Effect.asVoid,
+                ),
+          );
+          // The real filesystem, until the MCP server ends: then no call to it ends, so the
+          // handover must read no files.
+          let stalled = false;
+          const stalling = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(
+              FileSystem.FileSystem,
+              (fs) =>
+                Object.fromEntries(
+                  Object.entries(fs).map(([name, value]) => [
+                    name,
+                    typeof value === 'function'
+                      ? (...args: Array<unknown>) =>
+                          Effect.suspend(() =>
+                            stalled
+                              ? Effect.never
+                              : (value as (...a: Array<unknown>) => Effect.Effect<unknown>).apply(
+                                  fs,
+                                  args,
+                                ),
+                          )
+                      : value,
+                  ]),
+                ) as unknown as FileSystem.FileSystem,
+            ),
+          );
+          const mcp = yield* Scope.make();
+          const server = yield* mcpServer(projectRoot, launcher.layer, mcp, {
+            preferredPort: port,
+            wait: Duration.millis(300),
+            fileSystem: stalling,
+          });
+          const url = yield* server.urlOf(report);
+          expect(url).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+          expect(yield* server.detached!).toBe(false);
+          expect(launcher.launched).toEqual([runs]);
+          // The MCP server stops or restarts: it starts the detached server, which takes the port.
+          stalled = true;
+          yield* Scope.close(mcp, Exit.void).pipe(Effect.timeout('3 seconds'));
+          expect(launcher.launched).toEqual([runs, runs]);
+          let page: string | undefined;
+          for (let i = 0; i < 50 && page === undefined; i++) {
+            page = yield* fetchText(url!);
+            if (page === undefined) yield* Effect.sleep('20 millis');
+          }
+          expect(page).toBe('<title>report</title>');
+          expect(yield* answers(runs, port)).toBe(true);
+          yield* Scope.close(detached, Exit.void);
+        }),
+      ),
+  );
+
+  it.effect('the MCP server on the detached server starts nothing as it ends', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const detached = yield* Scope.make();
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(detached), Effect.asVoid),
+        );
+        const mcp = yield* Scope.make();
+        const server = yield* mcpServer(projectRoot, launcher.layer, mcp, { preferredPort: port });
+        expect(yield* server.urlOf(report)).toBeDefined();
+        yield* Scope.close(mcp, Exit.void);
+        expect(launcher.launched).toEqual([runs]);
+        yield* Scope.close(detached, Exit.void);
       }),
     ),
   );
