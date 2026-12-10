@@ -438,7 +438,8 @@ All code must:
   (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the page
   differently for a moment (a flicker), also in a browser at the device's scale; and, on every
   device, every frame painted while screw-bugs scrolls through the page before a full-page
-  screenshot (`revealPage`), which nobody else did; the video holds its last kept frame meanwhile.
+  screenshot (`revealPage`), which nobody else did, and while it takes that screenshot, which lays
+  the page out at its whole height for a moment; the video holds its last kept frame meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
   recorded. The screencast is started again whenever the tab loads a document (`domcontentloaded`
   and `load`, one restart after another), as Chrome's headless mode on macOS (158) may send no
@@ -464,7 +465,9 @@ All code must:
   toolbar's room its contents lack (1280×887), so once a frame is kept, later ones fit only up to
   its height and a pixel (`firstBound`): a full-page screenshot makes the screencast send a frame
   the size of the page, whose corner is the page's top, not the viewport, and its size keeps it
-  off the video, whenever it was painted. When every frame is left out for its size, `ready` fails
+  off the video, whenever it was painted. It can also send one of the viewport's size showing the
+  page's top, which only its paint time tells apart: so the full-page screenshot is held on every
+  device. When every frame is left out for its size, `ready` fails
   saying the size the browser sent and the size the video needs (`RecordingFailed`, whose
   `reason` tells that apart from no frames, an ffmpeg that could not start or encode, and a
   video that could not be written).

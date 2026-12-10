@@ -1472,10 +1472,11 @@ const pageOperations = (
   /** How the page is drawn, for placing a press in the video (see `framePoint`). */
   drawn: Drawn,
   /**
-   * What keeps frames off the video (`Recorder.hold`): `capture`, what a screenshot does to the
-   * page's rendering; `reveal`, the scrolling before a full-page one.
+   * What keeps frames off the video (`Recorder.hold`): `capture`, what a viewport screenshot does
+   * to the page's rendering; `fullPage`, what a full-page one does: the scrolling before it, and its
+   * capture, which lays the page out at its whole height.
    */
-  holds: { readonly capture: Recorder['hold']; readonly reveal: Recorder['hold'] },
+  holds: { readonly capture: Recorder['hold']; readonly fullPage: Recorder['hold'] },
   /** The session's scope, which work that outlasts a step (a reveal's hold) runs in. */
   scope: Scope.Scope,
 ): BrowserPage => {
@@ -2648,7 +2649,7 @@ const pageOperations = (
         if (fullPage) {
           const revealed = yield* Deferred.make<void, PageActionFailed>();
           yield* holds
-            .reveal(
+            .fullPage(
               attempt(() => page.evaluate(revealPage, REVEAL), firstLine).pipe(
                 Effect.exit,
                 Effect.flatMap((exit) => Deferred.done(revealed, exit)),
@@ -2772,7 +2773,10 @@ const pageOperations = (
         // page's own were (`seen`), or the page was zoomed meanwhile and the boxes cannot be placed.
         const scaleNow = seen === undefined ? undefined : yield* visualScaleNow;
         const visual = visualOf(seen, scaleNow, fullPage);
-        const bytes = yield* holds.capture(
+        // A full-page capture lays the page out at its whole height for a moment, and the
+        // screencast can send a frame of that at the viewport's size, showing the page's top
+        // whatever it was scrolled to: only when it was painted tells it apart.
+        const bytes = yield* (fullPage ? holds.fullPage : holds.capture)(
           attempt(
             () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
             (error) => `Could not take a screenshot: ${firstLine(error)}`,
@@ -3235,14 +3239,14 @@ export const newSession = (
         input,
         drawn,
         {
-          // Only a capture in device pixels disturbs the screencast, also in a browser rendering
-          // at that scale: one at 1x (a desktop's) sends the page as it is, and holding would only
-          // drop frames of what it does meanwhile.
+          // Of the viewport, only a capture in device pixels disturbs the screencast, also in a
+          // browser rendering at that scale: one at 1x (a desktop's) sends the page as it is, and
+          // holding would only drop frames of what it does meanwhile.
           capture:
             recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
           // The scrolling before a full-page screenshot is screw-bugs', never the page's or a
-          // user's: on every device.
-          reveal: recorder?.hold ?? ((effect) => effect),
+          // user's, and its capture shows the page laid out at its whole height: on every device.
+          fullPage: recorder?.hold ?? ((effect) => effect),
         },
         yield* Effect.scope,
       ),
