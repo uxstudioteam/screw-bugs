@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-hpNgee9QXCDeLlqIW4vV5sfq+zyI4igYCeHZzZM/LH0=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-je2RDsGqPyTSHuIMlxDH1/xiflDA+ey/w+fEMPeP8/k=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -479,7 +479,7 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 }
 /* Narrower, the card is in the column, under the title, folded to its address row until its
    button (or the row) opens it (`folded`: the script's, so without script it is open), its prompt
-   on one line until tapped. */
+   then in full. */
 @media (max-width: 1235px) {
   .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
   .sum-tog .icon { transition: transform .25s var(--ease-out); }
@@ -493,9 +493,6 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
   .sum-in { min-width: 0; min-height: 0; overflow-x: visible; overflow-y: clip; }
   .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s .25s; }
   .sum.still .sum-more, .sum.still .sum-tog .icon { transition: none; }
-  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
-  .sum-prompt[role="button"] { cursor: pointer; }
 }
 /* Only a real pointer hovers: a tap leaves no hover background behind. */
 @media (max-width: 1235px) and (hover: hover) and (pointer: fine) {
@@ -1411,13 +1408,8 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const sp=d.querySelector('.sum-prompt');let spCut=()=>{};
-  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
-    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
-    spCut=cut;cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
-    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
   const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
-  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f));if(!f)spCut()};
+  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f))};
     sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
     const row=sum.querySelector('.sum-top'),picked=()=>{const sl=getSelection();return !!sl&&!sl.isCollapsed&&sl.rangeCount>0&&sl.getRangeAt(0).intersectsNode(row)};
     row.addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&!picked()&&getComputedStyle(sumB).display!=='none')fold(!sum.classList.contains('folded'))})}

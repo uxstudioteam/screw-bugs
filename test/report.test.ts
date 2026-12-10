@@ -617,11 +617,10 @@ describe('HTML report', () => {
     );
     expect(card).toContain('fill="#36c5f0"');
     expect(card).toContain('<span>View on Slack</span>');
-    // Narrower, its prompt is on one line until tapped.
-    expect(triggered).toContain(
-      '.sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
-    );
-    expect(REPORT_SCRIPT).toContain("sp.setAttribute('role','button');sp.tabIndex=0;");
+    // Its prompt is always in full, also on a narrower window once the card is open: never cut to
+    // one line, nothing to tap.
+    expect(triggered).not.toMatch(/\.sum-prompt-text \{[^}]*(nowrap|ellipsis)/);
+    expect(REPORT_SCRIPT).not.toContain("d.querySelector('.sum-prompt')");
     // Narrower, it is folded to its address row by the script (open without it), with a button
     // that only the script shows; on a wide window the button never shows and it never folds.
     expect(card).toContain(

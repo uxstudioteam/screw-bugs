@@ -920,7 +920,8 @@ prompt the run was started with, and a link to where the request came from (the 
 Slack message, when the job gives its link). On a wide screen the card stands left of the column,
 staying in view as you scroll past the issues and tests, and stays there when you open the player
 (it steps aside only if it would overlap the open player);
-narrower, it sits under the title, its prompt on one line until you tap it. Then the issues,
+narrower, it sits under the title, folded to the tested address until you open it, and open it
+shows the whole prompt. Then the issues,
 numbered, most severe first: each fix with its evidence side by side (the screenshot that shows the
 bug on a red tile), each screenshot with its time on the video, the mark's note and its case. Each
 issue ends with a "Copy for agent" button, and "Copy all for agent" sits by the heading: they copy

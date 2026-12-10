@@ -602,6 +602,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           readonly more: boolean;
           readonly moreHeight: number;
           readonly address: boolean;
+          readonly promptLines: number;
+          readonly promptCut: boolean;
           readonly promptButton: boolean;
         }
         const state = `(() => {
@@ -613,7 +615,9 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             more: m.getBoundingClientRect().height > 1 && getComputedStyle(m).visibility === 'visible',
             moreHeight: Math.round(m.getBoundingClientRect().height),
             address: seen(document.querySelector('.sum-url')),
-            promptButton: document.querySelector('.sum-prompt').getAttribute('role') === 'button',
+            promptLines: Math.round(document.querySelector('.sum-prompt-text').getBoundingClientRect().height / 22),
+            promptCut: (() => { const t = document.querySelector('.sum-prompt-text'); return t.scrollWidth > t.clientWidth + 1 || getComputedStyle(t).textOverflow === 'ellipsis'; })(),
+            promptButton: document.querySelector('.sum-prompt').hasAttribute('role'),
           };
         })()`;
         const result = yield* Effect.tryPromise(async () => {
@@ -625,8 +629,8 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           await page.evaluate('document.fonts.ready.then(() => true)');
           const narrow = await page.evaluate<State>(state);
           await page.locator('.sum-tog').click();
-          // Opened, its prompt is measured again: cut to one line, so it can be tapped open.
-          const opened = await until<State>(page, state, (s) => s.more && s.promptButton);
+          // Opened, it shows the whole prompt, wrapped over its lines, with nothing to tap.
+          const opened = await until<State>(page, state, (s) => s.more);
           await page.waitForTimeout(400);
           const result0 = (await page.evaluate<State>(state)).moreHeight;
           // Folding animates the card's height: a moment after the tap it is on its way, then closed.
@@ -692,7 +696,14 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.folding.expanded).toBe('false');
         expect(result.folding.moreHeight).toBeGreaterThan(0);
         expect(result.folding.moreHeight).toBeLessThan(result.full);
-        expect(result.opened).toMatchObject({ button: true, expanded: 'true', more: true });
+        expect(result.opened).toMatchObject({
+          button: true,
+          expanded: 'true',
+          more: true,
+          promptCut: false,
+          promptButton: false,
+        });
+        expect(result.opened.promptLines).toBeGreaterThan(1);
         expect(result.folded).toMatchObject({ expanded: 'false', more: false });
         expect(result.byRow).toMatchObject({ expanded: 'true', more: true });
         expect(result.selecting).toMatchObject({ expanded: 'true', more: true });

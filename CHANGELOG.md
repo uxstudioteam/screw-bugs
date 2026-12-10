@@ -14,6 +14,11 @@ All notable changes to screw-bugs are listed here. The format follows
   its box overlaps the open player's, which the card, sticking only beside the title, Issues and
   Tests, never does in the current layout.
 
+### Changed
+
+- On a narrower window the report's run summary card, once opened, shows the whole prompt. It was
+  cut to one line until tapped, which hid most of it right after the reader asked to see the card.
+
 ## [0.1.17] - 2026-12-09
 
 ### Added

@@ -326,8 +326,8 @@ All code must:
   bar while the title, Issues and Tests scroll by, and hidden only while its box overlaps the
   open report player's, which its grid area keeps from happening)
   and under the title on a narrower one, folded to its address row until its button (or the row) opens
-  it, and folds it again, in one quick motion (the page's script; open in full without script; on a wide window never folded), its prompt on
-  one line until tapped; then Issues (every fix of the findings, most
+  it, and folds it again, in one quick motion (the page's script; open in full without script; on a wide window never folded), and open
+  it shows the prompt in full; then Issues (every fix of the findings, most
   severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
