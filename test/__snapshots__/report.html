@@ -625,7 +625,8 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .more-text { margin: 6px 0 0; color: var(--muted); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
    card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
-.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
+/* The column gap leaves 12 px between two red-tinted figures, which reach 12 px past their cells. */
+.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 36px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
 .ev { margin: 0; container-type: inline-size; }
 .ev .frame { width: 100%; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
 .ev.ev-red, .ev-grid .thumb.role-actual { margin: -12px; padding: 12px; border-radius: 11px; background: var(--fail-subtle); }
@@ -872,7 +873,7 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
-  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px; }
+  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px 28px; }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
   /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
   .t-list { border-radius: 12px; }
