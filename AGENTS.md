@@ -335,7 +335,7 @@ All code must:
   `agent-copy.ts`; a case's reason, there, in its card and in "What I didn't check", is said
   plainly from the step that decided it, `plainFailure`, naming elements as a person sees them,
   with the run's own reason folded under "More info"), then Tests (the counts per status, with how many the agent's
-  review decided, and one compact row per case with its times), then the report's player, then
+  review decided, and one compact row per case with its times and its issues), then the report's player, then
   three folds, each closed: "What I didn't check" (every blocked or not verified case with its
   reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details
   (also what was asked and where from, the device and browser, and whose is which: code's
@@ -343,7 +343,11 @@ All code must:
   report"); its play button, a Tests row, a case link, a timecode or a `#t=` link opens it in
   place, never as a popup: on a wide window the player on the left and every case's card beside it,
   in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
-  the player, the two together as tall as the view under the top bar. Its collapse button (and
+  the player, the two together as tall as the view under the top bar. Each case's card (and
+  its row in Tests) names every issue that concerns it, a fix that names the case or whose
+  evidence is on one of its screenshots, also for a case that passed its checks, by its number in
+  Issues and its title, linking there; the steps whose screenshots are that evidence carry its
+  number. Its collapse button (and
   Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
   has one, also floats at the bottom right, staying there while the page scrolls. Nothing that went wrong lives only in a case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved

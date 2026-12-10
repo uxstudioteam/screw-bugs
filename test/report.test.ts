@@ -1316,6 +1316,70 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     expect(unchecked).toMatch(/href="#case-later"\s*>Because “Never reached” did not finish/);
   });
 
+  it('names on each case the issues found in it, numbered and linked as Issues lists them', () => {
+    // Issues lists the high fix (the findings' second, `#issue-2`) first, as issue 1.
+    const taken = section('taken');
+    expect(taken).toMatch(
+      /<ul class="case-issues"[^>]*>\s*<li>\s*<a class="case-issue"\s+href="#issue-2"\s*><span class="ci-n">Issue 1<\/span\s*><span class="ci-t">Show an error for a taken email<\/span>/,
+    );
+    // A case that passed its checks says so too.
+    const signup = section('signup');
+    expect(signup).toMatch(
+      /<a class="case-issue"\s+href="#issue-1"\s*><span class="ci-n">Issue 2<\/span\s*><span class="ci-t">Polish the dashboard greeting<\/span>/,
+    );
+    expect(section('later')).not.toContain('case-issues');
+    // So does each case's row in Tests.
+    const tests = page.slice(page.indexOf('id="tests"'), page.indexOf('id="report-player"'));
+    expect(tests).toMatch(/data-case="taken"[^]*?<span class="t-issues"\s*>Issue 1<\/span\s*>/);
+    expect(tests).toMatch(/data-case="signup"[^]*?<span class="t-issues"\s*>Issue 2<\/span\s*>/);
+    expect(tests.match(/class="t-issues"/g)).toHaveLength(2);
+  });
+
+  it('names an issue on a case only its evidence shows, and on the step that showed it', () => {
+    const shown = renderHtmlReport(
+      reportBundleOf(job, recorded, {
+        findings: {
+          ...findings,
+          fixes: [
+            {
+              title: 'The form overflows the card',
+              severity: 'medium',
+              caseIds: ['signup'],
+              why: 'A long value stretches it.',
+              evidence: [{ shot: '02-01', target: { label: 'Email' }, mark: 'red' }],
+            },
+          ],
+        },
+        marks: {
+          '02-01': [
+            {
+              mark: 'red',
+              target: 'label "Email"',
+              box: { x: 128, y: 100, width: 256, height: 50 },
+              fixes: [0],
+            },
+          ],
+        },
+      }),
+    );
+    const card = (id: string) => {
+      const from = shown.indexOf(`id="case-${id}"`);
+      return shown.slice(from, shown.indexOf('</article>', from));
+    };
+    // Named by the fix, and shown by its evidence: both cases link it.
+    expect(card('signup')).toMatch(/class="case-issue"\s+href="#issue-1"/);
+    const taken = card('taken');
+    expect(taken).toMatch(/class="case-issue"\s+href="#issue-1"/);
+    // The step whose screenshot is the evidence (step 3) carries it, and no other step does.
+    expect(taken.match(/class="step-issue"/g)).toHaveLength(1);
+    expect(taken).toMatch(
+      /<span class="step-n">3<\/span>[^]*?<a class="step-issue"\s+href="#issue-1"\s*>Issue 1<\/a>[^]*?<\/li>/,
+    );
+    expect(taken.slice(0, taken.indexOf('<span class="step-n">3</span>'))).not.toContain(
+      'step-issue',
+    );
+  });
+
   it('says in words, instead of drawing it, when the element a step acted on is off the image', () => {
     const offImage = (shot: Record<string, unknown>) => {
       const cases = recorded.cases.map((c) =>
