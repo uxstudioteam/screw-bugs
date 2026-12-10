@@ -391,11 +391,17 @@ describe.skipIf(!found)('a window whose size counts room its contents lack', () 
         );
         const settledS = yield* Effect.scoped(
           Effect.gen(function* () {
-            const session = yield* newSession(
-              toolbarred(browser),
-              'desktop',
-              yield* recording(dir, file),
-            );
+            const video = yield* recording(dir, file);
+            // The window the recorder was told of: the simulated one, or nothing is tested.
+            let told: FrameSize | undefined;
+            const session = yield* newSession(toolbarred(browser), 'desktop', {
+              ...video,
+              record: (page, size, window) => {
+                told = window;
+                return video.record(page, size, window);
+              },
+            });
+            expect(told).toEqual(TOOLBAR);
             yield* session.page.goto(url);
             // Boundary: Playwright promises.
             const page = browser.contexts().at(-1)!.pages()[0]!;
