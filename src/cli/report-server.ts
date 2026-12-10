@@ -7,6 +7,7 @@ import {
   ByteSize,
   Config,
   Context,
+  DateTime,
   Duration,
   Effect,
   Exit,
@@ -31,6 +32,7 @@ import {
 } from 'effect/http';
 import { SecureRandom } from 'effect/crypto';
 import { hex, hmacSha256, sha256 } from '../report/index.js';
+import { ProcessId } from '../core/index.js';
 import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { makeShareRoutes, type ShareRoutes, ShareSource } from './share.js';
@@ -285,6 +287,36 @@ export const loadSecret = (realRoot: string, options: { readonly windows?: boole
     if (!(yield* fs.exists(file))) yield* create;
     return yield* read;
   }).pipe(Effect.catch(() => Effect.succeed(Option.none<Uint8Array>())));
+
+/** The report servers' log, beside the runs folder: when one starts and stops, and why. */
+export const LOG_FILE = 'report-server.log';
+
+/** How large the log grows before it is moved to `<LOG_FILE>.1` (replacing the one before). */
+export const LOG_LIMIT = 256 * 1024;
+
+/**
+ * Adds a line to the report servers' log of the runs folder `root` (`LOG_FILE`): the time, this
+ * process's ID when known, and `text`. Never fails, and never holds anything up for long: a log
+ * that cannot be written is skipped. A server killed outright (SIGKILL) writes nothing, so a
+ * start with no stop after it tells that.
+ */
+export const logServer = (root: string, text: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(path.dirname(root), LOG_FILE);
+    const size = yield* fs.stat(file).pipe(
+      Effect.map((info) => Number(info.size)),
+      Effect.catch(() => Effect.succeed(0)),
+    );
+    if (size > LOG_LIMIT) yield* fs.rename(file, `${file}.1`);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const pid = yield* ProcessId;
+    yield* fs.writeFileString(file, `${now}${pid === undefined ? '' : ` [${pid}]`} ${text}\n`, {
+      flag: 'a',
+      mode: 0o600,
+    });
+  }).pipe(Effect.timeoutOption(Duration.seconds(1)), Effect.ignore);
 
 /** The proof a server for `rootId` on `port` gives for `nonce`. */
 export const proofOf = (secret: Uint8Array, nonce: string, rootId: string, port: number) =>
@@ -736,37 +768,153 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
  */
 export const TAKEOVER_INTERVAL = Duration.seconds(2);
 
-/** Starts a detached report server for a runs folder; the process ID. */
+/** A detached report server just launched: how (for the log), and its process ID when known. */
+export interface Launched {
+  /** Such as `systemd unit screw-bugs-reports-1a2b3c4d` or `process 1234`. */
+  readonly description: string;
+  readonly pid?: number;
+}
+
+/** How long `systemd-run` may take to start the report server's unit before a plain spawn. */
+export const SYSTEMD_RUN_WAIT = Duration.seconds(1);
+
+/**
+ * Environment variables never handed to the report server's systemd unit: the ones systemd sets
+ * for the unit it runs (or that would tell the server it is one, when this process is a unit).
+ */
+const SYSTEMD_OWN_ENV = new Set([
+  'INVOCATION_ID',
+  'JOURNAL_STREAM',
+  'LISTEN_FDNAMES',
+  'LISTEN_FDS',
+  'LISTEN_PID',
+  'MAINPID',
+  'MANAGERPID',
+  'NOTIFY_SOCKET',
+  'SYSTEMD_EXEC_PID',
+  'WATCHDOG_PID',
+  'WATCHDOG_USEC',
+]);
+
+/** The names among `names` to pass to the unit (`--setenv=NAME`, which copies the value). */
+export const unitEnvNames = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
+  names.filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !SYSTEMD_OWN_ENV.has(name));
+
+/**
+ * The arguments of `systemd-run` that run `command` with `args` as a transient service of the
+ * user's service manager, named `unit`, in `root`, with the variables `env` (names; `systemd-run`
+ * copies their values from its own environment, so none is on a command line).
+ */
+export const systemdRunArgs = (options: {
+  readonly unit: string;
+  readonly root: string;
+  readonly env: ReadonlyArray<string>;
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}): ReadonlyArray<string> => [
+  '--user',
+  '--quiet',
+  '--collect',
+  // Arguments as they are: a `$` in a folder's name is not a variable (systemd 254 and later;
+  // an older systemd-run refuses the option, and the launcher then spawns the server).
+  '--expand-environment=no',
+  `--unit=${options.unit}`,
+  `--description=screw-bugs report server for ${options.root}`,
+  `--working-directory=${options.root}`,
+  ...unitEnvNames(options.env).map((name) => `--setenv=${name}`),
+  '--',
+  options.command,
+  ...options.args,
+  options.root,
+];
+
+/** Starts a detached report server for a runs folder. */
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
-  { readonly launch: (root: string) => Effect.Effect<number, unknown> }
+  { readonly launch: (root: string) => Effect.Effect<Launched, unknown> }
 >()('screw-bugs/ReportServerLauncher') {
   /**
-   * Runs `command` with `args`, then the runs folder, as a detached process with no stdio,
+   * Runs `command` with `args`, then the runs folder, so that it outlives this process.
+   *
+   * With `systemdRun` (Linux), first as a transient service of the user's systemd (`systemd-run
+   * --user`, given the names of this process's environment variables, `env`): its parent is then
+   * the service manager, not this process. A host that ends whatever its session started, after
+   * it ends, never sees it: T3 Code remembers every process under a Claude session, also once
+   * reparented to init, and kills those left when the session's CLI exits, which took the links
+   * an MCP server gave with them. When `systemd-run` is missing, fails or takes longer than
+   * `SYSTEMD_RUN_WAIT`, and without `systemdRun`, as a plain detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
    * unreferenced child alone when its scope closes.
    */
-  static readonly layer = (command: string, args: ReadonlyArray<string>) =>
+  static readonly layer = (
+    command: string,
+    args: ReadonlyArray<string>,
+    options: {
+      readonly systemdRun?: { readonly command: string; readonly env: ReadonlyArray<string> };
+    } = {},
+  ) =>
     Layer.effect(
       ReportServerLauncher,
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawn = (root: string) =>
+          spawner
+            .spawn(
+              ChildProcess.make(command, [...args, root], {
+                cwd: root,
+                detached: true,
+                stdin: 'ignore',
+                stdout: 'ignore',
+                stderr: 'ignore',
+              }),
+            )
+            .pipe(
+              Effect.flatMap((handle) =>
+                handle.unref.pipe(
+                  Effect.as({
+                    description: `process ${Number(handle.pid)}`,
+                    pid: Number(handle.pid),
+                  } satisfies Launched),
+                ),
+              ),
+              Effect.scoped,
+            );
+        const systemdRun = options.systemdRun;
+        const unit = (root: string) =>
+          Effect.gen(function* () {
+            if (systemdRun === undefined) return Option.none<Launched>();
+            const name = `screw-bugs-reports-${yield* randomHex(4)}`;
+            const code = yield* spawner
+              .exitCode(
+                ChildProcess.make(
+                  systemdRun.command,
+                  systemdRunArgs({ unit: name, root, env: systemdRun.env, command, args }),
+                  { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+                ),
+              )
+              .pipe(Effect.timeoutOption(SYSTEMD_RUN_WAIT));
+            return Option.isSome(code) && Number(code.value) === 0
+              ? Option.some<Launched>({ description: `systemd unit ${name}` })
+              : Option.none<Launched>();
+          }).pipe(Effect.catch(() => Effect.succeed(Option.none<Launched>())));
         return {
           launch: (root: string) =>
-            spawner
-              .spawn(
-                ChildProcess.make(command, [...args, root], {
-                  cwd: root,
-                  detached: true,
-                  stdin: 'ignore',
-                  stdout: 'ignore',
-                  stderr: 'ignore',
+            unit(root).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    systemdRun === undefined
+                      ? spawn(root)
+                      : spawn(root).pipe(
+                          Effect.map((launched) => ({
+                            ...launched,
+                            description: `${launched.description} (systemd-run could not start it)`,
+                          })),
+                        ),
                 }),
-              )
-              .pipe(
-                Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
-                Effect.scoped,
               ),
+            ),
         };
       }),
     );
@@ -809,14 +957,33 @@ export const detachedServer = (
     const base = `http://${urlHost(yield* reportHost)}:${port}`;
     const answers = servesSameRoot(port, folder.rootId, secret);
     if (!(yield* answers)) {
-      yield* launcher.launch(root);
+      const launched = yield* launcher.launch(root);
+      yield* logServer(
+        root,
+        `launched a report server for port ${port} (${launched.description}): none answered there`,
+      );
       while (!(yield* answers)) yield* Effect.sleep(LINK_POLL);
     }
     return { base, port, secret };
   }).pipe(
     Effect.timeoutOption(options.wait ?? LINK_WAIT),
+    // Logged in the background, so the wait stays within `LINK_WAIT` whatever the disk does.
+    Effect.tap((found) =>
+      Option.isNone(found)
+        ? Effect.forkDetach(
+            logServer(
+              root,
+              `no report server answered within ${Duration.format(options.wait ?? LINK_WAIT)}`,
+            ),
+          )
+        : Effect.void,
+    ),
     Effect.map(Option.getOrUndefined),
-    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.catch(() =>
+      Effect.forkDetach(logServer(root, 'could not find or launch a report server')).pipe(
+        Effect.as(undefined),
+      ),
+    ),
   );
 
 /**
@@ -824,7 +991,10 @@ export const detachedServer = (
  * production), they are on the project's detached report server, the one CLI commands use (see
  * `detachedServer`): found on the stable port or started there on first need, it outlives this
  * process, so the links given keep working after the MCP server stops or restarts, until the
- * server's idle time runs out (`IDLE_TIMEOUT`). While this process runs it checks the port every
+ * server's idle time runs out (`IDLE_TIMEOUT`); on Linux it is a systemd user unit, so a host that
+ * ends what a session started does not end it (see `ReportServerLauncher`). An MCP server calls
+ * `restore` as it starts, so the links an earlier one gave work again without waiting for a call
+ * that gives a link. While this process runs it checks the port every
  * `TAKEOVER_INTERVAL` (by trying to bind it, sending no request) and starts the detached server
  * again when nothing holds it (the server it reused belonged to a process that ended, or stopped
  * idling), so it lives at least as long as this process. Where there can be no detached server
@@ -853,6 +1023,11 @@ export class ReportServer extends Context.Service<
      * them back once it stopped), not this process's own; missing means they are.
      */
     readonly detached?: Effect.Effect<boolean>;
+    /**
+     * Brings the project's earlier links back (see the layer's `restore`); for an MCP server's
+     * start. Missing means there is nothing to restore.
+     */
+    readonly restore?: Effect.Effect<void>;
   }
 >()('screw-bugs/ReportServer') {
   static readonly layer = (
@@ -935,6 +1110,8 @@ export class ReportServer extends Context.Service<
         let watching = false;
         /** Whether the last URL given is the detached server's. */
         let onDetached = false;
+        /** This process's own servers already in the log. */
+        const logged = new Set<string>();
 
         /**
          * Starts the detached server again whenever its port is free, so the links given keep
@@ -949,7 +1126,15 @@ export class ReportServer extends Context.Service<
                 Effect.as(true),
                 Effect.catch(() => Effect.succeed(false)),
               );
-              if (free && preferred === undefined) yield* start.launch(root).pipe(Effect.ignore);
+              if (free && preferred === undefined) {
+                const launched = yield* start.launch(root).pipe(Effect.option);
+                yield* logServer(
+                  root,
+                  Option.isSome(launched)
+                    ? `launched a report server for port ${port} (${launched.value.description}): the port was free`
+                    : `could not launch a report server for port ${port}`,
+                );
+              }
             }
           }).pipe(Effect.provide(services), Effect.forkIn(scope));
 
@@ -986,10 +1171,49 @@ export class ReportServer extends Context.Service<
           if (Option.isSome(served) && served.value.on === 'preferred') {
             preferred = served.value.base;
           } else yield* Scope.close(attempt, Exit.void);
+          if (
+            Option.isSome(served) &&
+            served.value.on !== 'reused' &&
+            !logged.has(served.value.base)
+          ) {
+            logged.add(served.value.base);
+            yield* logServer(
+              root,
+              `serving links in this process at ${served.value.base}; they end with it`,
+            );
+          }
           return Option.map(served, (s) => s.base);
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
+        /**
+         * At an MCP server's start, in the background: when the project's report server has
+         * given links before (its secret is there), finds it or starts it again and watches its
+         * port, so links given before this process (by an MCP server that ended, with whatever
+         * its host ended with it) work again without waiting for a call that gives a link.
+         */
+        const restore = Effect.gen(function* () {
+          if (Option.isNone(launcher) || (yield* isCi) || !(yield* fs.exists(root))) return;
+          const secretFile = path.join(path.dirname(yield* fs.realPath(root)), SECRET_FILE);
+          if (!(yield* fs.exists(secretFile))) return;
+          const folder = yield* folderOf(root, options);
+          if (Option.isNone(folder.secret)) return;
+          yield* detachedServer(root, launcher.value, options);
+          // Watched also when that start failed (the watch starts it again once it can).
+          if (watching || preferred !== undefined) return;
+          watching = true;
+          yield* watch(
+            launcher.value,
+            options.preferredPort ?? stablePortOf(folder.rootId),
+            folder.secret.value,
+          );
+        }).pipe(
+          Semaphore.withPermit(lock),
+          Effect.provide(services),
+          Effect.catch(() => Effect.void),
+        );
+
         return {
+          restore,
           detached: Effect.sync(() => onDetached),
           urlOf: (file: string) =>
             base.pipe(

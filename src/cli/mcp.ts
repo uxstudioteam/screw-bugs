@@ -746,6 +746,12 @@ export const serveMcp = Effect.gen(function* () {
   if (Option.isSome(updateCheck) && updateCheck.value.active) {
     yield* Effect.forkChild(updateCheck.value.serverLoop);
   }
+  // In the background: the links earlier MCP servers of this project gave work again at once,
+  // also when the host ended their report server with them (see `ReportServer`'s `restore`).
+  const reportServer = yield* Effect.serviceOption(ReportServer);
+  if (Option.isSome(reportServer) && reportServer.value.restore !== undefined) {
+    yield* Effect.forkChild(reportServer.value.restore);
+  }
   // Boundary: the SDK's connect and close are promises; this waits for the client to hang up,
   // and closes the server when interrupted (Ctrl+C, SIGTERM).
   yield* Effect.callback<void>((resume) => {

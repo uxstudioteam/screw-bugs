@@ -5,6 +5,7 @@ import {
   fileUrl,
   folderOf,
   listen,
+  logServer,
   ReportServerLauncher,
   stablePortOf,
 } from './report-server.js';
@@ -76,10 +77,31 @@ export const serveDetached = (
     const bound = yield* listen(root, port, folder.secret.value, { onRequest: timer.touch }).pipe(
       Effect.option,
     );
-    if (Option.isNone(bound)) return false;
-    yield* options.stop === undefined
-      ? timer.idle
-      : Effect.raceFirst(timer.idle, options.stop.pipe(Effect.andThen(Effect.sleep(STOP_GRACE))));
+    if (Option.isNone(bound)) {
+      yield* logServer(root, `report server not started: port ${port} is taken`);
+      return false;
+    }
+    yield* logServer(root, `report server started at ${bound.value}`);
+    const idle = timer.idle.pipe(Effect.as(`idle for ${Duration.format(IDLE_TIMEOUT)}`));
+    const why = yield* (
+      options.stop === undefined
+        ? idle
+        : Effect.raceFirst(
+            idle,
+            options.stop.pipe(
+              Effect.andThen(Effect.sleep(STOP_GRACE)),
+              Effect.as('it can no longer share runs (screw-bugs changed on disk)'),
+            ),
+          )
+    ).pipe(
+      Effect.onInterrupt(() =>
+        logServer(
+          root,
+          `report server at ${bound.value} stopped: interrupted (a signal such as SIGTERM)`,
+        ),
+      ),
+    );
+    yield* logServer(root, `report server at ${bound.value} stopped: ${why}`);
     return true;
   }).pipe(
     Effect.scoped,

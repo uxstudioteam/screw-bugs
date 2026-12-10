@@ -96,6 +96,16 @@ All notable changes to screw-bugs are listed here. The format follows
   instead of 168 MB (154 MB once a share loaded the engine). Together with the two changes above, a
   server that used 225 MB now uses 101 MB.
 
+### Fixed
+
+- Report, walkthrough and live page links no longer stop answering when the coding agent's session
+  restarts. T3 Code kills every process it saw under a Claude session once that session's CLI
+  exits, the detached report server included, so the links an MCP server gave died minutes later.
+  On Linux the report server now starts as a transient unit of the user's systemd (`systemd-run
+  --user`), which no session owns; without it, as before. And an MCP server, as it starts, brings
+  back the project's report server when it has given links before, without waiting for a call.
+  The report servers write `.screw-bugs/report-server.log`: when each starts and stops, and why.
+
 ## [0.1.14] - 2026-12-02
 
 ### Added

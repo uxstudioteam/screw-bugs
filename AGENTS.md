@@ -21,7 +21,8 @@ All code must:
   (`FileSystem` has none), zlib's `inflateSync` for the PNG frames of `stillVideo`
   (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
-  and `process.execPath` for the detached report server in `src/cli/app.ts` and for
+  and `process.execPath`, `process.platform` and the names in `process.env` for the detached
+  report server in `src/cli/app.ts` and for
   Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
   server (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`;
   `NodeHttpServer` serves a Node server). Functions that run inside the page under test
@@ -133,7 +134,17 @@ All code must:
   most `LINK_WAIT`. While the MCP server runs it checks that port every `TAKEOVER_INTERVAL` by
   binding it for a moment (no request, so it never keeps the server from idling) and starts the
   detached server again when the port is free, so the server lives at least as long as any of the
-  project's MCP servers that gave links to it. Only where there is no detached server (in CI, on
+  project's MCP servers that gave links to it. On Linux the detached server starts as a transient
+  unit of the user's systemd (`systemd-run --user`, with the starting process's environment, by
+  variable name), so it is no process's child: hosts that end whatever a session started once it
+  ends (T3 Code kills every process it saw under a Claude session, also after it is reparented)
+  never reach it. When `systemd-run` is missing or fails it is a plain detached process as
+  elsewhere. An MCP server whose project has a report server secret (links were given before)
+  finds or starts the detached server as it starts, in the background, and watches its port, so
+  links an earlier MCP server gave work again without a call. The report servers log to
+  `.screw-bugs/report-server.log` (moved to `.log.1` past 256 KiB): each start and launch and why,
+  each stop and why (idle, can no longer share, a signal; a server killed outright writes none),
+  and an MCP server or command serving links in its own process. Only where there is no detached server (in CI, on
   Windows), or none answers in time, or something else holds the stable port, does the MCP server
   serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
   file like the others). It binds
@@ -518,7 +529,8 @@ All code must:
   the one already on the project's stable port when it passes the identity check (an MCP server's
   or an earlier command's); otherwise the command starts one as a detached process (the hidden
   command `screw-bugs __serve-reports <runs folder>`, spawned through `ChildProcessSpawner`,
-  detached, no stdio, unreferenced; `src/cli/report-links.ts`), with the same `listen` code, port,
+  detached, no stdio, unreferenced, on Linux as a `systemd-run --user` unit when it can (see the
+  MCP contract); `src/cli/report-links.ts`), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
   MCP servers use the same server and start it again while they run (see the MCP contract). The
