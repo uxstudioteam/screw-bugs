@@ -6,6 +6,15 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A run's video no longer shows, for a moment, the top of a page a full-page screenshot was taken
+  of while it was scrolled down, on a desktop. The screenshot lays the page out at its whole
+  height, and Chrome can send a frame of that at the viewport's size, which no size check can
+  tell apart, from a window larger than the viewport (as macOS's, which counts its toolbar's
+  room). The full-page screenshot is now kept off the video on every device, as the scrolling
+  before it already was, not only on a phone.
+
 ## [0.1.18] - 2026-12-10
 
 ### Fixed

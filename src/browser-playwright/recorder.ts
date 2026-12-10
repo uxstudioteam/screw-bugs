@@ -19,7 +19,8 @@ import type { Page } from 'playwright-core';
  *   and darker, then pale again, a flicker at every step. Such a frame is painted during the
  *   capture and often only arrives after it, so frames are judged by when they were painted.
  *   The scrolling through the page before a full-page screenshot is held the same way, on every
- *   device: screw-bugs scrolls there, never the page or a person.
+ *   device: screw-bugs scrolls there, never the page or a person; and so is the full-page
+ *   screenshot itself, which lays the page out at its whole height for a moment.
  *
  * The video then holds the last frame it kept, as for any frame the browser does not send.
  */
@@ -131,7 +132,9 @@ export const fits = (frame: FrameSize, video: FrameSize, window?: FrameSize): bo
  * can count room its contents do not have (macOS keeps a toolbar's: 1280×887 for 1280×800 of
  * contents), and a full-page screenshot makes the screencast send one frame the size of the page,
  * whose top left corner is the page's, not the viewport's: within the window's size, the video
- * would show it cropped, and keep showing it until the page paints again. The first kept frame is
+ * would show it cropped, and keep showing it until the page paints again. (It may also send one of
+ * the viewport's size showing the page's top, which its size cannot tell apart: the session holds
+ * a full-page screenshot, `Recorder.hold`, on every device for that.) The first kept frame is
  * as tall as the window's contents: the session waits for it (`Recorder.ready`) before any step,
  * and frames from before the window was fit are shorter than the video, never kept. Its width is
  * not bounded the same way: a phone's frames in a window wider than it (Chrome 158 on macOS) are
