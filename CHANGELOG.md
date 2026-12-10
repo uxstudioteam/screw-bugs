@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-10
+
 ### Fixed
 
 - On a wide window the report's run summary card no longer disappears when the report player is
@@ -676,7 +678,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.17...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.18...HEAD
+[0.1.18]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...v0.1.15
