@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-je2RDsGqPyTSHuIMlxDH1/xiflDA+ey/w+fEMPeP8/k=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-llXJ1K7z28T+qkB1o47MvP/7ndt3C7kUkV7u/EmJcFE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -358,6 +358,7 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 .frame > img, .frame > .unloaded { grid-area: 1 / 1; }
 .frame > img { color: transparent; }
+.js .frame > .unloaded[aria-hidden="true"] { display: none; }
 .frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 10px 12px; font: var(--t-small); text-align: center; color: var(--muted); overflow-wrap: anywhere; }
 .unloaded code { font: var(--t-mono); }
 .broken .frame > img, .broken .mk { display: none; }
@@ -1347,6 +1348,7 @@ const player=(p,o)=>{
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
 const scan=()=>d.querySelectorAll('figure img,.stack img').forEach(i=>{if(i.complete&&i.naturalWidth===0)badImg(i)});
 d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,.stack img'))badImg(t)},true);
+r.classList.add('js');
 addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();

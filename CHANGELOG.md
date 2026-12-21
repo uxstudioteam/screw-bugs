@@ -8,6 +8,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Fixed
 
+- Cropped screenshots in reports now load on iPhone Safari. The report keeps loading screenshots
+  lazily and waits for an error before saying a screenshot didn't load.
 - A run's video no longer shows, for a moment, the top of a page a full-page screenshot was taken
   of while it was scrolled down, on a desktop. The screenshot lays the page out at its whole
   height, and Chrome can send a frame of that at the viewport's size, which no size check can
