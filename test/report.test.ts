@@ -1298,6 +1298,12 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     );
     // Both shots' frames are cut to the image's own shape, so they line up.
     expect(issue).toMatch(/class="frame zoom"[^>]*style="aspect-ratio:\d+ \/ \d+"/);
+    // The lazy images need their original dimensions before WebKit can see them in the crop.
+    const previews =
+      issue.slice(0, issue.indexOf('<template class="shots"')).match(/<img\b[^>]+>/g) ?? [];
+    expect(previews).toHaveLength(2);
+    expect(previews[0]).toMatch(/loading="lazy"\s+width="1280" height="1000"/);
+    expect(previews[1]).toMatch(/loading="lazy"\s+width="1280" height="2000"/);
     // The case's other highlight on that shot is drawn too: every mark on it, numbered.
     expect(issue).toMatch(/class="mk mk-red"[^>]*>\s*<span[^>]*>1<\/span/);
     // A region: its part marked, with the whole element dashed around it.

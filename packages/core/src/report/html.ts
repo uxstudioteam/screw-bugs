@@ -154,6 +154,7 @@ export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
 const scan=()=>d.querySelectorAll('figure img,.stack img').forEach(i=>{if(i.complete&&i.naturalWidth===0)badImg(i)});
 d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,.stack img'))badImg(t)},true);
+r.classList.add('js');
 addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();

@@ -266,6 +266,7 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 .frame > img, .frame > .unloaded { grid-area: 1 / 1; }
 .frame > img { color: transparent; }
+.js .frame > .unloaded[aria-hidden="true"] { display: none; }
 .frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 10px 12px; font: var(--t-small); text-align: center; color: var(--muted); overflow-wrap: anywhere; }
 .unloaded code { font: var(--t-mono); }
 .broken .frame > img, .broken .mk { display: none; }
