@@ -113,7 +113,7 @@ export const fakeCloud = (
     | 'hold-claim'
     | 'unknown-ticket'
     | 'used-ticket' = 'ok',
-  options: { readonly putMillis?: number } = {},
+  options: { readonly putMillis?: number; readonly interval?: number } = {},
 ) =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
@@ -139,7 +139,7 @@ export const fakeCloud = (
               id: REQUEST,
               code: 'K7QM-4MDX',
               confirmUrl: `${origin}/share/new?request=${REQUEST}`,
-              interval: 1,
+              interval: options.interval ?? 1,
               expiresAt: '2026-11-18T00:00:00.000Z',
             },
             { status: 201 },

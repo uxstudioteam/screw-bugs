@@ -276,9 +276,13 @@ export const shareByPairing = (input: {
       'share_not_approved',
       'The share was not approved on Screw Bugs Cloud in time; run the command again to share it.',
     );
+    const timeLeft = Clock.currentTimeMillis.pipe(
+      Effect.map((now) => SHARE_WAIT_MS - (now - started)),
+    );
     while (true) {
-      yield* Effect.sleep(interval);
-      const left = SHARE_WAIT_MS - ((yield* Clock.currentTimeMillis) - started);
+      // Never sleeps past the deadline.
+      yield* Effect.sleep(Duration.min(interval, Duration.millis(Math.max(0, yield* timeLeft))));
+      const left = yield* timeLeft;
       if (left <= 0) return yield* late;
       // A claim still waiting for its answer at the deadline ends the wait too: no ticket is taken
       // after it.

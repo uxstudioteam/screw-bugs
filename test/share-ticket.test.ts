@@ -265,6 +265,31 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))(
         }),
     );
 
+    it.effect('without a ticket, never sleeps past the deadline between claims', () =>
+      Effect.gen(function* () {
+        // Claims 10 seconds apart.
+        const cloud = yield* fakeCloud('ok', { interval: 10 });
+        const { root } = yield* project;
+        const { fiber } = yield* pairOn(root, cloud.origin);
+        while (cloud.pairing.claims.length === 0) yield* tick;
+        // The next claim, still pending, 5 seconds before the deadline (10 s after the first).
+        yield* TestClock.adjust(SHARE_WAIT_MS - 15_000);
+        while (cloud.pairing.claims.length < 2)
+          yield* TestClock.withLive(Effect.sleep('10 millis'));
+        yield* TestClock.withLive(Effect.sleep('50 millis'));
+        // The wait after it ends at the deadline, not a whole interval later.
+        yield* TestClock.adjust('5 seconds');
+        yield* TestClock.withLive(Effect.sleep('50 millis'));
+        const ended = yield* Fiber.await(fiber).pipe(
+          Effect.timeoutOption('1 second'),
+          TestClock.withLive,
+        );
+        expect(ended._tag).toBe('Some');
+        const failure = yield* Effect.flip(Fiber.join(fiber));
+        expect(failure).toMatchObject({ code: ExitCode.ShareFailed, reason: 'share_not_approved' });
+      }),
+    );
+
     it.effect('without a ticket, asks Cloud nothing for a run that has not ended', () =>
       Effect.gen(function* () {
         const cloud = yield* fakeCloud();
