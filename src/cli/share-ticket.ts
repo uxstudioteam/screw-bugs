@@ -1,17 +1,50 @@
-import { Context, DateTime, Effect, FileSystem, Option, Path, Schema } from 'effect';
-import { type CompletedShare, JobId, type ReportBundle } from '../schema/index.js';
+import {
+  Clock,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Schema,
+} from 'effect';
+import {
+  type CompletedShare,
+  JobId,
+  type ReportBundle,
+  type ShareRequestCreated,
+} from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
-import { type ShareFailed, ShareSource, uploadShare } from './share.js';
+import {
+  claimInterval,
+  claimShare,
+  pairingSecret,
+  requestShare,
+  SHARE_WAIT_MS,
+  type ShareFailed,
+  ShareSource,
+  uploadShare,
+} from './share.js';
 
 /*
- * `screw-bugs share <run> --ticket <ticket>`: shares a run on screw-bugs Cloud with an upload
- * ticket a coding agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's
- * `docs/upload-protocol.md`, section 1c). The person allowed that agent on Cloud's consent screen,
- * and Cloud checked their limits when it gave the ticket. Everything after the ticket is the Share
- * button's own upload (`uploadShare`): the same scrubbed bundle (`scrubBundle`), the same files
- * (`shareFiles`, each checked to be the very file inside the run folder), the same requests. Only
- * the screenshots stay PNG, as there is no browser page here to encode them as WebP.
+ * `screw-bugs share <run> [--ticket <ticket>]`: shares a run on screw-bugs Cloud.
+ *
+ * With `--ticket`, an upload ticket a coding agent got from Cloud's MCP tool `create_upload_ticket`
+ * (Cloud's `docs/upload-protocol.md`, section 1c). The person allowed that agent on Cloud's consent
+ * screen, and Cloud checked their limits when it gave the ticket.
+ *
+ * Without one, the Share button's pairing hand-off (see `ShareRequestCreated`), much as `stripe
+ * login`: the command asks Cloud for a share request with the challenge of a secret it keeps,
+ * prints the pairing code and the link to Cloud's confirm page, which shows the same code for the
+ * person to compare before they approve, and claims the request with the secret every `interval`
+ * seconds until Cloud gives the ticket.
+ *
+ * Everything after the ticket is the Share button's own upload (`uploadShare`): the same scrubbed
+ * bundle (`scrubBundle`), the same files (`shareFiles`, each checked to be the very file inside the
+ * run folder), the same requests. Only the screenshots stay PNG, as there is no browser page here
+ * to encode them as WebP.
  */
 
 /** Where the run folder's project is, for `share`, and how to read a run of any project. */
@@ -98,8 +131,15 @@ export const locateRun = (given: string, projectRoot: string) =>
 const NEW_TICKET =
   "get a new one with Screw Bugs Cloud's create_upload_ticket and run the command again";
 
-/** A share that failed, as the CLI's one-sentence failure (exit `ShareFailed`). */
-export const shareFailure = (error: ShareFailed, cloud: string): Failure => {
+/**
+ * A share that failed, as the CLI's one-sentence failure (exit `ShareFailed`). `ticket` says where
+ * the ticket came from: `given` with `--ticket`, `claimed` from the pairing hand-off.
+ */
+export const shareFailure = (
+  error: ShareFailed,
+  cloud: string,
+  ticket: 'given' | 'claimed' = 'given',
+): Failure => {
   const fail = (reason: string, message: string) =>
     new Failure({
       code: ExitCode.ShareFailed,
@@ -110,6 +150,11 @@ export const shareFailure = (error: ShareFailed, cloud: string): Failure => {
         ...(error.code === undefined ? {} : { cloudError: error.code }),
       },
     });
+  if (ticket === 'claimed' && (error.code === 'ticket_used' || error.status === 401))
+    return fail(
+      'ticket_rejected',
+      `Screw Bugs Cloud at ${cloud} did not take the upload ticket it gave; run the command again.`,
+    );
   if (error.code === 'ticket_used')
     return fail('ticket_used', `This upload ticket was already used for a share; ${NEW_TICKET}.`);
   // Cloud answers 401 for a ticket it does not know: expired, done (a completed share ends it),
@@ -124,17 +169,10 @@ export const shareFailure = (error: ShareFailed, cloud: string): Failure => {
   return fail('share_failed', error.message);
 };
 
-/**
- * Shares the run at `location` on the Cloud at `cloud` with `ticket`, as the Share button does
- * (`uploadShare`), once the run has ended; Cloud's completion.
- */
-export const shareWithTicket = (input: {
-  readonly location: RunLocation;
-  readonly ticket: string;
-  readonly cloud: string;
-}) =>
+/** The report bundle of the run at `location`, once it has ended. */
+const endedBundle = (location: RunLocation) =>
   Effect.gen(function* () {
-    const { projectRoot, runs, jobId } = input.location;
+    const { projectRoot, runs, jobId } = location;
     const bundle = yield* (yield* ProjectShares).bundle(projectRoot, jobId).pipe(
       Effect.mapError(
         () =>
@@ -151,17 +189,102 @@ export const shareWithTicket = (input: {
         reason: 'run_not_ended',
         message: `Run ${jobId} has not ended yet; share it once it has.`,
       });
-    return yield* uploadShare({
-      root: runs,
-      jobId,
-      ticket: input.ticket,
-      cloud: input.cloud,
-      progress: () => Effect.void,
-    }).pipe(
-      // The bundle read above: the one checked to have ended is the one shared.
-      Effect.provideService(ShareSource, { bundle: () => Effect.succeed(bundle) }),
-      Effect.catchTag('ShareFailed', (error) => Effect.fail(shareFailure(error, input.cloud))),
+    return bundle;
+  });
+
+/** Uploads `bundle`, the run at `location`, with `ticket`, as the Share button does. */
+const upload = (input: {
+  readonly location: RunLocation;
+  readonly bundle: ReportBundle;
+  readonly ticket: string;
+  readonly cloud: string;
+  readonly from: 'given' | 'claimed';
+}) =>
+  uploadShare({
+    root: input.location.runs,
+    jobId: input.location.jobId,
+    ticket: input.ticket,
+    cloud: input.cloud,
+    progress: () => Effect.void,
+  }).pipe(
+    // The bundle read before: the one checked to have ended is the one shared.
+    Effect.provideService(ShareSource, { bundle: () => Effect.succeed(input.bundle) }),
+    Effect.catchTag('ShareFailed', (error) =>
+      Effect.fail(shareFailure(error, input.cloud, input.from)),
+    ),
+  );
+
+/**
+ * Shares the run at `location` on the Cloud at `cloud` with `ticket`, as the Share button does
+ * (`uploadShare`), once the run has ended; Cloud's completion.
+ */
+export const shareWithTicket = (input: {
+  readonly location: RunLocation;
+  readonly ticket: string;
+  readonly cloud: string;
+}) =>
+  Effect.gen(function* () {
+    const bundle = yield* endedBundle(input.location);
+    return yield* upload({ ...input, bundle, from: 'given' });
+  });
+
+/**
+ * Shares the run at `location` on the Cloud at `cloud` through the pairing hand-off, once the run
+ * has ended: asks Cloud for a share request, gives it to `announce` (to print its code and confirm
+ * link), claims it every `interval` seconds until the person approved it on Cloud (an unreachable
+ * Cloud, a 5xx or a slow answer is tried again; Cloud's refusal, such as an expired or cancelled
+ * request, ends it), for at most `SHARE_WAIT_MS`, then tells `approved` and uploads as the Share
+ * button does; Cloud's completion.
+ */
+export const shareByPairing = (input: {
+  readonly location: RunLocation;
+  readonly cloud: string;
+  readonly announce: (request: ShareRequestCreated) => Effect.Effect<void>;
+  readonly approved: Effect.Effect<void>;
+}) =>
+  Effect.gen(function* () {
+    const { cloud } = input;
+    const bundle = yield* endedBundle(input.location);
+    const refused = (reason: string, message: string, error?: ShareFailed) =>
+      new Failure({
+        code: ExitCode.ShareFailed,
+        reason,
+        message,
+        details: {
+          ...(error?.status === undefined ? {} : { status: error.status }),
+          ...(error?.code === undefined ? {} : { cloudError: error.code }),
+        },
+      });
+    const secret = yield* pairingSecret;
+    const request = yield* requestShare(
+      cloud,
+      secret,
+      `Screw Bugs Cloud at ${cloud} cannot take a share from the command line without a ticket yet; share from the report's Share button instead.`,
+    ).pipe(
+      Effect.mapError((error) =>
+        refused(
+          error.status === undefined ? 'share_failed' : 'cloud_refused',
+          error.message,
+          error,
+        ),
+      ),
     );
+    yield* input.announce(request);
+    const started = yield* Clock.currentTimeMillis;
+    const interval = Duration.seconds(claimInterval(request));
+    while (true) {
+      yield* Effect.sleep(interval);
+      if ((yield* Clock.currentTimeMillis) - started >= SHARE_WAIT_MS)
+        return yield* refused(
+          'share_not_approved',
+          'The share was not approved on Screw Bugs Cloud in time; run the command again to share it.',
+        );
+      const outcome = yield* claimShare(cloud, request, secret);
+      if (outcome._tag === 'pending') continue;
+      if (outcome._tag === 'refused') return yield* refused('share_not_approved', outcome.message);
+      yield* input.approved;
+      return yield* upload({ ...input, bundle, ticket: outcome.ticket, from: 'claimed' });
+    }
   });
 
 /** The sentence before the link: how long it lasts. */

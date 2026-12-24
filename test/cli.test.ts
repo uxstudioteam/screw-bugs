@@ -36,6 +36,7 @@ import {
   ledger as shareLedger,
   PNG,
   TICKET,
+  tick,
   VIDEO,
 } from './share-fixture.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
@@ -482,8 +483,35 @@ layer(NodeServices.layer)('cli', (it) => {
         expect(result.code).toBe(ExitCode.Usage);
         expect(JSON.parse(result.printed).error.reason).toBe(reason);
       }
-      expect(yield* share([dir, '--api', unused.origin])).toMatchObject({ code: ExitCode.Usage });
+      // Without a ticket it needs a person, so never in CI.
+      const inCi = yield* share([dir, '--api', unused.origin, '--json'], { CI: 'true' });
+      expect(inCi.code).toBe(ExitCode.Usage);
+      expect(JSON.parse(inCi.printed).error.reason).toBe('share_in_ci');
       expect(unused.received).toEqual([]);
+      expect(unused.pairing.challenge).toBe('');
+
+      // Without a ticket: the pairing code and Cloud's confirm link (on stderr with --json, so
+      // stdout stays JSON), then the share once the person confirmed there.
+      const paired = yield* fakeCloud();
+      const waiting = yield* share([dir, '--api', paired.origin, '--json']).pipe(Effect.forkChild);
+      while (paired.pairing.claims.length === 0) yield* tick;
+      expect(paired.received).toEqual([]);
+      paired.pairing.approved = true;
+      while (paired.received.length === 0) yield* tick;
+      const confirmed = yield* Fiber.join(waiting);
+      expect(confirmed.code).toBe(ExitCode.Ok);
+      expect(JSON.parse(confirmed.printed)).toMatchObject({
+        ok: true,
+        url: 'https://reports.screwbugs.dev/abc/',
+      });
+      expect(confirmed.errors).toBe(
+        [
+          `To share run ${shareJob.jobId} on Screw Bugs Cloud, open this link, check that it shows the code K7QM-4MDX and confirm there. Waiting for that (Ctrl+C stops).`,
+          `${paired.origin}/share/new?request=${'R'.repeat(43)}`,
+          'Confirmed on Screw Bugs Cloud; uploading the run.',
+        ].join('\n'),
+      );
+      expect(paired.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
     }),
   );
 

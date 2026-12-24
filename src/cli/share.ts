@@ -380,6 +380,118 @@ const answer = <S extends Schema.Constraint & { readonly DecodingServices: never
       )
     : refusal(response);
 
+/*
+ * The pairing hand-off's steps (see `ShareRequestCreated`), shared by the report server's Share
+ * button and `screw-bugs share` without a ticket: a secret, a share request made with its
+ * challenge, and claims of that request with the secret.
+ */
+
+/** A new secret for a share request: 32 random bytes, as base64url. */
+export const pairingSecret = SecureRandom.SecureRandom.use((random) => random.randomBytes(32)).pipe(
+  Effect.map(base64url),
+  Effect.provide(SecureRandom.layerWebCrypto),
+);
+
+/**
+ * A share request on the Cloud at `cloud` for the pairing hand-off, made with the challenge of
+ * `secret`, whose confirm page is on that Cloud. `unsupported` is the sentence for a Cloud that has
+ * no share requests yet (a 404 or 405).
+ */
+export const requestShare = (cloud: string, secret: string, unsupported: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client
+      .execute(
+        HttpClientRequest.post(`${cloud}/api/share-requests`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ challenge: challengeOf(secret) }),
+        ),
+      )
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new ShareFailed({
+              message: `Could not reach Screw Bugs Cloud at ${cloud}: ${String(error)}.`,
+            }),
+        ),
+        Effect.flatMap((response) =>
+          response.status === 404 || response.status === 405
+            ? Effect.fail(new ShareFailed({ message: unsupported, status: response.status }))
+            : answer(response, ShareRequestCreated),
+        ),
+        Effect.timeoutOrElse({
+          duration: CLOUD_ANSWER_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              new ShareFailed({ message: `Screw Bugs Cloud at ${cloud} did not answer.` }),
+            ),
+        }),
+      );
+    if (!onOrigin(response.confirmUrl, cloud))
+      return yield* new ShareFailed({
+        message: 'Screw Bugs Cloud gave a confirm page somewhere else; nothing was shared.',
+      });
+    return response;
+  });
+
+/** The seconds to wait between claims of `request`: Cloud's `interval`, within our bounds. */
+export const claimInterval = (request: ShareRequestCreated): number =>
+  Number.isFinite(request.interval)
+    ? Math.min(Math.max(request.interval, CLAIM_INTERVAL_S.min), CLAIM_INTERVAL_S.max)
+    : CLAIM_INTERVAL_S.min;
+
+/** What one claim of a share request came to. */
+export type ClaimOutcome =
+  /** Approved: the ticket, for the Cloud at `cloud` (its `api` checked to be that origin). */
+  | { readonly _tag: 'claimed'; readonly ticket: string }
+  /** Cloud refused it (a 4xx: expired, cancelled, a limit), or gave a ticket for another Cloud. */
+  | { readonly _tag: 'refused'; readonly message: string }
+  /** Nothing yet: not approved, unreachable, a 5xx, or too slow. Try again. */
+  | { readonly _tag: 'pending' };
+
+/**
+ * One claim of the share request `request` on the Cloud at `cloud` with `secret`, its answer read
+ * whole within `CLOUD_ANSWER_TIMEOUT`.
+ */
+export const claimShare = (
+  cloud: string,
+  request: ShareRequestCreated,
+  secret: string,
+): Effect.Effect<ClaimOutcome, never, HttpClient.HttpClient> =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const pending: ClaimOutcome = { _tag: 'pending' };
+    return yield* client
+      .execute(
+        HttpClientRequest.post(`${cloud}/api/share-requests/${request.id}/claim`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ secret }),
+        ),
+      )
+      .pipe(
+        Effect.flatMap((response) =>
+          response.status === 202 || response.status >= 500
+            ? Effect.succeed(undefined)
+            : answer(response, ShareClaimed),
+        ),
+        Effect.map((claimed): ClaimOutcome => {
+          if (claimed === undefined) return pending;
+          if (originOf(claimed.api) !== cloud)
+            return {
+              _tag: 'refused',
+              message: `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
+            };
+          return { _tag: 'claimed', ticket: claimed.ticket };
+        }),
+        Effect.catchTag('ShareFailed', (error) =>
+          Effect.succeed<ClaimOutcome>({ _tag: 'refused', message: error.message }),
+        ),
+        Effect.orElseSucceed(() => pending),
+        Effect.timeoutOrElse({
+          duration: CLOUD_ANSWER_TIMEOUT,
+          orElse: () => Effect.succeed(pending),
+        }),
+      );
+  });
+
 /** How much of a file is read at a time while it uploads. */
 const CHUNK = 64 * 1024;
 
@@ -794,7 +906,7 @@ export const makeShareRoutes = (root: string) =>
         const state = hex(yield* random(32));
         const pairing = onThisMachine(base)
           ? undefined
-          : yield* requestPairing(base64url(yield* random(32)));
+          : yield* requestPairing(yield* pairingSecret);
         if (pairing !== undefined && pairing._tag === 'refused')
           return sharePage('Share not started', pairing.message, {
             status: 502,
@@ -840,44 +952,12 @@ export const makeShareRoutes = (root: string) =>
      * the sentence for the person when Cloud cannot make one.
      */
     const requestPairing = (secret: string) =>
-      Effect.gen(function* () {
-        const client = yield* HttpClient.HttpClient;
-        const response = yield* client
-          .execute(
-            HttpClientRequest.post(`${cloud}/api/share-requests`).pipe(
-              HttpClientRequest.bodyJsonUnsafe({ challenge: challengeOf(secret) }),
-            ),
-          )
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new ShareFailed({
-                  message: `Could not reach Screw Bugs Cloud at ${cloud}: ${String(error)}.`,
-                }),
-            ),
-            Effect.flatMap((response) =>
-              response.status === 404 || response.status === 405
-                ? Effect.fail(
-                    new ShareFailed({
-                      message: `Screw Bugs Cloud at ${cloud} cannot take a share from a report opened on another device yet. Open the report on this computer (127.0.0.1) to share it.`,
-                    }),
-                  )
-                : answer(response, ShareRequestCreated),
-            ),
-            Effect.timeoutOrElse({
-              duration: CLOUD_ANSWER_TIMEOUT,
-              orElse: () =>
-                Effect.fail(
-                  new ShareFailed({ message: `Screw Bugs Cloud at ${cloud} did not answer.` }),
-                ),
-            }),
-          );
-        if (!onOrigin(response.confirmUrl, cloud))
-          return yield* new ShareFailed({
-            message: 'Screw Bugs Cloud gave a confirm page somewhere else; nothing was shared.',
-          });
-        return { _tag: 'requested' as const, secret, request: response };
-      }).pipe(
+      requestShare(
+        cloud,
+        secret,
+        `Screw Bugs Cloud at ${cloud} cannot take a share from a report opened on another device yet. Open the report on this computer (127.0.0.1) to share it.`,
+      ).pipe(
+        Effect.map((request) => ({ _tag: 'requested' as const, secret, request })),
         Effect.catchTag('ShareFailed', (error) =>
           Effect.succeed({ _tag: 'refused' as const, message: error.message }),
         ),
@@ -893,11 +973,7 @@ export const makeShareRoutes = (root: string) =>
      */
     const claim = (state: string, jobId: JobId, secret: string, request: ShareRequestCreated) =>
       Effect.gen(function* () {
-        const client = yield* HttpClient.HttpClient;
-        const interval = Number.isFinite(request.interval)
-          ? Math.min(Math.max(request.interval, CLAIM_INTERVAL_S.min), CLAIM_INTERVAL_S.max)
-          : CLAIM_INTERVAL_S.min;
-        const url = `${cloud}/api/share-requests/${request.id}/claim`;
+        const interval = claimInterval(request);
         const fail = (message: string) => set(state, { _tag: 'failed', message });
         while (true) {
           yield* Effect.sleep(Duration.seconds(interval));
@@ -907,36 +983,9 @@ export const makeShareRoutes = (root: string) =>
             return yield* fail(
               'The share was not approved on Screw Bugs Cloud in time. Click Share in the report again.',
             );
-          // One claim, its answer read whole within `CLOUD_ANSWER_TIMEOUT`: the ticket, Cloud's
-          // refusal, or nothing yet (pending, unreachable, a 5xx, too slow), to try again.
-          const outcome = yield* client
-            .execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ secret })))
-            .pipe(
-              Effect.flatMap((response) =>
-                response.status === 202 || response.status >= 500
-                  ? Effect.succeed(undefined)
-                  : answer(response, ShareClaimed),
-              ),
-              Effect.map((claimed) =>
-                claimed === undefined
-                  ? undefined
-                  : { _tag: 'claimed' as const, ticket: claimed.ticket, api: claimed.api },
-              ),
-              Effect.catchTag('ShareFailed', (error) =>
-                Effect.succeed({ _tag: 'refused' as const, message: error.message }),
-              ),
-              Effect.orElseSucceed(() => undefined),
-              Effect.timeoutOrElse({
-                duration: CLOUD_ANSWER_TIMEOUT,
-                orElse: () => Effect.succeed(undefined),
-              }),
-            );
-          if (outcome === undefined) continue;
+          const outcome = yield* claimShare(cloud, request, secret);
+          if (outcome._tag === 'pending') continue;
           if (outcome._tag === 'refused') return yield* fail(outcome.message);
-          if (originOf(outcome.api) !== cloud)
-            return yield* fail(
-              `The ticket is for another Screw Bugs Cloud than ${cloud}; nothing was sent.`,
-            );
           const started = yield* beginUpload(state, 'pairing', outcome.ticket);
           if (started === 'busy')
             return yield* fail(

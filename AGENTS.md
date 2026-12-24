@@ -177,7 +177,8 @@ All code must:
   it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
   (`scrubBundle`). The local MCP server never shares (no tool for it); the one other path is
-  `screw-bugs share` (CLI section), with a ticket from Cloud's own MCP server.
+  `screw-bugs share` (CLI section), with a ticket from Cloud's own MCP server or the same pairing
+  hand-off.
   Up to `UPLOAD_CONCURRENCY` files go up at a time. The upload's page (`renderSharePage` with
   `follow`, the same script) follows the upload live and shows the file going up. Before the share
   starts on Cloud, that page re-encodes the PNG screenshots the ledger describes as WebP at their
@@ -504,10 +505,16 @@ All code must:
   <text>]` opens a live view, prints its link (to stderr with `--json`) and waits until the person
   saves (exit 0) or cancels or leaves it (`SignInNeeded`, 9); never in CI. `accounts remove
   <label>` removes one and its session.
-- `screw-bugs share <run> --ticket <ticket> [--api <url>]` (`src/cli/share-ticket.ts`) shares an
-  ended run with an upload ticket an agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's
-  upload protocol, section 1c): the person connected that agent to Cloud and allowed it there, and
-  Cloud checked their limits when it gave the ticket. `<run>` is a run folder
+- `screw-bugs share <run> [--ticket <ticket>] [--api <url>]` (`src/cli/share-ticket.ts`) shares an
+  ended run. With `--ticket`, an upload ticket an agent got from Cloud's MCP tool
+  `create_upload_ticket` (Cloud's upload protocol, section 1c): the person connected that agent to
+  Cloud and allowed it there, and Cloud checked their limits when it gave the ticket. Without one,
+  the Share button's pairing hand-off (`shareByPairing`, through the same `requestShare` and
+  `claimShare`): it prints the pairing code and Cloud's confirm link (to stderr with `--json`)
+  before it waits, claims every `interval` seconds for at most `SHARE_WAIT_MS` (an unreachable
+  Cloud, a 5xx or a slow answer tried again; Cloud's refusal ends it, `share_not_approved`), says
+  `Confirmed on Screw Bugs Cloud; uploading the run.` once claimed, and never runs in CI
+  (`share_in_ci`, `Usage`). `<run>` is a run folder
   (`<project>/.screw-bugs/runs/<job-id>`, by its real path, of any project, read by that project's
   engine: `ProjectShares`) or a job ID of this project's runs. The upload is the Share button's own
   `uploadShare` (the same `scrubBundle`, files and checks; screenshots stay PNG, there being no

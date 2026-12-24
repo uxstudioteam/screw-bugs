@@ -6,6 +6,18 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `screw-bugs share <run>` works without `--ticket`: it shares the run on Screw Bugs Cloud the way
+  the report's Share button does from another device. It prints a pairing code and a link to
+  Screw Bugs Cloud; open the link, check that it shows the same code and confirm there, and the
+  command uploads the run and prints the report's link. With `--json` the code and link go to
+  stderr. It waits up to an hour, and never runs in CI. `--ticket` works as before.
+
+  Cloud: the confirm page of a share request (`apps/web/src/routes/share/new.tsx`) says "Check
+  that your report shows this code"; a request can now come from `screw-bugs share` in a terminal
+  too, so say "your report or terminal" (the protocol is unchanged).
+
 ## [0.1.19] - 2026-12-21
 
 ### Fixed
