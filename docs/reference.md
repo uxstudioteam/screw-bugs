@@ -837,23 +837,23 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 
 ## CLI
 
-| Command                                        | What it does                                            |
-| ---------------------------------------------- | ------------------------------------------------------- |
-| `doctor`                                       | Check Node, browser, video, disk, Tailscale and updates |
-| `run [--spec job.json] [--url <url>]`          | Run cases and wait; exit 1 unless all passed            |
-| `status <job-id>`                              | State and case results of a run                         |
-| `answer <job-id> <question-id>`                | Answer a question a waiting run asked                   |
-| `mcp`                                          | Serve the MCP server over stdio                         |
-| `setup [--agent <name>] [--no-downloads]`      | Set up this project in one command (above)              |
-| `init`                                         | Write `screw-bugs.json` for this project                |
-| `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts                |
-| `report <job-id> [--format markdown]`          | Write the report, or print a PR summary                 |
-| `report <job-id> --serve [--port N]`           | Serve the report at a local or tailnet URL              |
-| `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough            |
-| `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run              |
-| `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
-| `share <run> --ticket <ticket> [--api <url>]`  | Share a run on Screw Bugs Cloud with an agent's ticket  |
-| `runs`                                         | List recent runs                                        |
+| Command                                         | What it does                                            |
+| ----------------------------------------------- | ------------------------------------------------------- |
+| `doctor`                                        | Check Node, browser, video, disk, Tailscale and updates |
+| `run [--spec job.json] [--url <url>]`           | Run cases and wait; exit 1 unless all passed            |
+| `status <job-id>`                               | State and case results of a run                         |
+| `answer <job-id> <question-id>`                 | Answer a question a waiting run asked                   |
+| `mcp`                                           | Serve the MCP server over stdio                         |
+| `setup [--agent <name>] [--no-downloads]`       | Set up this project in one command (above)              |
+| `init`                                          | Write `screw-bugs.json` for this project                |
+| `accounts [sign-in <label> \| remove <label>]`  | List, sign in to or remove test accounts                |
+| `report <job-id> [--format markdown]`           | Write the report, or print a PR summary                 |
+| `report <job-id> --serve [--port N]`            | Serve the report at a local or tailnet URL              |
+| `walkthrough <job-id> [--serve]`                | Write (or serve) the run's video walkthrough            |
+| `findings <job-id> <file\|->`                   | Submit an agent's write-up of an ended run              |
+| `schema <job\|findings>`                        | Print the JSON Schema of a job or write-up              |
+| `share <run> [--ticket <ticket>] [--api <url>]` | Share a run on Screw Bugs Cloud                         |
+| `runs`                                          | List recent runs                                        |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.
@@ -1205,24 +1205,39 @@ Screw Bugs Cloud?", and only that page's button, posted from the same server, st
 share's pages never show inside another site's page, the ticket goes only to the Cloud the
 server was set up with, and a ticket works once, for the share it was made for.
 
+You can also share a run from the command line, in the project folder:
+
+```sh
+npx screw-bugs share .screw-bugs/runs/<job-id>
+```
+
+It works as Share does from another device: it prints a pairing code and a link to
+`screwbugs.dev`. Open the link (on any device), check that it shows the same code, and confirm
+there. Meanwhile the command asks Cloud for the ticket every couple of seconds, then prints
+`Confirmed on Screw Bugs Cloud; uploading the run.`, uploads and prints the report's link. With
+`--json` the code and the link go to stderr, so stdout stays JSON. It waits up to an hour (Ctrl+C
+stops it, and nothing is shared), and it never runs in CI (`CI=true`): there is no person there to
+confirm.
+
 An agent you connected to Screw Bugs Cloud's MCP server (`https://screwbugs.dev/mcp`, which you
-sign in to and allow on its consent screen) can share a run too. It asks Cloud's
+sign in to and allow on its consent screen) can share a run without the code. It asks Cloud's
 `create_upload_ticket` tool for a ticket (Cloud checks your limits then; the ticket works once,
-within 30 minutes, in your account) and runs, in the project folder:
+within 30 minutes, in your account) and runs:
 
 ```sh
 npx screw-bugs share .screw-bugs/runs/<job-id> --ticket <ticket>
 ```
 
 `<run>` is the run folder, or a job ID of the project's runs; `--api <url>` names another Cloud
-than `SCREW_BUGS_CLOUD_URL`'s (the ticket's `api`, such as a staging Cloud or
+than `SCREW_BUGS_CLOUD_URL`'s (with a ticket, the ticket's `api`, such as a staging Cloud or
 `http://localhost:3021`). The command scrubs and uploads the run exactly as the Share button does
 (screenshots stay PNG, with no browser page to make them smaller), and prints one sentence on how
 long the link lasts, then the report's link (`--json`: `url`, `resultUrl`, `slug`, `expiresAt` and
 `permanent` when the link does not expire). Only an ended run is shared. When Cloud does not take
-the ticket (expired, already used, or from another Cloud) or the share (one of your limits), or
-cannot be reached, it says why in one sentence and exits with code 10; nothing is shared. The local
-MCP server has no share tool.
+the ticket (expired, already used, or from another Cloud), the share request (expired or
+cancelled, or not approved within the hour) or the share (one of your limits), or cannot be
+reached, it says why in one sentence and exits with code 10; nothing is shared. The local MCP
+server has no share tool.
 
 Before uploading, the server takes out what it can tell is a secret: what was typed into a field
 named like a password, code, PIN, token, key or card number (shown as `hidden`), the user name and

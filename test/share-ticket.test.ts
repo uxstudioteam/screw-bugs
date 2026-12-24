@@ -1,13 +1,15 @@
 import { NodeHttpClient, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Effect, FileSystem, Layer, Path } from 'effect';
+import { Effect, Fiber, FileSystem, Layer, Path } from 'effect';
+import { TestClock } from 'effect/testing';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
-import { ShareFailed } from '../src/cli/share.js';
+import { challengeOf, SHARE_WAIT_MS, ShareFailed } from '../src/cli/share.js';
 import {
   joinTicket,
   locateRun,
   ProjectShares,
+  shareByPairing,
   sharedSentence,
   shareFailure,
   shareWithTicket,
@@ -15,7 +17,7 @@ import {
 import { HIDDEN, scrubBundle } from '../src/core/index.js';
 import { type ReportBundle, reportBundleOf } from '../src/schema/index.js';
 import { tempRoot } from './fakes.js';
-import { bundle, fakeCloud, job, ledger, PNG, TICKET, VIDEO } from './share-fixture.js';
+import { bundle, fakeCloud, job, ledger, PNG, TICKET, tick, VIDEO } from './share-fixture.js';
 
 // `screw-bugs share <run> --ticket <ticket>`: a run shared with a ticket an agent got from Cloud's
 // MCP tool, through the Share button's own upload.
@@ -48,6 +50,29 @@ const shareOn = (root: string, cloud: string, run: ReportBundle = bundle) =>
     Effect.flatMap((location) => shareWithTicket({ location, ticket: TICKET, cloud })),
     Effect.provide(shares(root, run)),
   );
+
+/**
+ * Shares the fixture's run of `root` on `cloud` through the pairing hand-off, in the background;
+ * the request it announced, once it did.
+ */
+const pairOn = (root: string, cloud: string, run: ReportBundle = bundle) =>
+  Effect.gen(function* () {
+    const announced: Array<{ code: string; confirmUrl: string }> = [];
+    let approved = 0;
+    const fiber = yield* locateRun(job.jobId, root).pipe(
+      Effect.flatMap((location) =>
+        shareByPairing({
+          location,
+          cloud,
+          announce: (request) => Effect.sync(() => void announced.push(request)),
+          approved: Effect.sync(() => void approved++),
+        }),
+      ),
+      Effect.provide(shares(root, run)),
+      Effect.forkChild,
+    );
+    return { fiber, announced, approved: () => approved };
+  });
 
 layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))(
   'sharing a run with a ticket',
@@ -137,6 +162,98 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))(
       }),
     );
 
+    it.effect(
+      'without a ticket, announces the pairing code, claims with its secret, and uploads once approved',
+      () =>
+        Effect.gen(function* () {
+          const cloud = yield* fakeCloud();
+          const { root } = yield* project;
+          const { fiber, announced, approved } = yield* pairOn(root, cloud.origin);
+          while (cloud.pairing.claims.length < 2) yield* tick;
+          expect(announced).toMatchObject([
+            {
+              code: 'K7QM-4MDX',
+              confirmUrl: `${cloud.origin}/share/new?request=${'R'.repeat(43)}`,
+            },
+          ]);
+          // Only the secret behind the request's challenge claims it; nothing goes up before.
+          expect(challengeOf(cloud.pairing.claims[0]!)).toBe(cloud.pairing.challenge);
+          expect(new Set(cloud.pairing.claims).size).toBe(1);
+          expect(cloud.received).toEqual([]);
+          expect(approved()).toBe(0);
+          cloud.pairing.approved = true;
+          while (cloud.received.length === 0) yield* tick;
+          const done = yield* Fiber.join(fiber);
+          expect(approved()).toBe(1);
+          expect(done.url).toBe('https://reports.screwbugs.dev/abc/');
+          expect(cloud.received.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
+            'POST /api/shares',
+            'POST /api/shares/abc/complete',
+            'PUT /api/shares/abc/files/evidence/01/01-step4-failed.png',
+            'PUT /api/shares/abc/files/video/session-1.webm',
+          ]);
+          expect(cloud.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
+          // The scrubbed bundle, as with a ticket.
+          expect(JSON.stringify(cloud.received[0]!.body)).not.toContain('hunter2');
+        }),
+    );
+
+    it.effect('without a ticket, ends on Cloud refusing the request, and uploads nothing', () =>
+      Effect.gen(function* () {
+        const { root } = yield* project;
+        const expired = yield* fakeCloud('expire');
+        const claimed = yield* pairOn(root, expired.origin);
+        while (expired.pairing.claims.length === 0) yield* tick;
+        const failure = yield* Effect.flip(Fiber.join(claimed.fiber));
+        expect(failure).toMatchObject({
+          code: ExitCode.ShareFailed,
+          reason: 'share_not_approved',
+          message: 'This code expired.',
+        });
+        expect(expired.received).toEqual([]);
+
+        // A Cloud without share requests yet: one sentence, before any code is shown.
+        const old = yield* fakeCloud('old');
+        const unsupported = yield* pairOn(root, old.origin);
+        const refused = yield* Effect.flip(Fiber.join(unsupported.fiber));
+        expect(refused).toMatchObject({ code: ExitCode.ShareFailed, reason: 'cloud_refused' });
+        expect(refused.message).toContain('cannot take a share from the command line');
+        expect(unsupported.announced).toEqual([]);
+
+        // Unreachable.
+        const away = yield* pairOn(root, 'http://127.0.0.1:9');
+        const unreachable = yield* Effect.flip(Fiber.join(away.fiber));
+        expect(unreachable).toMatchObject({ code: ExitCode.ShareFailed, reason: 'share_failed' });
+      }),
+    );
+
+    it.effect('without a ticket, stops waiting for the approval after a while', () =>
+      Effect.gen(function* () {
+        const cloud = yield* fakeCloud();
+        const { root } = yield* project;
+        const { fiber } = yield* pairOn(root, cloud.origin);
+        while (cloud.pairing.claims.length === 0) yield* tick;
+        yield* TestClock.adjust(SHARE_WAIT_MS);
+        const failure = yield* Effect.flip(Fiber.join(fiber));
+        expect(failure).toMatchObject({ code: ExitCode.ShareFailed, reason: 'share_not_approved' });
+        expect(failure.message).toContain('not approved on Screw Bugs Cloud in time');
+        expect(cloud.received).toEqual([]);
+      }),
+    );
+
+    it.effect('without a ticket, asks Cloud nothing for a run that has not ended', () =>
+      Effect.gen(function* () {
+        const cloud = yield* fakeCloud();
+        const { root } = yield* project;
+        const running = reportBundleOf(job, { ...ledger, state: 'running' }, {}, '0.1.0');
+        const { fiber, announced } = yield* pairOn(root, cloud.origin, running);
+        const failure = yield* Effect.flip(Fiber.join(fiber));
+        expect(failure).toMatchObject({ code: ExitCode.Usage, reason: 'run_not_ended' });
+        expect(cloud.pairing.challenge).toBe('');
+        expect(announced).toEqual([]);
+      }),
+    );
+
     it.effect('finds the run by its folder, a job ID or a link to it, and nothing else', () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -195,6 +312,16 @@ describe('what share says', () => {
       cloud,
     );
     expect(limit).toMatchObject({ reason: 'cloud_refused', message: 'You have 50 live shares.' });
+    // A ticket the pairing hand-off claimed: no --ticket to replace, so the command again.
+    const claimed = shareFailure(
+      new ShareFailed({ message: 'Used.', status: 409, code: 'ticket_used' }),
+      cloud,
+      'claimed',
+    );
+    expect(claimed).toMatchObject({ reason: 'ticket_rejected' });
+    expect(claimed.message).toBe(
+      'Screw Bugs Cloud at https://screwbugs.dev did not take the upload ticket it gave; run the command again.',
+    );
     const changed = shareFailure(new ShareFailed({ message: 'x changed.' }), cloud);
     expect(changed).toMatchObject({ reason: 'share_failed', message: 'x changed.', details: {} });
   });
