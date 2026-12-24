@@ -233,7 +233,7 @@ export const shareWithTicket = (input: {
  * has ended: asks Cloud for a share request, gives it to `announce` (to print its code and confirm
  * link), claims it every `interval` seconds until the person approved it on Cloud (an unreachable
  * Cloud, a 5xx or a slow answer is tried again; Cloud's refusal, such as an expired or cancelled
- * request, ends it), for at most `SHARE_WAIT_MS`, then tells `approved` and uploads as the Share
+ * request, ends it), for at most `SHARE_WAIT_MS` (a claim in flight included), then tells `approved` and uploads as the Share
  * button does; Cloud's completion.
  */
 export const shareByPairing = (input: {
@@ -272,14 +272,23 @@ export const shareByPairing = (input: {
     yield* input.announce(request);
     const started = yield* Clock.currentTimeMillis;
     const interval = Duration.seconds(claimInterval(request));
+    const late = refused(
+      'share_not_approved',
+      'The share was not approved on Screw Bugs Cloud in time; run the command again to share it.',
+    );
     while (true) {
       yield* Effect.sleep(interval);
-      if ((yield* Clock.currentTimeMillis) - started >= SHARE_WAIT_MS)
-        return yield* refused(
-          'share_not_approved',
-          'The share was not approved on Screw Bugs Cloud in time; run the command again to share it.',
-        );
-      const outcome = yield* claimShare(cloud, request, secret);
+      const left = SHARE_WAIT_MS - ((yield* Clock.currentTimeMillis) - started);
+      if (left <= 0) return yield* late;
+      // A claim still waiting for its answer at the deadline ends the wait too: no ticket is taken
+      // after it.
+      const outcome = yield* claimShare(cloud, request, secret).pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.millis(left),
+          orElse: () => Effect.succeed(undefined),
+        }),
+      );
+      if (outcome === undefined) return yield* late;
       if (outcome._tag === 'pending') continue;
       if (outcome._tag === 'refused') return yield* refused('share_not_approved', outcome.message);
       yield* input.approved;

@@ -241,6 +241,30 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))(
       }),
     );
 
+    it.effect(
+      'without a ticket, takes no ticket from a claim still in flight at the deadline',
+      () =>
+        Effect.gen(function* () {
+          const cloud = yield* fakeCloud('hold-claim');
+          const { root } = yield* project;
+          const { fiber, approved } = yield* pairOn(root, cloud.origin);
+          while (cloud.pairing.claims.length === 0) yield* tick;
+          // Close to the deadline, the person approves, and the claim that gets the ticket hangs.
+          yield* TestClock.adjust(SHARE_WAIT_MS - 30_000);
+          cloud.pairing.approved = true;
+          while (cloud.pairing.held === 0) yield* tick;
+          yield* TestClock.adjust('30 seconds');
+          const failure = yield* Effect.flip(Fiber.join(fiber));
+          expect(failure).toMatchObject({
+            code: ExitCode.ShareFailed,
+            reason: 'share_not_approved',
+          });
+          expect(approved()).toBe(0);
+          yield* cloud.release;
+          expect(cloud.received).toEqual([]);
+        }),
+    );
+
     it.effect('without a ticket, asks Cloud nothing for a run that has not ended', () =>
       Effect.gen(function* () {
         const cloud = yield* fakeCloud();
