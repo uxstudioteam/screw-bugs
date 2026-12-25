@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-llXJ1K7z28T+qkB1o47MvP/7ndt3C7kUkV7u/EmJcFE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-WwfL0oXSH8ma9cKkg2OHcfZf9EjZa66tqMisUkI0WcU=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -613,6 +613,16 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An issue the run does not show says so, where its screenshots would be. */
+.issue-outside { margin: 20px 0 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; font: var(--t-body); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
+.issue-outside strong { font-weight: 600; color: var(--text); }
+/* Where an issue is in the video, when no screenshot of it says when. */
+.issue-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 20px 0 0; font: var(--t-small); color: var(--muted); }
+.issue-watch .iw-k { font: var(--t-small-strong); color: var(--ink); }
+.issue-watch .tc { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider); }
+.issue-watch a.tc::before { content: ""; width: 0; height: 0; margin-right: 7px; border: solid transparent; border-width: 4px 0 4px 7px; border-left-color: currentColor; }
+.issue-watch a.tc:hover { background: var(--accent); }
+.issue-watch .iw-case { min-width: 0; font-style: italic; font-synthesis: style; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
 /* What the run said, word for word, folded under a short reason a person reads first. */
 .more-info { margin: 6px 0 0; }
@@ -1183,10 +1193,16 @@ const feedback=()=>{
   addEventListener('storage',e=>{if(e.key===KEY&&!sending){load();show()}});
   if(window.MutationObserver)new MutationObserver(rs=>{if((!root.hidden||picking)&&rs.some(x=>!ours(x.target instanceof Element?x.target:x.target.parentElement)))repaint()}).observe(d.body,{subtree:true,childList:true,attributes:true});
 };
+const shareShown=()=>{
+  const a=document.querySelectorAll('a.share-btn'),show=()=>a.forEach(x=>{x.hidden=false});
+  if(!a.length)return;
+  if(location.protocol==='http:')show();
+  else if(location.protocol==='https:'){const i=new Image();i.onload=show;i.src='/.screw-bugs/share/ready?origin='+encodeURIComponent(location.origin)}
+};
 const chrome=()=>{
   feedback();
   d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
-  if(location.protocol==='http:')d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
+  shareShown();
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});
@@ -1633,6 +1649,7 @@ Test: taken · Report: report</template
     
   </figure>
                   </div>
+            
             <template class="shots"
     ><figure class="shot vshot" data-cap="Actual">
     

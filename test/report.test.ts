@@ -1147,6 +1147,85 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     );
   });
 
+  it('links every issue to the video, and says so when the run does not show it', () => {
+    const issue = (of: string, n: number) => {
+      const from = of.indexOf(`id="issue-${n}"`);
+      return of.slice(from, of.indexOf('</article>', from));
+    };
+    const withFix = (fix: Partial<Findings['fixes'][number]>) =>
+      issue(
+        renderHtmlReport(
+          reportBundleOf(job, recorded, {
+            findings: { ...findings, fixes: [{ ...findings.fixes[0]!, ...fix }] },
+          }),
+        ),
+        1,
+      );
+    const row = (card: string) => /<p class="issue-watch">([\s\S]*?)<\/p>/.exec(card)?.[1] ?? '';
+
+    // Findings saved before a fix had to say what shows it: the test it names, from its start.
+    const old = row(issue(page, 1));
+    expect(old).toContain('Its test in the video');
+    expect(old).toMatch(/<a\s+class="tc"\s+href="video\/session-1\.webm#t=0"/);
+    expect(old).toContain(job.spec.cases![0]!.title);
+    expect(issue(page, 1)).not.toContain('Not shown in this run');
+    // A test that failed: from the step that decided it.
+    expect(row(issue(page, 2))).toMatch(/href="video\/session-1\.webm#t=6\.3"/);
+
+    // Only the video shows it: that moment.
+    const video = row(withFix({ video: { caseId: 'signup', ms: 900 } }));
+    expect(video).toContain('Shown in the video');
+    expect(video).toMatch(/href="video\/session-1\.webm#t=0\.9"/);
+
+    // Nothing in the run shows it: the card says so, with how it was seen, and its test is only
+    // the related one.
+    const outside = withFix({ notShown: 'Measured by hand on a <slow> device.' });
+    expect(outside).toMatch(
+      /<p class="issue-outside">\s*<strong>Not shown in this run\.<\/strong> Measured by hand on a &lt;slow&gt; device\.\s*<\/p>/,
+    );
+    expect(row(outside)).toContain('Related test');
+    expect(outside).not.toContain('class="ev-grid');
+    const copied = /<template id="copy-fix-1"\s*>([\s\S]*?)<\/template\s*>/.exec(outside)![1]!;
+    expect(copied).toContain('Not shown in this run: Measured by hand on a');
+    expect(copied).toContain('Steps of the related test:');
+    expect(copied).not.toContain('Steps to reproduce');
+
+    // Evidence has its own time on each screenshot, so no second link.
+    const shown = issue(
+      renderHtmlReport(
+        reportBundleOf(job, recorded, {
+          findings: {
+            ...findings,
+            fixes: [
+              {
+                ...findings.fixes[1]!,
+                evidence: [{ shot: '02-01', target: { label: 'Email' }, mark: 'red' }],
+              },
+            ],
+          },
+          marks: {
+            '02-01': [
+              {
+                mark: 'red',
+                target: 'label "Email"',
+                box: { x: 128, y: 100, width: 256, height: 50 },
+                fixes: [0],
+              },
+            ],
+          },
+        }),
+      ),
+      1,
+    );
+    expect(shown).toContain('class="ev-time"');
+    expect(row(shown)).toBe('');
+
+    // A failed test no fix names links to where it failed too.
+    const alone = renderHtmlReport(reportBundleOf(job, recorded));
+    const card = alone.slice(alone.indexOf('id="issue-taken"'));
+    expect(row(card.slice(0, card.indexOf('</article>')))).toMatch(/#t=6\.3"/);
+  });
+
   it('lists what to fix most severe first, linking to the cases with their real status', () => {
     const issues = page.slice(page.indexOf('id="issues"'), page.indexOf('id="tests"'));
     // Issues come first in the column, before the tests.

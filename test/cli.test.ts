@@ -1090,6 +1090,16 @@ layer(NodeServices.layer)('cli', (it) => {
         ExitCode.InvalidFindings,
       );
 
+      // A fix has to say what shows it; the message names the ways and the case's screenshots.
+      const fix = { title: 'Greet', severity: 'low', caseIds: ['hello'], why: 'It is cold.' };
+      yield* writeText(file, JSON.stringify({ headline: 'x', fixes: [fix], cases: [] }));
+      const unseen = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(unseen.code).toBe(ExitCode.InvalidFindings);
+      expect(JSON.parse(unseen.out).error.message).toMatch(
+        /fixes\[0\]: nothing says what shows it\. Give one of: evidence \(marks on screenshots that show it; hello has [^)]+\), video .* or notShown/,
+      );
+      expect(yield* exists(path.join(dir, 'findings.json'))).toBe(false);
+
       // Fits: saved, and the report shows it.
       const good = {
         headline: 'Hello is missing.',

@@ -2218,6 +2218,7 @@ layer(NodeServices.layer)('Engine', (it) => {
               severity: 'medium' as const,
               caseIds: ['broken'],
               why: 'People need it.',
+              notShown: 'Seen in the design, not in this run.',
             },
           ],
           cases: [

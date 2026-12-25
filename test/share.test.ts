@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Effect, FileSystem, Layer } from 'effect';
+import { ConfigProvider, Effect, FileSystem, Layer } from 'effect';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import {
@@ -23,10 +23,12 @@ import { listen } from '../src/cli/report-server.js';
 import {
   challengeOf,
   CLOUD_ANSWER_TIMEOUT,
+  makeShareRoutes,
   onThisMachine,
   originOf,
   SHARE_PATHS,
   SHARES_KEPT,
+  ShareSource,
   UPLOAD_CONCURRENCY,
 } from '../src/cli/share.js';
 import {
@@ -787,6 +789,57 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('sharing
       const started = yield* startAway();
       expect(started.status).toBe(502);
       expect(yield* started.text).toContain('Open the report on this computer (127.0.0.1)');
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('tells a page whether sharing works at its origin, and no other site', () =>
+    Effect.gen(function* () {
+      const cloud = yield* fakeCloud();
+      const { base, get } = yield* sharing(cloud.origin);
+      const ready = (origin: string) => `${SHARE_PATHS.ready}?origin=${encodeURIComponent(origin)}`;
+      const yes = yield* get(ready(base), { 'sec-fetch-site': 'same-origin' });
+      expect(yes.status).toBe(200);
+      expect(yes.headers['content-type']).toBe('image/svg+xml');
+      expect(yes.headers['cache-control']).toBe('no-store');
+      // Reached some other way than this server knows (a proxy that ends HTTPS before it): a
+      // share's posts would carry an `Origin` it refuses.
+      expect((yield* get(ready(base.replace('http:', 'https:')))).status).toBe(404);
+      expect((yield* get(SHARE_PATHS.ready)).status).toBe(404);
+      expect((yield* get(ready(base), { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect('shares a report opened over https, with every check against that origin', () =>
+    Effect.gen(function* () {
+      const cloud = yield* fakeCloud();
+      const base = 'https://reports.tailnet.test:41870';
+      const routes = yield* makeShareRoutes(yield* tempRoot).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ShareSource, { bundle: () => Effect.succeed(bundle) }),
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { SCREW_BUGS_CLOUD_URL: cloud.origin } }),
+            ),
+          ),
+        ),
+      );
+      const ask = (method: 'GET' | 'POST', url: string, headers: Record<string, string>) =>
+        routes!({ method, url, headers, base, body: () => Effect.succeed(new Uint8Array()) });
+      const own = { 'sec-fetch-site': 'same-origin' };
+      const ready = `${SHARE_PATHS.ready}?origin=${encodeURIComponent(base)}`;
+      expect((yield* ask('GET', ready, own))!.status).toBe(200);
+      // Over https a browser always says where a click came from, so the click starts it.
+      const start = `${SHARE_PATHS.start}?run=${job.jobId}`;
+      expect((yield* ask('GET', start, { 'sec-fetch-site': 'cross-site' }))!.status).toBe(403);
+      const started = (yield* ask('GET', start, own))!;
+      expect(started.status).toBe(303);
+      expect(started.headers['location']).toMatch(/^\/\.screw-bugs\/share\/progress\?state=/);
+      expect(cloud.pairing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      // A post from the same host over http is another origin.
+      const post = (origin: string) => ask('POST', start, { origin });
+      expect((yield* post('http://reports.tailnet.test:41870'))!.status).toBe(403);
+      expect((yield* post(base))!.status).toBe(303);
+      expect(cloud.received).toEqual([]);
     }).pipe(Effect.scoped),
   );
 

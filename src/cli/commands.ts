@@ -581,7 +581,7 @@ const findings = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input; `screw-bugs schema findings` prints its JSON Schema); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
+    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input; `screw-bugs schema findings` prints its JSON Schema; every fix needs evidence, or says the run does not show it); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
   ),
 );
 
@@ -916,7 +916,8 @@ const FILE_SCHEMAS = {
   findings: Findings.annotate({
     description:
       'A write-up for `screw-bugs findings`. Checked against the run when it is submitted, beyond ' +
-      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave; ' +
+      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave; every ' +
+      'fix must say what shows it, by evidence, video or notShown; ' +
       'lengths count UTF-16 code units, as JavaScript does, so an emoji can count as 2. An error ' +
       'lists what to fix.',
   }),

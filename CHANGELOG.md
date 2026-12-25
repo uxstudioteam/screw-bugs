@@ -6,6 +6,30 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Every fix in an agent's findings must say what shows it: `evidence` (marks on screenshots, as
+  before), the new `video` (a case and one of its timecodes, for what only the video shows) or the
+  new `notShown` (one line on how it was seen, when nothing in the run shows it).
+  `submit_findings` and `screw-bugs findings` refuse a fix that says none of these and list the
+  screenshots of its cases. Such a fix used to be saved without a word, and the report showed an issue
+  with text only. Findings already saved still show.
+
+  Cloud: its reviewer's findings go through the same check (`checkFindings`), so ask its model for
+  one of the three per fix (its prompt and the schema it is given), and to look at the screenshots
+  before it gives one.
+
+### Fixed
+
+- Every issue in the report links to the video. An issue whose screenshots do not say when they
+  were taken has a line with the moment that shows it, else its test in the video, from the step
+  that decided it when it did not pass. An issue the run does not show says "Not shown in this
+  run" and how it was seen, and links only to the related test.
+- The Share button shows on a report opened over HTTPS, when the report server knows it is reached
+  that way. It showed only over `http:`. The page asks the server that served it
+  (`/.screw-bugs/share/ready`); on any other host, or through a proxy the server does not know of,
+  there is still no button.
+
 ## [0.1.20] - 2026-12-25
 
 ### Added

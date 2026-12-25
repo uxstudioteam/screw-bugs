@@ -3,7 +3,7 @@ import type { Assets } from './assets.js';
 import type { IconName } from './icons.js';
 import { html, icon, safeRelative, textParts, type Value } from './markup.js';
 import { FEEDBACK_JS } from './feedback.js';
-import { THEME_BUTTON_JS } from './menu-bar.js';
+import { SHARE_BUTTON_JS, THEME_BUTTON_JS } from './menu-bar.js';
 import { OVERLAY_JS, stepData } from './overlay.js';
 import {
   type CaseView,
@@ -403,8 +403,8 @@ export const share = (ms: number, of: number | undefined) =>
 
 /**
  * The script both pages start with: the theme (set before anything is painted, kept where the
- * browser allows, and the menu bar's theme button, `THEME_BUTTON_JS`), the Share button (shown only on a page served over `http:`, as the local report server serves
- * it), where the sticky menu bar ends (`topEdge`), when the run started in the reader's
+ * browser allows, and the menu bar's theme button, `THEME_BUTTON_JS`), the Share button (shown only on a page
+ * a report server served, `SHARE_BUTTON_JS`), where the sticky menu bar ends (`topEdge`), when the run started in the reader's
  * own time zone (`Nov 4, 2026 · 23:50`, with the full date and zone as its title), the prompt's
  * "Show full prompt" (offered only when it does not fit, measured again whenever the prompt's box
  * changes size and once the page's fonts have loaded; while open it stays, as "Show less"), and `player(prefix, hooks)`, which takes over the video:
@@ -457,10 +457,11 @@ const clock=s=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math
 let theme='system';try{theme=localStorage.getItem(K)||theme}catch(e){}r.dataset.theme=theme;
 ${THEME_BUTTON_JS}
 ${FEEDBACK_JS}
+${SHARE_BUTTON_JS}
 const chrome=()=>{
   feedback();
   d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
-  if(location.protocol==='http:')d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
+  shareShown();
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});

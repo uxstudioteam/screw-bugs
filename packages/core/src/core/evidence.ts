@@ -124,10 +124,31 @@ export const PASS_NOT_ALLOWED =
   'status stands, and didnt or observed can say why the test was wrong), or ask the user to set ' +
   '"review": {"agentMayPass": true} in screw-bugs.json.';
 
+/** A time that is not one of the case's timecodes: the ones it has, or `without` when none. */
+const notTimecode = (where: string, ms: number, of: EvidenceCase, without: string) =>
+  `${where}: ${ms} is not a timecode of case "${of.id}"; ` +
+  (of.timecodes.length > 0 ? `use one of: ${list(of.timecodes)}.` : `it has none, so ${without}.`);
+
+/** What a fix that says nothing about what shows it gets: the ways to say it, and its cases' shots. */
+const unseenFix = (caseIds: ReadonlyArray<string>, cases: ReadonlyMap<string, EvidenceCase>) => {
+  const shots = [...new Set(caseIds)].flatMap((id) => {
+    const found = cases.get(id);
+    if (found === undefined) return [];
+    return [`${id} has ${found.shots.length > 0 ? list(found.shots.map((s) => s.id)) : 'none'}`];
+  });
+  return (
+    'nothing says what shows it. Give one of: evidence (marks on screenshots that show it' +
+    `${shots.length > 0 ? `; ${shots.join('; ')}` : ''}), video (a caseId and one of its ` +
+    'timecodes, when only the video shows it) or notShown (how you saw it, when this run does ' +
+    'not show it). Never give a screenshot that does not show the problem.'
+  );
+};
+
 /**
  * Everything in `findings` that does not fit the run, one plain line each, saying what to change:
- * case IDs, screenshot IDs and timecodes it does not have, and a `passed` that may not be given
- * (see `FindingsOptions`). Empty when the findings fit.
+ * case IDs, screenshot IDs and timecodes it does not have, a fix that does not say what shows it
+ * (`evidence`, `video` or `notShown`), and a `passed` that may not be given (see
+ * `FindingsOptions`). Empty when the findings fit.
  */
 export const checkFindings = (
   findings: Findings,
@@ -154,6 +175,21 @@ export const checkFindings = (
             : 'it has none, so leave the evidence out.'),
       );
     });
+    const { video } = fix;
+    if (video !== undefined) {
+      const of = cases.get(video.caseId);
+      if (of === undefined) unknownCase(`fixes[${i}].video.caseId`, video.caseId);
+      else if (!of.timecodes.includes(video.ms))
+        problems.push(notTimecode(`fixes[${i}].video.ms`, video.ms, of, 'leave video out'));
+    }
+    const shown = (fix.evidence ?? []).length > 0 || video !== undefined;
+    if (fix.notShown !== undefined && shown)
+      problems.push(
+        `fixes[${i}].notShown: it says this run does not show the problem, but the fix also gives ` +
+          'evidence or video; keep the one that is true.',
+      );
+    if (fix.notShown === undefined && !shown)
+      problems.push(`fixes[${i}]: ${unseenFix(fix.caseIds, cases)}`);
   });
   (findings.notTested ?? []).forEach((item, i) => {
     if (item.caseId !== undefined && !cases.has(item.caseId))
@@ -191,10 +227,12 @@ export const checkFindings = (
     (entry.keyMoments ?? []).forEach((moment, j) => {
       if (evidence.timecodes.includes(moment.ms)) return;
       problems.push(
-        `cases[${i}].keyMoments[${j}].ms: ${moment.ms} is not a timecode of case "${entry.id}"; ` +
-          (evidence.timecodes.length > 0
-            ? `use one of: ${list(evidence.timecodes)}.`
-            : 'it has none, so leave its key moments out.'),
+        notTimecode(
+          `cases[${i}].keyMoments[${j}].ms`,
+          moment.ms,
+          evidence,
+          'leave its key moments out',
+        ),
       );
     });
   });
