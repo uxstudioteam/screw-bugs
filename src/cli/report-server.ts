@@ -38,10 +38,10 @@ import { Failure } from './failure.js';
 import {
   dualServer,
   type HostSetting,
-  httpsFor,
   keepSecure,
   linkOrigin,
   schemeOf,
+  speaksHttps,
   urlHost,
 } from './https.js';
 import { isCi } from './environment.js';
@@ -80,7 +80,7 @@ export const reportHost = Effect.suspend(() =>
   hostSetting('SCREW_BUGS_REPORT_HOST', 'report_host'),
 );
 
-/** `reportHost`, with where it came from (for `httpsFor` and `linkOrigin`). */
+/** `reportHost`, with where it came from (for `speaksHttps` and `linkOrigin`). */
 const reportSetting = Effect.suspend(() => hostSettingOf('SCREW_BUGS_REPORT_HOST', 'report_host'));
 
 /**
@@ -596,7 +596,7 @@ export const listen = (
     if ('port' in server.address) bound = server.address.port;
     boundAt = yield* boundAddress(server.address, host, 'SCREW_BUGS_REPORT_HOST', 'report_host');
     // Only once it has the port: asking for a certificate runs a command.
-    if (options.https !== false && (yield* httpsFor(setting)) !== undefined)
+    if (options.https !== false && (yield* speaksHttps(setting)))
       yield* keepSecure(holding.dual, host);
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);

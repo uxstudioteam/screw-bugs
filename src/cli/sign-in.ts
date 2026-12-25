@@ -28,7 +28,7 @@ import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
-import { dualServer, httpsFor, keepSecure, linkOrigin, schemeOf, urlHost } from './https.js';
+import { dualServer, keepSecure, linkOrigin, schemeOf, speaksHttps, urlHost } from './https.js';
 import { boundAddress, hostSettingOf, isLoopback } from './report-server.js';
 
 /*
@@ -420,7 +420,7 @@ export class SignIns extends Context.Service<
             hosts.add(`${urlHost(bound)}:${port}`);
             if (isLoopback(host))
               for (const name of ['127.0.0.1', 'localhost', '[::1]']) hosts.add(`${name}:${port}`);
-            if ((yield* httpsFor(setting)) !== undefined) yield* keepSecure(dual, host);
+            if (yield* speaksHttps(setting)) yield* keepSecure(dual, host);
             yield* server.serve(app).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
             // Ends a sign-in nobody looks at any more.
             yield* Effect.gen(function* () {

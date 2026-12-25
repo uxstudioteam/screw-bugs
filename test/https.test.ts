@@ -231,6 +231,7 @@ layer(NodeServices.layer)('https on the tailnet', (it) => {
   it.effect('stays on http, asking for no certificate, when off or without HTTPS', () =>
     Effect.gen(function* () {
       const { runs } = yield* project;
+      const address = urlAddress(yield* localAddress);
       let asked = 0;
       const get = Effect.suspend(() => {
         asked += 1;
@@ -239,8 +240,9 @@ layer(NodeServices.layer)('https on the tailnet', (it) => {
       const base = Effect.scoped(startReportServer(runs, { port: 0 })).pipe(
         Effect.map((served) => served.base),
       );
-      expect(yield* base.pipe(onTailnet(get, { SCREW_BUGS_HTTPS: '0' }))).toMatch(
-        /^http:\/\/localhost:/,
+      // Off, by the IP: a browser may still insist on https for the name.
+      expect(yield* base.pipe(onTailnet(get, { SCREW_BUGS_HTTPS: '0' }))).toContain(
+        `http://${address}:`,
       );
       expect(yield* base.pipe(onTailnet(get, {}, false))).toMatch(/^http:\/\/localhost:/);
       expect(yield* base.pipe(onTailnet(get, { SCREW_BUGS_REPORT_HOST: '127.0.0.1' }))).toMatch(
@@ -248,6 +250,19 @@ layer(NodeServices.layer)('https on the tailnet', (it) => {
       );
       expect(asked).toBe(0);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect('off, links to a server that answers https use http and the IP too', () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const address = urlAddress(yield* localAddress);
+      const port = portOf((yield* startReportServer(runs, { port: 0 })).base);
+      expect(
+        yield* startReportServer(runs, { preferred: port }).pipe(
+          withEnv({ SCREW_BUGS_HTTPS: '0' }),
+        ),
+      ).toEqual({ base: `http://${address}:${port}`, on: 'reused' });
+    }).pipe(Effect.scoped, onTailnet(Effect.succeed(CERTIFICATE))),
   );
 
   it.effect('does not wait long for a first certificate, and answers https once it comes', () =>

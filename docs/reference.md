@@ -1158,9 +1158,9 @@ browsers to use only https (HSTS), the browser does so for the machine's name on
   It may take some seconds, and links are `http://` until it is there. If the machine already has a
   certificate, nothing new is published.
 - **To turn it off,** set `SCREW_BUGS_HTTPS=0` where you would set `SCREW_BUGS_REPORT_HOST`. Links
-  are then `http://`, and screw-bugs asks for no certificate.
-- **If Tailscale refuses,** links use the machine's Tailscale IP over `http://`, which HSTS does not
-  affect. On Linux only root and the Tailscale operator may have the certificate; `doctor` says so,
+  are then `http://` with the machine's Tailscale IP, which HSTS does not affect, and screw-bugs asks
+  for no certificate.
+- **If Tailscale refuses,** links use the Tailscale IP over `http://` too. On Linux only root and the Tailscale operator may have the certificate; `doctor` says so,
   and `sudo tailscale set --operator=$USER` makes you the operator.
 - Without HTTPS certificates on the tailnet, or on 127.0.0.1 or an IP address, links stay `http://`.
 

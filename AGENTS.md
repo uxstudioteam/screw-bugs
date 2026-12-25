@@ -169,8 +169,8 @@ All code must:
   the key stays in memory, `Redacted`, never on disk or in a log), asked for once the server has
   its port, waited for at most `CERTIFICATE_WAIT` (a machine's first one takes longer, puts its name
   in the public Certificate Transparency log, and is used once it comes) and asked for again every
-  `CERTIFICATE_REFRESH`. A server without one answers http alone, and its links then use the tailnet
-  IPv4, to which HSTS never applies (the name when the person set the host themselves, or the
+  `CERTIFICATE_REFRESH`. A server without one answers http alone, and its links then, as with
+  `SCREW_BUGS_HTTPS=0`, use the tailnet IPv4, to which HSTS never applies (the name when the person set the host themselves, or the
   server does not answer there). Whether a server in another process answers https is its identity
   answer's `https` (missing from versions up to 0.1.20): never link to https without it. Never
   `tailscale serve` or `funnel`; the Host check and the address bound are the same for both. The
