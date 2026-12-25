@@ -6,6 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-25
+
+### Changed
+
+- Documentation and tests only: screw-bugs works as 0.1.21 does. The reference now says why report
+  links can stop soon after an agent finishes, what the report server's two idle hours count from,
+  and how to get the links back.
+
 ## [0.1.21] - 2026-12-25
 
 ### Added
@@ -748,7 +756,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.21...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.18...v0.1.19
