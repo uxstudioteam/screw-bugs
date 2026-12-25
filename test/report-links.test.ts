@@ -136,7 +136,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     }),
   );
 
-  it.effect('the detached server serves on the stable port and stops after idling', () =>
+  it.effect('the detached server stops after two hours without a request', () =>
     Effect.gen(function* () {
       const { runs } = yield* project;
       const port = yield* freePort;
@@ -151,12 +151,12 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(page).toBe('<title>report</title>');
       expect(yield* answers(runs, port)).toBe(true);
       // Each request (the identity check too) restarts the idle time.
-      const almost = Duration.subtract(IDLE_TIMEOUT, Duration.minutes(1));
+      const almost = Duration.subtract(Duration.hours(2), Duration.millis(1));
       yield* TestClock.adjust(almost);
       expect(yield* fetchText(url)).toBe('<title>report</title>');
       yield* TestClock.adjust(almost);
       expect(served.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust(Duration.minutes(2));
+      yield* TestClock.adjust(Duration.millis(1));
       expect(yield* Fiber.join(served)).toBe(true);
       // Its socket is closed: nothing answers.
       expect(yield* fetchText(url)).toBeUndefined();
@@ -374,26 +374,41 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       scope,
     ).pipe(Effect.map(Context.get(ReportServer)));
 
-  it.effect('the MCP server gives the detached server’s URLs, which outlive it', () =>
+  it.effect('URLs survive MCP exit and the CLI restores them after an external stop', () =>
     TestClock.withLive(
       Effect.gen(function* () {
         const { projectRoot, runs, report, walkthrough } = yield* project;
         const port = yield* freePort;
-        const detached = yield* Scope.make();
+        const scope = yield* Effect.scope;
+        const detached = yield* Scope.fork(scope);
         const launcher = fakeLauncher((root) =>
           serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(detached), Effect.asVoid),
         );
-        const mcp = yield* Scope.make();
+        const mcp = yield* Scope.fork(scope);
         const server = yield* mcpServer(projectRoot, launcher.layer, mcp, { preferredPort: port });
         const base = `http://127.0.0.1:${port}`;
-        expect(yield* server.urlOf(report)).toBe(`${base}/job-1/report.html`);
-        expect(yield* server.urlOf(walkthrough)).toBe(`${base}/job-1/walkthrough.html`);
+        const reportUrl = `${base}/job-1/report.html`;
+        const walkthroughUrl = `${base}/job-1/walkthrough.html`;
+        expect(yield* server.urlOf(report)).toBe(reportUrl);
+        expect(yield* server.urlOf(walkthrough)).toBe(walkthroughUrl);
         expect(launcher.launched).toEqual([runs]);
         expect(yield* server.detached!).toBe(true);
         // The MCP server stops or restarts: its links keep working.
         yield* Scope.close(mcp, Exit.void);
-        expect(yield* fetchText(`${base}/job-1/report.html`)).toBe('<title>report</title>');
+        expect(yield* fetchText(reportUrl)).toBe('<title>report</title>');
+        expect(yield* fetchText(walkthroughUrl)).toBe('<title>walkthrough</title>');
+        // The host also stops the detached process. No MCP watcher remains to restart it.
         yield* Scope.close(detached, Exit.void);
+        expect(yield* fetchText(reportUrl)).toBeUndefined();
+        const cli = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(scope), Effect.asVoid),
+        );
+        expect(
+          yield* urlsWith(projectRoot, [report, walkthrough], cli.layer, { preferredPort: port }),
+        ).toEqual([reportUrl, walkthroughUrl]);
+        expect(cli.launched).toEqual([runs]);
+        expect(yield* fetchText(reportUrl)).toBe('<title>report</title>');
+        expect(yield* fetchText(walkthroughUrl)).toBe('<title>walkthrough</title>');
       }),
     ),
   );
