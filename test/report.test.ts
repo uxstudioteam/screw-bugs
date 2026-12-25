@@ -1211,14 +1211,15 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     expect(copied).not.toContain('Steps to reproduce');
 
     // Evidence has its own time on each screenshot, so no second link.
-    const shown = issue(
+    const withEvidence = (run: CaseLedger) =>
       renderHtmlReport(
-        reportBundleOf(job, recorded, {
+        reportBundleOf(job, run, {
           findings: {
             ...findings,
             fixes: [
               {
                 ...findings.fixes[1]!,
+                caseIds: ['taken', 'signup'],
                 evidence: [{ shot: '02-01', target: { label: 'Email' }, mark: 'red' }],
               },
             ],
@@ -1234,11 +1235,24 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
             ],
           },
         }),
-      ),
-      1,
-    );
+      );
+    const shown = issue(withEvidence(recorded), 1);
     expect(shown).toContain('class="ev-time"');
     expect(row(shown)).toBe('');
+    // Unless the video of that screenshot's session was not saved: then the first of its tests
+    // whose video was.
+    const split = row(
+      issue(
+        withEvidence({
+          ...recorded,
+          sessions: [session!, { ...unsaved, number: 2 }],
+          cases: recorded.cases.map((c) => (c.id === 'taken' ? { ...c, session: 2 } : c)),
+        }),
+        1,
+      ),
+    );
+    expect(split).toContain('Its test in the video');
+    expect(split).toMatch(/href="video\/session-1\.webm#t=0"/);
 
     // A failed test no fix names links to where it failed too.
     const alone = renderHtmlReport(reportBundleOf(job, recorded));
