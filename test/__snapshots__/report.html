@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-WwfL0oXSH8ma9cKkg2OHcfZf9EjZa66tqMisUkI0WcU=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-8wHEms3/zKsQQ7pZZdlOX7HwgNKZwYAeEBTU5KMdAUo=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -1435,9 +1435,10 @@ d.addEventListener('DOMContentLoaded',()=>{
       return false;
     },
   });
+  const toPlay=()=>{const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
   if(stage&&P&&openB){
     stage.classList.add('closed','openable');openB.hidden=false;if(closeB)closeB.hidden=false;
-    const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
+    const go=()=>{open();P.v.play().catch(()=>{});toPlay()};
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
@@ -1486,7 +1487,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();open();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,P.playing());return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null),out=!!(o||tc).closest('.issue'),was=isOpen();if(out)opener=null;if(dlg&&dlg.open)dlg.close();open();if(out&&was)reveal();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,out||P.playing());if(out)toPlay();return}
     const go=t.closest('a[href^="#case-"]');
     if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();open();setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false);toCard(c,true);return}
     const shot=t.closest('[data-shot]');

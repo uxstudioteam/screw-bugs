@@ -1062,6 +1062,169 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
     60_000,
   );
   it.live(
+    "report: an issue's timecode goes to the player and plays from there, also when it is open",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 6000),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await page.screenshot({ path: path.join(dir, 'evidence/02/01-shot.png') });
+          await page.close();
+        });
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+          ],
+          cases: [
+            { ...caseIn('a', 'First', 1), endMs: 1200 },
+            {
+              ...caseIn('b', 'Second', 1),
+              startMs: 1200,
+              endMs: 5900,
+              steps: [{ index: 0, startMs: 1300, endMs: 5800 }],
+              evidence: ['evidence/02/01-shot.png'],
+              shots: [
+                {
+                  id: '02-01',
+                  path: 'evidence/02/01-shot.png',
+                  name: 'shot',
+                  kind: 'named',
+                  step: 1,
+                  fullPage: false,
+                  width: 1280,
+                  height: 800,
+                  atMs: 2000,
+                },
+              ],
+            },
+          ],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const report = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          report,
+          renderHtmlReport(
+            reportBundleOf(job(cases), ledger, {
+              findings: {
+                version: 1,
+                headline: 'Two issues.',
+                fixes: [
+                  {
+                    title: 'It jumps',
+                    severity: 'high',
+                    why: 'Hard to read.',
+                    caseIds: ['b'],
+                    video: { caseId: 'b', ms: 1300 },
+                  },
+                  {
+                    title: 'It is grey',
+                    severity: 'low',
+                    why: 'Hard to see.',
+                    caseIds: ['b'],
+                    evidence: [{ shot: '02-01', target: { text: 'Fixture' }, mark: 'red' }],
+                  },
+                ],
+                cases: [],
+              },
+              marks: {
+                '02-01': [
+                  {
+                    mark: 'red',
+                    target: 'text "Fixture"',
+                    box: { x: 10, y: 10, width: 100, height: 40 },
+                    fixes: [1],
+                  },
+                ],
+              },
+            }),
+          ),
+        );
+        interface State {
+          readonly t: number;
+          readonly paused: boolean;
+          readonly seen: boolean;
+          readonly title: string;
+          readonly focus: boolean;
+          readonly viewer: boolean;
+        }
+        // Seen: the whole video is between the top bar and the window's bottom.
+        const state = `(() => {
+          const v = document.getElementById('rp-video'), b = v.getBoundingClientRect();
+          const bar = document.querySelector('.menubar').getBoundingClientRect().bottom;
+          return {
+            t: v.currentTime,
+            paused: v.paused,
+            seen: b.height > 0 && b.top >= bar - 1 && b.bottom <= innerHeight + 1,
+            title: document.querySelector('#rp-now .np-title').textContent,
+            focus: document.activeElement.matches('#rp-controls .play'),
+            viewer: document.getElementById('viewer').open,
+          };
+        })()`;
+        const plays = (page: Page, from: number) =>
+          until<State>(page, state, (s) => !s.paused && s.seen && s.t > from && s.t < from + 2.5);
+        for (const viewport of [
+          { width: 1280, height: 800 },
+          { width: 402, height: 874 },
+        ]) {
+          const result = yield* Effect.tryPromise(async () => {
+            const page = await browser.newPage({ viewport });
+            const errors: Array<string> = [];
+            page.on('pageerror', (e) => errors.push(e.message));
+            await withoutGoogleFonts(page);
+            await page.goto(`file://${report}`);
+            const moment = page.locator('#issue-1 .issue-watch a.tc');
+            await moment.click();
+            const first = await plays(page, 1.3);
+            // Open and out of sight, and paused somewhere else: the same again.
+            await page.evaluate(`{
+              const v = document.getElementById('rp-video');
+              v.pause(); v.currentTime = 0.2; scrollTo({ top: 0, behavior: 'instant' });
+            }`);
+            await until<State>(page, state, (s) => s.paused && !s.seen);
+            await moment.click();
+            const again = await plays(page, 1.3);
+            // A screenshot's time in the viewer an issue opened: the viewer closes, and the page
+            // stays at the player.
+            await page.evaluate(`document.getElementById('rp-video').pause()`);
+            await page.locator('#issue-2 [data-shot]').first().click();
+            await page.locator('#viewer .v-time a.tc').click();
+            await plays(page, 2);
+            await page.waitForTimeout(700);
+            const viewed = await page.evaluate<State>(state);
+            // A step's time, inside the player, seeks and leaves a paused video paused.
+            await page.evaluate(`{
+              document.getElementById('rp-video').pause();
+              document.querySelectorAll('#rp-list details').forEach((x) => { x.open = true });
+              document.querySelector('#rp-list .case[data-id="b"] a.tc[data-t="1.3"]').click();
+            }`);
+            await until<State>(page, state, (s) => Math.abs(s.t - 1.3) < 0.05);
+            await page.waitForTimeout(300);
+            const step = await page.evaluate<State>(state);
+            await page.close();
+            return { errors, first, again, viewed, step };
+          });
+          expect(result.errors).toEqual([]);
+          expect(result.first).toMatchObject({ title: 'Second', focus: true });
+          expect(result.again).toMatchObject({ title: 'Second', focus: true });
+          expect(result.viewed).toMatchObject({ seen: true, viewer: false, focus: true });
+          expect(result.step.paused).toBe(true);
+          expect(result.step.t).toBeCloseTo(1.3, 1);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
+  it.live(
     'both players: a link to a moment opens there paused, and the link button gives one',
     () =>
       Effect.gen(function* () {
