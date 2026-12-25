@@ -12,7 +12,7 @@ All notable changes to screw-bugs are listed here. The format follows
   before), the new `video` (a case and one of its timecodes, for what only the video shows) or the
   new `notShown` (one line on how it was seen, when nothing in the run shows it).
   `submit_findings` and `screw-bugs findings` refuse a fix that says none of these and list the
-  screenshots of its cases. Such a fix used to be saved without a word, and the report showed an issue
+  screenshots of its cases, and a `video` moment the saved video does not have. Such a fix used to be saved without a word, and the report showed an issue
   with text only. Findings already saved still show.
 
   Cloud: its reviewer's findings go through the same check (`checkFindings`), so ask its model for
@@ -21,7 +21,7 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ### Fixed
 
-- Every issue in the report links to the video. An issue whose screenshots do not say when they
+- Every issue in the report links to the video, when it was saved. An issue whose screenshots do not say when they
   were taken has a line with the moment that shows it, else its test in the video, from the step
   that decided it when it did not pass. An issue the run does not show says "Not shown in this
   run" and how it was seen, and links only to the related test.

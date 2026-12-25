@@ -315,8 +315,9 @@ and the message lists the screenshots of the fix's cases:
 
 - `evidence`, as above. Look at each screenshot first, and give only ones that show the problem.
 - `video` (`{ "caseId": "checkout", "ms": 5400 }`, one of that case's timecodes), for what only the
-  video shows, such as an element that jumps. The issue links to that moment. It may also go beside
-  `evidence`.
+  video shows, such as an element that jumps. The issue links to that moment, and has no screenshots
+  but those of `evidence`, which it may go beside. A moment of a session whose video was not saved,
+  or ends before it, is rejected.
 - `notShown` (one line on how you saw it), when nothing in this run shows it, such as something
   measured by hand or seen on another page. The issue then says "Not shown in this run" with that
   line, has no screenshots, and links to the first of its cases only as the related test. Never

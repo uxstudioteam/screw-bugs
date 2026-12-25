@@ -246,10 +246,11 @@ All code must:
 - Every fix says what shows it: `evidence` (marks on screenshots), `video` (`{caseId, ms}`, a
   timecode of that case, for what only the video shows) or `notShown` (one line, at most 160
   characters: how it was seen, when nothing in the run shows it; never beside the other two).
-  `checkFindings` refuses a fix that says none, listing the screenshots of its cases; the schema
+  `checkFindings` refuses a fix that says none, listing the screenshots of its cases, and a `video`
+  moment nobody can watch (its session's video was not saved, or ends before it); the schema
   keeps all three optional, as findings saved before that have fixes without any and still render.
-  screw-bugs never picks a screenshot for a `notShown` fix: the report says "Not shown in this run"
-  with the line, and links its first case only as the related test.
+  screw-bugs never picks a screenshot for a fix that gives `video` or `notShown`: for `notShown` the
+  report says "Not shown in this run" with the line, and links its first case only as the related test.
 - Code sets each case's status. The agent's findings can mark a case failed (a case's
   `failed`: one line, at most 160 characters, saying what is wrong, for when its own evidence shows
   the case did not do what its `success` says, even if the checks passed; never inferred from
@@ -342,7 +343,8 @@ All code must:
   it shows the prompt in full; then Issues (every fix of the findings, most
   severe first, numbered, and every failed case no fix names; each linked to the video, by the
   times on its evidence, else by a line with the fix's `video` moment, else its test's (the step
-  that decided it, or its start); each with "Copy for agent", and
+  that decided it, or its start), and to none when that session's video was not saved or ends
+  before that time; each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
   addresses, the runner's error, the test and the report's address, scrubbed again as text;
