@@ -1108,6 +1108,12 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   links itself (on Windows, in CI, or when another program holds the project's port), it is
   `report <job-id> --serve` instead, which serves the run on a free port if it has to. The MCP server's instructions tell agents this too, so they do not
   start a file server of their own.
+- **If links stop working soon after an agent finishes**, the agent's host may have stopped
+  the background server. For example, on Linux, T3 Code can stop the whole systemd scope when
+  it unloads Codex. Both the CLI and MCP start the server in that scope. The saved run stays
+  on disk. Once the link stops working, run the printed `status` command in the project folder
+  in a terminal outside the agent session. Running it while the old server still answers just
+  reuses that server.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
   `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
@@ -1183,9 +1189,8 @@ command prints paths.
   before still work.
 - An MCP server that gave out the project's port's URL checks every 2 seconds in the background
   whether the port is still held, and starts the background server there again as soon as it is
-  free. So the project's report server lives at least as long as any of its MCP servers that gave
-  links to it, even when the one that started it (say, a subagent's) is gone, and 2 hours past
-  the last of them.
+  free. These checks do not reset the 2-hour idle timer. It runs from the last HTTP request
+  or, if there has been none, from when the background server started.
 - `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
   free one).
 
