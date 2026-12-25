@@ -1083,7 +1083,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           jobId: job([]).jobId,
           state: 'finished',
           sessions: [
-            { number: 1, startedAt: '2026-11-03T10:15:01.000Z', video: 'video/session-1.webm' },
+            {
+              number: 1,
+              startedAt: '2026-11-03T10:15:01.000Z',
+              video: 'video/session-1.webm',
+              // "Skip inactive" is on: it would jump over every moment asked for below.
+              still: [{ fromMs: 300, toMs: 5300 }],
+            },
           ],
           cases: [
             { ...caseIn('a', 'First', 1), endMs: 1200 },
@@ -1091,7 +1097,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
               ...caseIn('b', 'Second', 1),
               startMs: 1200,
               endMs: 5900,
-              steps: [{ index: 0, startMs: 1300, endMs: 5800 }],
+              steps: [{ index: 1, startMs: 1300, endMs: 5800 }],
               evidence: ['evidence/02/01-shot.png'],
               shots: [
                 {
@@ -1185,6 +1191,17 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             const moment = page.locator('#issue-1 .issue-watch a.tc');
             await moment.click();
             const first = await plays(page, 1.3);
+            await page.evaluate(`{
+              const v = document.getElementById('rp-video');
+              v.addEventListener('seeking', () => { window.skippedTo ??= v.currentTime });
+              v.addEventListener('timeupdate', () => { if (!window.skippedTo) window.watched = v.currentTime });
+            }`);
+            // The moment plays for a while, then what stands still is skipped as ever.
+            const skipped = await until<{ to?: number; watched: number }>(
+              page,
+              `({ to: window.skippedTo, watched: window.watched })`,
+              (x) => x.to !== undefined,
+            );
             // Open and out of sight, and paused somewhere else: the same again.
             await page.evaluate(`{
               const v = document.getElementById('rp-video');
@@ -1211,10 +1228,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             await page.waitForTimeout(300);
             const step = await page.evaluate<State>(state);
             await page.close();
-            return { errors, first, again, viewed, step };
+            return { errors, first, skipped, again, viewed, step };
           });
           expect(result.errors).toEqual([]);
           expect(result.first).toMatchObject({ title: 'Second', focus: true });
+          expect(result.skipped.to).toBeGreaterThan(4.5);
+          expect(result.skipped.watched).toBeGreaterThan(2);
+          expect(result.skipped.watched).toBeLessThan(3.5);
           expect(result.again).toMatchObject({ title: 'Second', focus: true });
           expect(result.viewed).toMatchObject({ seen: true, viewer: false, focus: true });
           expect(result.step.paused).toBe(true);
