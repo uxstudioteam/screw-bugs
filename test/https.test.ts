@@ -199,6 +199,14 @@ layer(NodeServices.layer)('https on the tailnet', (it) => {
       // Past the check: this test's share source has no runs to give (`ShareUnavailable`).
       expect(yield* start(base, base)).toBe(503);
       expect(yield* start(http, http)).toBe(503);
+      // What the page asks before it shows its Share button over https.
+      const ready = (to: string, origin: string) =>
+        send(`${to}${SHARE_PATHS.ready}?origin=${encodeURIComponent(origin)}`, {
+          headers: { 'x-forwarded-proto': 'https' },
+        }).pipe(Effect.map(({ status }) => status));
+      expect(yield* ready(base, base)).toBe(200);
+      expect(yield* ready(base, http)).toBe(404);
+      expect(yield* ready(http, base)).toBe(404);
     }).pipe(Effect.scoped, onTailnet(Effect.succeed(CERTIFICATE))),
   );
 
