@@ -22,9 +22,10 @@ All code must:
   (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
   and `process.execPath` for the detached report server in `src/cli/app.ts` and for
-  Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
-  server (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`;
-  `NodeHttpServer` serves a Node server). Functions that run inside the page under test
+  Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` and `node:tls` for the
+  server that answers http and https on one port (`src/cli/https.ts`), which the report server
+  (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`) use
+  (`NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
   `src/browser-playwright/input.ts`) are plain browser code, and so are the live view's script
@@ -121,7 +122,7 @@ All code must:
   `screw-bugs run` opens nothing: it exits with `SignInNeeded` (9) and gives the `npx screw-bugs
   accounts sign-in <label> --url <url> [--about <about>]` command (`--json`: `command`).
 - Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's
-  `http://<host>:<port>/…` URL (127.0.0.1, or the tailnet host, below) on the MCP server's report server in place of its path, on its
+  `http://<host>:<port>/…` URL (127.0.0.1, or the tailnet host, below, then usually `https://`) on the MCP server's report server in place of its path, on its
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
@@ -158,6 +159,23 @@ All code must:
   the stable port over in the background (`TAKEOVER_INTERVAL`, ending with its scope). On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
+- On this machine's MagicDNS name, report and sign-in servers answer https as well as http, on the
+  same port (`src/cli/https.ts`: `dualServer` tells a TLS connection by its first byte), and links
+  are `https://`. A browser that once opened an https site of this machine that sends HSTS turns
+  every `http://` link to that name into https, on any port, so a server that only spoke http could
+  not be opened there; http links given before keep working. Only when the host is that name and
+  Tailscale gives certificates for it (`CertDomains`), and `SCREW_BUGS_HTTPS` is not `0`; never on
+  127.0.0.1 or an IP address. The certificate is Tailscale's (`tailscale cert`, printed to stdout:
+  the key stays in memory, `Redacted`, never on disk or in a log), asked for once the server has
+  its port, waited for at most `CERTIFICATE_WAIT` (a machine's first one takes longer, puts its name
+  in the public Certificate Transparency log, and is used once it comes) and asked for again every
+  `CERTIFICATE_REFRESH`. A server without one answers http alone, and its links then use the tailnet
+  IPv4, to which HSTS never applies (the name when the person set the host themselves, or the
+  server does not answer there). Whether a server in another process answers https is its identity
+  answer's `https` (missing from versions up to 0.1.20): never link to https without it. Never
+  `tailscale serve` or `funnel`; the Host check and the address bound are the same for both. The
+  scheme of a request (`schemeOf`, for the `Origin` a post must have) comes from its own socket,
+  never from a header. screw-bugs itself never sends HSTS.
 - The Share button (both pages; shown when the page came over `http:`, as from a report
   server, and over `https:` only once the server that served it says sharing works at the page's own
   origin (`/.screw-bugs/share/ready?origin=`, an image, which the page's policy allows: 200 only
@@ -315,7 +333,8 @@ All code must:
   `SCREW_BUGS_SIGN_IN_HOST` (when unset or empty, `SCREW_BUGS_REPORT_HOST`'s value, so one
   variable covers both; read as `SCREW_BUGS_REPORT_HOST` is, `hostSetting` and
   `boundAddress`: unset, the tailnet when Tailscale runs, else 127.0.0.1; `tailnet` included; one address or name, never every interface, never a name
-  that resolves to loopback), so a person can sign in from another device on their tailnet. It
+  that resolves to loopback), so a person can sign in from another device on their tailnet, over
+  https on the MagicDNS name as reports are (see the MCP contract). It
   answers only under a 256-bit token, only to its own Host (the value set, or the address bound), posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
   `no-store`, `no-referrer`, `nosniff`, `DENY` and its script allowed by hash; every route answers
   410 once it ended. It ends on save or cancel, after `SIGN_IN_IDLE` (15 minutes) without a
@@ -613,12 +632,18 @@ All code must:
   untouched, and it prints the entry to add (`SetupIncomplete`, 8). Running it again changes only
   what is out of date. Project scope only: it never writes a user-wide config.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
-  check, the tailnet check) never fails doctor or changes its exit code.
+  check, the tailnet check, the https check) never fails doctor or changes its exit code.
 - Doctor's `tailnet` check (`checkTailnet`) comes only when Tailscale is running or a host setting
   is `tailnet`, and not for a report host set otherwise. With `SCREW_BUGS_REPORT_HOST` unset and
   Tailscale running (not in CI), it passes, saying reports (and sign-ins, unless their host is set)
   are served at the MagicDNS name for every device on the tailnet and that
   `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this machine. Set to `tailnet` with Tailscale not running, it is a warning (`tailscale up`).
+- Doctor's `https` check (`checkHttps`) comes only when reports or sign-ins are served at a MagicDNS
+  name Tailscale gives certificates for. It passes, saying links use https, that a first certificate
+  makes the name public and that `SCREW_BUGS_HTTPS=0` turns it off (or that it is off); it is a
+  warning when Tailscale refuses this user the certificate (on Linux only root and the operator may
+  have it: `sudo tailscale set --operator=$USER`). It never has a certificate issued: it asks for one
+  for a name that cannot exist, and Tailscale checks the user first.
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running

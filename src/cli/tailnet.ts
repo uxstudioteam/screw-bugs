@@ -1,4 +1,4 @@
-import { Console, Context, Duration, Effect, Layer, Schema } from 'effect';
+import { Console, Context, Data, Duration, Effect, Layer, Redacted, Schema } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 /**
@@ -26,12 +26,22 @@ export const TailscaleStatus = Schema.Struct({
   CurrentTailnet: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ MagicDNSEnabled: Schema.optionalKey(Schema.Boolean) })),
   ),
+  /** The names this machine can get a certificate for; none when the tailnet has HTTPS off. */
+  CertDomains: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 });
 export type TailscaleStatus = typeof TailscaleStatus.Type;
 
 /** What the lookup found: this machine's host on the tailnet, or why there is none. */
 export type TailnetStatus =
-  | { readonly running: true; readonly host: string }
+  | {
+      readonly running: true;
+      readonly host: string;
+      /**
+       * Only when Tailscale gives certificates for `host` (HTTPS is on for the tailnet), with this
+       * machine's tailnet IPv4, for links that must not use the name (see `src/cli/https.ts`).
+       */
+      readonly https?: { readonly address: string | undefined };
+    }
   | { readonly running: false; readonly why: string };
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
@@ -45,8 +55,11 @@ export const tailnetStatusOf = (status: TailscaleStatus): TailnetStatus => {
     return { running: false, why: `Tailscale is ${status.BackendState.toLowerCase()}` };
   const name = status.Self?.DNSName?.trim().replace(/\.$/, '').toLowerCase() ?? '';
   const magicDns = status.CurrentTailnet?.MagicDNSEnabled !== false;
-  if (magicDns && name !== '') return { running: true, host: name };
   const ipv4 = (status.Self?.TailscaleIPs ?? []).find((ip) => IPV4.test(ip));
+  if (magicDns && name !== '') {
+    const certified = (status.CertDomains ?? []).some((domain) => domain.toLowerCase() === name);
+    return { running: true, host: name, ...(certified ? { https: { address: ipv4 } } : {}) };
+  }
   return ipv4 === undefined
     ? { running: false, why: 'Tailscale gave this machine no name or IPv4 address' }
     : { running: true, host: ipv4 };
@@ -109,7 +122,7 @@ export const Tailnet = Context.Reference<TailnetLookup>('screw-bugs/Tailnet', {
 });
 
 /** The lookup through the Tailscale CLI, cached for the process. */
-export const TailnetLive = Layer.effect(
+const TailnetLookupLive = Layer.effect(
   Tailnet,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -131,3 +144,90 @@ export const TailnetLive = Layer.effect(
     return { status, host };
   }),
 );
+
+/** A certificate for this machine's MagicDNS name, as PEM; the key is only ever kept in memory. */
+export interface TailnetCertificate {
+  readonly cert: string;
+  readonly key: Redacted.Redacted<string>;
+}
+
+/** Tailscale gave no certificate. */
+export class NoCertificate extends Data.TaggedError('NoCertificate')<{}> {}
+
+/**
+ * How long `tailscale cert` may take: at once for a certificate Tailscale already has, but the
+ * first one for a machine is issued by Let's Encrypt while it waits.
+ */
+export const CERTIFICATE_TIMEOUT = Duration.minutes(2);
+
+const PEM_CERTIFICATES = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+const PEM_KEY = /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]+?-----END \1PRIVATE KEY-----/;
+
+/** The certificate chain and key in what `tailscale cert` printed; undefined without both. */
+export const certificateOf = (output: string): TailnetCertificate | undefined => {
+  const chain = output.match(PEM_CERTIFICATES);
+  const key = PEM_KEY.exec(output)?.[0];
+  return chain === null || key === undefined
+    ? undefined
+    : { cert: `${chain.join('\n')}\n`, key: Redacted.make(`${key}\n`) };
+};
+
+/** `tailscale cert` for `host`, printing to stdout, so nothing is written to disk. */
+const certCommand = (command: string, host: string) =>
+  ChildProcess.make(command, ['cert', '--cert-file', '-', '--key-file', '-', host], {
+    stdin: 'ignore',
+  });
+
+/** A name no tailnet has: asking for its certificate only tells whether this user may ask. */
+const NO_HOST = 'screw-bugs.invalid';
+
+/**
+ * Certificates for this machine's MagicDNS name, from Tailscale, which keeps and renews them.
+ * Without `TailnetLive`, there are none.
+ */
+export const TailnetCertificates = Context.Reference<{
+  /** The current certificate for `host`; Tailscale has one issued when it has none yet. */
+  readonly get: (host: string) => Effect.Effect<TailnetCertificate, NoCertificate>;
+  /**
+   * Whether Tailscale refuses this user its certificates (on Linux only root and the operator may
+   * have them). Never has one issued: Tailscale checks the user before the name.
+   */
+  readonly denied: Effect.Effect<boolean>;
+}>('screw-bugs/TailnetCertificates', {
+  defaultValue: () => ({
+    get: () => Effect.fail(new NoCertificate()),
+    denied: Effect.succeed(false),
+  }),
+});
+
+const TailnetCertificatesLive = Layer.effect(
+  TailnetCertificates,
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    return {
+      get: (host: string) =>
+        Effect.gen(function* () {
+          for (const command of TAILSCALE_COMMANDS) {
+            const out = yield* spawner
+              .string(certCommand(command, host))
+              .pipe(Effect.timeout(CERTIFICATE_TIMEOUT), Effect.option);
+            const found = out._tag === 'None' ? undefined : certificateOf(out.value);
+            if (found !== undefined) return found;
+          }
+          return yield* new NoCertificate();
+        }),
+      denied: Effect.gen(function* () {
+        for (const command of TAILSCALE_COMMANDS) {
+          const out = yield* spawner
+            .string(certCommand(command, NO_HOST), { includeStderr: true })
+            .pipe(Effect.timeout(LOOKUP_TIMEOUT), Effect.option);
+          if (out._tag === 'Some') return /access denied/i.test(out.value);
+        }
+        return false;
+      }),
+    };
+  }),
+);
+
+/** Tailscale through its CLI: the lookup, once per process, and the certificates. */
+export const TailnetLive = Layer.merge(TailnetLookupLive, TailnetCertificatesLive);

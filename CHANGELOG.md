@@ -6,6 +6,14 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Report, walkthrough, live page and sign-in links to this machine's tailnet name are `https://`
+  when the tailnet has HTTPS certificates. The servers use the machine's own Tailscale certificate,
+  kept in memory only, and still answer `http://` on the same port. A machine's first certificate
+  puts its name in the public Certificate Transparency log; `SCREW_BUGS_HTTPS=0` keeps links on
+  `http://` and asks for no certificate. `doctor` has an `https` check that says which it is.
+
 ### Changed
 
 - Every fix in an agent's findings must say what shows it: `evidence` (marks on screenshots, as
@@ -34,6 +42,10 @@ All notable changes to screw-bugs are listed here. The format follows
 - `screw-bugs share <run folder>` shares a run of another project than the one the command runs in.
   It looked for the run in the current project, so it said it could not read the run, or, had that
   project a run with the same ID, would have shared that one.
+- Links to this machine's tailnet name no longer fail with `ERR_SSL_PROTOCOL_ERROR` in a browser
+  that has opened another service of the machine over https that sends HSTS (such as Immich behind
+  `tailscale serve`), which makes the browser use https for that name on every port. Where Tailscale
+  does not give this user a certificate, links use the tailnet IP, to which HSTS does not apply.
 
 ## [0.1.20] - 2026-12-25
 

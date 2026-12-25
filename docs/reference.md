@@ -811,8 +811,8 @@ flow itself, or what a visitor sees. The saved accounts are listed in
 agent can pick the one whose `about` fits what it tests, such as a user on a trial or a paying one.
 
 When the account has no saved session for the job URL's origin, nothing starts. Over MCP, the
-reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`, or this machine's tailnet
-name in place of `127.0.0.1` when Tailscale is running); open it, sign in as that
+reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`, or one at this machine's
+tailnet name when Tailscale is running); open it, sign in as that
 user (OAuth redirects and codes by email or an app work; passkeys and security keys do not, since
 they need your own device), press **Save sign-in**, then
 have your agent start the job again. `start_run` also takes an optional `waitSeconds` (0–600,
@@ -1136,11 +1136,33 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   server listens only on the one address that resolves to, never on every interface, and answers
   requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
   the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each
-  time a server starts. The short name (`pop-os`) works too, but what it resolves to depends on
+  time a server starts. A link with the MagicDNS name is usually `https://` (see HTTPS on the
+  tailnet, below). The short name (`pop-os`) works too, but what it resolves to depends on
   this machine's DNS setup: without Tailscale's DNS it can resolve to a LAN address (opening
   reports to your LAN) or to loopback, which is refused (many Linux systems map the machine's own
   name to 127.0.1.1). Check with `getent hosts pop-os`. The Share button works there with a
   pairing code (see Sharing below).
+
+**HTTPS on the tailnet.** When your tailnet has [HTTPS
+certificates](https://tailscale.com/kb/1153/enabling-https) turned on, links to this machine's
+MagicDNS name are `https://`, for reports and for the sign-in live view. The server uses this
+machine's Tailscale certificate, which Tailscale keeps and renews; screw-bugs reads it into memory
+and writes it nowhere. The same port answers `http://` too, so older links keep working.
+
+This is because of other services on the same machine: when one of them is on https and tells
+browsers to use only https (HSTS), the browser does so for the machine's name on every port, and an
+`http://` report link stops opening in it.
+
+- **The machine's name becomes public.** The first certificate for a machine puts its full name
+  (`pop-os.tail1234.ts.net`) in the public Certificate Transparency log, as every certificate does.
+  It may take some seconds, and links are `http://` until it is there. If the machine already has a
+  certificate, nothing new is published.
+- **To turn it off,** set `SCREW_BUGS_HTTPS=0` where you would set `SCREW_BUGS_REPORT_HOST`. Links
+  are then `http://`, and screw-bugs asks for no certificate.
+- **If Tailscale refuses,** links use the machine's Tailscale IP over `http://`, which HSTS does not
+  affect. On Linux only root and the Tailscale operator may have the certificate; `doctor` says so,
+  and `sudo tailscale set --operator=$USER` makes you the operator.
+- Without HTTPS certificates on the tailnet, or on 127.0.0.1 or an IP address, links stay `http://`.
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP
@@ -1170,9 +1192,10 @@ command prints paths.
 **Proving a server is this project's.** Each project has a secret, `.screw-bugs/report-server.secret`:
 32 random bytes, made on first use, readable by its owner only (mode 0600). A server is reused only if
 it answers a challenge: `GET /.screw-bugs/identity?nonce=<64 hex digits>` (a fresh random nonce)
-must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>" }`, where
-`root` is a hash of the runs folder's real path (never the path) and `proof` is an HMAC-SHA256,
-under the secret, of the nonce, that hash and the port it answers on. Only a process that can read
+must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>", "https":
+false }`, where `root` is a hash of the runs folder's real path (never the path), `proof` is an
+HMAC-SHA256, under the secret, of the nonce, that hash and the port it answers on, and `https` says
+whether links to the server can be `https://`. Only a process that can read
 the secret can answer, and an answer passed on from this project's server on another port does not
 fit. The endpoint has the same Host and method checks as everything else, and answers 404 when the
 server has no secret. A secret that others can read is not used, and nothing is reused then.
@@ -1198,7 +1221,7 @@ The one other thing they answer is the Share button's routes, under `/.screw-bug
 
 ### Sharing
 
-A report or walkthrough opened through the report server has a
+A report or walkthrough opened through the report server (its URL) has a
 **Share** button that puts the run on Screw Bugs Cloud: a link anyone can open for 7 days. Opened
 from disk, or on Cloud itself, the page has no server to share it, so the button is not there. Over
 `https://` the page first asks the server that served it whether it can share there, so behind a
