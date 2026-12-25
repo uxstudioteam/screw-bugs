@@ -117,6 +117,7 @@ const findings = (overrides: Partial<Findings> = {}): Findings => ({
       severity: 'high',
       caseIds: ['login'],
       why: 'Users cannot get in.',
+      video: { caseId: 'login', ms: 1_100 },
     },
   ],
   cases: [
@@ -389,7 +390,9 @@ describe('findings', () => {
     expect(
       checkFindings(
         findings({
-          fixes: [{ title: 'A', severity: 'low', caseIds: ['logn'], why: 'B' }],
+          fixes: [
+            { title: 'A', severity: 'low', caseIds: ['logn'], why: 'B', notShown: 'By hand.' },
+          ],
           cases: [{ id: 'nope' }],
         }),
         pack,
@@ -473,6 +476,75 @@ describe('findings', () => {
       ],
     };
     expect(Exit.isFailure(decode(many))).toBe(true);
+  });
+
+  it('refuses a fix that says nothing about what shows it, listing the screenshots it can use', () => {
+    const fix = { title: 'A', severity: 'low', why: 'B' } as const;
+    const problems = checkFindings(
+      findings({
+        fixes: [
+          { ...fix, caseIds: ['login'] },
+          { ...fix, caseIds: ['login'], evidence: [] },
+          { ...fix, caseIds: ['home'] },
+        ],
+        cases: [],
+      }),
+      pack,
+    );
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toBe(
+      'fixes[0]: nothing says what shows it. Give one of: evidence (marks on screenshots that ' +
+        'show it; login has 01-01, 01-02), video (a caseId and one of its timecodes, when only ' +
+        'the video shows it) or notShown (how you saw it, when this run does not show it). Never ' +
+        'give a screenshot that does not show the problem.',
+    );
+    expect(problems[1]).toContain('fixes[1]: nothing says what shows it.');
+    // A case without screenshots names none, but still has the other two ways.
+    expect(problems[2]).toContain('evidence (marks on screenshots that show it; home has none)');
+  });
+
+  it('takes a moment of the video as what shows a fix, checked against its case', () => {
+    const fix = { title: 'A', severity: 'low', why: 'B', caseIds: ['home'] } as const;
+    const check = (video: { caseId: string; ms: number }) =>
+      checkFindings(findings({ fixes: [{ ...fix, video }], cases: [] }), pack);
+    expect(check({ caseId: 'home', ms: 7_000 })).toEqual([]);
+    expect(check({ caseId: 'home', ms: 7_100 })).toEqual([
+      'fixes[0].video.ms: 7100 is not a timecode of case "home"; use one of: 7000, 7500.',
+    ]);
+    expect(check({ caseId: 'hme', ms: 7_000 })).toEqual([
+      'fixes[0].video.caseId: "hme" is not a case of this run; use one of: login, home.',
+    ]);
+  });
+
+  it('takes a fix the run does not show, said in one line, and never beside evidence of it', () => {
+    const fix = {
+      title: 'A',
+      severity: 'low',
+      why: 'B',
+      caseIds: ['home'],
+      notShown: 'Measured by hand on a slow device.',
+    } as const;
+    const check = (more: object) =>
+      checkFindings(findings({ fixes: [{ ...fix, ...more }], cases: [] }), pack);
+    expect(check({})).toEqual([]);
+    const both =
+      'fixes[0].notShown: it says this run does not show the problem, but the fix also gives ' +
+      'evidence or video; keep the one that is true.';
+    expect(check({ video: { caseId: 'home', ms: 7_000 } })).toEqual([both]);
+    expect(
+      check({ evidence: [{ shot: '01-01', target: { text: 'Welcome' }, mark: 'red' }] }),
+    ).toEqual([both]);
+    expect(Exit.isFailure(decode(findings({ fixes: [{ ...fix, notShown: 'Two\nlines' }] })))).toBe(
+      true,
+    );
+    expect(
+      Exit.isFailure(decode(findings({ fixes: [{ ...fix, notShown: 'x'.repeat(161) }] }))),
+    ).toBe(true);
+  });
+
+  it('still reads findings saved before a fix had to say what shows it', () => {
+    const { video: _, ...old } = findings().fixes[0]!;
+    expect(Exit.isSuccess(decode(findings({ fixes: [old] })))).toBe(true);
   });
 
   it('rejects a case written up twice', () => {

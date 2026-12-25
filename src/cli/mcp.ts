@@ -489,7 +489,10 @@ const SubmitFindingsInput = Schema.Struct({
       'one of its screenshot IDs, named like a step target, red for a problem, green for as ' +
       'expected; region marks only a part of it, such as text in a picture) and key moments (its ' +
       'timecodes), per fix its evidence (marks on screenshots of any case, shown side by side ' +
-      'under the fix: give every mismatch both sides), what you did not test and why (notTested: ' +
+      'under the fix: give every mismatch both sides). Look at the screenshots: every fix must ' +
+      'say what shows it, by evidence, else video (a moment only the video shows), else notShown ' +
+      '(how you saw it, when nothing in this run shows it), or the findings are refused; never ' +
+      'give a screenshot that does not show the problem. Also what you did not test and why (notTested: ' +
       'what and why, and the caseId of a case that did not finish and left it untested; a ' +
       'passing run covers only what its cases did), and next tests. Short ' +
       'texts and capped lists; see the field limits. Use only IDs and timecodes ' +

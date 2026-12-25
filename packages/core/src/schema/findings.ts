@@ -82,6 +82,21 @@ export const FixEvidence = Schema.Struct({
 });
 export type FixEvidence = typeof FixEvidence.Type;
 
+/** The moment that shows a fix, for what no screenshot shows: an element that jumps, a flash. */
+export const FixVideo = Schema.Struct({
+  caseId: Schema.NonEmptyString.annotate({ description: 'Case ID from run_status.' }),
+  ms: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
+    description: "A timecode of that case from run_status (ms into the session's video).",
+  }),
+});
+export type FixVideo = typeof FixVideo.Type;
+
+/**
+ * One issue of the report. Each says what shows it: `evidence`, `video`, or that the run does not
+ * (`notShown`). `checkFindings` refuses one that says none of them, so a report never lists an issue
+ * a reader cannot see and is not told why; here they are optional, as findings saved before that
+ * have fixes without any.
+ */
 export const Fix = Schema.Struct({
   title: Line(120, 'What to fix, such as "Sign-in error appears far from the form".'),
   severity: Severity,
@@ -90,7 +105,10 @@ export const Fix = Schema.Struct({
       Schema.isMinLength(1, { message: 'Name at least one case' }),
       Schema.isMaxLength(10, { message: 'Use at most 10 cases' }),
     )
-    .annotate({ description: 'IDs of the cases that show it, from run_status.' }),
+    .annotate({
+      description:
+        'IDs of the cases that show it, from run_status; with notShown, the cases it is about.',
+    }),
   why: Line(240, 'Why it matters to a user.'),
   evidence: Schema.optionalKey(
     Schema.Array(FixEvidence)
@@ -99,8 +117,25 @@ export const Fix = Schema.Struct({
         description:
           'The marks that show it, on screenshots of any case, in the order to compare them ' +
           '(such as the preview, then the page it should match): the report shows them side by ' +
-          'side under the fix. At most 4.',
+          'side under the fix, each linked to its moment in the video. At most 4. Every fix needs ' +
+          'this, else video, else notShown. Look at each screenshot first, and give only ones ' +
+          'that show the problem.',
       }),
+  ),
+  video: Schema.optionalKey(
+    FixVideo.annotate({
+      description:
+        'The moment in the video that shows it, when no screenshot does (something that moves or ' +
+        'flashes); may also go beside evidence.',
+    }),
+  ),
+  notShown: Schema.optionalKey(
+    OneLine(
+      160,
+      'Only when nothing in this run shows it, such as something you measured or saw outside its ' +
+        'cases: how you saw it, in one line. The report then says "Not shown in this run" with ' +
+        'it. Never with evidence or video.',
+    ),
   ),
 });
 export type Fix = typeof Fix.Type;

@@ -780,6 +780,9 @@ layer(platform)('MCP server', (it) => {
       const schema = result.tools.find((t: any) => t.name === 'submit_findings').inputSchema;
       expect(schema.required).toEqual(['jobId', 'findings']);
       expect(JSON.stringify(schema)).toContain('headline');
+      // An agent reads here that every fix says what shows it, and how to say the run does not.
+      expect(schema.properties.findings.description).toContain('every fix must say what shows it');
+      expect(JSON.stringify(schema)).toContain('Only when nothing in this run shows it');
       const response = yield* request('tools/call', {
         name: 'submit_findings',
         arguments: {

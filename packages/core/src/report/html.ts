@@ -512,6 +512,16 @@ const reportStyles = /* css */ `
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An issue the run does not show says so, where its screenshots would be. */
+.issue-outside { margin: 20px 0 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; font: var(--t-body); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
+.issue-outside strong { font-weight: 600; color: var(--text); }
+/* Where an issue is in the video, when no screenshot of it says when. */
+.issue-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 20px 0 0; font: var(--t-small); color: var(--muted); }
+.issue-watch .iw-k { font: var(--t-small-strong); color: var(--ink); }
+.issue-watch .tc { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider); }
+.issue-watch a.tc::before { content: ""; width: 0; height: 0; margin-right: 7px; border: solid transparent; border-width: 4px 0 4px 7px; border-left-color: currentColor; }
+.issue-watch a.tc:hover { background: var(--accent); }
+.issue-watch .iw-case { min-width: 0; font-style: italic; font-synthesis: style; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
 /* What the run said, word for word, folded under a short reason a person reads first. */
 .more-info { margin: 6px 0 0; }
@@ -1317,6 +1327,66 @@ const shotTime = (home: ShotHome, sessions: ReadonlyMap<number, string>) => {
   return at === undefined ? undefined : timecode(sessions, home.view.entry.session ?? 1, at);
 };
 
+/** Where an issue is in the video, for one whose screenshots do not say when they were taken. */
+interface IssueMoment {
+  /** What the moment is to the issue: only `Shown in the video` says it can be seen there. */
+  readonly label: string;
+  readonly session: number;
+  readonly atMs: number;
+  readonly caseTitle: string;
+}
+
+/**
+ * The moment a test's part of the video is worth watching from: the step that decided it, for one
+ * that did not pass, else its start; none for a test without times.
+ */
+const caseMoment = (label: string, view: CaseView): IssueMoment | undefined => {
+  const { entry } = view;
+  const decided = entry.steps?.find((s) => s.index === entry.step)?.startMs;
+  const atMs = (view.checkStatus === 'passed' ? undefined : decided) ?? entry.startMs;
+  return atMs === undefined
+    ? undefined
+    : { label, session: entry.session ?? 1, atMs, caseTitle: entry.title };
+};
+
+/**
+ * Where a fix is in the video: the moment it names; else, unless its evidence already says when,
+ * the first of its tests that did not pass (else the first), called no more than that.
+ */
+const fixMoment = (
+  { fix, evidence }: FixIssue,
+  byId: ReadonlyMap<string, CaseView>,
+): IssueMoment | undefined => {
+  const video = fix.video;
+  const at = video === undefined ? undefined : byId.get(video.caseId);
+  if (video !== undefined && at !== undefined)
+    return {
+      label: 'Shown in the video',
+      session: at.entry.session ?? 1,
+      atMs: video.ms,
+      caseTitle: at.entry.title,
+    };
+  if (evidence.some((h) => h.shot.shot.shot?.atMs !== undefined)) return undefined;
+  const views = fix.caseIds.flatMap((id) => {
+    const view = byId.get(id);
+    return view === undefined || view.entry.startMs === undefined ? [] : [view];
+  });
+  const view = views.find((v) => v.checkStatus !== 'passed') ?? views[0];
+  return view === undefined
+    ? undefined
+    : caseMoment(fix.notShown === undefined ? 'Its test in the video' : 'Related test', view);
+};
+
+/** An issue's line on where it is in the video, its time a link that plays it from there. */
+const momentRow = (moment: IssueMoment | undefined, sessions: ReadonlyMap<number, string>) =>
+  moment === undefined
+    ? ''
+    : html`<p class="issue-watch">
+        <span class="iw-k">${moment.label}</span>
+        ${timecode(sessions, moment.session, moment.atMs, moment.caseTitle)}
+        <span class="iw-case">${moment.caseTitle}</span>
+      </p>`;
+
 /** The viewer's shots of an issue, in the order its figures show them. */
 const homeTemplate = (
   homes: ReadonlyArray<ShotHome>,
@@ -1385,8 +1455,10 @@ const copyEvidence = (
  * One issue per fix in the agent's write-up (most severe first, numbered in that order), then one
  * per failed case no fix names. A fix shows its evidence side by side: the screenshots the agent marked for it, from any
  * case, in the order it gave them, each zoomed in on those marks with every other mark on it
- * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases. A
- * failed case shows its reason and its Expected and Actual. Each issue ends with "Copy for agent",
+ * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases, or,
+ * when the write-up says the run does not show it (`notShown`), those words and no screenshot. A
+ * failed case shows its reason and its Expected and Actual. Each issue links to the video: by the
+ * time of each screenshot of its evidence, else by a line of its own (`fixMoment`). Each ends with "Copy for agent",
  * and the heading has "Copy all for agent" (see `agent-copy.ts`); their steps come from the
  * scrubbed bundle.
  */
@@ -1408,9 +1480,11 @@ const issuesBlock = (
     });
   const where = scrubUrl(bundle.spec.url);
   const named = new Set(fixes.flatMap((f) => f.caseIds));
-  const fixCards = issues.map(({ fix, i, evidence }) => {
+  const fixCards = issues.map((issue) => {
+    const { fix, i, evidence } = issue;
+    // One the run does not show gets none of its tests' screenshots: they would claim they do.
     const fallback =
-      evidence.length > 0
+      evidence.length > 0 || fix.notShown !== undefined
         ? []
         : fix.caseIds
             .flatMap((id) => {
@@ -1446,14 +1520,17 @@ const issuesBlock = (
               fallback.some((f) => f.shot.role === 'expected'),
             ),
           );
+    const moment = fixMoment(issue, byId);
     const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
     const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
       title: fix.title,
       why: fix.why,
+      notShown: fix.notShown,
       where,
       cases: safeCases(fix.caseIds),
       evidence: copyEvidence(shown, assets, noteOf),
+      video: moment,
     });
     return {
       markdown,
@@ -1464,11 +1541,19 @@ const issuesBlock = (
           </h3>
           <p class="issue-why">${fix.why}</p>
           ${
+            fix.notShown !== undefined
+              ? html`<p class="issue-outside">
+                  <strong>Not shown in this run.</strong> ${fix.notShown}
+                </p>`
+              : ''
+          }
+          ${
             figures.length > 0
               ? html`<div class="${`ev-grid${figures.length > 1 ? ' two' : ''}`}">${figures}</div>`
               : ''
           }
-          ${homeTemplate(shown, sessions, assets)} ${copyFooter(n, `copy-fix-${i + 1}`, markdown)}
+          ${momentRow(moment, sessions)} ${homeTemplate(shown, sessions, assets)}
+          ${copyFooter(n, `copy-fix-${i + 1}`, markdown)}
         </article>`,
     };
   });
@@ -1477,6 +1562,10 @@ const issuesBlock = (
     .map((view) => {
       const shots = caseShots(view);
       const { large } = cardShots(shots);
+      const moment = caseMoment(
+        view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
+        view,
+      );
       const issueId = `issue-${view.entry.id}`;
       const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });
       const caseAttrs = html`class="issue" id="${issueId}"${caseMeta}`;
@@ -1489,6 +1578,7 @@ const issuesBlock = (
           large.map((shot) => ({ view, shot })),
           assets,
         ),
+        video: moment,
       });
       return {
         markdown,
@@ -1518,6 +1608,7 @@ const issuesBlock = (
                   </div>`
                 : ''
             }
+            ${momentRow(moment, sessions)}
             ${shotTemplate(shots, sessions, view.entry.session ?? 1, assets)}
             ${copyFooter(n, `copy-case-${view.entry.id}`, markdown)}
           </article>`,

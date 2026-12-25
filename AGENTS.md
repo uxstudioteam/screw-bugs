@@ -158,8 +158,12 @@ All code must:
   the stable port over in the background (`TAKEOVER_INTERVAL`, ending with its scope). On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
-- The Share button (both pages; shown only when the page came over `http:`, as from a report
-  server; left out of pages rendered with `share: false`, as Cloud renders its hosted ones) puts a run on
+- The Share button (both pages; shown when the page came over `http:`, as from a report
+  server, and over `https:` only once the server that served it says sharing works at the page's own
+  origin (`/.screw-bugs/share/ready?origin=`, an image, which the page's policy allows: 200 only
+  when that is the origin the server knows it is reached by, the routes' `base`, which every post's
+  `Origin` is checked against); never from disk, on another host or behind a proxy the server does
+  not know of; left out of pages rendered with `share: false`, as Cloud renders its hosted ones) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `packages/core/src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
   it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin
@@ -239,6 +243,13 @@ All code must:
 - `submit_findings` replies with one sentence (when the findings mark cases failed or passed, it gives the
   counts they make: `with them it is 0 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not
   verified; `), at most one more about highlights that could not be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
+- Every fix says what shows it: `evidence` (marks on screenshots), `video` (`{caseId, ms}`, a
+  timecode of that case, for what only the video shows) or `notShown` (one line, at most 160
+  characters: how it was seen, when nothing in the run shows it; never beside the other two).
+  `checkFindings` refuses a fix that says none, listing the screenshots of its cases; the schema
+  keeps all three optional, as findings saved before that have fixes without any and still render.
+  screw-bugs never picks a screenshot for a `notShown` fix: the report says "Not shown in this run"
+  with the line, and links its first case only as the related test.
 - Code sets each case's status. The agent's findings can mark a case failed (a case's
   `failed`: one line, at most 160 characters, saying what is wrong, for when its own evidence shows
   the case did not do what its `success` says, even if the checks passed; never inferred from
@@ -329,7 +340,9 @@ All code must:
   and under the title on a narrower one, folded to its address row until its button (or the row) opens
   it, and folds it again, in one quick motion (the page's script; open in full without script; on a wide window never folded), and open
   it shows the prompt in full; then Issues (every fix of the findings, most
-  severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
+  severe first, numbered, and every failed case no fix names; each linked to the video, by the
+  times on its evidence, else by a line with the fix's `video` moment, else its test's (the step
+  that decided it, or its start); each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
   addresses, the runner's error, the test and the report's address, scrubbed again as text;

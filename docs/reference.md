@@ -306,9 +306,25 @@ coordinates on the screenshot.
 A fix's `evidence` is marks like highlights, on screenshots of any case, in the order to compare
 them: give a mismatch both sides (the preview, then the page it should match). The report shows
 each fix as an issue, with its evidence side by side, each screenshot zoomed in on those marks and
-captioned with the mark's note and its case; every other mark on that screenshot is drawn too.
-A fix without evidence shows its cases' Actual and Expected screenshots, and a failed case no fix
-names gets an issue of its own. A mark that is both a case's highlight and a fix's evidence (the
+captioned with the mark's note and its case, with the time it was taken as a link into the video;
+every other mark on that screenshot is drawn too. A failed case no fix names gets an issue of its
+own.
+
+Every fix must say what shows it, by one of these; findings with a fix that says none are rejected,
+and the message lists the screenshots of the fix's cases:
+
+- `evidence`, as above. Look at each screenshot first, and give only ones that show the problem.
+- `video` (`{ "caseId": "checkout", "ms": 5400 }`, one of that case's timecodes), for what only the
+  video shows, such as an element that jumps. The issue links to that moment. It may also go beside
+  `evidence`.
+- `notShown` (one line on how you saw it), when nothing in this run shows it, such as something
+  measured by hand or seen on another page. The issue then says "Not shown in this run" with that
+  line, has no screenshots, and links to the first of its cases only as the related test. Never
+  with `evidence` or `video`.
+
+Findings saved before this was asked still show: a fix that says none of these shows its cases'
+Actual and Expected screenshots, when they have them, and links to its test in the video.
+A mark that is both a case's highlight and a fix's evidence (the
 same element, colour and region) is drawn once.
 
 `notTested` lists what the run did not cover and why (and, with `caseId`, the case that did not
@@ -331,6 +347,7 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 | `failed` (per case)                 | 160 characters                                                   |
 | `highlights` (per case)             | at most 6; `note` 120 characters                                 |
 | `evidence` (per fix)                | at most 4; `note` 60 characters                                  |
+| `notShown` (per fix)                | 160 characters                                                   |
 | `keyMoments` (per case)             | at most 8; `label` 80 characters                                 |
 | `observed` (per case)               | at most 5 lines, 200 characters a line                           |
 | `notTested`                         | at most 8; `what` 100 characters, `why` 160                      |
@@ -1179,9 +1196,11 @@ The one other thing they answer is the Share button's routes, under `/.screw-bug
 
 ### Sharing
 
-A report or walkthrough opened through the report server (its `http://` URL) has a
+A report or walkthrough opened through the report server has a
 **Share** button that puts the run on Screw Bugs Cloud: a link anyone can open for 7 days. Opened
-from disk, or on Cloud itself, the page has no server to share it, so the button is not there.
+from disk, or on Cloud itself, the page has no server to share it, so the button is not there. Over
+`https://` the page first asks the server that served it whether it can share there, so behind a
+proxy of your own that the report server does not know of, there is no button either.
 
 1. Share sends the browser to `screwbugs.dev`, which signs you in with GitHub and shows what will
    be uploaded. Nothing has left your machine yet.
@@ -1200,7 +1219,7 @@ shows their code, not yours.
 
 Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
 starts only from a click in a page of the same server. Where the browser does not say where a
-click came from (it says so only to 127.0.0.1 and localhost), Share first asks "Share this run on
+click came from (it says so only to 127.0.0.1, localhost and over `https://`), Share first asks "Share this run on
 Screw Bugs Cloud?", and only that page's button, posted from the same server, starts it. The
 share's pages never show inside another site's page, the ticket goes only to the Cloud the
 server was set up with, and a ticket works once, for the share it was made for.

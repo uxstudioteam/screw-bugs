@@ -22,10 +22,16 @@ export const REPO = REPO_URL.replace('https://github.com/', '');
 export const SHARE_START_PATH = '/.screw-bugs/share/start';
 
 /**
+ * Where a page opened over `https:` asks whether a report server that can share it served it, with
+ * its own origin (`?origin=`): an image when so (`src/cli/share.ts`), since the page's policy lets
+ * it load an image from its own server but connect nowhere.
+ */
+export const SHARE_READY_PATH = '/.screw-bugs/share/ready';
+
+/**
  * The Share button, in the place of Cloud's Sign in button: a link to the report server's start of
- * a share. Hidden until the page's script finds it was served over `http:`, as the local report
- * server serves it (on 127.0.0.1, or a tailnet address): opened from
- * disk or on a host such as screw-bugs Cloud (`https:`), there is no server to share it.
+ * a share. Hidden until the page's script (`SHARE_BUTTON_JS`) finds that a report server served
+ * the page: opened from disk or on another host, there is no server to share it.
  */
 export const shareButton = (jobId: string) =>
   html`<a
@@ -35,6 +41,20 @@ export const shareButton = (jobId: string) =>
     hidden
     >${icon('share', { size: 16 })}<span class="share-word">Share</span></a
   >`;
+
+/**
+ * `shareShown()`: shows the Share button of a page a report server served. Over `http:` at once,
+ * as only a report server serves it so. Over `https:` it may be any host, or a proxy the server
+ * does not know of (which refuses a share's posts, by their `Origin`), so only once the server
+ * says sharing works at the page's own origin (`SHARE_READY_PATH`). A page without the button
+ * (Cloud's) asks nothing.
+ */
+export const SHARE_BUTTON_JS = `const shareShown=()=>{
+  const a=document.querySelectorAll('a.share-btn'),show=()=>a.forEach(x=>{x.hidden=false});
+  if(!a.length)return;
+  if(location.protocol==='http:')show();
+  else if(location.protocol==='https:'){const i=new Image();i.onload=show;i.src='${SHARE_READY_PATH}?origin='+encodeURIComponent(location.origin)}
+};`;
 
 /**
  * The account button of a report screw-bugs Cloud hosts (`RenderOptions.account`), beside Feedback

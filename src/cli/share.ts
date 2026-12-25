@@ -42,6 +42,7 @@ import {
   base64,
   hex,
   renderSharePage,
+  SHARE_READY_PATH,
   SHARE_START_PATH,
   sha256,
   type SharePage,
@@ -64,6 +65,8 @@ import {
  * following Cloud's upload protocol (see `packages/core/src/schema/share.ts`). Only a person can share: it
  * takes a click in a report this server served, and a confirmation on Cloud.
  *
+ *   ready     whether sharing works at the origin the page gives, its own: a page opened over
+ *             `https:` shows its Share button only then (see `SHARE_BUTTON_JS`)
  *   start     the report's Share button: remembers a random `state` for the run, and sends the
  *             browser to Cloud's `/share/new` with it and this server's callback
  *   callback  where Cloud sends the browser back, with the `state` and a one-time upload ticket:
@@ -76,7 +79,8 @@ import {
  *   encoded   where the page hands that screenshot back as WebP (POST; only while it prepares)
  *
  * That is for a report opened on this machine (127.0.0.1, localhost), the only callback Cloud
- * takes. A report opened from another device (`http://pop-os:<port>`, over a tailnet) can only use
+ * takes. A report opened from another device (`http://pop-os:<port>`, over a tailnet, or the same
+ * over `https:`) can only use
  * the pairing hand-off instead (see `ShareRequestCreated`): start asks Cloud for a share request
  * with the SHA-256 of a secret it keeps and sends the browser to `progress`, which shows the pairing
  * code and a link to Cloud's confirm page, which shows the same code for the person to compare
@@ -103,6 +107,7 @@ import {
  */
 
 export const SHARE_PATHS = {
+  ready: SHARE_READY_PATH,
   start: SHARE_START_PATH,
   callback: '/.screw-bugs/share/callback',
   progress: '/.screw-bugs/share/progress',
@@ -812,7 +817,10 @@ export type ShareRoutes = (request: {
   readonly method: 'GET' | 'POST';
   readonly url: string;
   readonly headers: Readonly<Record<string, string | undefined>>;
-  /** This server's origin as the browser reached it, such as `http://127.0.0.1:41234`. */
+  /**
+   * This server's origin as the browser reached it, such as `http://127.0.0.1:41234`, or
+   * `https:` when it came that way: every check of an `Origin` compares with it.
+   */
   readonly base: string;
   /** The request's body, read only when asked for, failing when it is longer than `max` bytes. */
   readonly body: (max: number) => Effect.Effect<Uint8Array, unknown>;
@@ -1179,6 +1187,25 @@ export const makeShareRoutes = (root: string) =>
       return !post || headers['origin'] === base;
     };
 
+    /**
+     * Whether a page at `origin` can share: only at the origin the browser reached this server by,
+     * as this server knows it (`base`), which every post of a share is checked against. An image,
+     * for the page to load (its policy allows nothing else); never for another site's page.
+     */
+    const ready = (
+      query: URLSearchParams,
+      headers: Record<string, string | undefined>,
+      base: string,
+    ) =>
+      !fromOwnPage(headers, base, false)
+        ? reply(403)
+        : query.get('origin') !== base
+          ? reply(404)
+          : HttpServerResponse.text(
+              '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+              { contentType: 'image/svg+xml', headers: { 'cache-control': 'no-store' } },
+            );
+
     const screenshot = (
       query: URLSearchParams,
       headers: Record<string, string | undefined>,
@@ -1289,6 +1316,8 @@ export const makeShareRoutes = (root: string) =>
       if (method === 'POST' && parsed.pathname !== SHARE_PATHS.start)
         return Effect.succeed(undefined);
       switch (parsed.pathname) {
+        case SHARE_PATHS.ready:
+          return Effect.succeed(ready(parsed.searchParams, headers, base));
         case SHARE_PATHS.start:
           return start(method, parsed.searchParams, headers, base);
         case SHARE_PATHS.callback:
