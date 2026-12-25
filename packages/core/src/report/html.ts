@@ -122,7 +122,9 @@ import { renderWalkthrough } from './walkthrough.js';
  * the player plays the case in a loop. With "Skip inactive" on (as the walkthrough's, and
  * remembered with it), it jumps over the stretches where nothing happened (`idleStretches`) while
  * it plays; a stretch that runs past the end of the case being looped starts the case again
- * instead. A timecode seeks the player there, playing on only when it was playing.
+ * instead. A timecode in an issue (or in the viewer it opened) brings the player into view, also
+ * when it is already open, and plays from there; one in a case's card seeks the player, playing on
+ * only when it was playing.
  * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
  * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
  * loading its first frames is at 0:00.
@@ -225,9 +227,10 @@ d.addEventListener('DOMContentLoaded',()=>{
       return false;
     },
   });
+  const toPlay=()=>{const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
   if(stage&&P&&openB){
     stage.classList.add('closed','openable');openB.hidden=false;if(closeB)closeB.hidden=false;
-    const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
+    const go=()=>{open();P.v.play().catch(()=>{});toPlay()};
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
@@ -276,7 +279,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();open();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,P.playing());return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null),out=!!(o||tc).closest('.issue'),was=isOpen();if(out)opener=null;if(dlg&&dlg.open)dlg.close();open();if(out&&was)reveal();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,out||P.playing());if(out)toPlay();return}
     const go=t.closest('a[href^="#case-"]');
     if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();open();setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false);toCard(c,true);return}
     const shot=t.closest('[data-shot]');

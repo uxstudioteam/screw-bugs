@@ -25,6 +25,8 @@ All notable changes to screw-bugs are listed here. The format follows
   were taken has a line with the moment that shows it, else its test in the video, from the step
   that decided it when it did not pass. An issue the run does not show says "Not shown in this
   run" and how it was seen, and links only to the related test.
+- A timecode in an issue of the report plays the video from there. It opened the player at that
+  time but left it paused, and did not bring a player that was already open into view.
 - The Share button shows on a report opened over HTTPS, when the report server knows it is reached
   that way. It showed only over `http:`. The page asks the server that served it
   (`/.screw-bugs/share/ready`); on any other host, or through a proxy the server does not know of,

@@ -952,7 +952,7 @@ review decided), and one compact row per case with its status and its time on th
 
 Under Tests, the report's player waits as a video card: the run's video in a browser window (a
 phone, for a run on a phone). Its play button, a Tests row, a case link or a timecode opens it in
-place: the player (the page's address at each moment, as the run recorded it, a timeline in one
+place (an issue's timecode also plays from there): the player (the page's address at each moment, as the run recorded it, a timeline in one
 segment per case, and the case playing now) with every case's card beside it, in a list as tall as
 the player that scrolls on its own (on a narrower screen, under it, the two together as tall as the
 screen). A card shows the case's status (an icon and its word), its time on the video, why it did

@@ -358,7 +358,8 @@ All code must:
   (also what was asked and where from, the device and browser, and whose is which: code's
   statuses, the agent's write-up). The player starts closed, as a video card ("Watch the
   report"); its play button, a Tests row, a case link, a timecode or a `#t=` link opens it in
-  place, never as a popup: on a wide window the player on the left and every case's card beside it,
+  place, never as a popup (an issue's timecode brings it into view, also when it is open, and plays
+  from there; a case card's only seeks it; a `#t=` link opens it paused): on a wide window the player on the left and every case's card beside it,
   in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
   the player, the two together as tall as the view under the top bar. Each case's card (and
   its row in Tests) names every issue that concerns it, a fix that names the case or whose
