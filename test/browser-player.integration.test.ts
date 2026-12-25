@@ -1139,6 +1139,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
                     caseIds: ['b'],
                     evidence: [{ shot: '02-01', target: { text: 'Fixture' }, mark: 'red' }],
                   },
+                  {
+                    title: 'It ends badly',
+                    severity: 'low',
+                    why: 'Hard to miss.',
+                    caseIds: ['b'],
+                    video: { caseId: 'b', ms: 5000 },
+                  },
                 ],
                 cases: [],
               },
@@ -1227,8 +1234,21 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             await until<State>(page, state, (s) => Math.abs(s.t - 1.3) < 0.05);
             await page.waitForTimeout(300);
             const step = await page.evaluate<State>(state);
+            // A moment just before the end of a looped case: the next time round skips as ever.
+            await page.locator('#rp-loop').click();
+            await page.evaluate(`{
+              window.seeks = [];
+              const v = document.getElementById('rp-video');
+              v.addEventListener('seeking', () => window.seeks.push(v.currentTime));
+            }`);
+            await page.locator('#issue-3 .issue-watch a.tc').click();
+            const looped = await until<ReadonlyArray<number>>(
+              page,
+              'window.seeks',
+              (all) => all.length >= 3,
+            );
             await page.close();
-            return { errors, first, skipped, again, viewed, step };
+            return { errors, first, skipped, again, viewed, step, looped };
           });
           expect(result.errors).toEqual([]);
           expect(result.first).toMatchObject({ title: 'Second', focus: true });
@@ -1238,6 +1258,10 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           expect(result.again).toMatchObject({ title: 'Second', focus: true });
           expect(result.viewed).toMatchObject({ seen: true, viewer: false, focus: true });
           expect(result.step.paused).toBe(true);
+          // To the moment, back to the case's start, then over what stands still in it.
+          expect(result.looped.slice(0, 3).map((t) => Math.round(t * 10) / 10)).toEqual([
+            5, 1.2, 5,
+          ]);
           expect(result.step.t).toBeCloseTo(1.3, 1);
         }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
