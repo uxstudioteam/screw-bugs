@@ -250,7 +250,8 @@ All code must:
   moment nobody can watch (its session's video was not saved, or ends before it); the schema
   keeps all three optional, as findings saved before that have fixes without any and still render.
   screw-bugs never picks a screenshot for a fix that gives `video` or `notShown`: for `notShown` the
-  report says "Not shown in this run" with the line, and links its first case only as the related test.
+  report says "Not shown in this run" with the line, and links one of its cases (the first that did not pass, else the first) only as the
+  related test.
 - Code sets each case's status. The agent's findings can mark a case failed (a case's
   `failed`: one line, at most 160 characters, saying what is wrong, for when its own evidence shows
   the case did not do what its `success` says, even if the checks passed; never inferred from
