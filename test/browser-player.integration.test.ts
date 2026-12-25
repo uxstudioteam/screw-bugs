@@ -257,7 +257,14 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // Closed, the video card's own play button shows; it opens the player and plays.
           const big = await page.locator('#rp-open').isVisible();
           await page.locator('#rp-open').click();
-          const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.2);
+          // `play()` unpauses the video at once, still at its preview frame (0.4 s); only its `play`
+          // event, a moment later, removes the big button and goes back to the start. So wait for
+          // that too, or this can read the page in between.
+          const playing = await until<State>(
+            page,
+            state,
+            (s) => !s.start && !s.paused && s.time > 0.2,
+          );
           await page.locator('.case[data-id="c2"] .case-go').click();
           const stopped = await until<State>(page, state, (s) => s.paused && s.none);
           // It stays stopped: nothing plays under the note.
