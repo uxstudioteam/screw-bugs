@@ -243,8 +243,8 @@ export const checkHttps = (
       id: 'https',
       ok: true,
       detail:
-        `SCREW_BUGS_HTTPS turns https off, so links to ${host} use http; a browser that opened ` +
-        'an https site on this machine may refuse them.',
+        `SCREW_BUGS_HTTPS turns https off, so links are http and use the tailnet IP, not ${host} ` +
+        '(unless a host setting names it), which a browser may open only over https.',
     };
   if (state.denied)
     return {

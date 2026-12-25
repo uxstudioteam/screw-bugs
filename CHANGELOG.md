@@ -12,7 +12,7 @@ All notable changes to screw-bugs are listed here. The format follows
   when the tailnet has HTTPS certificates. The servers use the machine's own Tailscale certificate,
   kept in memory only, and still answer `http://` on the same port. A machine's first certificate
   puts its name in the public Certificate Transparency log; `SCREW_BUGS_HTTPS=0` keeps links on
-  `http://` and asks for no certificate. `doctor` has an `https` check that says which it is.
+  `http://`, with the tailnet IP, and asks for no certificate. `doctor` has an `https` check that says which it is.
 
 ### Changed
 

@@ -20,8 +20,8 @@ import { Tailnet, type TailnetCertificate, TailnetCertificates } from './tailnet
  * `Strict-Transport-Security` (HSTS) turns every `http://<MagicDNS name>:<port>` link into https,
  * whatever the port, and a server that only speaks http cannot answer. So the servers answer both
  * on the same port: https links work, and http links keep working, in browsers that upgrade them
- * and in those that do not. When Tailscale gives no certificate, links use the tailnet IP instead of
- * the name, since HSTS never applies to an IP address.
+ * and in those that do not. When Tailscale gives no certificate, or https is off, links use the
+ * tailnet IP instead of the name, since HSTS never applies to an IP address.
  */
 
 /** `SCREW_BUGS_HTTPS=0` (or false, no, off) keeps tailnet links on http and asks no certificate. */
@@ -41,16 +41,24 @@ export interface HostSetting {
 }
 
 /**
- * Whether servers on this host speak https too: only for this machine's MagicDNS name, on a
- * tailnet with HTTPS certificates, unless `SCREW_BUGS_HTTPS` is off. With the tailnet IPv4.
+ * The tailnet IPv4 beside this host, when it is this machine's MagicDNS name on a tailnet with
+ * HTTPS certificates, so a browser may insist on https for it; undefined for any other host.
  */
-export const httpsFor = (setting: HostSetting) =>
+const certifiedName = (setting: HostSetting) =>
   Effect.gen(function* () {
     // Tailscale is asked only when the host can be its name.
     if (setting.fromTailnet !== true && !setting.host.endsWith('.ts.net')) return undefined;
-    if (!(yield* httpsEnabled)) return undefined;
     const status = yield* (yield* Tailnet).status;
     return status.running && status.host === setting.host ? status.https : undefined;
+  });
+
+/**
+ * Whether servers on this host speak https too: only for this machine's MagicDNS name, on a
+ * tailnet with HTTPS certificates, unless `SCREW_BUGS_HTTPS` is off.
+ */
+export const speaksHttps = (setting: HostSetting) =>
+  Effect.gen(function* () {
+    return (yield* httpsEnabled) && (yield* certifiedName(setting)) !== undefined;
   });
 
 /** A host as it goes in a URL: an IPv6 address in brackets. */
@@ -58,9 +66,9 @@ export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : hos
 
 /**
  * The origin for links to a server on `port` of this host: https when the server has its
- * certificate (`secure`); http otherwise, and then by the tailnet IP when a browser may insist on
- * https for the name (the tailnet has certificates, but this server got none), if the server
- * answers there (`answersAt`). A host the person set is always used as they set it.
+ * certificate (`secure`) and https is not off; http otherwise, and then by the tailnet IP when a
+ * browser may insist on https for the name (the tailnet has certificates), if the server answers
+ * there (`answersAt`). A host the person set is always used as they set it.
  */
 export const linkOrigin = <R>(
   setting: HostSetting,
@@ -70,13 +78,10 @@ export const linkOrigin = <R>(
 ) =>
   Effect.gen(function* () {
     const named = `${urlHost(setting.host)}:${port}`;
-    const https = yield* httpsFor(setting);
-    if (https === undefined) return `http://${named}`;
-    if (secure) return `https://${named}`;
-    if (setting.fromTailnet !== true || https.address === undefined) return `http://${named}`;
-    return (yield* answersAt(https.address))
-      ? `http://${urlHost(https.address)}:${port}`
-      : `http://${named}`;
+    if (secure && (yield* speaksHttps(setting))) return `https://${named}`;
+    const address = (yield* certifiedName(setting))?.address;
+    if (setting.fromTailnet !== true || address === undefined) return `http://${named}`;
+    return (yield* answersAt(address)) ? `http://${urlHost(address)}:${port}` : `http://${named}`;
   });
 
 /** The scheme a request came over, from its own socket, never from a header. */
