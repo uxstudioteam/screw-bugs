@@ -320,7 +320,8 @@ and the message lists the screenshots of the fix's cases:
   or ends before it, is rejected.
 - `notShown` (one line on how you saw it), when nothing in this run shows it, such as something
   measured by hand or seen on another page. The issue then says "Not shown in this run" with that
-  line, has no screenshots, and links to the first of its cases only as the related test. Never
+  line, has no screenshots, and links to one of its cases (the first that did not pass, else the first) only as
+  the related test. Never
   with `evidence` or `video`.
 
 Findings saved before this was asked still show: a fix that says none of these shows its cases'
