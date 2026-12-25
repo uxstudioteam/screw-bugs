@@ -1,5 +1,6 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Deferred, Effect, Option, Path, Schema, Stdio } from 'effect';
+import { ProcessId } from '../core/index.js';
 import { ExitCode } from './exit-codes.js';
 import { SERVE_REPORTS_COMMAND, serveDetached } from './report-links.js';
 import { detachedShareLayer } from './serve-reports.js';
@@ -28,6 +29,8 @@ runMain(
       const stop = yield* Deferred.make<void>();
       yield* serveDetached(runs, { stop: Deferred.await(stop) }).pipe(
         Effect.provide(detachedShareLayer(path.dirname(path.dirname(runs)), stop)),
+        // Boundary: this process's ID, for the report servers' log, has no Effect service.
+        Effect.provideService(ProcessId, process.pid),
       );
       return ExitCode.Ok;
     }

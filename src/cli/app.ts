@@ -53,17 +53,21 @@ const SERVE_REPORTS_SEMI_SPACE_MB = 1;
 /**
  * Starts the detached report server (see `ReportLinks` and `ReportServer`) as this same program: this Node
  * executable running `main.js` beside this file, with a small young generation
- * (`SERVE_REPORTS_SEMI_SPACE_MB`). Boundary: `process.execPath`, the running Node executable, has
- * no Effect service.
+ * (`SERVE_REPORTS_SEMI_SPACE_MB`); on Linux as a unit of the user's systemd when it can, with this
+ * process's environment, so that it is not this process's child (see `ReportServerLauncher`).
+ * Boundary: `process.execPath`, the running Node executable, `process.platform` and the names of
+ * `process.env` (to hand the same environment to the unit) have no Effect service.
  */
 const ReportServerLauncherLive = Layer.unwrap(
   Path.Path.use((path) => path.fromFileUrl(new URL('./main.js', import.meta.url))).pipe(
     Effect.map((main) =>
-      ReportServerLauncher.layer(process.execPath, [
-        `--max-semi-space-size=${SERVE_REPORTS_SEMI_SPACE_MB}`,
-        main,
-        SERVE_REPORTS_COMMAND,
-      ]),
+      ReportServerLauncher.layer(
+        process.execPath,
+        [`--max-semi-space-size=${SERVE_REPORTS_SEMI_SPACE_MB}`, main, SERVE_REPORTS_COMMAND],
+        process.platform === 'linux'
+          ? { systemdRun: { command: 'systemd-run', env: Object.keys(process.env) } }
+          : {},
+      ),
     ),
   ),
 );
@@ -80,8 +84,9 @@ export const appLayer = (projectRoot: string) => {
     // Sign-ins open on first need, with the engine's browser and account book.
     Layer.provide(SignIns.layer.pipe(Layer.provide(NodeHttpClient.layerNodeHttp))),
     Layer.provide(engine),
-    // Starts nothing until the MCP server first gives a report URL; then the detached report
-    // server, which outlives the MCP process, so the links it gave keep working.
+    // Starts nothing until the MCP server first gives a report URL (or, as it starts, brings back
+    // the links an earlier one gave); then the detached report server, which outlives the MCP
+    // process, so the links it gave keep working.
     Layer.merge(
       ReportServer.layer(projectRoot).pipe(
         Layer.provide(share),
@@ -104,6 +109,8 @@ export const appLayer = (projectRoot: string) => {
     // Under everything, and given to the program too: every link and server of the process uses
     // the one lookup of Tailscale (`SCREW_BUGS_REPORT_HOST=tailnet`).
     Layer.provideMerge(TailnetLive),
+    // For the program too: the report servers' log names the process that wrote each line.
+    Layer.provideMerge(ProcessIdLive),
   );
 };
 
