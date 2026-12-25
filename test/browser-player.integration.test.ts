@@ -1146,6 +1146,13 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
                     caseIds: ['b'],
                     video: { caseId: 'b', ms: 5000 },
                   },
+                  {
+                    title: 'It starts badly',
+                    severity: 'low',
+                    why: 'Hard to miss.',
+                    caseIds: ['a'],
+                    video: { caseId: 'a', ms: 100 },
+                  },
                 ],
                 cases: [],
               },
@@ -1247,6 +1254,12 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
               () => page.locator('#issue-3 .issue-watch a.tc').click(),
               3,
             );
+            // The start of a looped case shorter than the time without skipping: the same.
+            const short = await after(
+              page,
+              () => page.locator('#issue-4 .issue-watch a.tc').click(),
+              3,
+            );
             // A step's time, inside the player, seeks and leaves a paused video paused.
             await page.evaluate(`{
               document.getElementById('rp-video').pause();
@@ -1257,7 +1270,7 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             await page.waitForTimeout(300);
             const step = await page.evaluate<State>(state);
             await page.close();
-            return { errors, first, again, viewed, stays, looped, step };
+            return { errors, first, again, viewed, stays, looped, short, step };
           });
           const to = (seeks: ReadonlyArray<number>) => seeks.map((t) => Math.round(t * 10) / 10);
           expect(result.errors).toEqual([]);
@@ -1272,6 +1285,11 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           expect(result.stays).toMatchObject({ seen: true, viewer: false, focus: true });
           // To the moment, back to the case's start, then over what stands still in it.
           expect(to(result.looped.seeks)).toEqual([5, 1.2, 5]);
+          // It plays to its end once; then the still stretch, which runs past that end, starts it
+          // again as soon as it is reached (0.6 s).
+          expect(to(result.short.seeks)).toEqual([0.1, 0.1, 0.1]);
+          expect(result.short.played[1]).toBeGreaterThan(0.8);
+          expect(result.short.played[2]).toBeLessThan(0.8);
           expect(result.step.paused).toBe(true);
           expect(result.step.t).toBeCloseTo(1.3, 1);
         }
