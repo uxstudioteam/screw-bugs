@@ -1183,8 +1183,36 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             viewer: document.getElementById('viewer').open,
           };
         })()`;
-        const plays = (page: Page, from: number) =>
-          until<State>(page, state, (s) => !s.paused && s.seen && s.t > from && s.t < from + 2.5);
+        // What the video did since the last click, from its events, not from polls that a busy
+        // machine takes late: where it was sent, and the last time it played before each.
+        interface Did {
+          readonly seeks: ReadonlyArray<number>;
+          readonly played: ReadonlyArray<number>;
+        }
+        const record = `{
+          const v = document.getElementById('rp-video');
+          let last = -1;
+          window.did = { seeks: [], played: [] };
+          v.addEventListener('timeupdate', () => { if (!v.seeking && !v.paused) last = v.currentTime });
+          v.addEventListener('seeking', () => {
+            did.seeks.push(v.currentTime); did.played.push(last); last = -1;
+          });
+        }`;
+        const settled = (page: Page) =>
+          until<boolean>(
+            page,
+            `(() => { const v = document.getElementById('rp-video'); return v.readyState > 1 && !v.seeking })()`,
+            (ok) => ok,
+          );
+        /** Clicks, then waits for \`count\` seeks: only a video that plays goes on to a second. */
+        const after = async (page: Page, click: () => Promise<void>, count: number) => {
+          await settled(page);
+          await page.evaluate('did.seeks.length = did.played.length = 0');
+          await click();
+          const did = await until<Did>(page, 'did', (d) => d.seeks.length >= count);
+          const now = await until<State>(page, state, (s) => s.seen);
+          return { ...now, seeks: did.seeks.slice(0, count), played: did.played.slice(0, count) };
+        };
         for (const viewport of [
           { width: 1280, height: 800 },
           { width: 402, height: 874 },
@@ -1195,36 +1223,30 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             page.on('pageerror', (e) => errors.push(e.message));
             await withoutGoogleFonts(page);
             await page.goto(`file://${report}`);
+            await page.evaluate(record);
             const moment = page.locator('#issue-1 .issue-watch a.tc');
-            await moment.click();
-            const first = await plays(page, 1.3);
-            await page.evaluate(`{
-              const v = document.getElementById('rp-video');
-              v.addEventListener('seeking', () => { window.skippedTo ??= v.currentTime });
-              v.addEventListener('timeupdate', () => { if (!window.skippedTo) window.watched = v.currentTime });
-            }`);
-            // The moment plays for a while, then what stands still is skipped as ever.
-            const skipped = await until<{ to?: number; watched: number }>(
-              page,
-              `({ to: window.skippedTo, watched: window.watched })`,
-              (x) => x.to !== undefined,
-            );
+            const first = await after(page, () => moment.click(), 2);
             // Open and out of sight, and paused somewhere else: the same again.
             await page.evaluate(`{
               const v = document.getElementById('rp-video');
               v.pause(); v.currentTime = 0.2; scrollTo({ top: 0, behavior: 'instant' });
             }`);
             await until<State>(page, state, (s) => s.paused && !s.seen);
-            await moment.click();
-            const again = await plays(page, 1.3);
+            const again = await after(page, () => moment.click(), 2);
             // A screenshot's time in the viewer an issue opened: the viewer closes, and the page
             // stays at the player.
             await page.evaluate(`document.getElementById('rp-video').pause()`);
             await page.locator('#issue-2 [data-shot]').first().click();
-            await page.locator('#viewer .v-time a.tc').click();
-            await plays(page, 2);
+            const viewed = await after(page, () => page.locator('#viewer .v-time a.tc').click(), 2);
             await page.waitForTimeout(700);
-            const viewed = await page.evaluate<State>(state);
+            const stays = await page.evaluate<State>(state);
+            // A moment just before the end of a looped case: the next time round skips as ever.
+            await page.locator('#rp-loop').click();
+            const looped = await after(
+              page,
+              () => page.locator('#issue-3 .issue-watch a.tc').click(),
+              3,
+            );
             // A step's time, inside the player, seeks and leaves a paused video paused.
             await page.evaluate(`{
               document.getElementById('rp-video').pause();
@@ -1234,34 +1256,23 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
             await until<State>(page, state, (s) => Math.abs(s.t - 1.3) < 0.05);
             await page.waitForTimeout(300);
             const step = await page.evaluate<State>(state);
-            // A moment just before the end of a looped case: the next time round skips as ever.
-            await page.locator('#rp-loop').click();
-            await page.evaluate(`{
-              window.seeks = [];
-              const v = document.getElementById('rp-video');
-              v.addEventListener('seeking', () => window.seeks.push(v.currentTime));
-            }`);
-            await page.locator('#issue-3 .issue-watch a.tc').click();
-            const looped = await until<ReadonlyArray<number>>(
-              page,
-              'window.seeks',
-              (all) => all.length >= 3,
-            );
             await page.close();
-            return { errors, first, skipped, again, viewed, step, looped };
+            return { errors, first, again, viewed, stays, looped, step };
           });
+          const to = (seeks: ReadonlyArray<number>) => seeks.map((t) => Math.round(t * 10) / 10);
           expect(result.errors).toEqual([]);
+          // To the moment, which plays for a while; only then what stands still is skipped.
+          expect(to(result.first.seeks)).toEqual([1.3, 5]);
+          expect(result.first.played[1]).toBeGreaterThan(2);
           expect(result.first).toMatchObject({ title: 'Second', focus: true });
-          expect(result.skipped.to).toBeGreaterThan(4.5);
-          expect(result.skipped.watched).toBeGreaterThan(2);
-          expect(result.skipped.watched).toBeLessThan(3.5);
+          expect(to(result.again.seeks)).toEqual([1.3, 5]);
           expect(result.again).toMatchObject({ title: 'Second', focus: true });
-          expect(result.viewed).toMatchObject({ seen: true, viewer: false, focus: true });
-          expect(result.step.paused).toBe(true);
+          expect(to(result.viewed.seeks)).toEqual([2, 5]);
+          expect(result.viewed.played[1]).toBeGreaterThan(2.7);
+          expect(result.stays).toMatchObject({ seen: true, viewer: false, focus: true });
           // To the moment, back to the case's start, then over what stands still in it.
-          expect(result.looped.slice(0, 3).map((t) => Math.round(t * 10) / 10)).toEqual([
-            5, 1.2, 5,
-          ]);
+          expect(to(result.looped.seeks)).toEqual([5, 1.2, 5]);
+          expect(result.step.paused).toBe(true);
           expect(result.step.t).toBeCloseTo(1.3, 1);
         }
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
