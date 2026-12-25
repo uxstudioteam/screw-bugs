@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-25
+
 ### Added
 
 - Report, walkthrough, live page and sign-in links to this machine's tailnet name are `https://`
@@ -746,7 +748,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.20...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.21...HEAD
+[0.1.21]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.19...v0.1.20
 [0.1.19]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.17...v0.1.18
