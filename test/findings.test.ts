@@ -516,6 +516,35 @@ describe('findings', () => {
     ]);
   });
 
+  it('takes no moment of a video the run does not have, or that ends before it', () => {
+    const fix = { title: 'A', severity: 'low', why: 'B', caseIds: ['home'] } as const;
+    const check = (session: object | undefined, ms: number) =>
+      checkFindings(
+        findings({ fixes: [{ ...fix, video: { caseId: 'home', ms } }], cases: [] }),
+        evidencePackOf(job, {
+          ...ledger,
+          sessions:
+            session === undefined ? [] : [{ number: 1, startedAt: job.createdAt, ...session }],
+        }),
+      );
+    const none = [
+      'fixes[0].video: the video of case "home" was not saved, so nobody can watch that moment; ' +
+        'give evidence or notShown instead.',
+    ];
+    expect(check(undefined, 7_000)).toEqual(none);
+    expect(check({ videoProblem: 'The video file was not saved.' }, 7_000)).toEqual(none);
+    // Cut short: only the times it reached.
+    const cut = { video: 'video/session-1.webm', videoDurationMs: 7_200 };
+    expect(check(cut, 7_000)).toEqual([]);
+    expect(check(cut, 7_500)).toEqual([
+      'fixes[0].video.ms: the video of case "home" ends at 7200, before 7500; use one of: 7000.',
+    ]);
+    expect(check({ ...cut, videoDurationMs: 5_000 }, 7_000)).toEqual([
+      'fixes[0].video.ms: the video of case "home" ends at 5000, before 7000; give evidence or ' +
+        'notShown instead of video.',
+    ]);
+  });
+
   it('takes a fix the run does not show, said in one line, and never beside evidence of it', () => {
     const fix = {
       title: 'A',

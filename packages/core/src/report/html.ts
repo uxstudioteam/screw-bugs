@@ -1377,6 +1377,17 @@ const fixMoment = (
     : caseMoment(fix.notShown === undefined ? 'Its test in the video' : 'Related test', view);
 };
 
+/** That moment, when its session's video was saved and reaches it: else there is nothing to watch. */
+const watchable = (
+  moment: IssueMoment | undefined,
+  bundle: ReportBundle,
+  sessions: ReadonlyMap<number, string>,
+): IssueMoment | undefined => {
+  if (moment === undefined || !sessions.has(moment.session)) return undefined;
+  const end = bundle.ledger.sessions?.find((s) => s.number === moment.session)?.videoDurationMs;
+  return end !== undefined && moment.atMs > end ? undefined : moment;
+};
+
 /** An issue's line on where it is in the video, its time a link that plays it from there. */
 const momentRow = (moment: IssueMoment | undefined, sessions: ReadonlyMap<number, string>) =>
   moment === undefined
@@ -1455,8 +1466,9 @@ const copyEvidence = (
  * One issue per fix in the agent's write-up (most severe first, numbered in that order), then one
  * per failed case no fix names. A fix shows its evidence side by side: the screenshots the agent marked for it, from any
  * case, in the order it gave them, each zoomed in on those marks with every other mark on it
- * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases, or,
- * when the write-up says the run does not show it (`notShown`), those words and no screenshot. A
+ * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases, but
+ * none when the write-up says only the video shows it (`video`) or the run does not (`notShown`,
+ * whose words it shows). A
  * failed case shows its reason and its Expected and Actual. Each issue links to the video: by the
  * time of each screenshot of its evidence, else by a line of its own (`fixMoment`). Each ends with "Copy for agent",
  * and the heading has "Copy all for agent" (see `agent-copy.ts`); their steps come from the
@@ -1482,9 +1494,10 @@ const issuesBlock = (
   const named = new Set(fixes.flatMap((f) => f.caseIds));
   const fixCards = issues.map((issue) => {
     const { fix, i, evidence } = issue;
-    // One the run does not show gets none of its tests' screenshots: they would claim they do.
+    // One the run does not show, or only the video does, gets none of its tests' screenshots: they
+    // would claim they show it.
     const fallback =
-      evidence.length > 0 || fix.notShown !== undefined
+      evidence.length > 0 || fix.notShown !== undefined || fix.video !== undefined
         ? []
         : fix.caseIds
             .flatMap((id) => {
@@ -1520,7 +1533,7 @@ const issuesBlock = (
               fallback.some((f) => f.shot.role === 'expected'),
             ),
           );
-    const moment = fixMoment(issue, byId);
+    const moment = watchable(fixMoment(issue, byId), bundle, sessions);
     const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
     const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
@@ -1562,9 +1575,13 @@ const issuesBlock = (
     .map((view) => {
       const shots = caseShots(view);
       const { large } = cardShots(shots);
-      const moment = caseMoment(
-        view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
-        view,
+      const moment = watchable(
+        caseMoment(
+          view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
+          view,
+        ),
+        bundle,
+        sessions,
       );
       const issueId = `issue-${view.entry.id}`;
       const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });

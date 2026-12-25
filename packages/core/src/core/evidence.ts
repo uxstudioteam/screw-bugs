@@ -129,6 +129,35 @@ const notTimecode = (where: string, ms: number, of: EvidenceCase, without: strin
   `${where}: ${ms} is not a timecode of case "${of.id}"; ` +
   (of.timecodes.length > 0 ? `use one of: ${list(of.timecodes)}.` : `it has none, so ${without}.`);
 
+/**
+ * Why a fix's `video` moment shows nothing: its case's session has no video, the time is not one
+ * of the case's, or the video ends before it (one cut short). Undefined when it can be watched.
+ */
+const videoMoment = (
+  where: string,
+  ms: number,
+  of: EvidenceCase,
+  pack: EvidencePack,
+): string | undefined => {
+  const recording = pack.videos.find((v) => v.session === (of.session ?? 1));
+  if (recording?.path === undefined)
+    return (
+      `${where}: the video of case "${of.id}" was not saved, so nobody can watch that moment; ` +
+      'give evidence or notShown instead.'
+    );
+  const end = recording.durationMs ?? Infinity;
+  const timecodes = of.timecodes.filter((t) => t <= end);
+  if (!of.timecodes.includes(ms))
+    return notTimecode(`${where}.ms`, ms, { ...of, timecodes }, 'leave video out');
+  if (ms <= end) return undefined;
+  return (
+    `${where}.ms: the video of case "${of.id}" ends at ${end}, before ${ms}; ` +
+    (timecodes.length > 0
+      ? `use one of: ${list(timecodes)}.`
+      : 'give evidence or notShown instead of video.')
+  );
+};
+
 /** What a fix that says nothing about what shows it gets: the ways to say it, and its cases' shots. */
 const unseenFix = (caseIds: ReadonlyArray<string>, cases: ReadonlyMap<string, EvidenceCase>) => {
   const shots = [...new Set(caseIds)].flatMap((id) => {
@@ -179,8 +208,10 @@ export const checkFindings = (
     if (video !== undefined) {
       const of = cases.get(video.caseId);
       if (of === undefined) unknownCase(`fixes[${i}].video.caseId`, video.caseId);
-      else if (!of.timecodes.includes(video.ms))
-        problems.push(notTimecode(`fixes[${i}].video.ms`, video.ms, of, 'leave video out'));
+      else {
+        const problem = videoMoment(`fixes[${i}].video`, video.ms, of, pack);
+        if (problem !== undefined) problems.push(problem);
+      }
     }
     const shown = (fix.evidence ?? []).length > 0 || video !== undefined;
     if (fix.notShown !== undefined && shown)

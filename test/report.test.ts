@@ -1177,6 +1177,26 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     expect(video).toContain('Shown in the video');
     expect(video).toMatch(/href="video\/session-1\.webm#t=0\.9"/);
 
+    // No screenshot shows it then, so none of its test's is put there, nor in what is copied.
+    const byTest = findings.fixes[1]!;
+    expect(withFix(byTest)).toContain('class="ev-grid');
+    const onlyVideo = withFix({ ...byTest, video: { caseId: byTest.caseIds[0]!, ms: 900 } });
+    expect(onlyVideo).not.toContain('class="ev-grid');
+    expect(onlyVideo).not.toContain('.png');
+
+    // A session whose video was not saved, or ended before that moment, has nothing to link to.
+    const [session] = recorded.sessions!;
+    const { video: _, ...unsaved } = session!;
+    for (const gone of [unsaved, { ...session!, videoDurationMs: 500 }]) {
+      const card = issue(
+        renderHtmlReport(reportBundleOf(job, { ...recorded, sessions: [gone] }, { findings })),
+        2,
+      );
+      expect(card).toContain('class="issue-title"');
+      expect(card).not.toContain('issue-watch');
+      expect(card).not.toContain('in the video:');
+    }
+
     // Nothing in the run shows it: the card says so, with how it was seen, and its test is only
     // the related one.
     const outside = withFix({ notShown: 'Measured by hand on a <slow> device.' });
