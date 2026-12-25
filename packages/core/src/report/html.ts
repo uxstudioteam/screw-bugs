@@ -1340,52 +1340,61 @@ interface IssueMoment {
  * The moment a test's part of the video is worth watching from: the step that decided it, for one
  * that did not pass, else its start; none for a test without times.
  */
-const caseMoment = (label: string, view: CaseView): IssueMoment | undefined => {
+const caseMoment = (
+  label: string,
+  view: CaseView,
+  watchable: Watchable,
+): IssueMoment | undefined => {
   const { entry } = view;
+  const session = entry.session ?? 1;
   const decided = entry.steps?.find((s) => s.index === entry.step)?.startMs;
   const atMs = (view.checkStatus === 'passed' ? undefined : decided) ?? entry.startMs;
-  return atMs === undefined
+  return atMs === undefined || !watchable(session, atMs)
     ? undefined
-    : { label, session: entry.session ?? 1, atMs, caseTitle: entry.title };
+    : { label, session, atMs, caseTitle: entry.title };
 };
 
+/** Whether a session's video was saved and reaches that time: else there is nothing to watch. */
+type Watchable = (session: number, atMs: number) => boolean;
+
+const watchableIn =
+  (bundle: ReportBundle, sessions: ReadonlyMap<number, string>): Watchable =>
+  (session, atMs) => {
+    const end = bundle.ledger.sessions?.find((s) => s.number === session)?.videoDurationMs;
+    return sessions.has(session) && (end === undefined || atMs <= end);
+  };
+
 /**
- * Where a fix is in the video: the moment it names; else, unless its evidence already says when,
- * the first of its tests that did not pass (else the first), called no more than that.
+ * Where a fix is in the video, always a moment that can be watched: the one it names; else, unless
+ * a screenshot of its evidence already links to one, the first of its tests that did not pass
+ * (else the first), called no more than that.
  */
 const fixMoment = (
   { fix, evidence }: FixIssue,
   byId: ReadonlyMap<string, CaseView>,
+  watchable: Watchable,
 ): IssueMoment | undefined => {
   const video = fix.video;
   const at = video === undefined ? undefined : byId.get(video.caseId);
-  if (video !== undefined && at !== undefined)
+  if (video !== undefined && at !== undefined && watchable(at.entry.session ?? 1, video.ms))
     return {
       label: 'Shown in the video',
       session: at.entry.session ?? 1,
       atMs: video.ms,
       caseTitle: at.entry.title,
     };
-  if (evidence.some((h) => h.shot.shot.shot?.atMs !== undefined)) return undefined;
-  const views = fix.caseIds.flatMap((id) => {
-    const view = byId.get(id);
-    return view === undefined || view.entry.startMs === undefined ? [] : [view];
+  const linked = evidence.some((h) => {
+    const atMs = h.shot.shot.shot?.atMs;
+    return atMs !== undefined && watchable(h.view.entry.session ?? 1, atMs);
   });
-  const view = views.find((v) => v.checkStatus !== 'passed') ?? views[0];
-  return view === undefined
-    ? undefined
-    : caseMoment(fix.notShown === undefined ? 'Its test in the video' : 'Related test', view);
-};
-
-/** That moment, when its session's video was saved and reaches it: else there is nothing to watch. */
-const watchable = (
-  moment: IssueMoment | undefined,
-  bundle: ReportBundle,
-  sessions: ReadonlyMap<number, string>,
-): IssueMoment | undefined => {
-  if (moment === undefined || !sessions.has(moment.session)) return undefined;
-  const end = bundle.ledger.sessions?.find((s) => s.number === moment.session)?.videoDurationMs;
-  return end !== undefined && moment.atMs > end ? undefined : moment;
+  if (linked) return undefined;
+  const label = fix.notShown === undefined ? 'Its test in the video' : 'Related test';
+  const moments = fix.caseIds.flatMap((id) => {
+    const view = byId.get(id);
+    const moment = view === undefined ? undefined : caseMoment(label, view, watchable);
+    return view === undefined || moment === undefined ? [] : [{ view, moment }];
+  });
+  return (moments.find((m) => m.view.checkStatus !== 'passed') ?? moments[0])?.moment;
 };
 
 /** An issue's line on where it is in the video, its time a link that plays it from there. */
@@ -1492,6 +1501,7 @@ const issuesBlock = (
     });
   const where = scrubUrl(bundle.spec.url);
   const named = new Set(fixes.flatMap((f) => f.caseIds));
+  const watchable = watchableIn(bundle, sessions);
   const fixCards = issues.map((issue) => {
     const { fix, i, evidence } = issue;
     // One the run does not show, or only the video does, gets none of its tests' screenshots: they
@@ -1533,7 +1543,7 @@ const issuesBlock = (
               fallback.some((f) => f.shot.role === 'expected'),
             ),
           );
-    const moment = watchable(fixMoment(issue, byId), bundle, sessions);
+    const moment = fixMoment(issue, byId, watchable);
     const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
     const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
@@ -1575,13 +1585,10 @@ const issuesBlock = (
     .map((view) => {
       const shots = caseShots(view);
       const { large } = cardShots(shots);
-      const moment = watchable(
-        caseMoment(
-          view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
-          view,
-        ),
-        bundle,
-        sessions,
+      const moment = caseMoment(
+        view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
+        view,
+        watchable,
       );
       const issueId = `issue-${view.entry.id}`;
       const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });
