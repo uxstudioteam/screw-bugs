@@ -31,6 +31,9 @@ All notable changes to screw-bugs are listed here. The format follows
   that way. It showed only over `http:`. The page asks the server that served it
   (`/.screw-bugs/share/ready`); on any other host, or through a proxy the server does not know of,
   there is still no button.
+- `screw-bugs share <run folder>` shares a run of another project than the one the command runs in.
+  It looked for the run in the current project, so it said it could not read the run, or, had that
+  project a run with the same ID, would have shared that one.
 
 ## [0.1.20] - 2026-12-25
 

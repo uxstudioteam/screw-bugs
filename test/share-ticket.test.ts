@@ -2,6 +2,7 @@ import { NodeHttpClient, NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
 import { Effect, Fiber, FileSystem, Layer, Path } from 'effect';
 import { TestClock } from 'effect/testing';
+import { appLayer } from '../src/cli/app.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { Failure } from '../src/cli/failure.js';
 import { challengeOf, SHARE_WAIT_MS, ShareFailed } from '../src/cli/share.js';
@@ -15,7 +16,7 @@ import {
   shareWithTicket,
 } from '../src/cli/share-ticket.js';
 import { HIDDEN, scrubBundle } from '../src/core/index.js';
-import { type ReportBundle, reportBundleOf } from '../src/schema/index.js';
+import { type ReportBundle, reportBundleOf, runFiles } from '../src/schema/index.js';
 import { tempRoot } from './fakes.js';
 import { bundle, fakeCloud, job, ledger, PNG, TICKET, tick, VIDEO } from './share-fixture.js';
 
@@ -332,6 +333,41 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))(
         }
         const file = yield* Effect.flip(locateRun(path.join(dir, 'video', 'session-1.webm'), root));
         expect(file).toMatchObject({ reason: 'run_not_found' });
+      }),
+    );
+
+    // The CLI's own wiring, with nothing faked: it has built the engine of the project it runs in.
+    it.effect('reads a run of another project with that project’s engine, not the CLI’s own', () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const saved = (title: string, run: Effect.Success<typeof project>) =>
+          Effect.gen(function* () {
+            const spec = { ...job.spec, title };
+            yield* fs.writeFileString(
+              path.join(run.dir, runFiles.job),
+              JSON.stringify({ ...job, spec }),
+            );
+            yield* fs.writeFileString(path.join(run.dir, runFiles.ledger), JSON.stringify(ledger));
+          });
+        const other = yield* project;
+        yield* saved('The other project', other);
+        const read = (dir: string, cwd: string) =>
+          Effect.gen(function* () {
+            const { projectRoot, jobId } = yield* locateRun(dir, cwd);
+            const { bundle: bundleOf } = yield* ProjectShares;
+            return yield* bundleOf(projectRoot, jobId);
+          }).pipe(Effect.provide(appLayer(cwd)));
+
+        // From a project without that run.
+        const without = yield* tempRoot;
+        expect((yield* read(other.dir, without)).spec.title).toBe('The other project');
+
+        // From a project with a run of the same ID: never the CLI's own one.
+        const own = yield* project;
+        yield* saved('The CLI’s project', own);
+        expect((yield* read(other.dir, own.root)).spec.title).toBe('The other project');
+        expect((yield* read(own.dir, own.root)).spec.title).toBe('The CLI’s project');
       }),
     );
   },

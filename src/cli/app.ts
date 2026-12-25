@@ -141,10 +141,14 @@ const shareSourceLayer = (projectRoot: string, info?: PackageInfo['Service']) =>
  * project's engine, built for the read. For `share`, and for the detached report server's Share
  * button (`detachedShareLayer`), which loads this module only then and gives the package as it was
  * when the server started (`info`), so a bundle names the version of the code that serves it.
+ *
+ * `local`, as the engine must be this project's own: without it Effect gives the engine this
+ * process already built (`appLayer`'s), since `Engine.layer` is one value whatever it is built on,
+ * and that one looks for the run in the project the CLI runs in.
  */
 export const projectBundle = (projectRoot: string, jobId: JobId, info?: PackageInfo['Service']) =>
   ShareSource.use((source) => source.bundle(jobId)).pipe(
-    Effect.provide(shareSourceLayer(projectRoot, info)),
+    Effect.provide(shareSourceLayer(projectRoot, info), { local: true }),
   );
 
 /**
