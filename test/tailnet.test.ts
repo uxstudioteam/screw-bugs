@@ -1,12 +1,14 @@
 import { describe, expect, it } from '@effect/vitest';
-import { ConfigProvider, Effect, Layer, PlatformError, Sink, Stream } from 'effect';
+import { ConfigProvider, Effect, Layer, PlatformError, Redacted, Sink, Stream } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
-import { checkTailnet, tailnetCheck } from '../src/cli/doctor.js';
+import { checkHttps, checkTailnet, httpsCheck, tailnetCheck } from '../src/cli/doctor.js';
 import { reportHost } from '../src/cli/report-server.js';
 import { signInHost, signInHostOf } from '../src/cli/sign-in.js';
 import {
+  certificateOf,
   lookupTailnet,
   Tailnet,
+  TailnetCertificates,
   TailnetLive,
   tailnetStatusOf,
   type TailnetStatus,
@@ -45,7 +47,7 @@ const fakeSpawner = (outputs: Record<string, string>, calls: Array<string> = [])
         stdin: Sink.drain,
         stdout: Stream.make(new TextEncoder().encode(out)),
         stderr: Stream.empty,
-        all: Stream.empty,
+        all: Stream.make(new TextEncoder().encode(out)),
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
@@ -83,6 +85,22 @@ describe('tailnetStatusOf', () => {
         Self: { TailscaleIPs: ['fd7a::1', '100.64.0.7'] },
       }),
     ).toEqual({ running: true, host: '100.64.0.7' });
+  });
+
+  it('says when Tailscale gives certificates for the name, with the IPv4', () => {
+    const certified = { ...RUNNING, CertDomains: ['pop-os.tail4433c7.ts.net'] };
+    expect(tailnetStatusOf(certified)).toEqual({
+      running: true,
+      host: 'pop-os.tail4433c7.ts.net',
+      https: { address: '100.97.114.24' },
+    });
+    // None with HTTPS off for the tailnet, for another name, or without the name.
+    for (const status of [
+      { ...RUNNING, CertDomains: null },
+      { ...RUNNING, CertDomains: ['other.tail4433c7.ts.net'] },
+      { ...certified, CurrentTailnet: { MagicDNSEnabled: false } },
+    ])
+      expect(tailnetStatusOf(status)).not.toHaveProperty('https');
   });
 
   it('is not running unless Tailscale says Running, or without a name or IPv4', () => {
@@ -253,6 +271,109 @@ describe('checkTailnet', () => {
       const check = yield* tailnetCheck.pipe(withTailnet(running), withEnv({}));
       expect(check).toMatchObject({ id: 'tailnet', ok: true });
       expect(yield* tailnetCheck.pipe(withEnv({}))).toBeUndefined();
+    }),
+  );
+});
+
+describe('TailnetCertificates', () => {
+  const HOST = 'pop-os.tail4433c7.ts.net';
+  const CHAIN =
+    '-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----\n' +
+    '-----BEGIN CERTIFICATE-----\nBB\n-----END CERTIFICATE-----\n';
+  const KEY = '-----BEGIN EC PRIVATE KEY-----\nCC\n-----END EC PRIVATE KEY-----\n';
+
+  const liveWith = (outputs: Record<string, string>) =>
+    Effect.provide(
+      TailnetLive.pipe(
+        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, fakeSpawner(outputs))),
+      ),
+    );
+  const get = Effect.gen(function* () {
+    return yield* (yield* TailnetCertificates).get(HOST);
+  });
+  const denied = Effect.gen(function* () {
+    return yield* (yield* TailnetCertificates).denied;
+  });
+
+  it('reads the chain and the key, which never shows when printed', () => {
+    const found = certificateOf(CHAIN + KEY);
+    expect(found?.cert).toBe(CHAIN);
+    expect(Redacted.value(found!.key)).toBe(KEY);
+    expect(`${JSON.stringify(found)}${String(found?.key)}`).not.toContain('PRIVATE KEY');
+    expect(certificateOf(CHAIN)).toBeUndefined();
+    expect(certificateOf(KEY)).toBeUndefined();
+  });
+
+  it.effect('gives what `tailscale cert` prints, or none', () =>
+    Effect.gen(function* () {
+      expect((yield* get.pipe(liveWith({ tailscale: CHAIN + KEY }))).cert).toBe(CHAIN);
+      expect((yield* get.pipe(liveWith({ tailscale: '' }), Effect.flip))._tag).toBe(
+        'NoCertificate',
+      );
+      expect((yield* get.pipe(liveWith({}), Effect.flip))._tag).toBe('NoCertificate');
+      // Without the live layer, too.
+      expect((yield* get.pipe(Effect.flip))._tag).toBe('NoCertificate');
+    }),
+  );
+
+  it.effect('says when Tailscale refuses this user', () =>
+    Effect.gen(function* () {
+      expect(yield* denied.pipe(liveWith({ tailscale: 'Access denied: cert access denied' }))).toBe(
+        true,
+      );
+      expect(
+        yield* denied.pipe(liveWith({ tailscale: '500 Internal Server Error: invalid domain' })),
+      ).toBe(false);
+      expect(yield* denied.pipe(liveWith({}))).toBe(false);
+    }),
+  );
+});
+
+describe('checkHttps', () => {
+  const HOST = 'pop-os.tail4433c7.ts.net';
+
+  it('says links are https, off, or why they are not', () => {
+    expect(checkHttps(HOST, { enabled: true, denied: false })).toMatchObject({
+      id: 'https',
+      ok: true,
+      detail: expect.stringContaining('SCREW_BUGS_HTTPS=0'),
+    });
+    expect(checkHttps(HOST, { enabled: false, denied: false })).toMatchObject({
+      id: 'https',
+      ok: true,
+    });
+    expect(checkHttps(HOST, { enabled: true, denied: true })).toMatchObject({
+      id: 'https',
+      ok: false,
+      severity: 'warning',
+      fix: { command: 'sudo tailscale set --operator=$USER' },
+    });
+  });
+
+  it.effect('comes only when something is served at the certified name', () =>
+    Effect.gen(function* () {
+      const certified = withTailnet({
+        running: true,
+        host: HOST,
+        https: { address: '100.97.114.24' },
+      });
+      const check = (env: Record<string, string>) =>
+        httpsCheck.pipe(
+          certified,
+          Effect.provideService(TailnetCertificates, {
+            get: () => Effect.die('doctor never has a certificate issued'),
+            denied: Effect.succeed(true),
+          }),
+          withEnv(env),
+        );
+      expect(yield* check({})).toMatchObject({ id: 'https', ok: false });
+      expect(yield* check({ SCREW_BUGS_HTTPS: 'off' })).toMatchObject({ ok: true });
+      expect(yield* check({ SCREW_BUGS_REPORT_HOST: HOST })).toMatchObject({ id: 'https' });
+      expect(yield* check({ SCREW_BUGS_REPORT_HOST: '127.0.0.1' })).toBeUndefined();
+      expect(yield* check({ CI: 'true' })).toBeUndefined();
+      expect(
+        yield* httpsCheck.pipe(withTailnet({ running: true, host: HOST }), withEnv({})),
+      ).toBeUndefined();
     }),
   );
 });

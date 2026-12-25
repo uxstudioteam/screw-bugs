@@ -14,7 +14,9 @@ import { type BuildInfo, describeBuild, RunningBuild } from './build-info.js';
 import { isAtLeast, minimumNode } from './node-version.js';
 import { PackageInfo } from './package-info.js';
 import { isCi } from './environment.js';
-import { TAILNET, Tailnet, type TailnetStatus } from './tailnet.js';
+import { httpsEnabled } from './https.js';
+import { hostSettingOf } from './report-server.js';
+import { TAILNET, Tailnet, TailnetCertificates, type TailnetStatus } from './tailnet.js';
 
 /** Room for a few runs' screenshots, traces and videos. */
 export const MIN_FREE_BYTES = 1024 ** 3;
@@ -228,6 +230,61 @@ export const tailnetCheck: Effect.Effect<DoctorCheck | undefined> = Effect.gen(f
   return checkTailnet(status, { report, signIn }, yield* isCi);
 });
 
+/**
+ * How links to `host`, this machine's name on a tailnet with HTTPS certificates, are served:
+ * https, or a warning when Tailscale refuses this user the certificate (`denied`).
+ */
+export const checkHttps = (
+  host: string,
+  state: { readonly enabled: boolean; readonly denied: boolean },
+): DoctorCheck => {
+  if (!state.enabled)
+    return {
+      id: 'https',
+      ok: true,
+      detail:
+        `SCREW_BUGS_HTTPS turns https off, so links to ${host} use http; a browser that opened ` +
+        'an https site on this machine may refuse them.',
+    };
+  if (state.denied)
+    return {
+      id: 'https',
+      ok: false,
+      severity: 'warning',
+      detail:
+        `Tailscale does not let this user have the certificate for ${host}, so links are not ` +
+        'https and use the tailnet IP.',
+      fix: {
+        action: 'Let this user manage Tailscale with the command, then restart the MCP server.',
+        command: 'sudo tailscale set --operator=$USER',
+        why:
+          'Links with the name need https in a browser that opened an https site on this machine, ' +
+          'and in one set to use only https.',
+      },
+    };
+  return {
+    id: 'https',
+    ok: true,
+    detail:
+      `Links to ${host} use https, with this machine's Tailscale certificate. Its first ` +
+      'certificate puts that name in the public certificate log; SCREW_BUGS_HTTPS=0 keeps links on http.',
+  };
+};
+
+/** `checkHttps` when reports or sign-ins are served at this machine's certified tailnet name. */
+export const httpsCheck: Effect.Effect<DoctorCheck | undefined> = Effect.gen(function* () {
+  const status = yield* (yield* Tailnet).status;
+  if (!status.running || status.https === undefined) return undefined;
+  const settings = yield* Effect.all([
+    hostSettingOf(REPORT_VARIABLE, 'report_host'),
+    hostSettingOf(SIGN_IN_VARIABLE, 'sign_in_host', REPORT_VARIABLE),
+  ]).pipe(Effect.orElseSucceed(() => []));
+  if (!settings.some(({ host }) => host === status.host)) return undefined;
+  const enabled = yield* httpsEnabled;
+  const denied = enabled && (yield* (yield* TailnetCertificates).denied);
+  return checkHttps(status.host, { enabled, denied });
+});
+
 const formatGb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** The statfs boundary: the only Node file system call left (see the import). */
@@ -243,7 +300,7 @@ const passes = (check: DoctorCheck) => check.ok || check.severity === 'warning';
 /**
  * Checks the machine without changing it: nothing is installed or downloaded. `lookupFfmpeg` is
  * replaceable so tests need not depend on this machine's Playwright cache. `tailnet` (see
- * `checkTailnet`) comes when there is something to say about Tailscale. `update` is the check for
+ * `checkTailnet`) and `https` (see `checkHttps`) come when there is something to say about Tailscale. `update` is the check for
  * a newer or stale screw-bugs (see `UpdateCheck`), last when given; a warning at most.
  */
 export const runDoctor = (
@@ -257,13 +314,14 @@ export const runDoctor = (
     // What this process loaded when it started (an MCP server may run an older build than is on
     // disk now); without the service, the version alone.
     const running = yield* Effect.serviceOption(RunningBuild);
-    const [found, ffmpeg, free, updateCheck, tailnet] = yield* Effect.all(
+    const [found, ffmpeg, free, updateCheck, tailnet, https] = yield* Effect.all(
       [
         browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
         lookupFfmpeg,
         freeBytes(projectRoot),
         update ?? Effect.succeed(undefined),
         tailnetCheck,
+        httpsCheck,
       ],
       { concurrency: 'unbounded' },
     );
@@ -285,6 +343,7 @@ export const runDoctor = (
       ...(recorded ? [checkRecorded(recorded, ffmpegCommand)] : []),
       checkDisk(projectRoot, free),
       ...(tailnet ? [tailnet] : []),
+      ...(https ? [https] : []),
       ...(updateCheck ? [updateCheck] : []),
     ];
     return { ok: checks.every(passes), checks };

@@ -1,8 +1,8 @@
 import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-// Boundary: NodeHttpServer serves a Node `http.Server`, made here (see `holdingServer`).
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+// Boundary: NodeHttpServer serves a Node `http.Server` (see `holdingServer`).
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ByteSize,
   Config,
@@ -35,6 +35,15 @@ import { runsDir } from '../store-local/index.js';
 import { ExitCode } from './exit-codes.js';
 import { makeShareRoutes, type ShareRoutes, ShareSource } from './share.js';
 import { Failure } from './failure.js';
+import {
+  dualServer,
+  type HostSetting,
+  httpsFor,
+  keepSecure,
+  linkOrigin,
+  schemeOf,
+  urlHost,
+} from './https.js';
 import { isCi } from './environment.js';
 import { TAILNET, Tailnet } from './tailnet.js';
 
@@ -46,7 +55,8 @@ import { TAILNET, Tailnet } from './tailnet.js';
  * folder (also through symlinks). Range requests (206, 416) come from `HttpStaticServer`, so
  * videos seek and play. In a process that can share (see `ShareSource`), it also answers the
  * Share button's routes (`src/cli/share.ts`), which put a run on screw-bugs Cloud after the person
- * confirms it there.
+ * confirms it there. On this machine's tailnet name it answers https too, on the same port (see
+ * `src/cli/https.ts`).
  */
 
 export const REPORT_HOST = '127.0.0.1';
@@ -59,9 +69,6 @@ export const isLoopback = (host: string) => LOOPBACK.has(host);
 /** A host without the brackets of an IPv6 address in a URL. */
 const unbracketed = (host: string) => host.replace(/^\[(.*)\]$/, '$1');
 
-/** A host as it goes in a URL: an IPv6 address in brackets. */
-export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : host);
-
 /**
  * `SCREW_BUGS_REPORT_HOST`: where the report server listens, and the host in its links. Unset,
  * this machine's name on the tailnet when Tailscale is running (see `Tailnet`; never in CI), else
@@ -72,6 +79,9 @@ export const urlHost = (host: string) => (host.includes(':') ? `[${host}]` : hos
 export const reportHost = Effect.suspend(() =>
   hostSetting('SCREW_BUGS_REPORT_HOST', 'report_host'),
 );
+
+/** `reportHost`, with where it came from (for `httpsFor` and `linkOrigin`). */
+const reportSetting = Effect.suspend(() => hostSettingOf('SCREW_BUGS_REPORT_HOST', 'report_host'));
 
 /**
  * A server's host setting (`SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_SIGN_IN_HOST`): one address or
@@ -85,7 +95,11 @@ export const hostSetting = (variable: string, reason: string, follows?: string) 
   hostSettingOf(variable, reason, follows).pipe(Effect.map(({ host }) => host));
 
 /** `hostSetting`, with the variable it was read from (`variable`, or `follows` in its place). */
-export const hostSettingOf = (variable: string, reason: string, follows?: string) =>
+export const hostSettingOf = (
+  variable: string,
+  reason: string,
+  follows?: string,
+): Effect.Effect<HostSetting, Failure> =>
   Effect.gen(function* () {
     const read = (name: string) =>
       Config.String(name).pipe(
@@ -103,11 +117,15 @@ export const hostSettingOf = (variable: string, reason: string, follows?: string
     if (value === '') {
       if (yield* isCi) return { host: REPORT_HOST, variable: from };
       const status = yield* (yield* Tailnet).status;
-      return { host: status.running ? status.host : REPORT_HOST, variable: from };
+      return status.running
+        ? { host: status.host, variable: from, fromTailnet: true as const }
+        : { host: REPORT_HOST, variable: from };
     }
     if (value.toLowerCase() === TAILNET) {
-      const tailnet = yield* Tailnet;
-      return { host: (yield* tailnet.host) ?? REPORT_HOST, variable: from };
+      const host = yield* (yield* Tailnet).host;
+      return host === undefined
+        ? { host: REPORT_HOST, variable: from }
+        : { host, variable: from, fromTailnet: true as const };
     }
     const host = canonicalHost(unbracketed(value));
     if (host === undefined || isUnspecified(host))
@@ -202,11 +220,19 @@ export const STABLE_PORTS = { first: 41000, count: 1000 } as const;
  */
 export const IDENTITY_PATH = '/.screw-bugs/identity';
 
-/** What `IDENTITY_PATH` answers: a fixed marker, the folder's hash (never its path) and the proof. */
+/**
+ * What `IDENTITY_PATH` answers: a fixed marker, the folder's hash (never its path), the proof, and
+ * whether the server answers https.
+ */
 export const Identity = Schema.Struct({
   app: Schema.Literal('screw-bugs-report-server'),
   root: Schema.String,
   proof: Schema.String,
+  /**
+   * Whether the server answers https too. Missing from servers of screw-bugs up to 0.1.20, which
+   * do not, so links to one still running after an update stay on http.
+   */
+  https: Schema.optionalKey(Schema.Boolean),
 });
 
 /**
@@ -365,6 +391,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
   share?: ShareRoutes,
   host: string = REPORT_HOST,
   boundAt: () => string | undefined = () => undefined,
+  secure: () => boolean = () => false,
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
   const names = isLoopback(host) ? [urlHost(host), REPORT_HOST, 'localhost'] : [urlHost(host)];
@@ -389,6 +416,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
       app: 'screw-bugs-report-server',
       root: rootId,
       proof: proofOf(secret, nonce, rootId, portNow()),
+      https: secure(),
     } satisfies typeof Identity.Type);
   };
   const serveStatic = yield* HttpStaticServer.make({
@@ -421,6 +449,8 @@ export const makeReportApp = Effect.fnUntraced(function* (
     if (!addressed(host)) {
       return HttpServerResponse.text('Forbidden', { status: 403 });
     }
+    // This server's origin as the browser reached it: what a post's `Origin` must be.
+    const base = `${schemeOf(request)}://${host}`;
     const notAllowed = HttpServerResponse.text('Method not allowed', {
       status: 405,
       headers: { allow: 'GET, HEAD' },
@@ -433,7 +463,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
             method: 'POST',
             url: request.url,
             headers: request.headers,
-            base: `http://${host}`,
+            base,
             body: (max) =>
               request.arrayBuffer.pipe(
                 Effect.map((buffer) => new Uint8Array(buffer)),
@@ -451,7 +481,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
         method: 'GET',
         url: request.url,
         headers: request.headers,
-        base: `http://${host}`,
+        base,
         body: () => Effect.succeed(new Uint8Array()),
       });
       if (shared) return shared;
@@ -485,7 +515,8 @@ export const fileUrl = (path: Path.Path, base: string, root: string, file: strin
  * the handler is attached, and hands that handler what it held.
  */
 const holdingServer = () => {
-  const server = createServer();
+  const dual = dualServer();
+  const { server } = dual;
   const held: Array<[IncomingMessage, ServerResponse]> = [];
   const hold = (request: IncomingMessage, response: ServerResponse) => {
     held.push([request, response]);
@@ -493,6 +524,7 @@ const holdingServer = () => {
   server.on('request', hold);
   return {
     server,
+    dual,
     held: () => held.length,
     release: () => {
       server.off('request', hold);
@@ -514,7 +546,9 @@ const holdingServer = () => {
 };
 
 /**
- * Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL.
+ * Listens for `root` on `port` (0 picks a free one) while the scope is open; the base URL for
+ * links (`linkOrigin`). On this machine's tailnet name it answers https too, unless `https` is
+ * false (for a server only made to see whether the port is free).
  * `onRequest` runs before every request is answered (the detached server's idle timer).
  * `beforeServe` runs between listening and attaching the handler, for tests of that moment.
  */
@@ -524,6 +558,7 @@ export const listen = (
   secret?: Uint8Array,
   options: {
     readonly onRequest?: Effect.Effect<void>;
+    readonly https?: boolean;
     readonly beforeServe?: (state: {
       readonly port: number;
       readonly held: () => number;
@@ -533,7 +568,10 @@ export const listen = (
   Effect.gen(function* () {
     let bound = port;
     let boundAt: string | undefined;
-    const host = yield* reportHost;
+    const setting = yield* reportSetting;
+    const { host } = setting;
+    // Requests that arrive before the handler is attached are held.
+    const holding = holdingServer();
     // The Share button's routes, when this process can share (see `ShareSource`): on loopback
     // with Cloud's callback, elsewhere (a tailnet address) with its pairing code.
     const share = yield* makeShareRoutes(root);
@@ -544,9 +582,8 @@ export const listen = (
       share,
       host,
       () => boundAt,
+      holding.dual.secure,
     );
-    // Requests that arrive before the handler is attached are held.
-    const holding = holdingServer();
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host });
     // Runs before the server's own close (finalizers run in reverse): when the handler never got
     // attached, held requests would keep that close waiting for good.
@@ -558,28 +595,34 @@ export const listen = (
     );
     if ('port' in server.address) bound = server.address.port;
     boundAt = yield* boundAddress(server.address, host, 'SCREW_BUGS_REPORT_HOST', 'report_host');
+    // Only once it has the port: asking for a certificate runs a command.
+    if (options.https !== false && (yield* httpsFor(setting)) !== undefined)
+      yield* keepSecure(holding.dual, host);
     if (options.beforeServe) yield* options.beforeServe({ port: bound, held: holding.held });
     yield* server.serve(options.onRequest ? Effect.andThen(options.onRequest, app) : app);
     yield* Effect.sync(() => {
       released = true;
       holding.release();
     });
-    return `http://${urlHost(host)}:${bound}`;
+    return yield* linkOrigin(setting, bound, holding.dual.secure(), (address) =>
+      Effect.succeed(address === boundAt),
+    );
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
 /** How long to wait for whatever holds a port to answer the identity challenge. */
 export const IDENTITY_TIMEOUT = Duration.seconds(2);
 
 /**
- * Whether the report server of this folder (the one that can read `secret`) answers on `port`.
- * Anything else there (another program, a server for another folder or user, a wrong or late
- * answer) is false. Nothing stops a process from taking the port after this check; links would
- * then reach it until this process takes the port back (see `ReportServer`).
+ * The report server of this folder (the one that can read `secret`) on `port`, and whether it
+ * answers https; none when anything else is there (another program, a server for another folder or
+ * user, a wrong or late answer). Asked over http, which it always answers, at `at` (by default the
+ * report host). Nothing stops a process from taking the port after this check; links would then
+ * reach it until this process takes the port back (see `ReportServer`).
  */
-export const servesSameRoot = (port: number, rootId: string, secret: Uint8Array) =>
+const serverOf = (port: number, rootId: string, secret: Uint8Array, at?: string) =>
   Effect.gen(function* () {
     const nonce = yield* randomHex(32);
-    const host = yield* reportHost;
+    const host = at ?? (yield* reportHost);
     const answer = yield* HttpClient.get(
       `http://${urlHost(host)}:${port}${IDENTITY_PATH}?nonce=${nonce}`,
     ).pipe(
@@ -587,18 +630,36 @@ export const servesSameRoot = (port: number, rootId: string, secret: Uint8Array)
       Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
       Effect.scoped,
     );
-    return answer.root === rootId && answer.proof === proofOf(secret, nonce, rootId, port);
+    return answer.root === rootId && answer.proof === proofOf(secret, nonce, rootId, port)
+      ? Option.some({ https: answer.https === true })
+      : Option.none();
   }).pipe(
     Effect.timeout(IDENTITY_TIMEOUT),
     Effect.provide(NodeHttpClient.layerNodeHttp),
-    Effect.catch(() => Effect.succeed(false)),
+    Effect.catch(() => Effect.succeed(Option.none<{ readonly https: boolean }>())),
+  );
+
+/** Whether the report server of this folder answers on `port` (see `serverOf`). */
+export const servesSameRoot = (port: number, rootId: string, secret: Uint8Array) =>
+  serverOf(port, rootId, secret).pipe(Effect.map(Option.isSome));
+
+/** The base URL for links to this folder's server in another process (`linkOrigin`). */
+const reusedBase = (port: number, https: boolean, rootId: string, secret: Uint8Array | undefined) =>
+  reportSetting.pipe(
+    Effect.flatMap((setting) =>
+      linkOrigin(setting, port, https, (address) =>
+        secret === undefined
+          ? Effect.succeed(false)
+          : serverOf(port, rootId, secret, address).pipe(Effect.map(Option.isSome)),
+      ),
+    ),
   );
 
 /** How often to try the preferred port again after its holder failed the challenge. */
 export const BIND_RETRIES = 2;
 
 export interface Served {
-  /** Such as `http://127.0.0.1:41234`. */
+  /** Such as `http://127.0.0.1:41234`, or `https://<MagicDNS name>:41234` on a tailnet. */
   readonly base: string;
   /**
    * `preferred`: this process serves on the preferred port. `reused`: this folder's server in
@@ -648,14 +709,17 @@ export const serveOnPreferredPort = (
     );
     const first = yield* bind;
     if (Option.isSome(first)) return { base: first.value, on: 'preferred' } satisfies Served;
-    const probe =
-      options.probe ??
-      (secret === undefined
-        ? Effect.succeed(false)
-        : servesSameRoot(preferred, folder.rootId, secret));
-    if (yield* probe) {
-      const host = yield* reportHost;
-      return { base: `http://${urlHost(host)}:${preferred}`, on: 'reused' } satisfies Served;
+    const other =
+      options.probe !== undefined
+        ? (yield* options.probe)
+          ? Option.some({ https: false })
+          : Option.none()
+        : secret === undefined
+          ? Option.none()
+          : yield* serverOf(preferred, folder.rootId, secret);
+    if (Option.isSome(other)) {
+      const base = yield* reusedBase(preferred, other.value.https, folder.rootId, secret);
+      return { base, on: 'reused' } satisfies Served;
     }
     for (let retry = 0; retry < BIND_RETRIES; retry++) {
       const again = yield* bind;
@@ -806,12 +870,13 @@ export const detachedServer = (
     if (Option.isNone(folder.secret)) return undefined;
     const secret = folder.secret.value;
     const port = options.preferredPort ?? stablePortOf(folder.rootId);
-    const base = `http://${urlHost(yield* reportHost)}:${port}`;
-    const answers = servesSameRoot(port, folder.rootId, secret);
-    if (!(yield* answers)) {
+    const find = serverOf(port, folder.rootId, secret);
+    let found = yield* find;
+    if (Option.isNone(found)) {
       yield* launcher.launch(root);
-      while (!(yield* answers)) yield* Effect.sleep(LINK_POLL);
+      while (Option.isNone((found = yield* find))) yield* Effect.sleep(LINK_POLL);
     }
+    const base = yield* reusedBase(port, found.value.https, folder.rootId, secret);
     return { base, port, secret };
   }).pipe(
     Effect.timeoutOption(options.wait ?? LINK_WAIT),
@@ -945,7 +1010,7 @@ export class ReportServer extends Context.Service<
           Effect.gen(function* () {
             while (preferred === undefined) {
               yield* Effect.sleep(TAKEOVER_INTERVAL);
-              const free = yield* Effect.scoped(listen(root, port, secret)).pipe(
+              const free = yield* Effect.scoped(listen(root, port, secret, { https: false })).pipe(
                 Effect.as(true),
                 Effect.catch(() => Effect.succeed(false)),
               );

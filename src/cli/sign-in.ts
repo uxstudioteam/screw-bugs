@@ -1,6 +1,4 @@
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
-// Boundary: NodeHttpServer serves a Node `http.Server`, made here.
-import { createServer } from 'node:http';
 import {
   Clock,
   Context,
@@ -30,7 +28,8 @@ import { hex, renderSignInPage, SIGN_IN_CSP } from '../report/index.js';
 import { SignInInputs } from '../schema/index.js';
 import { ExitCode } from './exit-codes.js';
 import { Failure } from './failure.js';
-import { boundAddress, hostSettingOf, isLoopback, urlHost } from './report-server.js';
+import { dualServer, httpsFor, keepSecure, linkOrigin, schemeOf, urlHost } from './https.js';
+import { boundAddress, hostSettingOf, isLoopback } from './report-server.js';
 
 /*
  * Signing in to a test account: a headless browser at the app, which a person drives from a web
@@ -38,7 +37,8 @@ import { boundAddress, hostSettingOf, isLoopback, urlHost } from './report-serve
  * into their coding tool, or a phone on their tailnet. Each sign-in gets a server of its own on a
  * free port, bound to `SCREW_BUGS_SIGN_IN_HOST` (else `SCREW_BUGS_REPORT_HOST`'s host, see `hostSetting`), answering only under a
  * random token and only to its own Host; it ends when the person saves or cancels, after
- * `SIGN_IN_IDLE` without a request, or with the process. Only the session is kept: the cookies
+ * `SIGN_IN_IDLE` without a request, or with the process. On this machine's tailnet name it answers
+ * https too, as the report server does (`src/cli/https.ts`). Only the session is kept: the cookies
  * the browser sends to the app and its origin's storage, in the account book. Nothing typed is
  * recorded.
  */
@@ -261,7 +261,8 @@ export const makeSignInApp = (options: {
     const origin = request.headers['origin'];
     const json = (request.headers['content-type'] ?? '').startsWith('application/json');
     if (!json || (site !== undefined && site !== 'same-origin')) return text('Forbidden', 403);
-    if (origin !== undefined && origin !== `http://${host}`) return text('Forbidden', 403);
+    if (origin !== undefined && origin !== `${schemeOf(request)}://${host}`)
+      return text('Forbidden', 403);
     const length = Number(request.headers['content-length'] ?? '0');
     if (!(length <= INPUT_BYTES_MAX)) return text('Too large', 413);
     /** Runs `act` alone, unless the sign-in ended meanwhile. */
@@ -332,7 +333,8 @@ export class SignIns extends Context.Service<
 
       const open = (request: SignInRequest) =>
         Effect.gen(function* () {
-          const { host, variable } = yield* signInHostOf;
+          const setting = yield* signInHostOf;
+          const { host, variable } = setting;
           const own = yield* Scope.fork(scope);
           const opened = yield* Effect.gen(function* () {
             const live = yield* browser.signIn(request.url).pipe(
@@ -398,7 +400,8 @@ export class SignIns extends Context.Service<
               seen,
               save,
             });
-            const server = yield* NodeHttpServer.make(() => createServer(), { port: 0, host }).pipe(
+            const dual = dualServer();
+            const server = yield* NodeHttpServer.make(() => dual.server, { port: 0, host }).pipe(
               Effect.mapError(
                 (error) =>
                   new Failure({
@@ -417,6 +420,7 @@ export class SignIns extends Context.Service<
             hosts.add(`${urlHost(bound)}:${port}`);
             if (isLoopback(host))
               for (const name of ['127.0.0.1', 'localhost', '[::1]']) hosts.add(`${name}:${port}`);
+            if ((yield* httpsFor(setting)) !== undefined) yield* keepSecure(dual, host);
             yield* server.serve(app).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
             // Ends a sign-in nobody looks at any more.
             yield* Effect.gen(function* () {
@@ -426,7 +430,10 @@ export class SignIns extends Context.Service<
                 if (idle >= Duration.toMillis(SIGN_IN_IDLE)) yield* end('idle');
               }
             }).pipe(Effect.forkIn(own));
-            return { link: `http://${urlHost(host)}:${port}/${token}/`, done, end, steps };
+            const origin = yield* linkOrigin(setting, port, dual.secure(), (address) =>
+              Effect.succeed(address === bound),
+            );
+            return { link: `${origin}/${token}/`, done, end, steps };
           }).pipe(
             Scope.provide(own),
             Effect.onError(() => Scope.close(own, Exit.void)),

@@ -690,7 +690,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const identity = Schema.decodeUnknownSync(Schema.fromJsonString(Identity))(body);
       expect(identity.root).toBe(folder.rootId);
       expect(identity.proof).toBe(proofOf(secret, nonce, folder.rootId, portOf(base)));
-      expect(Object.keys(JSON.parse(body)).sort()).toEqual(['app', 'proof', 'root']);
+      expect(Object.keys(JSON.parse(body)).sort()).toEqual(['app', 'https', 'proof', 'root']);
+      expect(identity.https).toBe(false);
       for (const leak of [projectRoot, runs, '.screw-bugs', 'runs', '/', hex(secret)]) {
         expect(body).not.toContain(leak);
       }
