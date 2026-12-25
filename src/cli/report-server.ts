@@ -736,37 +736,158 @@ export const serveEnabled = Config.String('SCREW_BUGS_SERVE').pipe(
  */
 export const TAKEOVER_INTERVAL = Duration.seconds(2);
 
-/** Starts a detached report server for a runs folder; the process ID. */
+/**
+ * The environment variables a report server reads (with `PATH`, for `tailscale`), passed to it
+ * when it runs as a systemd user unit, which starts from the user manager's environment, not
+ * this process's: each one set here with its value, every other unset there (`UnsetEnvironment`),
+ * as `Config` reads an empty one as unset too. `--setenv=NAME=` would give an empty value, not
+ * none.
+ */
+export const UNIT_ENVIRONMENT = [
+  'PATH',
+  'HOME',
+  'SCREW_BUGS_SERVE',
+  'SCREW_BUGS_REPORT_HOST',
+  'SCREW_BUGS_CLOUD_URL',
+  'SCREW_BUGS_FEEDBACK',
+  // Whether the report host may be the tailnet (`hostSettingOf`).
+  'CI',
+  // Node's TLS and proxy settings, for the requests a share makes to Cloud.
+  'NODE_OPTIONS',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  'OPENSSL_CONF',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_USE_SYSTEM_CA',
+  'NODE_USE_ENV_PROXY',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+] as const;
+
+/** How long `systemd-run` may take to start the report server's unit before a plain spawn. */
+export const UNIT_START_TIMEOUT = Duration.seconds(2);
+
+/**
+ * Whether the process whose `/proc/self/cgroup` reads `cgroup` runs under the systemd user
+ * manager (`user@<uid>.service`), as in a scope a client made for its session, which it may stop
+ * with everything in it. A login session's own scope (`session-<n>.scope`) is not.
+ */
+export const underUserManager = (cgroup: string) => /\/user@[^/]+\.service\//.test(cgroup);
+
+/** The systemd user unit a runs folder's report server runs as: one per folder. */
+export const reportUnitName = (root: string) =>
+  `screw-bugs-reports-${hex(sha256(new TextEncoder().encode(root))).slice(0, 16)}`;
+
+/** Starts a detached report server for a runs folder; the process ID, or 0 for a systemd unit. */
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
   { readonly launch: (root: string) => Effect.Effect<number, unknown> }
 >()('screw-bugs/ReportServerLauncher') {
   /**
-   * Runs `command` with `args`, then the runs folder, as a detached process with no stdio,
+   * Runs `command` with `args`, then the runs folder, so it outlives this process.
+   *
+   * With `systemdRun` (production: `systemd-run`), when this process runs under the systemd user
+   * manager (`underUserManager`, read from `cgroupFile` once, as the layer is built), first as a transient systemd user unit
+   * (`systemd-run --user`, `reportUnitName`, with no `${…}` expansion of its arguments), outside
+   * this process's cgroup: a client that runs each session in a systemd scope of its own (T3
+   * Code) stops that scope when it closes the session, which kills every process in it, process
+   * group and session notwithstanding. A process already under the user manager loses nothing by
+   * it, as both end with the manager; one in a login session's scope (an SSH session, without
+   * linger) does not move there, as its detached server outlives a logout. Where that fails (a
+   * `systemd-run` older than 254, a unit of that name still loaded, whose server then holds the
+   * port), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
-   * unreferenced child alone when its scope closes.
+   * unreferenced child alone when its scope closes. It keeps this process's working directory: a
+   * `cwd` would make the spawner check the folder first, a filesystem call the MCP server's
+   * handover as it ends must not wait on (the server gets the runs folder as its argument).
    */
-  static readonly layer = (command: string, args: ReadonlyArray<string>) =>
+  static readonly layer = (
+    command: string,
+    args: ReadonlyArray<string>,
+    options: { readonly systemdRun?: string; readonly cgroupFile?: string } = {},
+  ) =>
     Layer.effect(
       ReportServerLauncher,
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        return {
-          launch: (root: string) =>
-            spawner
+        const fs = yield* FileSystem.FileSystem;
+        // Read once, as the layer is built, so a launch (also the MCP server's as it ends) reads
+        // no files.
+        const asUnitHere = yield* fs.readFileString(options.cgroupFile ?? '/proc/self/cgroup').pipe(
+          Effect.map(underUserManager),
+          Effect.catch(() => Effect.succeed(false)),
+        );
+        const detached = (root: string) =>
+          spawner
+            .spawn(
+              ChildProcess.make(command, [...args, root], {
+                detached: true,
+                stdin: 'ignore',
+                stdout: 'ignore',
+                stderr: 'ignore',
+              }),
+            )
+            .pipe(
+              Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+              Effect.scoped,
+            );
+        const asUnit = (systemdRun: string, root: string) =>
+          Effect.gen(function* () {
+            const environment: Array<string> = [];
+            for (const name of UNIT_ENVIRONMENT) {
+              const value = yield* Config.option(Config.String(name));
+              // One not set here is unset there too, so the user manager's own value (its
+              // environment is not this process's) never takes its place.
+              environment.push(
+                Option.isSome(value)
+                  ? `--setenv=${name}=${value.value}`
+                  : `--property=UnsetEnvironment=${name}`,
+              );
+            }
+            const code = yield* spawner
               .spawn(
-                ChildProcess.make(command, [...args, root], {
-                  cwd: root,
-                  detached: true,
-                  stdin: 'ignore',
-                  stdout: 'ignore',
-                  stderr: 'ignore',
-                }),
+                ChildProcess.make(
+                  systemdRun,
+                  [
+                    '--user',
+                    '--quiet',
+                    '--collect',
+                    '--expand-environment=no',
+                    `--unit=${reportUnitName(root)}`,
+                    `--working-directory=${root}`,
+                    '--property=StandardOutput=null',
+                    '--property=StandardError=null',
+                    ...environment,
+                    '--',
+                    command,
+                    ...args,
+                    root,
+                  ],
+                  { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+                ),
               )
               .pipe(
-                Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+                Effect.flatMap((handle) => handle.exitCode),
                 Effect.scoped,
-              ),
+              );
+            if (code !== 0) return yield* Effect.fail(`systemd-run exited with ${code}`);
+            return 0;
+          }).pipe(Effect.timeout(UNIT_START_TIMEOUT));
+        return {
+          launch: (root: string) =>
+            Effect.gen(function* () {
+              if (options.systemdRun === undefined || !asUnitHere) {
+                return yield* detached(root);
+              }
+              return yield* asUnit(options.systemdRun, root).pipe(
+                Effect.catch(() => detached(root)),
+              );
+            }),
         };
       }),
     );
@@ -829,7 +950,9 @@ export const detachedServer = (
  * again when nothing holds it (the server it reused belonged to a process that ended, or stopped
  * idling), so it lives at least as long as this process. Where there can be no detached server
  * (`SCREW_BUGS_SERVE=0` aside: in CI and on Windows), or none answers in time, or something else
- * holds the stable port, it serves in this process, as follows.
+ * holds the stable port, it serves in this process, as follows. When that server is on the stable
+ * port, this process starts the detached server as it ends (outside CI and Windows), which takes the
+ * port over, so those links outlive it too.
  *
  * The in-process server starts on first need, on the
  * project's stable port, and lives as long as the process. While this folder's server in another
@@ -885,6 +1008,30 @@ export class ReportServer extends Context.Service<
         /** This process's server on a free port, once it needed one; kept for links given. */
         let fallback: string | undefined;
 
+        /**
+         * Whether this process hands the stable port to a detached server as it ends: it serves
+         * there itself, and the folder has a secret (not Windows) outside CI. Decided when it
+         * starts serving there, so ending reads no files (a stalled filesystem never holds up the
+         * handover).
+         */
+        let handOver = false;
+        const ci = yield* isCi;
+
+        // When this process serves the stable port itself (the detached server did not answer in
+        // time, or the server it reused went away and it took the port over), it hands the port
+        // to a detached server as it ends, so the links it gave outlive it as the detached
+        // server's do. Added before any server's scope, so it runs after they closed (finalizers
+        // run in reverse) and the port is free; it does not wait for the server to answer.
+        if (Option.isSome(launcher)) {
+          yield* Effect.addFinalizer(() =>
+            Effect.suspend(() =>
+              preferred !== undefined && handOver
+                ? launcher.value.launch(root).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
+        }
+
         const fallbackServer = Effect.suspend(() =>
           fallback !== undefined
             ? Effect.succeed(fallback)
@@ -915,8 +1062,10 @@ export class ReportServer extends Context.Service<
               Scope.provide(attempt),
               Effect.option,
             );
-            if (Option.isSome(bound)) preferred = bound.value;
-            else yield* Scope.close(attempt, Exit.void);
+            if (Option.isSome(bound)) {
+              preferred = bound.value;
+              handOver = !ci && secret !== undefined;
+            } else yield* Scope.close(attempt, Exit.void);
           }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
         /**
@@ -981,10 +1130,11 @@ export class ReportServer extends Context.Service<
               takingOver = true;
               yield* takeOver(port, Option.getOrUndefined(folder.secret));
             }
-            return served;
+            return { ...served, secret: folder.secret };
           }).pipe(Scope.provide(attempt), Effect.option);
           if (Option.isSome(served) && served.value.on === 'preferred') {
             preferred = served.value.base;
+            handOver = !ci && Option.isSome(served.value.secret);
           } else yield* Scope.close(attempt, Exit.void);
           return Option.map(served, (s) => s.base);
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
