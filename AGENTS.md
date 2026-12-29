@@ -586,9 +586,10 @@ All code must:
   each variable it reads, `UNIT_ENVIRONMENT` (a setting the server starts to read belongs there
   too), Node's TLS and proxy ones and `NODE_OPTIONS`
   included, set to this process's value, by name and never by value on a command line, or unset as
-  here), so it leaves that cgroup; a unit of that name already running counts as started; systemd
-  has `UNIT_START_TIMEOUT` (1 s, well within `LINK_WAIT`); otherwise (a login session's scope, whose detached process
-  outlives a logout without linger; macOS) or where that fails (a `systemd-run` older than 254)
+  here), so it leaves that cgroup; a unit of that name already loaded counts as started, and so
+  does one systemd did not answer about within `UNIT_START_TIMEOUT` (1 s, well within `LINK_WAIT`),
+  as it may still start: a server spawned beside it could take its port, then end with the session; otherwise (a login session's scope, whose detached process
+  outlives a logout without linger; macOS) or where systemd refuses (a `systemd-run` older than 254) or is missing,
   spawned through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
