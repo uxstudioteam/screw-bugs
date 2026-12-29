@@ -1297,7 +1297,10 @@ layer(NodeServices.layer)('cli', (it) => {
       const { base } = yield* startReportServer(runs, { port: 0 });
       const links = ReportLinks.layer(root, { preferredPort: Number(new URL(base).port) }).pipe(
         Layer.provide(
-          Layer.succeed(ReportServerLauncher, { launch: () => Effect.die('must not start') }),
+          Layer.succeed(ReportServerLauncher, {
+            units: false,
+            launch: () => Effect.die('must not start'),
+          }),
         ),
       );
       const { printed, errors, run } = capturing();
@@ -1389,7 +1392,10 @@ layer(NodeServices.layer)('cli', (it) => {
       const { base } = yield* startReportServer(runs, { port: 0 });
       const links = ReportLinks.layer(root, { preferredPort: Number(new URL(base).port) }).pipe(
         Layer.provide(
-          Layer.succeed(ReportServerLauncher, { launch: () => Effect.die('must not start') }),
+          Layer.succeed(ReportServerLauncher, {
+            units: false,
+            launch: () => Effect.die('must not start'),
+          }),
         ),
       );
       const { printed, run } = capturing();
