@@ -913,7 +913,11 @@ const described = (launched: Launched) =>
 /** Starts a detached report server for a runs folder. */
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
-  { readonly launch: (root: string) => Effect.Effect<Launched, unknown> }
+  {
+    readonly launch: (root: string) => Effect.Effect<Launched, unknown>;
+    /** Whether `launch` starts a systemd unit first, so an unfinished one may still start it. */
+    readonly units: boolean;
+  }
 >()('screw-bugs/ReportServerLauncher') {
   /**
    * Runs `command` with `args`, then the runs folder, so it outlives this process.
@@ -1036,6 +1040,7 @@ export class ReportServerLauncher extends Context.Service<
             return { unit } satisfies Launched;
           });
         return {
+          units: options.systemdRun !== undefined && asUnitHere,
           launch: (root: string) =>
             Effect.gen(function* () {
               if (options.systemdRun === undefined || !asUnitHere) {
@@ -1070,8 +1075,8 @@ export const LINK_POLL = Duration.millis(100);
  * nothing, with `SCREW_BUGS_SERVE=0`, in CI, on Windows (no secret, so it could never be reused)
  * or without the folder; and none when none answers within `wait` (`LINK_WAIT`) in all, or within
  * `unitWait`, when given, once a systemd unit runs it (unless something else answers on the port).
- * `unit` says whether one does, so the caller leaves the port to it. `preferredPort` and `windows`
- * are for tests.
+ * `unit` says whether one does or still may (its launch had not finished), so the caller leaves the
+ * port to it. `preferredPort` and `windows` are for tests.
  */
 export const detachedServer = (
   root: string,
@@ -1085,19 +1090,24 @@ export const detachedServer = (
 ) =>
   Effect.gen(function* () {
     const wait = options.wait ?? LINK_WAIT;
-    /** Whether a systemd unit runs the server that was launched. */
+    /**
+     * Whether a systemd unit runs the server, or may: from the start where the launcher uses
+     * units, until its launch says otherwise, as the deadline can come at any moment before that.
+     */
     let unit = false;
     /** Whether something else answers on the port, which the server then cannot have. */
     let taken = false;
     const findOrStart = Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       if (!(yield* serveEnabled) || (yield* isCi)) return undefined;
-      if (!(yield* fs.exists(root))) return undefined;
-      const folder = yield* folderOf(
-        root,
-        options.windows === undefined ? {} : { windows: options.windows },
-      );
-      if (Option.isNone(folder.secret)) return undefined;
+      unit = launcher.units;
+      const folder = (yield* fs.exists(root))
+        ? yield* folderOf(root, options.windows === undefined ? {} : { windows: options.windows })
+        : undefined;
+      if (folder === undefined || Option.isNone(folder.secret)) {
+        unit = false;
+        return undefined;
+      }
       const secret = folder.secret.value;
       const port = options.preferredPort ?? stablePortOf(folder.rootId);
       const find = holderOf(port, folder.rootId, secret);
@@ -1119,7 +1129,7 @@ export const detachedServer = (
           // The unit may have ended just as it was asked for (it was stopping, say).
           const now = yield* Clock.currentTimeMillis;
           if (unit && !taken && now - launchedAt >= Duration.toMillis(LINK_WAIT)) {
-            yield* launcher.launch(root);
+            yield* launcher.launch(root).pipe(Effect.ignore);
             launchedAt = now;
           }
         }
@@ -1147,11 +1157,13 @@ export const detachedServer = (
       return undefined;
     });
     const server = yield* Effect.raceFirst(findOrStart, deadline).pipe(
-      Effect.catch((error) =>
-        Effect.forkDetach(
+      Effect.catch((error) => {
+        // Nothing was launched, so nothing will take the port.
+        unit = false;
+        return Effect.forkDetach(
           logServer(root, `could not find or launch a report server: ${String(error)}`),
-        ).pipe(Effect.as(undefined)),
-      ),
+        ).pipe(Effect.as(undefined));
+      }),
     );
     return { server, unit };
   });

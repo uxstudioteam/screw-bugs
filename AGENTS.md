@@ -137,8 +137,9 @@ All code must:
   project's MCP servers that gave links to it. Only where there is no detached server (in CI, on
   Windows), or none answers in time, or something else holds the stable port, does the MCP server
   serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
-  file like the others). It never serves on the stable port itself once a systemd unit was started
-  to (`Launched`'s `unit`, see the CLI section), as a client may kill it with its session (SIGKILL)
+  file like the others). Where it launches the server as a systemd unit (see the CLI section), it never serves on the
+  stable port itself unless systemd refused the unit (one not yet launched when the wait ends may
+  still start), as a client may kill it with its session (SIGKILL)
   before it can hand the port over: it waits up to `UNIT_WAIT` (10 s; `LINK_WAIT` once that failed,
   or while something else answers on the port), then serves on a free port until a later call finds
   the unit's server. When it served the stable port itself (no unit; with a launcher, so not in CI

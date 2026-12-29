@@ -88,6 +88,7 @@ const fakeLauncher = (
   return {
     launched,
     layer: Layer.succeed(ReportServerLauncher, {
+      units: 'unit' in as,
       launch: (root) =>
         Effect.sync(() => launched.push(root)).pipe(
           Effect.andThen(launch(root)),
@@ -409,7 +410,9 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       yield* fs.writeFileString(systemctl, `#!/bin/sh\necho ${loaded ? 'loaded' : 'not-found'}\n`);
       yield* fs.chmod(systemctl, 0o755);
       // Boundary (test): a plain Node child that marks that it ran, in the folder it is given.
-      const launched = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+      const { launched, units } = yield* ReportServerLauncher.use((launcher) =>
+        launcher.launch(root).pipe(Effect.map((launched) => ({ launched, units: launcher.units }))),
+      ).pipe(
         Effect.provide(
           ReportServerLauncher.layer(
             process.execPath,
@@ -429,7 +432,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const seen = (yield* fs.exists(envFile))
         ? (yield* fs.readFileString(envFile)).trimEnd().split('\n')
         : undefined;
-      return { root, launched, args, seen, spawned: yield* fs.exists(spawned) };
+      return { root, launched, units, args, seen, spawned: yield* fs.exists(spawned) };
     });
 
   it.effect.skipIf(process.platform === 'win32')(
@@ -437,13 +440,14 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
-          const { root, launched, args, seen, spawned } = yield* launchWith(0, {
+          const { root, launched, units, args, seen, spawned } = yield* launchWith(0, {
             PATH: '/usr/bin:/bin',
             SCREW_BUGS_REPORT_HOST: 'pop-os',
             SCREW_BUGS_HTTPS: '0',
           });
           const unit = reportUnitName(root, 'pop-os');
           expect(launched).toEqual({ unit });
+          expect(units).toBe(true);
           expect(spawned).toBe(false);
           expect(args).toEqual([
             '--user',
@@ -511,12 +515,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
-          const { launched, args, spawned } = yield* launchWith(
+          const { launched, units, args, spawned } = yield* launchWith(
             0,
             {},
             '0::/user.slice/user-1000.slice/session-4.scope\n',
           );
           expect(args).toBeUndefined();
+          expect(units).toBe(false);
           expect(launched).toHaveProperty('pid');
           expect(spawned).toBe(true);
         }),
@@ -810,6 +815,65 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           yield* Effect.sleep('20 millis');
         expect(yield* server.urlOf(report)).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
         expect(yield* fetchText(url!)).toBe('<title>report</title>');
+        yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('the MCP server leaves the port to a systemd unit whose launch has not ended', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const all = yield* Scope.make();
+        // systemd was asked, and has not answered when the wait ends: it may still start the unit.
+        const launcher = fakeLauncher(() => Effect.never, { unit: 'reports' });
+        const server = yield* mcpServer(projectRoot, launcher.layer, all, {
+          preferredPort: port,
+          wait: Duration.millis(200),
+          unitWait: Duration.millis(400),
+        });
+        const url = yield* server.urlOf(report);
+        expect(launcher.launched).toEqual([runs]);
+        expect(yield* fetchText(url!)).toBe('<title>report</title>');
+        expect(Number(new URL(url!).port)).not.toBe(port);
+        expect(yield* answers(runs, port)).toBe(false);
+        yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('the MCP server waits for a systemd unit also when it got to launch it late', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const all = yield* Scope.make();
+        const launcher = fakeLauncher(
+          (root) =>
+            serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(all), Effect.asVoid),
+          { unit: 'reports' },
+        );
+        // The real filesystem, but slower to say the folder is there than the first wait.
+        const slow = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            exists: ((file) =>
+              Effect.andThen(
+                Effect.sleep('400 millis'),
+                fs.exists(file),
+              )) satisfies FileSystem.FileSystem['exists'],
+          })),
+        );
+        const server = yield* mcpServer(projectRoot, launcher.layer, all, {
+          preferredPort: port,
+          wait: Duration.millis(200),
+          fileSystem: slow,
+        });
+        expect(yield* server.urlOf(report)).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+        expect(yield* server.detached!).toBe(true);
+        expect(launcher.launched).toEqual([runs]);
         yield* Scope.close(all, Exit.void);
       }),
     ),
