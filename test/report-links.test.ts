@@ -376,14 +376,15 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
   /**
    * Launches through `ReportServerLauncher.layer` with a fake `systemd-run` (a shell script that
    * writes its arguments to `args`, the report settings it sees to `env`, and exits with `exit`, or
-   * none at all) and a fake `systemctl` that says whether the unit is `active`, whose plain spawn
+   * none at all, or hangs, deaf to SIGTERM) and a fake `systemctl` that says whether the unit is
+   * `loaded`, whose plain spawn
    * writes `spawned` in the runs folder; with exactly the environment `env`.
    */
   const launchWith = (
-    systemdExit: number | 'missing',
+    systemdExit: number | 'missing' | 'hangs',
     env: Record<string, string>,
     cgroup = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
-    active = false,
+    loaded = false,
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -400,11 +401,12 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         yield* fs.writeFileString(
           systemdRun,
           `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n` +
-            `env | grep '^SCREW_BUGS_' | sort > '${envFile}'\nexit ${systemdExit}\n`,
+            `env | grep '^SCREW_BUGS_' | sort > '${envFile}'\n` +
+            (systemdExit === 'hangs' ? "trap '' TERM\nexec sleep 5\n" : `exit ${systemdExit}\n`),
         );
         yield* fs.chmod(systemdRun, 0o755);
       }
-      yield* fs.writeFileString(systemctl, `#!/bin/sh\nexit ${active ? 0 : 3}\n`);
+      yield* fs.writeFileString(systemctl, `#!/bin/sh\necho ${loaded ? 'loaded' : 'not-found'}\n`);
       yield* fs.chmod(systemctl, 0o755);
       // Boundary (test): a plain Node child that marks that it ran, in the folder it is given.
       const launched = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
@@ -447,6 +449,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             '--user',
             '--quiet',
             '--collect',
+            '--no-block',
             '--expand-environment=no',
             `--unit=${unit}`,
             `--working-directory=${root}`,
@@ -475,11 +478,28 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
   );
 
   it.effect.skipIf(process.platform === 'win32')(
-    'the launcher spawns nothing beside a unit of the folder that is already running',
+    'the launcher spawns nothing beside a unit of the folder that is already there',
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
           const { root, launched, spawned } = yield* launchWith(1, {}, undefined, true);
+          expect(launched).toEqual({ unit: reportUnitName(root, '127.0.0.1') });
+          expect(spawned).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns nothing beside a unit systemd is slow about, and waits no longer for it',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const started = Date.now();
+          const { root, launched, spawned } = yield* launchWith('hangs', {
+            PATH: '/usr/bin:/bin',
+          });
+          // `UNIT_START_TIMEOUT`, not the 5 seconds the command, deaf to SIGTERM, would take.
+          expect(Date.now() - started).toBeLessThan(3000);
           expect(launched).toEqual({ unit: reportUnitName(root, '127.0.0.1') });
           expect(spawned).toBe(false);
         }),

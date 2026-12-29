@@ -881,8 +881,8 @@ export const UNIT_ENVIRONMENT = [
 ] as const;
 
 /**
- * How long systemd may take to start the report server's unit before a plain spawn: well within
- * `LINK_WAIT`, so the spawned server still has time to answer.
+ * How long systemd may take to accept the report server's unit, well within `LINK_WAIT`. One that
+ * takes longer may still start it, so it counts as started.
  */
 export const UNIT_START_TIMEOUT = Duration.seconds(1);
 
@@ -926,10 +926,11 @@ export class ReportServerLauncher extends Context.Service<
    * group and session notwithstanding. A process already under the user manager loses nothing by
    * it, as both end with the manager; one in a login session's scope (an SSH session, without
    * linger) does not move there, as its detached server outlives a logout. A unit of that name
-   * already running (`systemctl is-active`; one started a moment ago may not answer yet) counts as
-   * started: a plain spawn would race it for the port. The environment goes by name, never by
-   * value, as command lines are public. Where that fails (a
-   * `systemd-run` older than 254), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
+   * already loaded (one started a moment ago may not answer yet) counts as started, and so does one
+   * systemd did not answer about in time (`UNIT_START_TIMEOUT`): a plain spawn would race it for the
+   * port. The environment goes by name, never by
+   * value, as command lines are public. Where systemd refuses (a
+   * `systemd-run` older than 254) or is missing, elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
    * unreferenced child alone when its scope closes. It keeps this process's working directory: a
    * `cwd` would make the spawner check the folder first, a filesystem call the MCP server's
@@ -972,38 +973,27 @@ export class ReportServerLauncher extends Context.Service<
               ),
               Effect.scoped,
             );
-        /** Runs a command to its end; its exit code. */
-        const exitCode = (
-          command: string,
-          args: ReadonlyArray<string>,
-          env: Record<string, string | undefined> = {},
-        ) =>
-          spawner
-            .spawn(
-              ChildProcess.make(command, args, {
-                env,
-                extendEnv: true,
-                stdin: 'ignore',
-                stdout: 'ignore',
-                stderr: 'ignore',
-              }),
-            )
-            .pipe(
-              Effect.flatMap((handle) => handle.exitCode),
-              Effect.scoped,
-            );
+        /** How systemd's commands run: killed outright when they take too long, never waited for. */
+        const systemdOptions = {
+          extendEnv: true,
+          stdin: 'ignore',
+          stderr: 'ignore',
+          killSignal: 'SIGKILL',
+        } as const;
         const asUnit = (systemdRun: string, root: string) =>
           Effect.gen(function* () {
             const unit = reportUnitName(root, yield* reportHost);
             const values: Record<string, string | undefined> = {};
             for (const name of UNIT_ENVIRONMENT)
               values[name] = Option.getOrUndefined(yield* Config.option(Config.String(name)));
-            const code = yield* exitCode(
+            const systemd = ChildProcess.make(
               systemdRun,
               [
                 '--user',
                 '--quiet',
                 '--collect',
+                // Ends once systemd accepted the unit, so a failure says it did not.
+                '--no-block',
                 '--expand-environment=no',
                 `--unit=${unit}`,
                 `--working-directory=${root}`,
@@ -1021,18 +1011,30 @@ export class ReportServerLauncher extends Context.Service<
                 ...args,
                 root,
               ],
-              values,
+              { ...systemdOptions, env: values, stdout: 'ignore' },
             );
-            if (code === 0) return { unit } satisfies Launched;
-            const running = yield* exitCode(options.systemctl ?? 'systemctl', [
-              '--user',
-              '--quiet',
-              'is-active',
-              `${unit}.service`,
-            ]);
-            if (running === 0) return { unit } satisfies Launched;
-            return yield* Effect.fail(`systemd-run exited with ${code}`);
-          }).pipe(Effect.timeout(UNIT_START_TIMEOUT));
+            const started = Effect.gen(function* () {
+              const code = yield* spawner.spawn(systemd).pipe(
+                Effect.flatMap((handle) => handle.exitCode),
+                Effect.scoped,
+              );
+              if (code === 0) return;
+              // Refused: also when a unit of this name is loaded, running or about to.
+              const state = yield* spawner.string(
+                ChildProcess.make(
+                  options.systemctl ?? 'systemctl',
+                  ['--user', 'show', '--property=LoadState', '--value', `${unit}.service`],
+                  systemdOptions,
+                ),
+              );
+              if (state.trim() !== 'loaded')
+                return yield* Effect.fail(`systemd-run exited with ${code}`);
+            });
+            // No answer in time is no refusal: systemd may still start the unit, and a server
+            // spawned here meanwhile could take its port, and then end with this session.
+            yield* started.pipe(Effect.timeoutOption(UNIT_START_TIMEOUT));
+            return { unit } satisfies Launched;
+          });
         return {
           launch: (root: string) =>
             Effect.gen(function* () {
