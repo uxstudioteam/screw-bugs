@@ -36,6 +36,7 @@ import {
   ledger as shareLedger,
   PNG,
   TICKET,
+  tick,
   VIDEO,
 } from './share-fixture.js';
 import { type ProcessHost, runMain } from '../src/cli/signals.js';
@@ -482,8 +483,35 @@ layer(NodeServices.layer)('cli', (it) => {
         expect(result.code).toBe(ExitCode.Usage);
         expect(JSON.parse(result.printed).error.reason).toBe(reason);
       }
-      expect(yield* share([dir, '--api', unused.origin])).toMatchObject({ code: ExitCode.Usage });
+      // Without a ticket it needs a person, so never in CI.
+      const inCi = yield* share([dir, '--api', unused.origin, '--json'], { CI: 'true' });
+      expect(inCi.code).toBe(ExitCode.Usage);
+      expect(JSON.parse(inCi.printed).error.reason).toBe('share_in_ci');
       expect(unused.received).toEqual([]);
+      expect(unused.pairing.challenge).toBe('');
+
+      // Without a ticket: the pairing code and Cloud's confirm link (on stderr with --json, so
+      // stdout stays JSON), then the share once the person confirmed there.
+      const paired = yield* fakeCloud();
+      const waiting = yield* share([dir, '--api', paired.origin, '--json']).pipe(Effect.forkChild);
+      while (paired.pairing.claims.length === 0) yield* tick;
+      expect(paired.received).toEqual([]);
+      paired.pairing.approved = true;
+      while (paired.received.length === 0) yield* tick;
+      const confirmed = yield* Fiber.join(waiting);
+      expect(confirmed.code).toBe(ExitCode.Ok);
+      expect(JSON.parse(confirmed.printed)).toMatchObject({
+        ok: true,
+        url: 'https://reports.screwbugs.dev/abc/',
+      });
+      expect(confirmed.errors).toBe(
+        [
+          `To share run ${shareJob.jobId} on Screw Bugs Cloud, open this link, check that it shows the code K7QM-4MDX and confirm there. Waiting for that (Ctrl+C stops).`,
+          `${paired.origin}/share/new?request=${'R'.repeat(43)}`,
+          'Confirmed on Screw Bugs Cloud; uploading the run.',
+        ].join('\n'),
+      );
+      expect(paired.received.every((r) => r.auth === `Bearer ${TICKET}`)).toBe(true);
     }),
   );
 
@@ -544,6 +572,8 @@ layer(NodeServices.layer)('cli', (it) => {
         'vscode',
         '--agent',
         'opencode',
+        '--agent',
+        'antigravity',
       ];
       const { printed, run } = capturing();
       expect(
@@ -561,6 +591,10 @@ layer(NodeServices.layer)('cli', (it) => {
       });
       expect(yield* readJson(path.join(root, 'opencode.json'))).toEqual({
         mcp: { 'screw-bugs': { type: 'local', command: ['npx', ...args] } },
+      });
+      // Antigravity's names the project to start in: its docs do not say which folder it uses.
+      expect(yield* readJson(path.join(root, '.agents', 'mcp_config.json'))).toEqual({
+        mcpServers: { 'screw-bugs': { command: 'npx', args, cwd: root } },
       });
       expect(yield* readText(path.join(root, '.codex', 'config.toml'))).toBe(
         '[mcp_servers.screw-bugs]\ncommand = "npx"\nargs = ["-y", "screw-bugs@latest", "mcp"]\n',
@@ -583,12 +617,14 @@ layer(NodeServices.layer)('cli', (it) => {
         'added',
         'added',
         'added',
+        'added',
       ]);
 
       printed.length = 0;
       expect(yield* run(exitCodeIn(root, ['setup', ...all, '--json']))).toBe(ExitCode.Ok);
       const second = JSON.parse(printed.join('\n'));
       expect(second.agents.map((a: { change: string }) => a.change)).toEqual([
+        'unchanged',
         'unchanged',
         'unchanged',
         'unchanged',
@@ -610,6 +646,19 @@ layer(NodeServices.layer)('cli', (it) => {
       expect(yield* readJson(mcp)).toEqual({
         mcpServers: { other: { command: 'x' }, 'screw-bugs': { command: 'npx', args } },
       });
+    }),
+  );
+
+  it.effect('setup says how Antigravity loads its entry and that the entry names this folder', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { printed, run } = capturing();
+      expect(yield* run(exitCodeIn(root, ['setup', '--agent', 'antigravity']))).toBe(ExitCode.Ok);
+      const out = printed.join('\n');
+      expect(out).toContain('✓ Antigravity');
+      expect(out).toContain('Restart Antigravity in this project');
+      expect(out).toContain('when you refresh its MCP servers (/mcp in agy)');
+      expect(out).toContain('run setup again on another machine');
     }),
   );
 
@@ -1040,6 +1089,16 @@ layer(NodeServices.layer)('cli', (it) => {
       expect((yield* printedBy(['findings', jobId, file, '--json'])).code).toBe(
         ExitCode.InvalidFindings,
       );
+
+      // A fix has to say what shows it; the message names the ways and the case's screenshots.
+      const fix = { title: 'Greet', severity: 'low', caseIds: ['hello'], why: 'It is cold.' };
+      yield* writeText(file, JSON.stringify({ headline: 'x', fixes: [fix], cases: [] }));
+      const unseen = yield* printedBy(['findings', jobId, file, '--json']);
+      expect(unseen.code).toBe(ExitCode.InvalidFindings);
+      expect(JSON.parse(unseen.out).error.message).toMatch(
+        /fixes\[0\]: nothing says what shows it\. Give one of: evidence \(marks on screenshots that show it; hello has [^)]+\), video .* or notShown/,
+      );
+      expect(yield* exists(path.join(dir, 'findings.json'))).toBe(false);
 
       // Fits: saved, and the report shows it.
       const good = {

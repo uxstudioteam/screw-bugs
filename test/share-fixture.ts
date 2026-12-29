@@ -113,7 +113,7 @@ export const fakeCloud = (
     | 'hold-claim'
     | 'unknown-ticket'
     | 'used-ticket' = 'ok',
-  options: { readonly putMillis?: number } = {},
+  options: { readonly putMillis?: number; readonly interval?: number } = {},
 ) =>
   Effect.gen(function* () {
     const server = yield* NodeHttpServer.make(createServer, { port: 0, host: '127.0.0.1' });
@@ -123,7 +123,7 @@ export const fakeCloud = (
     // How many files were going up at once, now and at most.
     const puts = { now: 0, most: 0 };
     // The pairing hand-off: the challenge it was asked with, every claim's secret, and whether
-    // the person typed the code yet.
+    // the person approved it on Cloud yet.
     const pairing = { challenge: '', claims: [] as Array<string>, approved: false, held: 0 };
     const REQUEST = 'R'.repeat(43);
     yield* server.serve(
@@ -139,7 +139,7 @@ export const fakeCloud = (
               id: REQUEST,
               code: 'K7QM-4MDX',
               confirmUrl: `${origin}/share/new?request=${REQUEST}`,
-              interval: 1,
+              interval: options.interval ?? 1,
               expiresAt: '2026-11-18T00:00:00.000Z',
             },
             { status: 201 },

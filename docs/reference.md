@@ -17,13 +17,17 @@ npx -y screw-bugs@latest setup
 That one command:
 
 - adds the screw-bugs MCP server (`npx -y screw-bugs@latest mcp`) to the project config of each
-  coding agent it finds, in this project (`.claude/`, `CLAUDE.md`, `.cursor/`, `.opencode/`, …)
-  or on the PATH: Claude Code (`.mcp.json`), Codex (`.codex/config.toml`), Cursor
-  (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`) and OpenCode (`opencode.json`). With none
-  found, Claude Code. Choose them yourself with `--agent claude`, `--agent codex`, `--agent cursor`,
-  `--agent vscode` or `--agent opencode` (repeatable). Other servers and settings in
-  those files are kept. A file it cannot edit safely (JSON with comments, say) is left as it is,
-  and it prints the entry to add yourself (exit code 8);
+  coding agent it finds, in this project (`.claude/`, `CLAUDE.md`, `.cursor/`, `.opencode/`,
+  `.agents/mcp_config.json`, …) or on the PATH: Claude Code (`.mcp.json`), Codex
+  (`.codex/config.toml`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), OpenCode
+  (`opencode.json`) and Antigravity (`.agents/mcp_config.json`). With none found, Claude Code.
+  Choose them yourself with `--agent claude`, `--agent codex`, `--agent cursor`, `--agent vscode`,
+  `--agent opencode` or `--agent antigravity` (repeatable). Antigravity's entry also names the
+  project folder as its `cwd` (by its full path), because Antigravity does not say which folder it
+  starts a server in: run `setup` again on each machine, or after moving the project, rather
+  than sharing that file. Other servers and settings in those files are kept. A file it cannot
+  edit safely (JSON with comments, say) is left as it is, and it prints the entry to add yourself
+  (exit code 8);
 - writes `screw-bugs.json` when there is none (`--url <url>` sets its default URL; exit code 3
   when it cannot);
 - downloads Playwright's ffmpeg when it is missing, and Playwright's Chromium when there is no
@@ -32,7 +36,8 @@ That one command:
 
 It never asks anything, and running it again changes only what is out of date. Then restart your
 agent in the project. Claude Code asks once to approve the servers in `.mcp.json`; Codex reads
-`.codex/config.toml` only in a project it trusts. Run `npx -y screw-bugs@next setup` to set the
+`.codex/config.toml` only in a project it trusts; Antigravity loads `.agents/mcp_config.json` when
+you refresh its MCP servers. Run `npx -y screw-bugs@next setup` to set the
 project up with the `next` channel instead (see below).
 
 ### Or ask your coding agent to do it
@@ -51,6 +56,8 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    - VS Code / Copilot: vscode  (config file: .vscode/mcp.json, entry under "servers")
    - OpenCode: opencode     (config file: opencode.json or opencode.jsonc, entry under "mcp",
                              or under "mcp.servers" if the file already uses that)
+   - Antigravity: antigravity  (config file: .agents/mcp_config.json, entry under "mcpServers",
+                             with "cwd" set to this project's folder)
    If you are none of these, stop and tell me.
    Run it outside any sandbox (ask me to approve that): it needs network access for npx and its
    downloads, writes your config file (which sandboxes often make read-only) and starts a
@@ -75,6 +82,8 @@ Set up screw-bugs (local browser QA for coding agents, over MCP) in this project
    - VS Code: open .vscode/mcp.json and click "Start" above "screw-bugs" (or run "MCP: List
      Servers"), then use it from Copilot Chat in Agent mode.
    - OpenCode: restart in this project.
+   - Antigravity: in the IDE, open the agent panel's "…" > MCP Servers > Manage MCP Servers and
+     refresh; in the CLI (agy), run /mcp. Check "screw-bugs" is listed and turned on.
 ```
 
 ## Requirements
@@ -297,9 +306,27 @@ coordinates on the screenshot.
 A fix's `evidence` is marks like highlights, on screenshots of any case, in the order to compare
 them: give a mismatch both sides (the preview, then the page it should match). The report shows
 each fix as an issue, with its evidence side by side, each screenshot zoomed in on those marks and
-captioned with the mark's note and its case; every other mark on that screenshot is drawn too.
-A fix without evidence shows its cases' Actual and Expected screenshots, and a failed case no fix
-names gets an issue of its own. A mark that is both a case's highlight and a fix's evidence (the
+captioned with the mark's note and its case, with the time it was taken as a link into the video;
+every other mark on that screenshot is drawn too. A failed case no fix names gets an issue of its
+own.
+
+Every fix must say what shows it, by one of these; findings with a fix that says none are rejected,
+and the message lists the screenshots of the fix's cases:
+
+- `evidence`, as above. Look at each screenshot first, and give only ones that show the problem.
+- `video` (`{ "caseId": "checkout", "ms": 5400 }`, one of that case's timecodes), for what only the
+  video shows, such as an element that jumps. The issue links to that moment, and has no screenshots
+  but those of `evidence`, which it may go beside. A moment of a session whose video was not saved,
+  or ends before it, is rejected.
+- `notShown` (one line on how you saw it), when nothing in this run shows it, such as something
+  measured by hand or seen on another page. The issue then says "Not shown in this run" with that
+  line, has no screenshots, and links to one of its cases (the first that did not pass, else the first) only as
+  the related test. Never
+  with `evidence` or `video`.
+
+Findings saved before this was asked still show: a fix that says none of these shows its cases'
+Actual and Expected screenshots, when they have them, and links to its test in the video.
+A mark that is both a case's highlight and a fix's evidence (the
 same element, colour and region) is drawn once.
 
 `notTested` lists what the run did not cover and why (and, with `caseId`, the case that did not
@@ -322,6 +349,7 @@ Limits (each text is one line, not blank; findings past them are rejected with w
 | `failed` (per case)                 | 160 characters                                                   |
 | `highlights` (per case)             | at most 6; `note` 120 characters                                 |
 | `evidence` (per fix)                | at most 4; `note` 60 characters                                  |
+| `notShown` (per fix)                | 160 characters                                                   |
 | `keyMoments` (per case)             | at most 8; `label` 80 characters                                 |
 | `observed` (per case)               | at most 5 lines, 200 characters a line                           |
 | `notTested`                         | at most 8; `what` 100 characters, `why` 160                      |
@@ -783,8 +811,8 @@ flow itself, or what a visitor sees. The saved accounts are listed in
 agent can pick the one whose `about` fits what it tests, such as a user on a trial or a paying one.
 
 When the account has no saved session for the job URL's origin, nothing starts. Over MCP, the
-reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`, or this machine's tailnet
-name in place of `127.0.0.1` when Tailscale is running); open it, sign in as that
+reply gives a link to the live view (`http://127.0.0.1:<port>/<token>/`, or one at this machine's
+tailnet name when Tailscale is running); open it, sign in as that
 user (OAuth redirects and codes by email or an app work; passkeys and security keys do not, since
 they need your own device), press **Save sign-in**, then
 have your agent start the job again. `start_run` also takes an optional `waitSeconds` (0–600,
@@ -828,23 +856,23 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 
 ## CLI
 
-| Command                                        | What it does                                            |
-| ---------------------------------------------- | ------------------------------------------------------- |
-| `doctor`                                       | Check Node, browser, video, disk, Tailscale and updates |
-| `run [--spec job.json] [--url <url>]`          | Run cases and wait; exit 1 unless all passed            |
-| `status <job-id>`                              | State and case results of a run                         |
-| `answer <job-id> <question-id>`                | Answer a question a waiting run asked                   |
-| `mcp`                                          | Serve the MCP server over stdio                         |
-| `setup [--agent <name>] [--no-downloads]`      | Set up this project in one command (above)              |
-| `init`                                         | Write `screw-bugs.json` for this project                |
-| `accounts [sign-in <label> \| remove <label>]` | List, sign in to or remove test accounts                |
-| `report <job-id> [--format markdown]`          | Write the report, or print a PR summary                 |
-| `report <job-id> --serve [--port N]`           | Serve the report at a local or tailnet URL              |
-| `walkthrough <job-id> [--serve]`               | Write (or serve) the run's video walkthrough            |
-| `findings <job-id> <file\|->`                  | Submit an agent's write-up of an ended run              |
-| `schema <job\|findings>`                       | Print the JSON Schema of a job or write-up              |
-| `share <run> --ticket <ticket> [--api <url>]`  | Share a run on Screw Bugs Cloud with an agent's ticket  |
-| `runs`                                         | List recent runs                                        |
+| Command                                         | What it does                                            |
+| ----------------------------------------------- | ------------------------------------------------------- |
+| `doctor`                                        | Check Node, browser, video, disk, Tailscale and updates |
+| `run [--spec job.json] [--url <url>]`           | Run cases and wait; exit 1 unless all passed            |
+| `status <job-id>`                               | State and case results of a run                         |
+| `answer <job-id> <question-id>`                 | Answer a question a waiting run asked                   |
+| `mcp`                                           | Serve the MCP server over stdio                         |
+| `setup [--agent <name>] [--no-downloads]`       | Set up this project in one command (above)              |
+| `init`                                          | Write `screw-bugs.json` for this project                |
+| `accounts [sign-in <label> \| remove <label>]`  | List, sign in to or remove test accounts                |
+| `report <job-id> [--format markdown]`           | Write the report, or print a PR summary                 |
+| `report <job-id> --serve [--port N]`            | Serve the report at a local or tailnet URL              |
+| `walkthrough <job-id> [--serve]`                | Write (or serve) the run's video walkthrough            |
+| `findings <job-id> <file\|->`                   | Submit an agent's write-up of an ended run              |
+| `schema <job\|findings>`                        | Print the JSON Schema of a job or write-up              |
+| `share <run> [--ticket <ticket>] [--api <url>]` | Share a run on Screw Bugs Cloud                         |
+| `runs`                                          | List recent runs                                        |
 
 Every command accepts `--json`. `run --url <url>` alone checks that the page loads. `init --url
 <url>` saves a default URL, so a bare `run` uses it.
@@ -909,9 +937,10 @@ centred column. First the run's title and its run summary card: how long the run
 device, the verdict (the agent's headline; without a write-up, the counts) as its summary, the
 prompt the run was started with, and a link to where the request came from (the GitHub comment or
 Slack message, when the job gives its link). On a wide screen the card stands left of the column,
-staying in view as you scroll past the issues and tests and stepping aside while at least half of
-the open player is on screen;
-narrower, it sits under the title, its prompt on one line until you tap it. Then the issues,
+staying in view as you scroll past the issues and tests, and stays there when you open the player
+(it steps aside only if it would overlap the open player);
+narrower, it sits under the title, folded to the tested address until you open it, and open it
+shows the whole prompt. Then the issues,
 numbered, most severe first: each fix with its evidence side by side (the screenshot that shows the
 bug on a red tile), each screenshot with its time on the video, the mark's note and its case. Each
 issue ends with a "Copy for agent" button, and "Copy all for agent" sits by the heading: they copy
@@ -923,7 +952,7 @@ review decided), and one compact row per case with its status and its time on th
 
 Under Tests, the report's player waits as a video card: the run's video in a browser window (a
 phone, for a run on a phone). Its play button, a Tests row, a case link or a timecode opens it in
-place: the player (the page's address at each moment, as the run recorded it, a timeline in one
+place (an issue's timecode also plays from there): the player (the page's address at each moment, as the run recorded it, a timeline in one
 segment per case, and the case playing now) with every case's card beside it, in a list as tall as
 the player that scrolls on its own (on a narrower screen, under it, the two together as tall as the
 screen). A card shows the case's status (an icon and its word), its time on the video, why it did
@@ -1079,6 +1108,12 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   links itself (on Windows, in CI, or when another program holds the project's port), it is
   `report <job-id> --serve` instead, which serves the run on a free port if it has to. The MCP server's instructions tell agents this too, so they do not
   start a file server of their own.
+- **If links stop working soon after an agent finishes**, the agent's host may have stopped
+  the background server. For example, on Linux, T3 Code can stop the whole systemd scope when
+  it unloads Codex. Both the CLI and MCP start the server in that scope. The saved run stays
+  on disk. Once the link stops working, run the printed `status` command in the project folder
+  in a terminal outside the agent session. Running it while the old server still answers just
+  reuses that server.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
   `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
@@ -1107,11 +1142,33 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   server listens only on the one address that resolves to, never on every interface, and answers
   requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
   the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each
-  time a server starts. The short name (`pop-os`) works too, but what it resolves to depends on
+  time a server starts. A link with the MagicDNS name is usually `https://` (see HTTPS on the
+  tailnet, below). The short name (`pop-os`) works too, but what it resolves to depends on
   this machine's DNS setup: without Tailscale's DNS it can resolve to a LAN address (opening
   reports to your LAN) or to loopback, which is refused (many Linux systems map the machine's own
   name to 127.0.1.1). Check with `getent hosts pop-os`. The Share button works there with a
   pairing code (see Sharing below).
+
+**HTTPS on the tailnet.** When your tailnet has [HTTPS
+certificates](https://tailscale.com/kb/1153/enabling-https) turned on, links to this machine's
+MagicDNS name are `https://`, for reports and for the sign-in live view. The server uses this
+machine's Tailscale certificate, which Tailscale keeps and renews; screw-bugs reads it into memory
+and writes it nowhere. The same port answers `http://` too, so older links keep working.
+
+This is because of other services on the same machine: when one of them is on https and tells
+browsers to use only https (HSTS), the browser does so for the machine's name on every port, and an
+`http://` report link stops opening in it.
+
+- **The machine's name becomes public.** The first certificate for a machine puts its full name
+  (`pop-os.tail1234.ts.net`) in the public Certificate Transparency log, as every certificate does.
+  It may take some seconds, and links are `http://` until it is there. If the machine already has a
+  certificate, nothing new is published.
+- **To turn it off,** set `SCREW_BUGS_HTTPS=0` where you would set `SCREW_BUGS_REPORT_HOST`. Links
+  are then `http://` with the machine's Tailscale IP, which HSTS does not affect, and screw-bugs asks
+  for no certificate.
+- **If Tailscale refuses,** links use the Tailscale IP over `http://` too. On Linux only root and the Tailscale operator may have the certificate; `doctor` says so,
+  and `sudo tailscale set --operator=$USER` makes you the operator.
+- Without HTTPS certificates on the tailnet, or on 127.0.0.1 or an IP address, links stay `http://`.
 
 **Ports.** Each project gets its own port in 41000–41999, the same one every time: a hash of the
 real path of its `.screw-bugs/runs` folder picks it. So a report link keeps working across MCP
@@ -1132,18 +1189,18 @@ command prints paths.
   before still work.
 - An MCP server that gave out the project's port's URL checks every 2 seconds in the background
   whether the port is still held, and starts the background server there again as soon as it is
-  free. So the project's report server lives at least as long as any of its MCP servers that gave
-  links to it, even when the one that started it (say, a subagent's) is gone, and 2 hours past
-  the last of them.
+  free. These checks do not reset the 2-hour idle timer. It runs from the last HTTP request
+  or, if there has been none, from when the background server started.
 - `report --serve --port <n>` uses exactly that port, and fails if it is taken (`--port 0` picks a
   free one).
 
 **Proving a server is this project's.** Each project has a secret, `.screw-bugs/report-server.secret`:
 32 random bytes, made on first use, readable by its owner only (mode 0600). A server is reused only if
 it answers a challenge: `GET /.screw-bugs/identity?nonce=<64 hex digits>` (a fresh random nonce)
-must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>" }`, where
-`root` is a hash of the runs folder's real path (never the path) and `proof` is an HMAC-SHA256,
-under the secret, of the nonce, that hash and the port it answers on. Only a process that can read
+must return `{ "app": "screw-bugs-report-server", "root": "<hash>", "proof": "<hmac>", "https":
+false }`, where `root` is a hash of the runs folder's real path (never the path), `proof` is an
+HMAC-SHA256, under the secret, of the nonce, that hash and the port it answers on, and `https` says
+whether links to the server can be `https://`. Only a process that can read
 the secret can answer, and an answer passed on from this project's server on another port does not
 fit. The endpoint has the same Host and method checks as everything else, and answers 404 when the
 server has no secret. A secret that others can read is not used, and nothing is reused then.
@@ -1169,9 +1226,11 @@ The one other thing they answer is the Share button's routes, under `/.screw-bug
 
 ### Sharing
 
-A report or walkthrough opened through the report server (its `http://` URL) has a
+A report or walkthrough opened through the report server (its URL) has a
 **Share** button that puts the run on Screw Bugs Cloud: a link anyone can open for 7 days. Opened
-from disk, or on Cloud itself, the page has no server to share it, so the button is not there.
+from disk, or on Cloud itself, the page has no server to share it, so the button is not there. Over
+`https://` the page first asks the server that served it whether it can share there, so behind a
+proxy of your own that the report server does not know of, there is no button either.
 
 1. Share sends the browser to `screwbugs.dev`, which signs you in with GitHub and shows what will
    be uploaded. Nothing has left your machine yet.
@@ -1182,36 +1241,52 @@ from disk, or on Cloud itself, the page has no server to share it, so the button
 
 Opened from another device (with `SCREW_BUGS_REPORT_HOST`, above), Cloud cannot send the browser
 back to this machine, so Share works as `stripe login` does: the report server asks Cloud for a
-share request and shows a pairing code with a link to `screwbugs.dev`. Type the code there and
-confirm; meanwhile the server asks Cloud for the ticket every couple of seconds, gets it once you
-confirmed, and uploads as above, and the page with the code moves on to the share. Only that page
-shows the code, so a share link someone else sends you cannot upload into your account.
+share request and shows a pairing code with a link to `screwbugs.dev`, which shows a code too.
+Check that the two codes are the same, then confirm there; meanwhile the server asks Cloud for the ticket every couple of seconds, gets it once you
+confirmed, and uploads as above, and the page with the code moves on to the share. Confirm only a
+share you started yourself, whose code your own report shows: a share link someone else sends you
+shows their code, not yours.
 
 Only a person can share: it takes a click in the report and a confirmation on Cloud. The share
 starts only from a click in a page of the same server. Where the browser does not say where a
-click came from (it says so only to 127.0.0.1 and localhost), Share first asks "Share this run on
+click came from (it says so only to 127.0.0.1, localhost and over `https://`), Share first asks "Share this run on
 Screw Bugs Cloud?", and only that page's button, posted from the same server, starts it. The
 share's pages never show inside another site's page, the ticket goes only to the Cloud the
 server was set up with, and a ticket works once, for the share it was made for.
 
+You can also share a run from the command line, in the project folder:
+
+```sh
+npx screw-bugs share .screw-bugs/runs/<job-id>
+```
+
+It works as Share does from another device: it prints a pairing code and a link to
+`screwbugs.dev`. Open the link (on any device), check that it shows the same code, and confirm
+there. Meanwhile the command asks Cloud for the ticket every couple of seconds, then prints
+`Confirmed on Screw Bugs Cloud; uploading the run.`, uploads and prints the report's link. With
+`--json` the code and the link go to stderr, so stdout stays JSON. It waits up to an hour (Ctrl+C
+stops it, and nothing is shared), and it never runs in CI (`CI=true`): there is no person there to
+confirm.
+
 An agent you connected to Screw Bugs Cloud's MCP server (`https://screwbugs.dev/mcp`, which you
-sign in to and allow on its consent screen) can share a run too. It asks Cloud's
+sign in to and allow on its consent screen) can share a run without the code. It asks Cloud's
 `create_upload_ticket` tool for a ticket (Cloud checks your limits then; the ticket works once,
-within 30 minutes, in your account) and runs, in the project folder:
+within 30 minutes, in your account) and runs:
 
 ```sh
 npx screw-bugs share .screw-bugs/runs/<job-id> --ticket <ticket>
 ```
 
 `<run>` is the run folder, or a job ID of the project's runs; `--api <url>` names another Cloud
-than `SCREW_BUGS_CLOUD_URL`'s (the ticket's `api`, such as a staging Cloud or
+than `SCREW_BUGS_CLOUD_URL`'s (with a ticket, the ticket's `api`, such as a staging Cloud or
 `http://localhost:3021`). The command scrubs and uploads the run exactly as the Share button does
 (screenshots stay PNG, with no browser page to make them smaller), and prints one sentence on how
 long the link lasts, then the report's link (`--json`: `url`, `resultUrl`, `slug`, `expiresAt` and
 `permanent` when the link does not expire). Only an ended run is shared. When Cloud does not take
-the ticket (expired, already used, or from another Cloud) or the share (one of your limits), or
-cannot be reached, it says why in one sentence and exits with code 10; nothing is shared. The local
-MCP server has no share tool.
+the ticket (expired, already used, or from another Cloud), the share request (expired or
+cancelled, or not approved within the hour) or the share (one of your limits), or cannot be
+reached, it says why in one sentence and exits with code 10; nothing is shared. The local MCP
+server has no share tool.
 
 Before uploading, the server takes out what it can tell is a secret: what was typed into a field
 named like a password, code, PIN, token, key or card number (shown as `hidden`), the user name and
@@ -1229,24 +1304,18 @@ machine, for developing Cloud).
 ### Feedback
 
 The report and the walkthrough have a **Feedback** button in their top bar, for telling us what
-works in them and what doesn't. Write what you think, and if it helps, press **Point at something**
-and click the parts of the page you mean (up to 10; the click only picks, and you can still
-scroll). Your draft stays in the browser while you move between the report and the walkthrough,
-until you send it or press Clear.
+works in them and what doesn't. On the reports screw-bugs writes on your machine it opens the
+project's [GitHub issues](https://github.com/uxstudioteam/screw-bugs/issues) in a new tab, where you
+can open an issue; the page itself sends nothing anywhere.
 
-Nothing leaves your machine until you press **Send**, and then only text goes to Screw Bugs Cloud
-(`SCREW_BUGS_CLOUD_URL`'s): your message, and for each part you pointed at its text, a short piece
-of its HTML and where it was on the page, plus the window's size and your browser's user agent. No
-screenshots or video, not the report's address or job ID, and no sign-in: a local report sends it
-anonymously. (Like any browser request to another site, the post carries an `Origin` header with
-the scheme, host and port the page came from, such as `http://127.0.0.1:41234`; Cloud does not
-keep it.) Pointed at parts may quote your app (a case title, a URL in a step), so point only at
-what you are happy to send. On a report shared on Cloud it also says which case, step or
-screenshot you pointed at.
+On a report shared on Screw Bugs Cloud, the button opens a form on the page instead: write what you
+think, and if it helps, press **Point at something** and click the parts of the page you mean (up
+to 10; the click only picks, and you can still scroll). Nothing is sent until you press **Send**,
+and then only text: your message, the page's address, and for each part you pointed at its text, a
+short piece of its HTML, where it was on the page and which case, step or screenshot it is. No
+screenshots or video.
 
-`SCREW_BUGS_FEEDBACK=0` leaves the button out of the reports written from then on (and their pages
-then connect nowhere). It is also left out when `SCREW_BUGS_CLOUD_URL` is not a Cloud screw-bugs
-allows.
+`SCREW_BUGS_FEEDBACK=0` leaves the button out of the reports written from then on.
 
 ### CI
 

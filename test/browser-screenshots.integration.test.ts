@@ -501,6 +501,44 @@ describe.skipIf(!found)('screenshots in a real browser', () => {
           ),
           (browser) => Effect.tryPromise(() => browser.close()).pipe(Effect.ignore),
         );
+        // A lazy image shifted up inside a crop must reach into the frame before it loads,
+        // or WebKit can leave it unrequested. Hold the PNGs back to check that first layout.
+        const pending = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({
+            viewport: { width: 393, height: 852 },
+            deviceScaleFactor: 2,
+            isMobile: true,
+            hasTouch: true,
+          });
+          await withoutGoogleFonts(page);
+          await page.route('**/report.html', (route) =>
+            route.fulfill({ path: path.join(dir, 'report.html') }),
+          );
+          await page.route('**/*.png', () => {});
+          await page.goto(new URL('/report.html', url).href, { waitUntil: 'domcontentloaded' });
+          const result = await page.evaluate(
+            `(() => {
+              const frame = document.querySelector('.ev .frame.zoom');
+              frame.scrollIntoView();
+              const img = frame.querySelector('img');
+              const box = img.getBoundingClientRect(), crop = frame.getBoundingClientRect();
+              return {
+                loading: img.loading, complete: img.complete,
+                coversCrop: box.top <= crop.top && box.bottom >= crop.bottom,
+                errorShown: frame.querySelector('.unloaded').offsetWidth > 0,
+              };
+            })()`,
+          );
+          await page.close();
+          return result;
+        });
+        expect(pending).toEqual({
+          loading: 'lazy',
+          complete: false,
+          coversCrop: true,
+          errorShown: false,
+        });
+
         const look = (file: string) =>
           Effect.tryPromise(async () => {
             const page = await browser.newPage();

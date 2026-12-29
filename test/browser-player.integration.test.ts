@@ -257,7 +257,14 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
           // Closed, the video card's own play button shows; it opens the player and plays.
           const big = await page.locator('#rp-open').isVisible();
           await page.locator('#rp-open').click();
-          const playing = await until<State>(page, state, (s) => !s.paused && s.time > 0.2);
+          // `play()` unpauses the video at once, still at its preview frame (0.4 s); only its `play`
+          // event, a moment later, removes the big button and goes back to the start. So wait for
+          // that too, or this can read the page in between.
+          const playing = await until<State>(
+            page,
+            state,
+            (s) => !s.start && !s.paused && s.time > 0.2,
+          );
           await page.locator('.case[data-id="c2"] .case-go').click();
           const stopped = await until<State>(page, state, (s) => s.paused && s.none);
           // It stays stopped: nothing plays under the note.
@@ -572,6 +579,146 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
         expect(result.fromRow).toMatchObject({ open: false, paused: true });
         expect(result.fit.top).toBeGreaterThanOrEqual(result.fit.bar);
         expect(result.fit.bottom).toBeLessThanOrEqual(result.fit.view);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+  it.live(
+    'report: the run summary card starts folded on a narrower window, never on a wide one or without script',
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [],
+          cases: [caseIn('a', 'First', 1)],
+        };
+        const asked =
+          'Sign up with a new account, confirm the email from the inbox, then log in, change the password and log out again.';
+        const file = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          file,
+          renderHtmlReport(reportBundleOf(job([{ id: 'a', title: 'First' }], asked), ledger)),
+        );
+        interface State {
+          readonly button: boolean;
+          readonly expanded: string | null;
+          readonly more: boolean;
+          readonly moreHeight: number;
+          readonly address: boolean;
+          readonly promptLines: number;
+          readonly promptCut: boolean;
+          readonly promptButton: boolean;
+        }
+        const state = `(() => {
+          const b = document.querySelector('.sum-tog'), m = document.querySelector('.sum-more');
+          const seen = (e) => !!e && e.getClientRects().length > 0;
+          return {
+            button: seen(b),
+            expanded: b.getAttribute('aria-expanded'),
+            more: m.getBoundingClientRect().height > 1 && getComputedStyle(m).visibility === 'visible',
+            moreHeight: Math.round(m.getBoundingClientRect().height),
+            address: seen(document.querySelector('.sum-url')),
+            promptLines: Math.round(document.querySelector('.sum-prompt-text').getBoundingClientRect().height / 22),
+            promptCut: (() => { const t = document.querySelector('.sum-prompt-text'); return t.scrollWidth > t.clientWidth + 1 || getComputedStyle(t).textOverflow === 'ellipsis'; })(),
+            promptButton: document.querySelector('.sum-prompt').hasAttribute('role'),
+          };
+        })()`;
+        const result = yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+          const errors: Array<string> = [];
+          page.on('pageerror', (e) => errors.push(e.message));
+          await withoutGoogleFonts(page);
+          await page.goto(`file://${file}`);
+          await page.evaluate('document.fonts.ready.then(() => true)');
+          const narrow = await page.evaluate<State>(state);
+          await page.locator('.sum-tog').click();
+          // Opened, it shows the whole prompt, wrapped over its lines, with nothing to tap.
+          const opened = await until<State>(page, state, (s) => s.more);
+          await page.waitForTimeout(400);
+          const result0 = (await page.evaluate<State>(state)).moreHeight;
+          // Folding animates the card's height: a moment after the tap it is on its way, then closed.
+          await page.locator('.sum-tog').click();
+          await page.waitForTimeout(60);
+          const folding = await page.evaluate<State>(state);
+          const folded = await until<State>(page, state, (s) => !s.more && s.moreHeight === 0);
+          // A click on the row (not on the address's link) opens it too.
+          await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
+          const byRow = await until<State>(page, state, (s) => s.more && s.moreHeight === result0);
+          // Selecting the address, by dragging from the row's blank space into it, leaves it open.
+          const row = await page.locator('.sum-top').boundingBox();
+          if (row === null) throw new Error('The address row has no box.');
+          await page.mouse.move(row.x + 230, row.y + 10);
+          await page.mouse.down();
+          await page.mouse.move(row.x + 40, row.y + 10, { steps: 5 });
+          await page.mouse.up();
+          await page.waitForTimeout(400);
+          const selecting = await page.evaluate<State & { selected: string }>(
+            `Object.assign(${state}, { selected: String(getSelection()) })`,
+          );
+          await page.evaluate('getSelection().removeAllRanges()');
+          // And folds it again.
+          await page.locator('.sum-top').click({ position: { x: 230, y: 10 } });
+          const byRowFolded = await until<State>(page, state, (s) => !s.more && s.moreHeight === 0);
+          // On a wide window the card is beside the column, open, with no button, even folded.
+          await page.setViewportSize({ width: 1280, height: 800 });
+          const wide = await page.evaluate<State>(state);
+          await page.close();
+          const bare = await browser.newPage({
+            viewport: { width: 390, height: 800 },
+            javaScriptEnabled: false,
+          });
+          await bare.goto(`file://${file}`);
+          const noScriptMore = await bare.locator('.sum-more').isVisible();
+          const noScriptButton = await bare.locator('.sum-tog').isVisible();
+          await bare.close();
+          return {
+            errors,
+            narrow,
+            opened,
+            full: result0,
+            folding,
+            folded,
+            byRow,
+            selecting,
+            byRowFolded,
+            wide,
+            noScriptMore,
+            noScriptButton,
+          };
+        });
+        expect(result.errors).toEqual([]);
+        // On load it is folded at once, never animating closed in front of the reader.
+        expect(result.narrow).toMatchObject({
+          button: true,
+          expanded: 'false',
+          more: false,
+          moreHeight: 0,
+          address: true,
+        });
+        expect(result.full).toBeGreaterThan(100);
+        expect(result.folding.expanded).toBe('false');
+        expect(result.folding.moreHeight).toBeGreaterThan(0);
+        expect(result.folding.moreHeight).toBeLessThan(result.full);
+        expect(result.opened).toMatchObject({
+          button: true,
+          expanded: 'true',
+          more: true,
+          promptCut: false,
+          promptButton: false,
+        });
+        expect(result.opened.promptLines).toBeGreaterThan(1);
+        expect(result.folded).toMatchObject({ expanded: 'false', more: false });
+        expect(result.byRow).toMatchObject({ expanded: 'true', more: true });
+        expect(result.selecting).toMatchObject({ expanded: 'true', more: true });
+        expect(result.selecting.selected).not.toBe('');
+        expect(result.byRowFolded).toMatchObject({ expanded: 'false', more: false });
+        expect(result.wide).toMatchObject({ button: false, more: true, address: true });
+        expect(result.noScriptMore).toBe(true);
+        expect(result.noScriptButton).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
@@ -921,6 +1068,242 @@ describe.skipIf(!found)('the report and walkthrough players in a real browser', 
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     60_000,
   );
+  it.live(
+    "report: an issue's timecode goes to the player and plays from there, also when it is open",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempRoot;
+        const browser = yield* launched;
+        yield* fs.makeDirectory(path.join(dir, 'video'), { recursive: true });
+        yield* fs.copyFile(
+          yield* recorded(browser, path.join(dir, 'raw'), 6000),
+          path.join(dir, 'video', 'session-1.webm'),
+        );
+        yield* Effect.tryPromise(async () => {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+          await page.screenshot({ path: path.join(dir, 'evidence/02/01-shot.png') });
+          await page.close();
+        });
+        const ledger: CaseLedger = {
+          jobId: job([]).jobId,
+          state: 'finished',
+          sessions: [
+            {
+              number: 1,
+              startedAt: '2026-11-03T10:15:01.000Z',
+              video: 'video/session-1.webm',
+              // "Skip inactive" is on: it would jump over every moment asked for below.
+              still: [{ fromMs: 300, toMs: 5300 }],
+            },
+          ],
+          cases: [
+            { ...caseIn('a', 'First', 1), endMs: 1200 },
+            {
+              ...caseIn('b', 'Second', 1),
+              startMs: 1200,
+              endMs: 5900,
+              steps: [{ index: 1, startMs: 1300, endMs: 5800 }],
+              evidence: ['evidence/02/01-shot.png'],
+              shots: [
+                {
+                  id: '02-01',
+                  path: 'evidence/02/01-shot.png',
+                  name: 'shot',
+                  kind: 'named',
+                  step: 1,
+                  fullPage: false,
+                  width: 1280,
+                  height: 800,
+                  atMs: 2000,
+                },
+              ],
+            },
+          ],
+        };
+        const cases = ledger.cases.map((c) => ({ id: c.id, title: c.title }));
+        const report = path.join(dir, 'report.html');
+        yield* fs.writeFileString(
+          report,
+          renderHtmlReport(
+            reportBundleOf(job(cases), ledger, {
+              findings: {
+                version: 1,
+                headline: 'Two issues.',
+                fixes: [
+                  {
+                    title: 'It jumps',
+                    severity: 'high',
+                    why: 'Hard to read.',
+                    caseIds: ['b'],
+                    video: { caseId: 'b', ms: 1300 },
+                  },
+                  {
+                    title: 'It is grey',
+                    severity: 'low',
+                    why: 'Hard to see.',
+                    caseIds: ['b'],
+                    evidence: [{ shot: '02-01', target: { text: 'Fixture' }, mark: 'red' }],
+                  },
+                  {
+                    title: 'It ends badly',
+                    severity: 'low',
+                    why: 'Hard to miss.',
+                    caseIds: ['b'],
+                    video: { caseId: 'b', ms: 5000 },
+                  },
+                  {
+                    title: 'It starts badly',
+                    severity: 'low',
+                    why: 'Hard to miss.',
+                    caseIds: ['a'],
+                    video: { caseId: 'a', ms: 100 },
+                  },
+                ],
+                cases: [],
+              },
+              marks: {
+                '02-01': [
+                  {
+                    mark: 'red',
+                    target: 'text "Fixture"',
+                    box: { x: 10, y: 10, width: 100, height: 40 },
+                    fixes: [1],
+                  },
+                ],
+              },
+            }),
+          ),
+        );
+        interface State {
+          readonly t: number;
+          readonly paused: boolean;
+          readonly seen: boolean;
+          readonly title: string;
+          readonly focus: boolean;
+          readonly viewer: boolean;
+        }
+        // Seen: the whole video is between the top bar and the window's bottom.
+        const state = `(() => {
+          const v = document.getElementById('rp-video'), b = v.getBoundingClientRect();
+          const bar = document.querySelector('.menubar').getBoundingClientRect().bottom;
+          return {
+            t: v.currentTime,
+            paused: v.paused,
+            seen: b.height > 0 && b.top >= bar - 1 && b.bottom <= innerHeight + 1,
+            title: document.querySelector('#rp-now .np-title').textContent,
+            focus: document.activeElement.matches('#rp-controls .play'),
+            viewer: document.getElementById('viewer').open,
+          };
+        })()`;
+        // What the video did since the last click, from its events, not from polls that a busy
+        // machine takes late: where it was sent, and the last time it played before each.
+        interface Did {
+          readonly seeks: ReadonlyArray<number>;
+          readonly played: ReadonlyArray<number>;
+        }
+        const record = `{
+          const v = document.getElementById('rp-video');
+          let last = -1;
+          window.did = { seeks: [], played: [] };
+          v.addEventListener('timeupdate', () => { if (!v.seeking && !v.paused) last = v.currentTime });
+          v.addEventListener('seeking', () => {
+            did.seeks.push(v.currentTime); did.played.push(last); last = -1;
+          });
+        }`;
+        const settled = (page: Page) =>
+          until<boolean>(
+            page,
+            `(() => { const v = document.getElementById('rp-video'); return v.readyState > 1 && !v.seeking })()`,
+            (ok) => ok,
+          );
+        /** Clicks, then waits for \`count\` seeks: only a video that plays goes on to a second. */
+        const after = async (page: Page, click: () => Promise<void>, count: number) => {
+          await settled(page);
+          await page.evaluate('did.seeks.length = did.played.length = 0');
+          await click();
+          const did = await until<Did>(page, 'did', (d) => d.seeks.length >= count);
+          const now = await until<State>(page, state, (s) => s.seen);
+          return { ...now, seeks: did.seeks.slice(0, count), played: did.played.slice(0, count) };
+        };
+        for (const viewport of [
+          { width: 1280, height: 800 },
+          { width: 402, height: 874 },
+        ]) {
+          const result = yield* Effect.tryPromise(async () => {
+            const page = await browser.newPage({ viewport });
+            const errors: Array<string> = [];
+            page.on('pageerror', (e) => errors.push(e.message));
+            await withoutGoogleFonts(page);
+            await page.goto(`file://${report}`);
+            await page.evaluate(record);
+            const moment = page.locator('#issue-1 .issue-watch a.tc');
+            const first = await after(page, () => moment.click(), 2);
+            // Open and out of sight, and paused somewhere else: the same again.
+            await page.evaluate(`{
+              const v = document.getElementById('rp-video');
+              v.pause(); v.currentTime = 0.2; scrollTo({ top: 0, behavior: 'instant' });
+            }`);
+            await until<State>(page, state, (s) => s.paused && !s.seen);
+            const again = await after(page, () => moment.click(), 2);
+            // A screenshot's time in the viewer an issue opened: the viewer closes, and the page
+            // stays at the player.
+            await page.evaluate(`document.getElementById('rp-video').pause()`);
+            await page.locator('#issue-2 [data-shot]').first().click();
+            const viewed = await after(page, () => page.locator('#viewer .v-time a.tc').click(), 2);
+            await page.waitForTimeout(700);
+            const stays = await page.evaluate<State>(state);
+            // A moment just before the end of a looped case: the next time round skips as ever.
+            await page.locator('#rp-loop').click();
+            const looped = await after(
+              page,
+              () => page.locator('#issue-3 .issue-watch a.tc').click(),
+              3,
+            );
+            // The start of a looped case shorter than the time without skipping: the same.
+            const short = await after(
+              page,
+              () => page.locator('#issue-4 .issue-watch a.tc').click(),
+              3,
+            );
+            // A step's time, inside the player, seeks and leaves a paused video paused.
+            await page.evaluate(`{
+              document.getElementById('rp-video').pause();
+              document.querySelectorAll('#rp-list details').forEach((x) => { x.open = true });
+              document.querySelector('#rp-list .case[data-id="b"] a.tc[data-t="1.3"]').click();
+            }`);
+            await until<State>(page, state, (s) => Math.abs(s.t - 1.3) < 0.05);
+            await page.waitForTimeout(300);
+            const step = await page.evaluate<State>(state);
+            await page.close();
+            return { errors, first, again, viewed, stays, looped, short, step };
+          });
+          const to = (seeks: ReadonlyArray<number>) => seeks.map((t) => Math.round(t * 10) / 10);
+          expect(result.errors).toEqual([]);
+          // To the moment, which plays for a while; only then what stands still is skipped.
+          expect(to(result.first.seeks)).toEqual([1.3, 5]);
+          expect(result.first.played[1]).toBeGreaterThan(2);
+          expect(result.first).toMatchObject({ title: 'Second', focus: true });
+          expect(to(result.again.seeks)).toEqual([1.3, 5]);
+          expect(result.again).toMatchObject({ title: 'Second', focus: true });
+          expect(to(result.viewed.seeks)).toEqual([2, 5]);
+          expect(result.viewed.played[1]).toBeGreaterThan(2.7);
+          expect(result.stays).toMatchObject({ seen: true, viewer: false, focus: true });
+          // To the moment, back to the case's start, then over what stands still in it.
+          expect(to(result.looped.seeks)).toEqual([5, 1.2, 5]);
+          // It plays to its end once; then the still stretch, which runs past that end, starts it
+          // again as soon as it is reached (0.6 s).
+          expect(to(result.short.seeks)).toEqual([0.1, 0.1, 0.1]);
+          expect(result.short.played[1]).toBeGreaterThan(0.8);
+          expect(result.short.played[2]).toBeLessThan(0.8);
+          expect(result.step.paused).toBe(true);
+          expect(result.step.t).toBeCloseTo(1.3, 1);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    60_000,
+  );
+
   it.live(
     'both players: a link to a moment opens there paused, and the link button gives one',
     () =>

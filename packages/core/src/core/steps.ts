@@ -162,7 +162,7 @@ export const describeStep = (step: Step): string => {
 };
 
 /** Role names that read better as other words, such as `the "Email" field` for a textbox. */
-const ROLE_WORDS: Readonly<Record<string, string>> = {
+export const ROLE_WORDS: Readonly<Record<string, string>> = {
   textbox: 'field',
   searchbox: 'search field',
   combobox: 'dropdown',

@@ -19,11 +19,11 @@ import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 
 /** The coding agents `setup` registers the MCP server with, each in the project's own config. */
-export type AgentId = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode';
+export type AgentId = 'claude' | 'codex' | 'cursor' | 'vscode' | 'opencode' | 'antigravity';
 
 /** How an agent's project config holds MCP servers. */
 type ConfigFormat =
-  /** JSON with the servers under `mcpServers` (Claude Code's `.mcp.json`, Cursor). */
+  /** JSON with the servers under `mcpServers` (Claude Code's `.mcp.json`, Cursor, Antigravity). */
   | 'mcpServers'
   /** JSON with the servers under `servers`, each with a `type` (VS Code). */
   | 'servers'
@@ -44,6 +44,12 @@ export interface Agent {
   /** Files or folders in a project that show the agent is used there. */
   readonly markers: ReadonlyArray<string>;
   readonly format: ConfigFormat;
+  /**
+   * Whether the entry names the project as the server's working directory (`cwd`), as the agent
+   * does not say which folder it starts a server in, and `screw-bugs mcp` takes its project from
+   * its working directory.
+   */
+  readonly pinsProject?: boolean;
 }
 
 export const AGENTS: ReadonlyArray<Agent> = [
@@ -88,6 +94,17 @@ export const AGENTS: ReadonlyArray<Agent> = [
     markers: ['.opencode', 'opencode.json', 'opencode.jsonc'],
     format: 'opencode',
   },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    file: ['.agents', 'mcp_config.json'],
+    // Its CLI; the IDE and the app document no command of their own.
+    binary: 'agy',
+    // Only its MCP config: other tools keep skills in `.agents/` too.
+    markers: ['.agents/mcp_config.json'],
+    format: 'mcpServers',
+    pinsProject: true,
+  },
 ];
 
 export const AGENT_IDS: ReadonlyArray<AgentId> = AGENTS.map((agent) => agent.id);
@@ -99,6 +116,8 @@ export const SERVER_NAME = 'screw-bugs';
 export interface Launch {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /** The folder to start it in, for an agent that pins the project (see `Agent.pinsProject`). */
+  readonly cwd?: string;
 }
 
 /**
@@ -147,6 +166,7 @@ const jsonEntry = (format: 'mcpServers' | 'servers', launch: Launch) => ({
   ...(format === 'servers' ? { type: 'stdio' } : {}),
   command: launch.command,
   args: [...launch.args],
+  ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }),
 });
 
 /**
@@ -654,7 +674,8 @@ export class Setup extends Context.Service<
               const agents: Array<AgentSetup> = [];
               for (const agent of AGENTS.filter((a) => ids.includes(a.id))) {
                 const launch = launchFor(name, version, agent.id, windows);
-                agents.push(yield* platform(setUpAgent(projectRoot, agent, launch)));
+                const pinned = agent.pinsProject ? { ...launch, cwd: projectRoot } : launch;
+                agents.push(yield* platform(setUpAgent(projectRoot, agent, pinned)));
               }
 
               const configPath = path.join(projectRoot, CONFIG_FILE);

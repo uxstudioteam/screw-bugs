@@ -123,7 +123,10 @@ export const renderPrSummary = (
           ...fixes.map(
             (fix, i) =>
               `${i + 1}. **${severityLabel[fix.severity]}: ${inline(fix.title)}** ${inline(fix.why)} ` +
-              `(${fix.caseIds.map((id) => code(id)).join(', ')})`,
+              `(${fix.caseIds.map((id) => code(id)).join(', ')})` +
+              (fix.notShown === undefined
+                ? ''
+                : ` _Not shown in this run:_ ${inline(fix.notShown)}`),
           ),
         ]
       : []),

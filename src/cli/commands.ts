@@ -34,7 +34,13 @@ import { ServeAgain, serveAgainLine } from './serve-again.js';
 import { fileUrl, startReportServer } from './report-server.js';
 import { AGENT_IDS, type Change, DOWNLOAD_NAMES, Setup, type SetupResult } from './setup.js';
 import { cloudOrigin, originOf } from './share.js';
-import { locateRun, ProjectShares, sharedSentence, shareWithTicket } from './share-ticket.js';
+import {
+  locateRun,
+  ProjectShares,
+  shareByPairing,
+  sharedSentence,
+  shareWithTicket,
+} from './share-ticket.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -575,7 +581,7 @@ const findings = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input; `screw-bugs schema findings` prints its JSON Schema); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
+    "Submit an agent's write-up of an ended run (a JSON file, or - for standard input; `screw-bugs schema findings` prints its JSON Schema; every fix needs evidence, or says the run does not show it); it is checked, saved and shown in the report (exit 6 if it does not fit the run)",
   ),
 );
 
@@ -654,6 +660,9 @@ const formatSetupHuman = (result: SetupResult): string => {
               : '') +
             (set.some((agent) => agent.id === 'codex')
               ? ' Codex reads .codex/config.toml only in a project it trusts.'
+              : '') +
+            (set.some((agent) => agent.id === 'antigravity')
+              ? ' Antigravity loads .agents/mcp_config.json when you refresh its MCP servers (/mcp in agy); its entry names this folder by its full path, so run setup again on another machine or after moving the project.'
               : ''),
         ]
       : []),
@@ -704,7 +713,7 @@ const setup = Command.make(
     }),
 ).pipe(
   Command.withDescription(
-    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code, OpenCode), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
+    "Set up screw-bugs in this project with one command: registers the MCP server with the project's coding agents (Claude Code, Codex, Cursor, VS Code, OpenCode, Antigravity), writes screw-bugs.json and downloads Playwright's ffmpeg when missing",
   ),
 );
 
@@ -907,7 +916,8 @@ const FILE_SCHEMAS = {
   findings: Findings.annotate({
     description:
       'A write-up for `screw-bugs findings`. Checked against the run when it is submitted, beyond ' +
-      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave; ' +
+      'this schema: case IDs, screenshot IDs and timecodes must be ones run_status gave; every ' +
+      'fix must say what shows it, by evidence, video or notShown; ' +
       'lengths count UTF-16 code units, as JavaScript does, so an emoji can count as 2. An error ' +
       'lists what to fix.',
   }),
@@ -946,12 +956,13 @@ const share = Command.make(
     ),
     ticket: Flag.String('ticket').pipe(
       Flag.withDescription(
-        "The upload ticket Screw Bugs Cloud's MCP tool create_upload_ticket gave (43 characters, for one share within 30 minutes)",
+        "The upload ticket Screw Bugs Cloud's MCP tool create_upload_ticket gave (43 characters, for one share within 30 minutes). Without it, the command prints a pairing code and a link to confirm the share on Screw Bugs Cloud, and waits for that",
       ),
+      Flag.optional,
     ),
     api: Flag.String('api').pipe(
       Flag.withDescription(
-        "The Screw Bugs Cloud the ticket is from: the ticket's api (default: SCREW_BUGS_CLOUD_URL, else https://screwbugs.dev)",
+        "The Screw Bugs Cloud to share on: the ticket's api (default: SCREW_BUGS_CLOUD_URL, else https://screwbugs.dev)",
       ),
       Flag.optional,
     ),
@@ -959,8 +970,10 @@ const share = Command.make(
   (flags) =>
     handle(flags.json)(
       Effect.gen(function* () {
-        const ticket = Schema.decodeUnknownOption(ShareTicket)(flags.ticket.trim());
-        if (Option.isNone(ticket))
+        const ticket = Option.map(flags.ticket, (given) =>
+          Schema.decodeUnknownOption(ShareTicket)(given.trim()),
+        );
+        if (Option.isSome(ticket) && Option.isNone(ticket.value))
           return yield* usage(
             "--ticket must be the 43-character ticket Screw Bugs Cloud's create_upload_ticket gave.",
           );
@@ -974,9 +987,32 @@ const share = Command.make(
               : 'SCREW_BUGS_CLOUD_URL must be the origin of a Screw Bugs Cloud, such as https://screwbugs.dev (http: only on this machine).',
           );
         const location = yield* locateRun(flags.run, (yield* ProjectShares).projectRoot);
-        const completed = yield* shareWithTicket({ location, ticket: ticket.value, cloud }).pipe(
-          Effect.provide(NodeHttpClient.layerNodeHttp),
-        );
+        const given = Option.flatten(ticket);
+        if (Option.isNone(given) && (yield* isCi))
+          return yield* new Failure({
+            code: ExitCode.Usage,
+            reason: 'share_in_ci',
+            message:
+              "Sharing without --ticket needs a person to confirm it on Screw Bugs Cloud, so it never runs in CI; give a ticket from Screw Bugs Cloud's create_upload_ticket.",
+          });
+        // What a person reads while it waits: on stdout, or on stderr with --json, so stdout stays
+        // JSON. The link goes out before the wait.
+        const say = (lines: ReadonlyArray<string>) =>
+          flags.json ? Console.error(lines.join('\n')) : Console.log(lines.join('\n'));
+        const completed = yield* (
+          Option.isSome(given)
+            ? shareWithTicket({ location, ticket: given.value, cloud })
+            : shareByPairing({
+                location,
+                cloud,
+                announce: (request) =>
+                  say([
+                    `To share run ${location.jobId} on Screw Bugs Cloud, open this link, check that it shows the code ${request.code} and confirm there. Waiting for that (Ctrl+C stops).`,
+                    request.confirmUrl,
+                  ]),
+                approved: say(['Confirmed on Screw Bugs Cloud; uploading the run.']),
+              })
+        ).pipe(Effect.provide(NodeHttpClient.layerNodeHttp));
         yield* flags.json
           ? printJson({
               ok: true,
@@ -992,7 +1028,7 @@ const share = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Share an ended run on Screw Bugs Cloud with an upload ticket from Cloud's MCP tool create_upload_ticket: scrubs it here as the report's Share button does, uploads it and prints the report link",
+    "Share an ended run on Screw Bugs Cloud: scrubs it here as the report's Share button does, uploads it once you confirm on Cloud (or with a ticket from Cloud's MCP tool create_upload_ticket) and prints the report link",
   ),
 );
 

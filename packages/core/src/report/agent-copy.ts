@@ -70,11 +70,17 @@ export interface CopyEvidence {
 export interface CopyIssue {
   readonly title: string;
   readonly why: string | undefined;
+  /** How it was seen, when nothing in the run shows it (a fix's `notShown`). */
+  readonly notShown?: string | undefined;
   /** The address the run tested. */
   readonly where: string;
   /** The cases the issue names, from a scrubbed bundle. */
   readonly cases: ReadonlyArray<CaseView>;
   readonly evidence: ReadonlyArray<CopyEvidence>;
+  /** Where to look in the video, when no screenshot of it says when. */
+  readonly video?:
+    | { readonly label: string; readonly atMs: number; readonly caseTitle: string }
+    | undefined;
 }
 
 const oneLine = (text: string) => clean(text).replace(/\s+/g, ' ').trim();
@@ -83,14 +89,15 @@ const oneLine = (text: string) => clean(text).replace(/\s+/g, ' ').trim();
 export const issueMarkdown = (issue: CopyIssue): string => {
   const lines: Array<string> = [`## ${oneLine(issue.title)}`];
   if (issue.why?.trim()) lines.push(oneLine(issue.why));
+  if (issue.notShown?.trim()) lines.push(`Not shown in this run: ${oneLine(issue.notShown)}`);
   lines.push('', `Where: ${clean(issue.where)}`);
+  // The steps of a test that does not show it reproduce nothing.
+  const heading = issue.notShown === undefined ? 'Steps to reproduce' : 'Steps of the related test';
   for (const view of issue.cases) {
     const steps = view.steps.map((s) => clean(plainStep(s.step))).filter((s) => s !== '');
     if (steps.length === 0) continue;
     lines.push(
-      issue.cases.length > 1
-        ? `Steps to reproduce (${oneLine(view.entry.title)}):`
-        : 'Steps to reproduce:',
+      issue.cases.length > 1 ? `${heading} (${oneLine(view.entry.title)}):` : `${heading}:`,
       ...steps.map((s, i) => `${i + 1}. ${s}`),
     );
   }
@@ -105,6 +112,10 @@ export const issueMarkdown = (issue: CopyIssue): string => {
           ...(e.path !== undefined ? [fileUrl(e.path)] : []),
         ].join(' '),
       ),
+    );
+  if (issue.video !== undefined)
+    lines.push(
+      `${issue.video.label}: ${formatTimecode(issue.video.atMs)} (${oneLine(issue.video.caseTitle)})`,
     );
   const errors = issue.cases.flatMap((v) =>
     v.entry.reason?.trim() ? [`${clean(v.entry.id)}: ${oneLine(v.entry.reason)}`] : [],

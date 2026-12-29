@@ -37,7 +37,7 @@ import {
   feedbackOf,
   type RenderOptions,
 } from './assets.js';
-import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
+import { feedbackLinkStyles, feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import { topBar } from './menu-bar.js';
 import { cspHash } from './sha256.js';
 import { firstShot, floatCard, floatStyles } from './float.js';
@@ -469,7 +469,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
   const { spec, ledger } = bundle;
   const assets = assetsOf(options);
   const feedback = feedbackOf(options);
-  const csp = walkthroughCsp(assets.origin, feedback?.origin ?? false);
+  const csp = walkthroughCsp(assets.origin, typeof feedback === 'object' ? feedback.origin : false);
   const stageAttrs = html`class="wt-stage fs-stage"${metaAttributes(assets.meta, { player: '' })}`;
   const views = caseViews(bundle);
   const playable = playableSessions(bundle, assets);
@@ -562,13 +562,13 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
         ${favicon} ${webFonts}
         <title>${`Walkthrough · screw-bugs ${bundle.jobId}`}</title>
         <style>
-          ${new Markup(styles + walkthroughStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : ''))}
+          ${new Markup(styles + walkthroughStyles + floatStyles + fullscreenStyles + (feedback === 'issues' ? feedbackLinkStyles : feedback ? feedbackStyles : ''))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`wt fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false, feedback !== undefined)}
+          ${topBar(bundle.startedAt, bundle.jobId, { href: report, name: 'Report', icon: 'file-text' }, options?.share !== false, feedback === 'issues' ? 'issues' : feedback ? 'form' : undefined)}
           ${promptBlock(askedOf(spec)?.prompt)}
           ${
             ledger.error
@@ -612,7 +612,7 @@ export const renderWalkthrough = (bundle: ReportBundle, options?: RenderOptions)
             icon: 'file-text',
             image: firstShot(views, assets),
           })}
-          ${feedback ? feedbackMarkup(feedback, bundle, 'walkthrough', options?.assetBaseUrl !== undefined) : ''}
+          ${typeof feedback === 'object' ? feedbackMarkup(feedback, bundle, 'walkthrough', options?.assetBaseUrl !== undefined) : ''}
         </div>
       </body>
     </html> `;

@@ -22,9 +22,10 @@ All code must:
   (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
   and `process.execPath` for the detached report server in `src/cli/app.ts` and for
-  Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` for the report
-  server (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`;
-  `NodeHttpServer` serves a Node server). Functions that run inside the page under test
+  Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` and `node:tls` for the
+  server that answers http and https on one port (`src/cli/https.ts`), which the report server
+  (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`) use
+  (`NodeHttpServer` serves a Node server). Functions that run inside the page under test
   (`src/browser-playwright/capture.ts`, `src/browser-playwright/frames.ts`,
   `src/browser-playwright/onscreen.ts`, and the input observer in an isolated world of it,
   `src/browser-playwright/input.ts`) are plain browser code, and so are the live view's script
@@ -121,7 +122,7 @@ All code must:
   `screw-bugs run` opens nothing: it exits with `SignInNeeded` (9) and gives the `npx screw-bugs
   accounts sign-in <label> --url <url> [--about <about>]` command (`--json`: `command`).
 - Wherever a reply gives the report (`run_status`, `submit_findings`), it gives the report's
-  `http://<host>:<port>/…` URL (127.0.0.1, or the tailnet host, below) on the MCP server's report server in place of its path, on its
+  `http://<host>:<port>/…` URL (127.0.0.1, or the tailnet host, below, then usually `https://`) on the MCP server's report server in place of its path, on its
   own line, for browsers built into coding tools that cannot open `file://` (and file viewers that
   do not play its video); the path only when there is no URL (`SCREW_BUGS_SERVE=0`, the server
   failed, or it gives none). The CLI does the same (see the CLI section). The server
@@ -161,8 +162,29 @@ All code must:
   the stable port over in the background (`TAKEOVER_INTERVAL`, ending with its scope). On
   Windows (0600 is no private ACL there) no secret is made and no other server is ever reused.
   The Node server holds requests that arrive before its handler is attached, and hands them over.
-- The Share button (both pages; shown only when the page came over `http:`, as from a report
-  server; left out of pages rendered with `share: false`, as Cloud renders its hosted ones) puts a run on
+- On this machine's MagicDNS name, report and sign-in servers answer https as well as http, on the
+  same port (`src/cli/https.ts`: `dualServer` tells a TLS connection by its first byte), and links
+  are `https://`. A browser that once opened an https site of this machine that sends HSTS turns
+  every `http://` link to that name into https, on any port, so a server that only spoke http could
+  not be opened there; http links given before keep working. Only when the host is that name and
+  Tailscale gives certificates for it (`CertDomains`), and `SCREW_BUGS_HTTPS` is not `0`; never on
+  127.0.0.1 or an IP address. The certificate is Tailscale's (`tailscale cert`, printed to stdout:
+  the key stays in memory, `Redacted`, never on disk or in a log), asked for once the server has
+  its port, waited for at most `CERTIFICATE_WAIT` (a machine's first one takes longer, puts its name
+  in the public Certificate Transparency log, and is used once it comes) and asked for again every
+  `CERTIFICATE_REFRESH`. A server without one answers http alone, and its links then, as with
+  `SCREW_BUGS_HTTPS=0`, use the tailnet IPv4, to which HSTS never applies (the name when the person set the host themselves, or the
+  server does not answer there). Whether a server in another process answers https is its identity
+  answer's `https` (missing from versions up to 0.1.20): never link to https without it. Never
+  `tailscale serve` or `funnel`; the Host check and the address bound are the same for both. The
+  scheme of a request (`schemeOf`, for the `Origin` a post must have) comes from its own socket,
+  never from a header. screw-bugs itself never sends HSTS.
+- The Share button (both pages; shown when the page came over `http:`, as from a report
+  server, and over `https:` only once the server that served it says sharing works at the page's own
+  origin (`/.screw-bugs/share/ready?origin=`, an image, which the page's policy allows: 200 only
+  when that is the origin the server knows it is reached by, the routes' `base`, which every post's
+  `Origin` is checked against); never from disk, on another host or behind a proxy the server does
+  not know of; left out of pages rendered with `share: false`, as Cloud renders its hosted ones) puts a run on
   screw-bugs Cloud through Cloud's upload protocol (`src/cli/share.ts`, `packages/core/src/schema/share.ts`),
   served by every report server of a process that has a `ShareSource`: only after a person clicks
   it in a page of that server and confirms on Cloud. A start whose `Sec-Fetch-Site` is same-origin
@@ -171,16 +193,17 @@ All code must:
   start, taken only with this server's own `Origin` (one of the two POSTs the server takes; the
   other is the upload page's WebP screenshots, below). The share
   pages (`renderSharePage`, in the reports' look) send `frame-ancestors 'none'`; their one script, allowed by its
-  hash, keeps the theme, copies the pairing code (with its Copy button, and when the person opens Cloud's confirm page from it, so they only paste it there; never in that link) and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
+  hash, keeps the theme and moves the page on (a meta refresh without it). Reached on 127.0.0.1,
   localhost or [::1], Cloud hands the ticket to the server's loopback callback. Only otherwise (a
   tailnet address, where the button would not work any other way) it uses the pairing hand-off:
   the server makes a share request with the challenge of a secret it keeps, shows its pairing
-  code with a link to Cloud's confirm page, where the person pastes or types it, and claims the ticket with
+  code with a link to Cloud's confirm page, which shows the same code for the person to compare by eye before they approve (the code is never copied, nor put in that link), and claims the ticket with
   the secret every `interval` seconds (an unreachable Cloud or a 5xx is tried again, a 4xx ends
   it). The ticket goes only to the
   configured Cloud origin (`SCREW_BUGS_CLOUD_URL`), works once, and the bundle is scrubbed first
   (`scrubBundle`). The local MCP server never shares (no tool for it); the one other path is
-  `screw-bugs share` (CLI section), with a ticket from Cloud's own MCP server.
+  `screw-bugs share` (CLI section), with a ticket from Cloud's own MCP server or the same pairing
+  hand-off.
   Up to `UPLOAD_CONCURRENCY` files go up at a time. The upload's page (`renderSharePage` with
   `follow`, the same script) follows the upload live and shows the file going up. Before the share
   starts on Cloud, that page re-encodes the PNG screenshots the ledger describes as WebP at their
@@ -190,15 +213,17 @@ All code must:
   screenshot's exact size and smaller, and the share holds it as `<name>.webp` (`renameFiles`).
   The upload never depends on the page: whatever it has not handed back by `ENCODE_FIRST_WAIT`,
   `ENCODE_IDLE` or `ENCODE_WINDOW` goes up as the original PNG, also with the tab closed.
-- The Feedback button (both pages, local and hosted; `packages/core/src/report/feedback.ts`) sends
-  what a person writes, and the parts of the page they point at (selector, text, label, a short
-  piece of HTML, where it was), to Cloud's `POST /api/report-feedback` (`ReportFeedback`,
-  `packages/core/src/schema/feedback.ts`), only when they press Send. A local page sends it
-  anonymously and names neither its address nor its job (no `Referer`; only the browser's own
-  `Origin` header, which Cloud does not keep); it posts to `SCREW_BUGS_CLOUD_URL`'s
-  Cloud, and `SCREW_BUGS_FEEDBACK=0` (or a Cloud URL not allowed) leaves the button out
-  (`RenderOptions.feedback: false`, `src/cli/report-feedback.ts`), its pages then connecting
-  nowhere. The pages' policy allows `connect-src` to that origin only (and, on a report Cloud
+- The Feedback button (both pages) differs between local and hosted pages. On the local pages
+  (`RenderOptions.feedback: 'issues'`, `src/cli/report-feedback.ts`) it is a plain link to the
+  project's GitHub issues (`ISSUES_URL`), opened in a new tab and shown without script: no form,
+  and the pages connect nowhere for it; `SCREW_BUGS_FEEDBACK=0` leaves it out (`feedback: false`).
+  On the pages Cloud hosts (and with `feedback` unset or a `FeedbackOptions`) it is the in-page form
+  (`packages/core/src/report/feedback.ts`), which sends what a person writes, and the parts of the
+  page they point at (selector, text, label, a short piece of HTML, where it was), to Cloud's
+  `POST /api/report-feedback` (`ReportFeedback`, `packages/core/src/schema/feedback.ts`), only when
+  they press Send, naming neither the page's address nor its job unless hosted (no `Referer`; only
+  the browser's own `Origin` header, which Cloud does not keep); a `FeedbackOrigin` not allowed is
+  refused. Those pages' policy allows `connect-src` to that origin only (and, on a report Cloud
   renders with `RenderOptions.account`, to that Cloud app, whose "Sign in" / "My shares" button
   sits beside Feedback; a local page has neither). Which case, step,
   screenshot, issue or moment of the video a part is (`data-fb-*` attributes, `ReportPart`) is on
@@ -239,6 +264,15 @@ All code must:
 - `submit_findings` replies with one sentence (when the findings mark cases failed or passed, it gives the
   counts they make: `with them it is 0 passed, 2 failed (1 by the agent's review), 0 blocked, 0 not
   verified; `), at most one more about highlights that could not be drawn, then the paths. Findings that do not fit the run are an error reply listing what to fix.
+- Every fix says what shows it: `evidence` (marks on screenshots), `video` (`{caseId, ms}`, a
+  timecode of that case, for what only the video shows) or `notShown` (one line, at most 160
+  characters: how it was seen, when nothing in the run shows it; never beside the other two).
+  `checkFindings` refuses a fix that says none, listing the screenshots of its cases, and a `video`
+  moment nobody can watch (its session's video was not saved, or ends before it); the schema
+  keeps all three optional, as findings saved before that have fixes without any and still render.
+  screw-bugs never picks a screenshot for a fix that gives `video` or `notShown`: for `notShown` the
+  report says "Not shown in this run" with the line, and links one of its cases (the first that did not pass, else the first) only as the
+  related test.
 - Code sets each case's status. The agent's findings can mark a case failed (a case's
   `failed`: one line, at most 160 characters, saying what is wrong, for when its own evidence shows
   the case did not do what its `success` says, even if the checks passed; never inferred from
@@ -302,7 +336,8 @@ All code must:
   `SCREW_BUGS_SIGN_IN_HOST` (when unset or empty, `SCREW_BUGS_REPORT_HOST`'s value, so one
   variable covers both; read as `SCREW_BUGS_REPORT_HOST` is, `hostSetting` and
   `boundAddress`: unset, the tailnet when Tailscale runs, else 127.0.0.1; `tailnet` included; one address or name, never every interface, never a name
-  that resolves to loopback), so a person can sign in from another device on their tailnet. It
+  that resolves to loopback), so a person can sign in from another device on their tailnet, over
+  https on the MagicDNS name as reports are (see the MCP contract). It
   answers only under a 256-bit token, only to its own Host (the value set, or the address bound), posts only as JSON from its own page (`Sec-Fetch-Site`, `Origin`), with
   `no-store`, `no-referrer`, `nosniff`, `DENY` and its script allowed by hash; every route answers
   410 once it ended. It ends on save or cancel, after `SIGN_IN_IDLE` (15 minutes) without a
@@ -324,23 +359,35 @@ All code must:
   its `instructions`, left out when it has neither; and a link to where Cloud posted the report,
   `RenderOptions.reply`, or else to where the request came from, its
   `trigger`'s URL, when it has one), beside the column on a wide window (sticking under the top
-  bar while the title, Issues and Tests scroll by, and hidden while at least half of the open
-  report player is on screen)
-  and under the title, its prompt on one line until tapped, on a narrower one; then Issues (every fix of the findings, most
-  severe first, numbered, and every failed case no fix names; each with "Copy for agent", and
+  bar while the title, Issues and Tests scroll by, and hidden only while its box overlaps the
+  open report player's, which its grid area keeps from happening)
+  and under the title on a narrower one, folded to its address row until its button (or the row) opens
+  it, and folds it again, in one quick motion (the page's script; open in full without script; on a wide window never folded), and open
+  it shows the prompt in full; then Issues (every fix of the findings, most
+  severe first, numbered, and every failed case no fix names; each linked to the video, by the
+  times on its evidence, and by a line with the fix's `video` moment, else, when no evidence has a
+  time that can be watched, its test's (the step that decided it, or its start); that line never
+  names a moment of a video that was not saved or ends before it; each with "Copy for agent", and
   "Copy all for agent" by the heading, which copy the issue as Markdown for the reader's coding
   agent: its steps from the scrubbed bundle (`scrubBundle`), its evidence's times and file
   addresses, the runner's error, the test and the report's address, scrubbed again as text;
-  `agent-copy.ts`), then Tests (the counts per status, with how many the agent's
-  review decided, and one compact row per case with its times), then the report's player, then
+  `agent-copy.ts`; a case's reason, there, in its card and in "What I didn't check", is said
+  plainly from the step that decided it, `plainFailure`, naming elements as a person sees them,
+  with the run's own reason folded under "More info"), then Tests (the counts per status, with how many the agent's
+  review decided, and one compact row per case with its times and its issues), then the report's player, then
   three folds, each closed: "What I didn't check" (every blocked or not verified case with its
   reason, and every `notTested` area, linked to its `caseId`), What to test next, and Run details
   (also what was asked and where from, the device and browser, and whose is which: code's
   statuses, the agent's write-up). The player starts closed, as a video card ("Watch the
   report"); its play button, a Tests row, a case link, a timecode or a `#t=` link opens it in
-  place, never as a popup: on a wide window the player on the left and every case's card beside it,
+  place, never as a popup (an issue's timecode brings it into view, also when it is open, and plays
+  from there, "Skip inactive" skipping nothing for its first 1.5 s; a case card's only seeks it; a `#t=` link opens it paused): on a wide window the player on the left and every case's card beside it,
   in a list exactly as tall as the player block that scrolls on its own; narrower, the list under
-  the player, the two together as tall as the view under the top bar. Its collapse button (and
+  the player, the two together as tall as the view under the top bar. Each case's card (and
+  its row in Tests) names every issue that concerns it, a fix that names the case or whose
+  evidence is on one of its screenshots, also for a case that passed its checks, by its number in
+  Issues and its title, linking there; the steps whose screenshots are that evidence carry its
+  number; a passed case with one gets a warning sign after its check ("Unrelated issue found"). Its collapse button (and
   Esc) closes it. Without script it is open with every card in full. The walkthrough, when the run
   has one, also floats at the bottom right, staying there while the page scrolls. Nothing that went wrong lives only in a case's card.
 - When a session ends (not when its run was interrupted), Playwright's ffmpeg reads its saved
@@ -429,8 +476,10 @@ All code must:
   at 1x, the full-size frame a device-pixel capture sends, which would show the page's corner
   magnified) and, on a device above 1x, every frame painted while a step's screenshot is taken
   (`Recorder.hold`, by paint time, also for frames that arrive after it), which render the page
-  differently for a moment (a flicker), also in a browser at the device's scale; the video holds
-  its last kept frame meanwhile.
+  differently for a moment (a flicker), also in a browser at the device's scale; and, on every
+  device, every frame painted while screw-bugs scrolls through the page before a full-page
+  screenshot (`revealPage`), which nobody else did, and while it takes that screenshot, which lays
+  the page out at its whole height for a moment; the video holds its last kept frame meanwhile.
   Recording never touches the page and never changes a screenshot. Tabs a case opens are not
   recorded. The screencast is started again whenever the tab loads a document (`domcontentloaded`
   and `load`, one restart after another), as Chrome's headless mode on macOS (158) may send no
@@ -456,7 +505,9 @@ All code must:
   toolbar's room its contents lack (1280×887), so once a frame is kept, later ones fit only up to
   its height and a pixel (`firstBound`): a full-page screenshot makes the screencast send a frame
   the size of the page, whose corner is the page's top, not the viewport, and its size keeps it
-  off the video, whenever it was painted. When every frame is left out for its size, `ready` fails
+  off the video, whenever it was painted. It can also send one of the viewport's size showing the
+  page's top, which only its paint time tells apart: so the full-page screenshot is held on every
+  device. When every frame is left out for its size, `ready` fails
   saying the size the browser sent and the size the video needs (`RecordingFailed`, whose
   `reason` tells that apart from no frames, an ffmpeg that could not start or encode, and a
   video that could not be written).
@@ -493,10 +544,16 @@ All code must:
   <text>]` opens a live view, prints its link (to stderr with `--json`) and waits until the person
   saves (exit 0) or cancels or leaves it (`SignInNeeded`, 9); never in CI. `accounts remove
   <label>` removes one and its session.
-- `screw-bugs share <run> --ticket <ticket> [--api <url>]` (`src/cli/share-ticket.ts`) shares an
-  ended run with an upload ticket an agent got from Cloud's MCP tool `create_upload_ticket` (Cloud's
-  upload protocol, section 1c): the person connected that agent to Cloud and allowed it there, and
-  Cloud checked their limits when it gave the ticket. `<run>` is a run folder
+- `screw-bugs share <run> [--ticket <ticket>] [--api <url>]` (`src/cli/share-ticket.ts`) shares an
+  ended run. With `--ticket`, an upload ticket an agent got from Cloud's MCP tool
+  `create_upload_ticket` (Cloud's upload protocol, section 1c): the person connected that agent to
+  Cloud and allowed it there, and Cloud checked their limits when it gave the ticket. Without one,
+  the Share button's pairing hand-off (`shareByPairing`, through the same `requestShare` and
+  `claimShare`): it prints the pairing code and Cloud's confirm link (to stderr with `--json`)
+  before it waits, claims every `interval` seconds for at most `SHARE_WAIT_MS` (an unreachable
+  Cloud, a 5xx or a slow answer tried again; Cloud's refusal ends it, `share_not_approved`), says
+  `Confirmed on Screw Bugs Cloud; uploading the run.` once claimed, and never runs in CI
+  (`share_in_ci`, `Usage`). `<run>` is a run folder
   (`<project>/.screw-bugs/runs/<job-id>`, by its real path, of any project, read by that project's
   engine: `ProjectShares`) or a job ID of this project's runs. The upload is the Share button's own
   `uploadShare` (the same `scrubBundle`, files and checks; screenshots stay PNG, there being no
@@ -570,8 +627,12 @@ All code must:
   mcp`, the channel of the copy running it; `cmd /c npx …` for Claude Code on Windows) to each
   agent's project config (`.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`,
   `.vscode/mcp.json`, `opencode.json` (`opencode.jsonc` when only it is there; the file's own
-  `mcp` or `mcp.servers` layout kept, the flat `mcp` for a new file); the agents found by a marker in the project (`.claude/`, `CLAUDE.md`,
-  `.codex/`, …) or their command on the PATH, or `--agent`), writes `screw-bugs.json` when missing
+  `mcp` or `mcp.servers` layout kept, the flat `mcp` for a new file), `.agents/mcp_config.json`
+  (Antigravity, whose entry also sets `cwd` to the project's absolute path, as Antigravity does
+  not say which folder it starts a server in and `screw-bugs mcp` takes its project from its
+  working directory; found by that file, never by `.agents/` alone, which other tools use for
+  skills); the agents found by a marker in the project (`.claude/`, `CLAUDE.md`,
+  `.codex/`, …) or their command on the PATH (`agy` for Antigravity), or `--agent`), writes `screw-bugs.json` when missing
   (exit 3 when it cannot), downloads what doctor finds missing (ffmpeg;
   Chromium only without a browser) with the bundled Playwright's CLI unless `--no-downloads`, and
   ends with doctor's report (exit 4 when not ready). It never prompts. It keeps every other key
@@ -580,12 +641,18 @@ All code must:
   untouched, and it prints the entry to add (`SetupIncomplete`, 8). Running it again changes only
   what is out of date. Project scope only: it never writes a user-wide config.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
-  check, the tailnet check) never fails doctor or changes its exit code.
+  check, the tailnet check, the https check) never fails doctor or changes its exit code.
 - Doctor's `tailnet` check (`checkTailnet`) comes only when Tailscale is running or a host setting
   is `tailnet`, and not for a report host set otherwise. With `SCREW_BUGS_REPORT_HOST` unset and
   Tailscale running (not in CI), it passes, saying reports (and sign-ins, unless their host is set)
   are served at the MagicDNS name for every device on the tailnet and that
   `SCREW_BUGS_REPORT_HOST=127.0.0.1` keeps them on this machine. Set to `tailnet` with Tailscale not running, it is a warning (`tailscale up`).
+- Doctor's `https` check (`checkHttps`) comes only when reports or sign-ins are served at a MagicDNS
+  name Tailscale gives certificates for. It passes, saying links use https, that a first certificate
+  makes the name public and that `SCREW_BUGS_HTTPS=0` turns it off (or that it is off); it is a
+  warning when Tailscale refuses this user the certificate (on Linux only root and the operator may
+  have it: `sudo tailscale set --operator=$USER`). It never has a certificate issued: it asks for one
+  for a name that cannot exist, and Tailscale checks the user first.
 - Video is not optional. Playwright's ffmpeg missing is a doctor failure, not a warning; without it
   `start_run` and `screw-bugs run` start nothing (`NotReady`, 4, reason `video_unavailable`) and
   give the download command, and a session whose recording cannot start fails instead of running

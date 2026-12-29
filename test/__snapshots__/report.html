@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
         
-        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-OYfxuWGGp24qyzvA3L7CP7lVXsxA0kaoK/APBHgDLZE=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
+        <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; img-src &#39;self&#39; file: data:; media-src &#39;self&#39; file:; connect-src https://screwbugs.dev; font-src https://fonts.gstatic.com; style-src &#39;unsafe-inline&#39; https://fonts.googleapis.com; script-src &#39;sha256-E0hRqkJ/1pFWK6LRfMSyMQW0a2WjeOQGmUqzvOkdi4U=&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;" />
         <link
   rel="icon"
   type="image/svg+xml"
@@ -33,7 +33,7 @@
   --scrim: rgba(29, 33, 28, .55);
   --caption: #d7dad7; --caption-border: #b9bcb8; --video-edge: #111210;
   --card: #f7f7f7; --chip: #f0f0f0; --divider: #e4e4e4; --ink: #303030; --body-muted: #636363;
-  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --segment: #c7c8c7;
+  --more-bg: #f4f4f4; --more-border: #d0d0d0; --fail-subtle: #ffebeb; --warn: #ab6400; --segment: #c7c8c7;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .11); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .15);
   --ok: #99d52a; --ok-mark: #ffffff; --bad: #e54d2e; --bad-mark: #ffffff; --trig-border: #bababa;
   --float-bg: #ffffff; --float-border: #1d211c1a; --float-shadow: 0 8px 24px #1d211c26;
@@ -84,7 +84,7 @@
   --scrim: rgba(0, 0, 0, .7);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
-  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
+  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --warn: #ffc53d; --segment: #454843;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
@@ -103,7 +103,7 @@
   --scrim: rgba(0, 0, 0, .7);
   --caption: #181917; --caption-border: #383a36; --video-edge: #383a36;
   --card: #1a1a1a; --chip: #222222; --divider: #2a2a2a; --ink: #eceeec; --body-muted: #b4b4b4;
-  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --segment: #454843;
+  --more-bg: #222222; --more-border: #484848; --fail-subtle: #3b1219; --warn: #ffc53d; --segment: #454843;
   --shadow-window: 0 8px 30px rgba(0, 0, 0, .5); --shadow-thumb: 0 2px 6px rgba(0, 0, 0, .4);
   --ok: #99d52a; --ok-mark: #141807; --bad: #e5484d; --bad-mark: #1c1312; --trig-border: #383a36;
   --float-bg: #1a1a1a; --float-border: #ffffff1a; --float-shadow: 0 8px 24px #00000080;
@@ -358,6 +358,7 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .frame.zoom img { position: absolute; max-width: none; height: auto; }
 .frame > img, .frame > .unloaded { grid-area: 1 / 1; }
 .frame > img { color: transparent; }
+.js .frame > .unloaded[aria-hidden="true"] { display: none; }
 .frame > .unloaded { align-self: start; justify-self: center; max-width: 34em; padding: 10px 12px; font: var(--t-small); text-align: center; color: var(--muted); overflow-wrap: anywhere; }
 .unloaded code { font: var(--t-mono); }
 .broken .frame > img, .broken .mk { display: none; }
@@ -461,22 +462,42 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .sum-url-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline; text-underline-offset: 2px; }
 .sum-url:hover .sum-url-text { color: var(--text); }
 .sum-hr + .sum-chips { margin-top: 20px; }
+/* The address row, with the button that folds the card on a narrower window (the script shows it). */
+.sum-top { display: flex; align-items: center; gap: 12px; }
+.sum-top > .sum-url { flex: 0 1 auto; min-width: 0; }
 @media (min-width: 1236px) {
+  .sum-tog { display: none; }
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
-     area ends with them), no taller than the view, and fades away while the report's player is
-     open and on screen (`.openable`: the page's script gives it to a stage with a player to
-     open, so without script, or on a run with no video, it stays; `.player-seen`: the script's,
-     while at least half of the player is in view), and back as soon as less of it is. */
+     area ends with them), no taller than the view, and fades away only while it overlaps the
+     report's open player (`.openable`: the page's script gives it to a stage with a player to
+     open, so without script, or on a run with no video, it stays; `.sum-covered`: the script's,
+     while the card's box and the player's overlap), and back as soon as they part. Its grid area
+     keeps it above the player, so this is only a guard for a layout where they could meet. */
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
-  .rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
+  .rp.sum-covered:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
-/* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
+/* Narrower, the card is in the column, under the title, folded to its address row until its
+   button (or the row) opens it (`folded`: the script's, so without script it is open), its prompt
+   then in full. */
 @media (max-width: 1235px) {
-  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
-  .sum-prompt[role="button"] { cursor: pointer; }
+  .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
+  .sum-tog .icon { transition: transform .25s var(--ease-out); }
+  .sum-tog[aria-expanded="true"] .icon { transform: rotate(180deg); }
+  .sum-top:has(> .sum-tog:not([hidden])) { cursor: pointer; }
+  /* Folding and opening is one motion: the card's height (its rows, 0fr to 1fr, so no measuring),
+     its contents fading with it and the chevron turning, together, with one curve. Folded, the
+     contents are hidden once the card has closed, so nothing in them can be reached. The page's
+     first fold is instant (`still`), and reduced motion turns every transition off. */
+  .sum-more { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s; }
+  .sum-in { min-width: 0; min-height: 0; overflow-x: visible; overflow-y: clip; }
+  .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s .25s; }
+  .sum.still .sum-more, .sum.still .sum-tog .icon { transition: none; }
+}
+/* Only a real pointer hovers: a tap leaves no hover background behind. */
+@media (max-width: 1235px) and (hover: hover) and (pointer: fine) {
+  .sum-tog:hover { background: var(--subtle); color: var(--text); }
 }
 
 /* Copying an issue for the reader's coding agent: "Copy all for agent" by the Issues heading, and
@@ -592,10 +613,31 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An issue the run does not show says so, where its screenshots would be. */
+.issue-outside { margin: 20px 0 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; font: var(--t-body); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
+.issue-outside strong { font-weight: 600; color: var(--text); }
+/* Where an issue is in the video, when no screenshot of it says when. */
+.issue-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 20px 0 0; font: var(--t-small); color: var(--muted); }
+.issue-watch .iw-k { font: var(--t-small-strong); color: var(--ink); }
+.issue-watch .tc { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider); }
+.issue-watch a.tc::before { content: ""; width: 0; height: 0; margin-right: 7px; border: solid transparent; border-width: 4px 0 4px 7px; border-left-color: currentColor; }
+.issue-watch a.tc:hover { background: var(--accent); }
+.issue-watch .iw-case { min-width: 0; font-style: italic; font-synthesis: style; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
+/* What the run said, word for word, folded under a short reason a person reads first. */
+.more-info { margin: 6px 0 0; }
+.case .more-info { margin-left: 35px; max-width: 330px; }
+.skip .more-info { margin-left: 28px; }
+.more-info summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font: 400 12px/16px var(--sans); width: fit-content; border-radius: 4px; }
+.more-info summary::-webkit-details-marker { display: none; }
+.more-info summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.more-info .chev { margin-left: -2px; transition: transform .2s ease; }
+.more-info[open] .chev { transform: rotate(90deg); }
+.more-text { margin: 6px 0 0; color: var(--muted); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
    card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
-.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
+/* The column gap leaves 12 px between two red-tinted figures, which reach 12 px past their cells. */
+.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 36px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
 .ev { margin: 0; container-type: inline-size; }
 .ev .frame { width: 100%; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
 .ev.ev-red, .ev-grid .thumb.role-actual { margin: -12px; padding: 12px; border-radius: 11px; background: var(--fail-subtle); }
@@ -670,6 +712,22 @@ button.frame { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; 
 .agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
 .agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 35px; max-width: 330px; color: var(--st); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The issues found in a case (also one that passed its checks), each a link to it in Issues: its
+   number as a red pill, then its title; the same pill on the steps that showed it and the row in
+   Tests. */
+.case-issues { list-style: none; display: grid; gap: 6px; margin: 10px 0 0 35px; padding: 0; max-width: 330px; }
+.case-issue { display: flex; align-items: baseline; gap: 8px; color: var(--fail-text); font: 400 12px/16px var(--sans); text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
+.case-issue:hover .ci-t { text-decoration: underline; text-underline-offset: 3px; }
+.case-issue:focus-visible, .step-issue:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus); }
+.ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
+.ci-t { min-width: 0; }
+/* A passed case with an issue: a warning sign after its check. */
+.st-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; color: var(--warn); cursor: help; }
+.st-warn svg { width: 18px; height: 18px; }
+.step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
+.step-issue { text-decoration: none; }
+.step-issue:hover { text-decoration: underline; text-underline-offset: 3px; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 35px; }
 .thumb { margin: 0; width: 92px; }
 .thumb.large { width: auto; }
@@ -826,13 +884,13 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
-  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px; }
+  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px 28px; }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
   /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
   .t-list { border-radius: 12px; }
-  .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
+  .t-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
   .t-title { white-space: normal; overflow: visible; }
-  .t-row .time { grid-column: 2; justify-self: start; }
+  .t-row .time, .t-row .t-issues { grid-column: 2; justify-self: start; }
   .rp-open span { width: 52px; height: 52px; }
   .rp-open svg { width: 22px; height: 22px; margin-left: 3px; }
   .rp-sticky .window { box-shadow: none; }
@@ -846,8 +904,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head .st { width: 20px; height: 20px; margin-top: 0; }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
-  .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
-  .case-more { margin-left: 28px; }
+  .case-body > .time, .reason, .agent-verdict, .thumbs, .case-issues { margin-left: 28px; }
+  .case-more, .case .more-info { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
   .after { padding-inline: 0; }
@@ -1135,10 +1193,16 @@ const feedback=()=>{
   addEventListener('storage',e=>{if(e.key===KEY&&!sending){load();show()}});
   if(window.MutationObserver)new MutationObserver(rs=>{if((!root.hidden||picking)&&rs.some(x=>!ours(x.target instanceof Element?x.target:x.target.parentElement)))repaint()}).observe(d.body,{subtree:true,childList:true,attributes:true});
 };
+const shareShown=()=>{
+  const a=document.querySelectorAll('a.share-btn'),show=()=>a.forEach(x=>{x.hidden=false});
+  if(!a.length)return;
+  if(location.protocol==='http:')show();
+  else if(location.protocol==='https:'){const i=new Image();i.onload=show;i.src='/.screw-bugs/share/ready?origin='+encodeURIComponent(location.origin)}
+};
 const chrome=()=>{
   feedback();
   d.querySelectorAll('.menubar .theme').forEach(b=>{themeCycle(b,K);b.hidden=false});
-  if(location.protocol==='http:')d.querySelectorAll('a.share-btn').forEach(a=>{a.hidden=false});
+  shareShown();
   d.querySelectorAll('time.when[datetime]').forEach(e=>{
     const t=new Date(e.getAttribute('datetime'));if(isNaN(t.getTime()))return;const p={};
     try{new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(t).forEach(x=>{p[x.type]=x.value});
@@ -1300,6 +1364,7 @@ const player=(p,o)=>{
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
 const scan=()=>d.querySelectorAll('figure img,.stack img').forEach(i=>{if(i.complete&&i.naturalWidth===0)badImg(i)});
 d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,.stack img'))badImg(t)},true);
+r.classList.add('js');
 addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
@@ -1309,7 +1374,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer'),openB=d.getElementById('rp-open'),closeB=d.getElementById('rp-close');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lastT=0,P=null,fs=null,said=null,hold=null,holdAt=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lastT=0,P=null,fs=null,said=null,hold=null,holdAt=0,asked=null;
   const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-steps')||{}).content||{children:[]}).children];
   const ov=d.getElementById('rp-video')?pointer('rp',{rows:caps,P:()=>P}):null;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
@@ -1334,7 +1399,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;to(c.dataset.s,a,seek==='play'||P.playing())}else P.none()}
     if(scroll)toCard(c);
   };
-  const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
+  const to=(s,t,go)=>{asked=null;hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
   const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl){const pr=pl.getBoundingClientRect(),ct=d.getElementById('rp-controls');stage.style.setProperty('--pb-rest',Math.round(h-pr.height)+'px');if(ct&&!ct.hidden)stage.style.setProperty('--pb-ctl',Math.round(ct.getBoundingClientRect().bottom-pr.bottom)+'px')}}fadeOf()};
@@ -1355,13 +1420,14 @@ d.addEventListener('DOMContentLoaded',()=>{
     tick:t=>{
       let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;if(hold!==null){if(Math.abs(t-hold)>0.05&&Date.now()-holdAt<2000)return;hold=null}const s=P.cur();
+      if(asked){if(asked.s!==s||t>=asked.t+1.5||t<asked.last-0.05)asked=null;else if(t>=asked.t-0.05)asked.last=t}
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
-      if(skip&&!P.v.paused){const gap=idle.find(g=>g.s===s&&t>=g.a&&t<g.b-0.05);if(gap){let to=gap.b;if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0];lastT=to;P.v.currentTime=to;return}}
+      if(skip&&!asked&&!P.v.paused){const gap=idle.find(g=>g.s===s&&t>=g.a&&t<g.b-0.05);if(gap){let to=gap.b;if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0];lastT=to;P.v.currentTime=to;return}}
       if(!loop){const c=caseAt(s,t);if(c&&c!==cur)setCurrent(c,false,true)}
       lastT=t;
     },
-    seek:t=>{hold=null;lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
+    seek:t=>{hold=asked=null;lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
     jump:(s,t)=>{open();const c=caseAt(s,t);if(c){setCurrent(c,false,false);const go=()=>{if(cur===c)toCard(c,true)};go();requestAnimationFrame(go);if(d.readyState!=='complete')addEventListener('load',go,{once:true})}lastT=t;to(s,t,false)},
     ended:()=>{
       if(!cur)return false;
@@ -1370,19 +1436,20 @@ d.addEventListener('DOMContentLoaded',()=>{
       return false;
     },
   });
+  const toPlay=()=>{const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
   if(stage&&P&&openB){
     stage.classList.add('closed','openable');openB.hidden=false;if(closeB)closeB.hidden=false;
-    const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
+    const go=()=>{open();P.v.play().catch(()=>{});toPlay()};
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const sp=d.querySelector('.sum-prompt');
-  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
-    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
-    cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
-    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
+  const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
+  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f))};
+    sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
+    const row=sum.querySelector('.sum-top'),picked=()=>{const sl=getSelection();return !!sl&&!sl.isCollapsed&&sl.rangeCount>0&&sl.getRangeAt(0).intersectsNode(row)};
+    row.addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&!picked()&&getComputedStyle(sumB).display!=='none')fold(!sum.classList.contains('folded'))})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
   const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
   const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
@@ -1391,7 +1458,10 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  if(left&&window.IntersectionObserver)new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);
+  const sumW=d.querySelector('.rp-top > .sum');
+  if(stage&&sumW){let raf=0;const cover=()=>{raf=0;const a=sumW.getBoundingClientRect(),b=stage.getBoundingClientRect();rp.classList.toggle('sum-covered',a.width>0&&a.height>0&&b.width>0&&b.height>0&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)};
+    const soon=()=>{if(!raf)raf=requestAnimationFrame(cover)};addEventListener('scroll',soon,{passive:true});addEventListener('resize',soon);
+    if(window.ResizeObserver){const ro=new ResizeObserver(soon);for(const x of [stage,sumW,sumW.parentElement,sumW.closest('.rp-col')])if(x)ro.observe(x)}if(window.MutationObserver)new MutationObserver(soon).observe(stage,{attributes:true,attributeFilter:['class']});cover()}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;
@@ -1418,7 +1488,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();open();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,P.playing());return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null),out=!!(o||tc).closest('.issue'),was=isOpen();if(out)opener=null;if(dlg&&dlg.open)dlg.close();open();if(out&&was)reveal();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,out||P.playing());if(out){asked={s,t:at,last:0};toPlay()}return}
     const go=t.closest('a[href^="#case-"]');
     if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();open();setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false);toCard(c,true);return}
     const shot=t.closest('[data-shot]');
@@ -1488,32 +1558,41 @@ d.addEventListener('DOMContentLoaded',()=>{
                   <h1>a.dev</h1>
                 </header>
                 <aside class="sum" aria-label="Run summary">
-    <a
-            class="sum-url"
-            href="https://a.dev/"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="https://a.dev/"
-            ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span class="sr">Tested: </span
+    <div class="sum-top">
+      <a
+              class="sum-url"
+              href="https://a.dev/"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="https://a.dev/"
+              ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span class="sr">Tested: </span
     ><span class="sum-url-text">a.dev</span></a
+            >
+      <button class="sum-tog" type="button" aria-expanded="true" aria-controls="sum-more" hidden>
+        <span class="sr">Run summary</span><svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div class="sum-more" id="sum-more">
+      <div class="sum-in">
+        <hr class="sum-hr" />
+        <p class="sum-chips">
+          <span class="pill mono"
+                  ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</span
+                ><span class="pill"
+            ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span
+              class="sr"
+              >Device: </span
+            >Desktop</span
           >
-    <hr class="sum-hr" />
-    <p class="sum-chips">
-      <span class="pill mono"
-              ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg><span class="sr">Took </span>0:12</span
-            ><span class="pill"
-        ><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><span
-          class="sr"
-          >Device: </span
-        >Desktop</span
-      >
-    </p>
-    <p class="sum-k">Summary</p>
-    <p class="verdict" id="verdict">1 of 3 cases passed</p>
-    <hr class="sum-hr" />
-            <p class="sum-k">Prompt</p>
-            <div class="sum-prompt"><p class="sum-prompt-text">make sure signup still works after my refactor</p></div>
-    
+        </p>
+        <p class="sum-k">Summary</p>
+        <p class="verdict" id="verdict">1 of 3 cases passed</p>
+        <hr class="sum-hr" />
+                <p class="sum-k">Prompt</p>
+                <div class="sum-prompt"><p class="sum-prompt-text">make sure signup still works after my refactor</p></div>
+        
+      </div>
+    </div>
   </aside>
                 <div class="rp-rest">
                   
@@ -1552,6 +1631,7 @@ Test: taken · Report: report</template
             <h3 class="issue-title">1. A taken email gets an error</h3>
             <p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
             
+            
             <div class="ev-grid">
                     <figure class="shot thumb large role-actual">
     <button
@@ -1567,9 +1647,11 @@ Test: taken · Report: report</template
         loading="lazy"
         
       /></button
-    > <figcaption>Actual</figcaption>
+    >
+    
   </figure>
                   </div>
+            
             <template class="shots"
     ><figure class="shot vshot" data-cap="Actual">
     
@@ -1635,7 +1717,8 @@ Test: taken · Report: report</template>
                     class="t-row s-passed"
                     href="#case-signup"
                     data-case="signup"
-                    ><span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t-title"
+                    ><span class="st s-passed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span
+                      class="t-title"
                       >Signing up reaches the dashboard<span class="sr"
                         >: Passed</span
                       ></span
@@ -1646,7 +1729,8 @@ Test: taken · Report: report</template>
                     class="t-row s-failed"
                     href="#case-taken"
                     data-case="taken"
-                    ><span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span class="t-title"
+                    ><span class="st s-failed" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span><span
+                      class="t-title"
                       >A taken email gets an error<span class="sr"
                         >: Failed</span
                       ></span
@@ -1657,7 +1741,8 @@ Test: taken · Report: report</template>
                     class="t-row s-not_verified"
                     href="#case-later"
                     data-case="later"
-                    ><span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span><span class="t-title"
+                    ><span class="st s-not_verified" aria-hidden="true"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span><span
+                      class="t-title"
                       >Never reached<span class="sr"
                         >: Not verified</span
                       ></span
@@ -1698,6 +1783,7 @@ Test: taken · Report: report</template>
           >
         </h3>
       </div>
+      
       
       
       
@@ -1825,6 +1911,7 @@ Test: taken · Report: report</template>
       
       
       <p class="reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>
+      
     </div>
     <button
     type="button"
@@ -1946,6 +2033,7 @@ Test: taken · Report: report</template>
           >
         </h3>
       </div>
+      
       
       
       

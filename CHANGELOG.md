@@ -6,8 +6,163 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-25
+
 ### Changed
 
+- Documentation and tests only: screw-bugs works as 0.1.21 does. The reference now says why report
+  links can stop soon after an agent finishes, what the report server's two idle hours count from,
+  and how to get the links back.
+
+## [0.1.21] - 2026-12-25
+
+### Added
+
+- Report, walkthrough, live page and sign-in links to this machine's tailnet name are `https://`
+  when the tailnet has HTTPS certificates. The servers use the machine's own Tailscale certificate,
+  kept in memory only, and still answer `http://` on the same port. A machine's first certificate
+  puts its name in the public Certificate Transparency log; `SCREW_BUGS_HTTPS=0` keeps links on
+  `http://`, with the tailnet IP, and asks for no certificate. `doctor` has an `https` check that says which it is.
+
+### Changed
+
+- Every fix in an agent's findings must say what shows it: `evidence` (marks on screenshots, as
+  before), the new `video` (a case and one of its timecodes, for what only the video shows) or the
+  new `notShown` (one line on how it was seen, when nothing in the run shows it).
+  `submit_findings` and `screw-bugs findings` refuse a fix that says none of these and list the
+  screenshots of its cases, and a `video` moment the saved video does not have. Such a fix used to be saved without a word, and the report showed an issue
+  with text only. Findings already saved still show.
+
+  Cloud: its reviewer's findings go through the same check (`checkFindings`), so ask its model for
+  one of the three per fix (its prompt and the schema it is given), and to look at the screenshots
+  before it gives one.
+
+### Fixed
+
+- Every issue in the report links to the video, when it was saved. An issue whose screenshots do not say when they
+  were taken has a line with the moment that shows it, else its test in the video, from the step
+  that decided it when it did not pass. An issue the run does not show says "Not shown in this
+  run" and how it was seen, and links only to the related test.
+- A timecode in an issue of the report plays the video from there. It opened the player at that
+  time but left it paused, and did not bring a player that was already open into view.
+- The Share button shows on a report opened over HTTPS, when the report server knows it is reached
+  that way. It showed only over `http:`. The page asks the server that served it
+  (`/.screw-bugs/share/ready`); on any other host, or through a proxy the server does not know of,
+  there is still no button.
+- `screw-bugs share <run folder>` shares a run of another project than the one the command runs in.
+  It looked for the run in the current project, so it said it could not read the run, or, had that
+  project a run with the same ID, would have shared that one.
+- Links to this machine's tailnet name no longer fail with `ERR_SSL_PROTOCOL_ERROR` in a browser
+  that has opened another service of the machine over https that sends HSTS (such as Immich behind
+  `tailscale serve`), which makes the browser use https for that name on every port. Where Tailscale
+  does not give this user a certificate, links use the tailnet IP, to which HSTS does not apply.
+
+## [0.1.20] - 2026-12-25
+
+### Added
+
+- `screw-bugs share <run>` works without `--ticket`: it shares the run on Screw Bugs Cloud the way
+  the report's Share button does from another device. It prints a pairing code and a link to
+  Screw Bugs Cloud; open the link, check that it shows the same code and confirm there, and the
+  command uploads the run and prints the report's link. With `--json` the code and link go to
+  stderr. It waits up to an hour, and never runs in CI. `--ticket` works as before.
+
+  Cloud: the confirm page of a share request (`apps/web/src/routes/share/new.tsx`) says "Check
+  that your report shows this code"; a request can now come from `screw-bugs share` in a terminal
+  too, so say "your report or terminal" (the protocol is unchanged).
+
+## [0.1.19] - 2026-12-21
+
+### Fixed
+
+- Cropped screenshots in reports now load on iPhone Safari. The report keeps loading screenshots
+  lazily and waits for an error before saying a screenshot didn't load.
+- A run's video no longer shows, for a moment, the top of a page a full-page screenshot was taken
+  of while it was scrolled down, on a desktop. The screenshot lays the page out at its whole
+  height, and Chrome can send a frame of that at the viewport's size, which no size check can
+  tell apart, from a window larger than the viewport (as macOS's, which counts its toolbar's
+  room). The full-page screenshot is now kept off the video on every device, as the scrolling
+  before it already was, not only on a phone.
+
+## [0.1.18] - 2026-12-10
+
+### Fixed
+
+- On a wide window the report's run summary card no longer disappears when the report player is
+  opened. It hid while at least half of the open player was on screen, so on a short report in a
+  tall window, which cannot scroll the player away, it stayed hidden. It now steps aside only while
+  its box overlaps the open player's, which the card, sticking only beside the title, Issues and
+  Tests, never does in the current layout.
+
+### Changed
+
+- On a narrower window the report's run summary card, once opened, shows the whole prompt. It was
+  cut to one line until tapped, which hid most of it right after the reader asked to see the card.
+- The report names the issues found in a test on that test, also when it passed its checks: its
+  card beside the player lists each issue (its number in Issues and its title, linking to it), the
+  step whose screenshot shows it carries the issue's number, and its row in Tests says `Issue 1` (or
+  how many). A test that passed with an issue gets a warning sign after its check, on its card and
+  its row ("Unrelated issue found"). A fix concerns a case when it names the case or its evidence is on one of the case's
+  screenshots. The walkthrough is unchanged.
+- Two red-tinted screenshots side by side in an issue have a clear gap between them (12 px);
+  the tint, which reaches past each one, had left them almost touching.
+
+## [0.1.17] - 2026-12-09
+
+### Added
+
+- `screw-bugs setup` registers the MCP server with Google Antigravity (`--agent antigravity`), in
+  its workspace config `.agents/mcp_config.json` (under `mcpServers`, as Cursor's). Without
+  `--agent`, it is set up when that file is in the project or Antigravity's CLI, `agy`, is on the
+  PATH; an `.agents/` folder alone (which other tools keep skills in) does not count. Antigravity
+  does not say which folder it starts a server in (its CLI starts plugin servers in the plugin's
+  own folder), and `screw-bugs mcp` takes its project from its working directory, so the entry
+  also sets `cwd` to the project folder, by its full path: run `setup` again on another machine or
+  after moving the project. Setup's closing hint says how Antigravity loads it (refresh its MCP
+  servers; `/mcp` in `agy`). Cloud: the landing page's setup prompt can list Antigravity as
+  `--agent antigravity` (config file `.agents/mcp_config.json`, entry under `mcpServers`).
+
+## [0.1.16] - 2026-12-09
+
+### Changed
+
+- The report says why a case did not pass in plain words a person understands, made from the step
+  that decided it: `The "docktest/dock-demo" button never showed up (waited 10 s).` rather than
+  `Waiting for the element [data-dock-root] button[aria-label="docktest/dock-demo"]… to show: No
+  element matching css "…" became visible within 10 s.`, and `The address should include
+  "/dock-demo", but the page was at /new.` An element is named as a person sees it (its label,
+  name or text, and what kind it is), never by a css selector. The run's own reason, word for
+  word, stays one click away under "More info" (in Issues, the case cards and "What I didn't
+  check"), and in `ledger.json`, `evidence.json`, `run_status` and "Copy for agent", which are
+  unchanged. A screenshot in an issue no longer carries an "Actual" label when no Expected
+  screenshot stands beside it.
+- A case's `title` has a description in the job's schema (`start_run`, `screw-bugs schema job`):
+  the report shows a title on its own as an issue's heading, so the agent writing it should spell
+  out any setting the case runs under ("In dark mode: create a repository", not "Dark: create a
+  repository"). Cloud: have the planner (`apps/web/src/server/jobs/planner.ts`) write titles the
+  same way.
+- The Feedback button of the reports and walkthroughs screw-bugs writes locally opens the project's
+  GitHub issues in a new tab, instead of a form that sent to Screw Bugs Cloud; those pages no
+  longer connect anywhere for it, and `SCREW_BUGS_CLOUD_URL` no longer decides whether they have
+  the button (`SCREW_BUGS_FEEDBACK=0` still leaves it out). The pages Cloud hosts keep the form,
+  byte for byte (`RenderOptions.feedback` takes `'issues'` for the link; unset or a
+  `FeedbackOptions`, it is the form as before). Cloud: nothing to change.
+- Sharing a report opened from another device no longer asks you to copy and paste its pairing
+  code: the report shows the code, Screw Bugs Cloud's confirm page shows its own, and you share
+  there once you see they are the same. The Copy button is gone. The protocol is unchanged. Cloud:
+  the confirm page (`/share/new?request=<id>`) shows the request's code and approves it without
+  the person typing it, done in screw-bugs-cloud#163.
+
+## [0.1.15] - 2026-12-08
+
+### Changed
+
+- On a narrower window the report's run summary card (under the title) starts folded to the
+  tested address, so the issues come into view sooner; its chevron, or a tap on the row beside the
+  address, opens and folds it in one quick motion (its height, its contents fading with it and the
+  chevron turning; at once with reduced motion). On a wide window, where it stands beside the
+  column, it stays open as before, and without script it is open in full. Cloud: the hosted
+  reports get it from the new renderer; nothing else to change.
 - screw-bugs is in beta, and says so: a "Beta" pill after the name in the bar of every page (the
   report, the walkthrough, the share pages and the sign-in page), "screw-bugs is in beta." in
   `--help`, `screw-bugs --version` printing `v<version> (beta, commit <short>)`, and the README,
@@ -72,6 +227,13 @@ All notable changes to screw-bugs are listed here. The format follows
   this one (screw-bugs-cloud PR #128).
 
 ### Fixed
+
+- A full-page `screenshot` step no longer shows on the video and in the walkthrough as the page
+  jumping to its bottom and back. Before such a screenshot screw-bugs scrolls through the page (so
+  what loads or fades in only once scrolled to is in the image), and the video recorded that
+  scrolling, which the app and the person never did. The video now holds the page as it was until
+  the scrolling is done and the page is back where it was. Timecodes, the steps' times and the
+  screenshots are unchanged. Step screenshots (of the viewport) never scrolled and are unchanged.
 
 - On a phone, fullscreen in the report's and the walkthrough's player takes the whole screen: no
   top bar, the video with its overlay as big as fits, centred, and the controls under it. Also on
@@ -613,7 +775,15 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.21...v0.1.22
+[0.1.21]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.20...v0.1.21
+[0.1.20]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.19...v0.1.20
+[0.1.19]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.18...v0.1.19
+[0.1.18]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.17...v0.1.18
+[0.1.17]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.16...v0.1.17
+[0.1.16]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.15...v0.1.16
+[0.1.15]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.11...v0.1.12

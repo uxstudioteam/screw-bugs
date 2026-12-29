@@ -1,6 +1,6 @@
 import type { IconName } from './icons.js';
 import { GITHUB_MARK } from './logos.js';
-import { feedbackButton } from './feedback.js';
+import { feedbackButton, feedbackLink } from './feedback.js';
 import { brandMark, html, icon, Markup, REPO_URL, SITE_URL } from './markup.js';
 import { formatDate } from './view.js';
 
@@ -22,10 +22,16 @@ export const REPO = REPO_URL.replace('https://github.com/', '');
 export const SHARE_START_PATH = '/.screw-bugs/share/start';
 
 /**
+ * Where a page opened over `https:` asks whether a report server that can share it served it, with
+ * its own origin (`?origin=`): an image when so (`src/cli/share.ts`), since the page's policy lets
+ * it load an image from its own server but connect nowhere.
+ */
+export const SHARE_READY_PATH = '/.screw-bugs/share/ready';
+
+/**
  * The Share button, in the place of Cloud's Sign in button: a link to the report server's start of
- * a share. Hidden until the page's script finds it was served over `http:`, as the local report
- * server serves it (on 127.0.0.1, or a tailnet address): opened from
- * disk or on a host such as screw-bugs Cloud (`https:`), there is no server to share it.
+ * a share. Hidden until the page's script (`SHARE_BUTTON_JS`) finds that a report server served
+ * the page: opened from disk or on another host, there is no server to share it.
  */
 export const shareButton = (jobId: string) =>
   html`<a
@@ -35,6 +41,20 @@ export const shareButton = (jobId: string) =>
     hidden
     >${icon('share', { size: 16 })}<span class="share-word">Share</span></a
   >`;
+
+/**
+ * `shareShown()`: shows the Share button of a page a report server served. Over `http:` at once,
+ * as only a report server serves it so. Over `https:` it may be any host, or a proxy the server
+ * does not know of (which refuses a share's posts, by their `Origin`), so only once the server
+ * says sharing works at the page's own origin (`SHARE_READY_PATH`). A page without the button
+ * (Cloud's) asks nothing.
+ */
+export const SHARE_BUTTON_JS = `const shareShown=()=>{
+  const a=document.querySelectorAll('a.share-btn'),show=()=>a.forEach(x=>{x.hidden=false});
+  if(!a.length)return;
+  if(location.protocol==='http:')show();
+  else if(location.protocol==='https:'){const i=new Image();i.onload=show;i.src='${SHARE_READY_PATH}?origin='+encodeURIComponent(location.origin)}
+};`;
 
 /**
  * The account button of a report screw-bugs Cloud hosts (`RenderOptions.account`), beside Feedback
@@ -172,7 +192,7 @@ const yearApart = (date: string) => {
  * The reports' bar (the report's and the walkthrough's): when the run started in the middle, in UTC
  * and saying so until the page's script puts it in the reader's own time (see `PLAYER_JS`); on the
  * right the other page of the run (`other`, when there is one), the project's GitHub, the theme
- * button, the Feedback button when the page has one (`feedback`, see `feedback.ts`), the account
+ * button, the Feedback button or link when the page has one (`feedback`, see `feedback.ts`), the account
  * button when a hosted report has one (`account`, a Cloud origin, see `accountButton`) and, unless
  * `share` is false (`RenderOptions.share`), the Share button (see `shareButton`). The theme button,
  * Feedback and Share wait for the script.
@@ -182,7 +202,8 @@ export const topBar = (
   jobId: string,
   other: { readonly href: string; readonly name: string; readonly icon: IconName } | undefined,
   share: boolean,
-  feedback: boolean,
+  /** The Feedback button (`'form'`), the link to the project's issues (`'issues'`) or none. */
+  feedback: 'form' | 'issues' | undefined,
   /** `lean` (the report's): GitHub by its mark alone; on a phone the brand, the date and Share. */
   variant?: 'lean',
   account?: string,
@@ -192,7 +213,7 @@ export const topBar = (
     middle: html`<time class="when" datetime="${startedAt}"
       >${yearApart(formatDate(startedAt))}</time
     >`,
-    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback ? feedbackButton : ''}${account === undefined ? '' : accountButton(account)}${share ? shareButton(jobId) : ''}`,
+    ends: html`${other ? pageLink(other.href, other.name, other.icon, 640) : ''}${githubLink(1280)}${themeButton(true)}${feedback === 'form' ? feedbackButton : feedback === 'issues' ? feedbackLink : ''}${account === undefined ? '' : accountButton(account)}${share ? shareButton(jobId) : ''}`,
   });
 
 /**

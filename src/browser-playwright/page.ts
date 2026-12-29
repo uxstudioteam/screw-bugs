@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema, type Scope } from 'effect';
+import { Clock, Deferred, Effect, Option, Schema, type Scope } from 'effect';
 import type { PlatformError } from 'effect/PlatformError';
 import {
   type BrowserContext,
@@ -1471,8 +1471,14 @@ const pageOperations = (
   input: InputWatch,
   /** How the page is drawn, for placing a press in the video (see `framePoint`). */
   drawn: Drawn,
-  /** Keeps what a screenshot does to the page's rendering off the video (`Recorder.hold`). */
-  hold: Recorder['hold'],
+  /**
+   * What keeps frames off the video (`Recorder.hold`): `capture`, what a viewport screenshot does
+   * to the page's rendering; `fullPage`, what a full-page one does: the scrolling before it, and its
+   * capture, which lays the page out at its whole height.
+   */
+  holds: { readonly capture: Recorder['hold']; readonly fullPage: Recorder['hold'] },
+  /** The session's scope, which work that outlasts a step (a reveal's hold) runs in. */
+  scope: Scope.Scope,
 ): BrowserPage => {
   const { settle, refused } = watch;
 
@@ -2635,12 +2641,23 @@ const pageOperations = (
             ),
           );
         // A full-page screenshot does not scroll, so what shows only once scrolled to would be
-        // blank in it: scroll through the page first. Best effort, and bounded.
-        if (fullPage)
-          yield* within(
-            REVEAL.budgetMs + 500,
-            attempt(() => page.evaluate(revealPage, REVEAL), firstLine),
-          );
+        // blank in it: scroll through the page first. Best effort, and bounded. Nobody scrolled,
+        // so the video holds the page as it was meanwhile, until the page is back there: also
+        // past the step's wait, as a page busy in its scroll handlers can keep `revealPage`
+        // from scrolling back for longer. So the hold runs in the session's scope, ending when
+        // the reveal does or the session ends.
+        if (fullPage) {
+          const revealed = yield* Deferred.make<void, PageActionFailed>();
+          yield* holds
+            .fullPage(
+              attempt(() => page.evaluate(revealPage, REVEAL), firstLine).pipe(
+                Effect.exit,
+                Effect.flatMap((exit) => Deferred.done(revealed, exit)),
+              ),
+            )
+            .pipe(Effect.forkIn(scope));
+          yield* within(REVEAL.budgetMs + 500, Deferred.await(revealed));
+        }
         // What the page holds is read right before the image, so the two match.
         const state = yield* within(
           CAPTURE_TIMEOUT_MS,
@@ -2756,7 +2773,10 @@ const pageOperations = (
         // page's own were (`seen`), or the page was zoomed meanwhile and the boxes cannot be placed.
         const scaleNow = seen === undefined ? undefined : yield* visualScaleNow;
         const visual = visualOf(seen, scaleNow, fullPage);
-        const bytes = yield* hold(
+        // A full-page capture lays the page out at its whole height for a moment, and the
+        // screencast can send a frame of that at the viewport's size, showing the page's top
+        // whatever it was scrolled to: only when it was painted tells it apart.
+        const bytes = yield* (fullPage ? holds.fullPage : holds.capture)(
           attempt(
             () => page.screenshot({ path, fullPage, timeout: SCREENSHOT_TIMEOUT_MS }),
             (error) => `Could not take a screenshot: ${firstLine(error)}`,
@@ -3218,10 +3238,17 @@ export const newSession = (
         watch,
         input,
         drawn,
-        // Only a capture in device pixels disturbs the screencast, also in a browser rendering at
-        // that scale: one at 1x (a desktop's) sends the page as it is, and holding would only
-        // drop frames of what it does meanwhile.
-        recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
+        {
+          // Of the viewport, only a capture in device pixels disturbs the screencast, also in a
+          // browser rendering at that scale: one at 1x (a desktop's) sends the page as it is, and
+          // holding would only drop frames of what it does meanwhile.
+          capture:
+            recorder !== undefined && deviceScale(device) > 1 ? recorder.hold : (effect) => effect,
+          // The scrolling before a full-page screenshot is screw-bugs', never the page's or a
+          // user's, and its capture shows the page laid out at its whole height: on every device.
+          fullPage: recorder?.hold ?? ((effect) => effect),
+        },
+        yield* Effect.scope,
       ),
       beginCase: (options) =>
         Effect.tryPromise(async () => {

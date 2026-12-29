@@ -5,16 +5,17 @@ import { styles } from './styles.js';
 
 /*
  * The pages of the Share button's routes on the local report server (`src/cli/share.ts`): asking
- * before a share, the pairing code to type on Screw Bugs Cloud, the upload's progress, and what
- * went wrong. In the reports' look: their menu bar, tokens and type, one card in the middle.
+ * before a share, the pairing code to compare with the one Screw Bugs Cloud shows, the upload's
+ * progress, and what went wrong. In the reports' look: their menu bar, tokens and type, one card
+ * in the middle.
  *
- * Their one script (`SHARE_PAGE_SCRIPT`, allowed by its hash) keeps the theme the reports keep,
- * copies the pairing code (`navigator.clipboard`, which an `http:` tailnet address does not have,
- * else a selected text area; also when the person opens Cloud's confirm page from the page, so
- * they only paste it there; never in that link, where anyone's link could carry a code), and moves the page on: a page with `data-refresh` reloads after that
- * many seconds; the pairing code's page (`data-phase="pairing"`) asks for itself again every
- * `data-wait` seconds and reloads only once it is no longer the code (so a copy or a selection is
- * not lost every few seconds). Without the script, a meta refresh does both.
+ * Their one script (`SHARE_PAGE_SCRIPT`, allowed by its hash) keeps the theme the reports keep and
+ * moves the page on: a page with `data-refresh` reloads after that many seconds; the pairing code's
+ * page (`data-phase="pairing"`) asks for itself again every `data-wait` seconds and reloads only
+ * once it is no longer the code (so the code does not flicker every few seconds while the person
+ * compares it). Without the script, a meta refresh does both. The code is only shown, never copied
+ * and never put in the link to Cloud: Cloud's confirm page shows the request's code itself, and
+ * the person approves there when it is the same as this one.
  *
  * The upload's page (`data-phase="following"`) follows the share live instead: it asks how it is
  * going (`status`, as JSON) and shows the screenshot going up right now. While the server prepares
@@ -36,42 +37,6 @@ export const SHARE_PAGE_SCRIPT = `(() => {
   let theme = 'system'; try { theme = localStorage.getItem(K) || theme; } catch (e) {} r.dataset.theme = theme;
   ${THEME_BUTTON_JS}
   const t = d.querySelector('.menubar .theme'); if (t) { themeCycle(t, K); t.hidden = false; }
-  const c = d.getElementById('copy');
-  if (c) {
-    const label = c.querySelector('.copy-label'), was = label.textContent, code = c.dataset.code;
-    let timer;
-    c.hidden = false;
-    const said = (ok) => {
-      label.textContent = ok ? 'Copied' : 'Select the code to copy it';
-      c.classList.toggle('copied', ok);
-      clearTimeout(timer);
-      timer = setTimeout(() => { label.textContent = was; c.classList.remove('copied'); }, 2000);
-    };
-    // A selected text area, copied at once: the only way on an http: tailnet address, which has
-    // no navigator.clipboard, and one that needs nothing after the click (such as the focus a
-    // newly opened tab takes away).
-    const selected = () => {
-      const a = d.createElement('textarea');
-      a.value = code; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
-      d.body.append(a); a.select();
-      let ok = false;
-      try { ok = d.execCommand('copy'); } catch (e) {}
-      a.remove();
-      return ok;
-    };
-    c.addEventListener('click', async () => {
-      let ok = false;
-      try { await navigator.clipboard.writeText(code); ok = true; } catch (e) {}
-      said(ok || selected());
-    });
-    // Opening Cloud copies the code too, so it only needs pasting there. The link opens as it
-    // would anyway (a new tab); the copy never holds it up, and a copy that fails says nothing.
-    const o = d.getElementById('open');
-    if (o) o.addEventListener('click', () => {
-      if (selected()) return said(true);
-      try { navigator.clipboard.writeText(code).then(() => said(true), () => {}); } catch (e) {}
-    });
-  }
   const b = d.body.dataset;
   if (b.refresh) setTimeout(() => location.reload(), Number(b.refresh) * 1000);
   if (b.wait) {
@@ -202,8 +167,8 @@ main { display: flex; flex: 1; align-items: center; justify-content: center; pad
 .card h1 { margin: 0 0 16px; font: 700 24px/30px var(--sans); letter-spacing: -0.7px; }
 .card p { margin: 0 0 16px; font: var(--t-body-lg); color: var(--muted); }
 .card.failed h1 { color: var(--fail-text); }
-.code { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin: 28px 0; }
-.code output { font: 500 32px/40px var(--mono); letter-spacing: 0.08em; color: var(--text); white-space: nowrap; user-select: all; }
+.code { margin: 28px 0; }
+.code output { font: 500 32px/40px var(--mono); letter-spacing: 0.08em; color: var(--text); white-space: nowrap; }
 @media (max-width: 479px) { .card { padding: 32px 20px 24px; } }
 .acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 28px; }
 .acts form { margin: 0; }
@@ -212,10 +177,6 @@ main { display: flex; flex: 1; align-items: center; justify-content: center; pad
 .pill.primary:hover { filter: brightness(.95); }
 .pill.quiet { background: var(--subtle); color: var(--text); }
 .pill.quiet:hover { background: var(--subtle-hover); }
-.pill.copied { background: var(--accent-subtle); }
-.pill .i-copy, .pill .i-check { display: inline-flex; }
-.pill .i-check, .pill.copied .i-copy { display: none; }
-.pill.copied .i-check { display: inline-flex; }
 .pill .icon { width: 16px; height: 16px; }
 .pill:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .follow progress { display: block; width: 100%; height: 6px; margin: 4px 0 20px; accent-color: var(--accent); }
@@ -230,7 +191,7 @@ export interface SharePage {
   readonly text: string;
   /** A failure: the title in the failure color. */
   readonly failed?: boolean;
-  /** A pairing code to show large, with a Copy button; the page then waits for it to be used. */
+  /** A pairing code to show large, to compare with Cloud's; the page then waits for its approval. */
   readonly code?: string;
   /** How often the code's page asks whether it moved on, in seconds. */
   readonly wait?: number;
@@ -310,17 +271,6 @@ export const renderSharePage = (page: SharePage): string => {
               ? ''
               : html`<div class="code">
                   <output aria-label="Pairing code">${page.code}</output>
-                  <button
-                    id="copy"
-                    type="button"
-                    class="pill quiet"
-                    data-code="${page.code}"
-                    hidden
-                  >
-                    <span class="i-copy">${icon('copy', { size: 16 })}</span
-                    ><span class="i-check">${icon('check', { size: 16 })}</span
-                    ><span class="copy-label">Copy</span>
-                  </button>
                 </div>`
           }
           ${
@@ -338,7 +288,6 @@ export const renderSharePage = (page: SharePage): string => {
                     page.link === undefined
                       ? ''
                       : html`<a
-                          ${page.code === undefined ? '' : new Markup('id="open"')}
                           class="pill primary"
                           href="${page.link.href}"
                           target="_blank"

@@ -582,7 +582,16 @@ export const SUCCESS_MAX = 300;
 /** One thing to check, written by the caller. */
 export const CaseSpec = Schema.Struct({
   id: Slug.annotate({ description: 'Short unique ID, such as login-works.' }),
-  title: Schema.NonEmptyString,
+  /**
+   * What the case does, in the caller's words. The report shows it as the case's heading, and on
+   * its own as the heading of an issue, so it must read clearly without the other cases.
+   */
+  title: Schema.NonEmptyString.annotate({
+    description:
+      'What the case does, in plain words, such as "Sign up with a new email". The report shows ' +
+      'it on its own as the heading of an issue, so spell out any setting it runs under, such as ' +
+      '"In dark mode: create a repository", not "Dark: create a repository". Never interpreted.',
+  }),
   steps: Schema.Array(Step)
     .check(Schema.isMinLength(1))
     .annotate({

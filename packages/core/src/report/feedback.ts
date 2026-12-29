@@ -5,7 +5,7 @@ import {
   REPORT_FEEDBACK_PATH,
 } from '../schema/index.js';
 import type { Feedback } from './assets.js';
-import { html, icon, Markup, type Value } from './markup.js';
+import { html, icon, Markup, REPO_URL, type Value } from './markup.js';
 
 /*
  * The Feedback button of the report and the walkthrough, in the menu bar: what a person thinks of
@@ -59,6 +59,22 @@ export const feedbackButton = html`<button
 >
   ${icon('message-square', { size: 16 })}<span class="fb-word">Feedback</span>
 </button>`;
+
+/** Where the local pages' Feedback link goes (`RenderOptions.feedback: 'issues'`). */
+export const ISSUES_URL = `${REPO_URL}/issues`;
+
+/**
+ * The local pages' Feedback button: a plain link to the project's GitHub issues in a new tab, shown
+ * without script, with no popover and no connection anywhere.
+ */
+export const feedbackLink = html`<a
+  class="fb-open"
+  href="${ISSUES_URL}"
+  target="_blank"
+  rel="noopener noreferrer"
+  aria-label="Feedback on GitHub issues"
+  >${icon('message-square', { size: 16 })}<span class="fb-word">Feedback</span></a
+>`;
 
 /**
  * The popover, the picker's bar and its outline. `kind` is the page; its data says where to send
@@ -139,7 +155,8 @@ export const feedbackMarkup = (
     <div class="fb-lines" id="fb-lines" aria-hidden="true" ${UI}></div>`;
 };
 
-export const feedbackStyles = /* css */ `
+/** The menu bar's Feedback button, as a button or a link (`feedbackLink`). */
+const feedbackButtonStyles = /* css */ `
 .menubar .fb-open { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--l-text, var(--text)); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; cursor: pointer; }
 .menubar .fb-open:hover { background: var(--subtle-hover); }
 .menubar .fb-open:focus-visible { outline: none; box-shadow: var(--focus); }
@@ -149,7 +166,25 @@ export const feedbackStyles = /* css */ `
   .menubar .fb-open { width: 32px; padding: 0; justify-content: center; }
   .menubar .fb-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
-.fb { position: fixed; top: 64px; right: 12px; z-index: 1000; display: grid; gap: 12px; width: min(calc(100vw - 24px), 360px); box-sizing: border-box; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: var(--t-small); }
+`;
+
+/**
+ * The Feedback link's styles: the button's, over the bar's own for its links (as the account
+ * button's, `accountStyles`, by the same `:not(.share-btn)` weight).
+ */
+export const feedbackLinkStyles =
+  feedbackButtonStyles +
+  /* css */ `.menubar .ends a.fb-open:not(.share-btn) { box-sizing: border-box; color: var(--l-text, var(--text)); font: 500 12px/16px var(--sans); letter-spacing: -0.02em; text-decoration: none; }
+.menubar .ends a.fb-open:not(.share-btn):hover { color: var(--l-text, var(--text)); }
+@media (max-width: 639px) {
+  .menubar .ends a.fb-open:not(.share-btn) { width: 32px; height: 32px; border-radius: 999px; }
+}
+@media print { .fb-open { display: none !important; } }
+`;
+
+export const feedbackStyles =
+  feedbackButtonStyles +
+  /* css */ `.fb { position: fixed; top: 64px; right: 12px; z-index: 1000; display: grid; gap: 12px; width: min(calc(100vw - 24px), 360px); box-sizing: border-box; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: var(--t-small); }
 @media (min-width: 768px) { .fb { top: 80px; right: 32px; } }
 .fb[hidden], .fb-bar[hidden], .fb [hidden] { display: none; }
 .fb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }

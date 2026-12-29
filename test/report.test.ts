@@ -118,6 +118,35 @@ const bundle = reportBundleOf(job, ledger);
 describe('HTML report', () => {
   const page = renderHtmlReport(bundle);
 
+  it("leads an issue with a plain reason, the run's own folded under More info", () => {
+    const said =
+      'Looking for "already registered" after pressing Enter: The text did not appear within 5 s.';
+    const plainPage = renderHtmlReport(
+      reportBundleOf(job, {
+        ...ledger,
+        cases: ledger.cases.map((c) => (c.id === 'taken' ? { ...c, reason: said } : c)),
+      }),
+    );
+    const issues = plainPage.slice(
+      plainPage.indexOf('id="issues"'),
+      plainPage.indexOf('</section>', plainPage.indexOf('id="issues"')),
+    );
+    expect(issues).toContain(
+      '<p class="issue-reason">The text &quot;already registered&quot; did not appear on the page (waited 5 s).</p>',
+    );
+    expect(issues).toMatch(
+      /<details class="more-info">\s*<summary>[\s\S]*?More info<\/summary>\s*<p class="more-text">Looking for &quot;already registered&quot; after pressing Enter: The text did not appear within 5 s\.<\/p>/,
+    );
+    // The screenshot is of the page as it was, as every one is: alone, it needs no label.
+    expect(issues).not.toContain('<figcaption>Actual</figcaption>');
+    // A reason worded as no step of this run words it is shown as it is, with nothing folded.
+    const old = page.slice(page.indexOf('id="issues"'));
+    expect(old).toContain(
+      '<p class="issue-reason">Step 3 (expectText &quot;already registered&quot;): The text &quot;already registered&quot; did not appear.</p>',
+    );
+    expect(old.slice(0, old.indexOf('</article>'))).not.toContain('more-info');
+  });
+
   it('shows the summary, what was asked, the target and every case with its status', () => {
     expect(page).toMatch(/^<!doctype html>/);
     expect(page).toContain('New users can sign up, and a taken email gets a clear error.');
@@ -561,24 +590,26 @@ describe('HTML report', () => {
     expect(triggered).toMatch(
       /\.rp-top > \.sum \{ position: sticky; top: calc\(var\(--bar\) \+ 24px\); grid-column: 1; grid-row: 1 \/ 3;/,
     );
-    // It fades away while the open player is on screen: only where the script runs and there is a
-    // player to open, never on a run with no video; and only while at least half of the player is in
-    // view.
+    // It fades away only while its box overlaps the open player's: only where the script runs and
+    // there is a player to open, never on a run with no video; never merely because the player is
+    // open and in view (a short report on a tall window could not scroll it away again).
     expect(REPORT_SCRIPT).toContain("stage.classList.add('closed','openable')");
     expect(triggered).toContain(
-      '.rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
+      '.rp.sum-covered:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }',
     );
     expect(REPORT_SCRIPT).toContain(
-      "new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);",
+      "rp.classList.toggle('sum-covered',a.width>0&&a.height>0&&b.width>0&&b.height>0&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)",
     );
+    expect(REPORT_SCRIPT).toContain('const soon=()=>{if(!raf)raf=requestAnimationFrame(cover)}');
+    expect(REPORT_SCRIPT).not.toContain('player-seen');
     expect(REPORT_SCRIPT).not.toContain('sum-up');
     expect(triggered).not.toContain('class="rp-meta"');
     expect(triggered).not.toContain('class="trig');
     // Two pills of one style, then Summary (the verdict), Prompt (in italics) and the source.
     expect(card.match(/class="pill/g)).toHaveLength(2);
     expect(card).toMatch(/<p class="sum-k">Summary<\/p>\s*<p class="verdict" id="verdict">/);
-    expect(card).toContain(
-      '<p class="sum-k">Prompt</p>\n            <div class="sum-prompt"><p class="sum-prompt-text">check  signup\nafter my refactor</p></div>',
+    expect(card).toMatch(
+      /<p class="sum-k">Prompt<\/p>\s*<div class="sum-prompt"><p class="sum-prompt-text">check {2}signup\nafter my refactor<\/p><\/div>/,
     );
     expect(triggered).toMatch(/\.sum-prompt-text \{[^}]*font-style: italic;/);
     expect(card).toMatch(
@@ -586,11 +617,23 @@ describe('HTML report', () => {
     );
     expect(card).toContain('fill="#36c5f0"');
     expect(card).toContain('<span>View on Slack</span>');
-    // Narrower, its prompt is on one line until tapped.
-    expect(triggered).toContain(
-      '.sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+    // Its prompt is always in full, also on a narrower window once the card is open: never cut to
+    // one line, nothing to tap.
+    expect(triggered).not.toMatch(/\.sum-prompt-text \{[^}]*(nowrap|ellipsis)/);
+    expect(REPORT_SCRIPT).not.toContain("d.querySelector('.sum-prompt')");
+    // Narrower, it is folded to its address row by the script (open without it), with a button
+    // that only the script shows; on a wide window the button never shows and it never folds.
+    expect(card).toContain(
+      '<button class="sum-tog" type="button" aria-expanded="true" aria-controls="sum-more" hidden>',
     );
-    expect(REPORT_SCRIPT).toContain("sp.setAttribute('role','button');sp.tabIndex=0;");
+    expect(card).toContain('<div class="sum-more" id="sum-more">');
+    expect(card).not.toContain('class="sum folded"');
+    expect(REPORT_SCRIPT).toContain('fold(true);sumB.hidden=false;');
+    expect(triggered).toMatch(/@media \(min-width: 1236px\) \{\s*\.sum-tog \{ display: none; \}/);
+    expect(triggered).toContain(
+      '  .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden;',
+    );
+    expect(REPORT_SCRIPT).toContain("sum.classList.add('still');fold(true);");
     // Run details say it too.
     const details = triggered.slice(triggered.indexOf('id="details"'));
     expect(details).toMatch(
@@ -1104,6 +1147,119 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     );
   });
 
+  it('links every issue to the video, and says so when the run does not show it', () => {
+    const issue = (of: string, n: number) => {
+      const from = of.indexOf(`id="issue-${n}"`);
+      return of.slice(from, of.indexOf('</article>', from));
+    };
+    const withFix = (fix: Partial<Findings['fixes'][number]>) =>
+      issue(
+        renderHtmlReport(
+          reportBundleOf(job, recorded, {
+            findings: { ...findings, fixes: [{ ...findings.fixes[0]!, ...fix }] },
+          }),
+        ),
+        1,
+      );
+    const row = (card: string) => /<p class="issue-watch">([\s\S]*?)<\/p>/.exec(card)?.[1] ?? '';
+
+    // Findings saved before a fix had to say what shows it: the test it names, from its start.
+    const old = row(issue(page, 1));
+    expect(old).toContain('Its test in the video');
+    expect(old).toMatch(/<a\s+class="tc"\s+href="video\/session-1\.webm#t=0"/);
+    expect(old).toContain(job.spec.cases![0]!.title);
+    expect(issue(page, 1)).not.toContain('Not shown in this run');
+    // A test that failed: from the step that decided it.
+    expect(row(issue(page, 2))).toMatch(/href="video\/session-1\.webm#t=6\.3"/);
+
+    // Only the video shows it: that moment.
+    const video = row(withFix({ video: { caseId: 'signup', ms: 900 } }));
+    expect(video).toContain('Shown in the video');
+    expect(video).toMatch(/href="video\/session-1\.webm#t=0\.9"/);
+
+    // No screenshot shows it then, so none of its test's is put there, nor in what is copied.
+    const byTest = findings.fixes[1]!;
+    expect(withFix(byTest)).toContain('class="ev-grid');
+    const onlyVideo = withFix({ ...byTest, video: { caseId: byTest.caseIds[0]!, ms: 900 } });
+    expect(onlyVideo).not.toContain('class="ev-grid');
+    expect(onlyVideo).not.toContain('.png');
+
+    // A session whose video was not saved, or ended before that moment, has nothing to link to.
+    const [session] = recorded.sessions!;
+    const { video: _, ...unsaved } = session!;
+    for (const gone of [unsaved, { ...session!, videoDurationMs: 500 }]) {
+      const card = issue(
+        renderHtmlReport(reportBundleOf(job, { ...recorded, sessions: [gone] }, { findings })),
+        2,
+      );
+      expect(card).toContain('class="issue-title"');
+      expect(card).not.toContain('issue-watch');
+      expect(card).not.toContain('in the video:');
+    }
+
+    // Nothing in the run shows it: the card says so, with how it was seen, and its test is only
+    // the related one.
+    const outside = withFix({ notShown: 'Measured by hand on a <slow> device.' });
+    expect(outside).toMatch(
+      /<p class="issue-outside">\s*<strong>Not shown in this run\.<\/strong> Measured by hand on a &lt;slow&gt; device\.\s*<\/p>/,
+    );
+    expect(row(outside)).toContain('Related test');
+    expect(outside).not.toContain('class="ev-grid');
+    const copied = /<template id="copy-fix-1"\s*>([\s\S]*?)<\/template\s*>/.exec(outside)![1]!;
+    expect(copied).toContain('Not shown in this run: Measured by hand on a');
+    expect(copied).toContain('Steps of the related test:');
+    expect(copied).not.toContain('Steps to reproduce');
+
+    // Evidence has its own time on each screenshot, so no second link.
+    const withEvidence = (run: CaseLedger) =>
+      renderHtmlReport(
+        reportBundleOf(job, run, {
+          findings: {
+            ...findings,
+            fixes: [
+              {
+                ...findings.fixes[1]!,
+                caseIds: ['taken', 'signup'],
+                evidence: [{ shot: '02-01', target: { label: 'Email' }, mark: 'red' }],
+              },
+            ],
+          },
+          marks: {
+            '02-01': [
+              {
+                mark: 'red',
+                target: 'label "Email"',
+                box: { x: 128, y: 100, width: 256, height: 50 },
+                fixes: [0],
+              },
+            ],
+          },
+        }),
+      );
+    const shown = issue(withEvidence(recorded), 1);
+    expect(shown).toContain('class="ev-time"');
+    expect(row(shown)).toBe('');
+    // Unless the video of that screenshot's session was not saved: then the first of its tests
+    // whose video was.
+    const split = row(
+      issue(
+        withEvidence({
+          ...recorded,
+          sessions: [session!, { ...unsaved, number: 2 }],
+          cases: recorded.cases.map((c) => (c.id === 'taken' ? { ...c, session: 2 } : c)),
+        }),
+        1,
+      ),
+    );
+    expect(split).toContain('Its test in the video');
+    expect(split).toMatch(/href="video\/session-1\.webm#t=0"/);
+
+    // A failed test no fix names links to where it failed too.
+    const alone = renderHtmlReport(reportBundleOf(job, recorded));
+    const card = alone.slice(alone.indexOf('id="issue-taken"'));
+    expect(row(card.slice(0, card.indexOf('</article>')))).toMatch(/#t=6\.3"/);
+  });
+
   it('lists what to fix most severe first, linking to the cases with their real status', () => {
     const issues = page.slice(page.indexOf('id="issues"'), page.indexOf('id="tests"'));
     // Issues come first in the column, before the tests.
@@ -1255,6 +1411,12 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
     );
     // Both shots' frames are cut to the image's own shape, so they line up.
     expect(issue).toMatch(/class="frame zoom"[^>]*style="aspect-ratio:\d+ \/ \d+"/);
+    // The lazy images need their original dimensions before WebKit can see them in the crop.
+    const previews =
+      issue.slice(0, issue.indexOf('<template class="shots"')).match(/<img\b[^>]+>/g) ?? [];
+    expect(previews).toHaveLength(2);
+    expect(previews[0]).toMatch(/loading="lazy"\s+width="1280" height="1000"/);
+    expect(previews[1]).toMatch(/loading="lazy"\s+width="1280" height="2000"/);
     // The case's other highlight on that shot is drawn too: every mark on it, numbered.
     expect(issue).toMatch(/class="mk mk-red"[^>]*>\s*<span[^>]*>1<\/span/);
     // A region: its part marked, with the whole element dashed around it.
@@ -1271,6 +1433,80 @@ Test: taken · Report: ${REPORT_PLACEHOLDER}`),
       /id="skip-later"[^]*Never reached[^]*Left untested<\/span> Signing in after/,
     );
     expect(unchecked).toMatch(/href="#case-later"\s*>Because “Never reached” did not finish/);
+  });
+
+  it('names on each case the issues found in it, numbered and linked as Issues lists them', () => {
+    // Issues lists the high fix (the findings' second, `#issue-2`) first, as issue 1.
+    const taken = section('taken');
+    expect(taken).toMatch(
+      /<ul class="case-issues"[^>]*>\s*<li>\s*<a class="case-issue"\s+href="#issue-2"\s*><span class="ci-n">Issue 1<\/span\s*><span class="ci-t">Show an error for a taken email<\/span>/,
+    );
+    // A case that passed its checks says so too.
+    const signup = section('signup');
+    expect(signup).toMatch(
+      /<a class="case-issue"\s+href="#issue-1"\s*><span class="ci-n">Issue 2<\/span\s*><span class="ci-t">Polish the dashboard greeting<\/span>/,
+    );
+    expect(section('later')).not.toContain('case-issues');
+    // So does each case's row in Tests.
+    const tests = page.slice(page.indexOf('id="tests"'), page.indexOf('id="report-player"'));
+    expect(tests).toMatch(/data-case="taken"[^]*?<span class="t-issues"\s*>Issue 1<\/span\s*>/);
+    expect(tests).toMatch(/data-case="signup"[^]*?<span class="t-issues"\s*>Issue 2<\/span\s*>/);
+    expect(tests.match(/class="t-issues"/g)).toHaveLength(2);
+    // A case that passed its checks but has an issue gets a warning sign after its check, on its
+    // card and its row, kept with it as one item (a phone's Tests row places them as one); a case
+    // that failed does not (its status already says so).
+    const warning =
+      /<span class="st-pair"\s*><span class="st s-passed"[^]*?<\/span\s*><span\s+class="st-warn"\s+role="img"\s+aria-label="Unrelated issue found"\s+title="Unrelated issue found"/;
+    expect(signup).toMatch(warning);
+    expect(taken).not.toContain('st-warn');
+    expect(tests.slice(tests.indexOf('data-case="signup"'))).toMatch(warning);
+    expect(tests.match(/class="st-warn"/g)).toHaveLength(1);
+    expect(section('later')).not.toContain('st-warn');
+  });
+
+  it('names an issue on a case only its evidence shows, and on the step that showed it', () => {
+    const shown = renderHtmlReport(
+      reportBundleOf(job, recorded, {
+        findings: {
+          ...findings,
+          fixes: [
+            {
+              title: 'The form overflows the card',
+              severity: 'medium',
+              caseIds: ['signup'],
+              why: 'A long value stretches it.',
+              evidence: [{ shot: '02-01', target: { label: 'Email' }, mark: 'red' }],
+            },
+          ],
+        },
+        marks: {
+          '02-01': [
+            {
+              mark: 'red',
+              target: 'label "Email"',
+              box: { x: 128, y: 100, width: 256, height: 50 },
+              fixes: [0],
+            },
+          ],
+        },
+      }),
+    );
+    const card = (id: string) => {
+      const from = shown.indexOf(`id="case-${id}"`);
+      return shown.slice(from, shown.indexOf('</article>', from));
+    };
+    // Named by the fix, and shown by its evidence: both cases link it.
+    expect(card('signup')).toMatch(/class="case-issue"\s+href="#issue-1"/);
+    const taken = card('taken');
+    expect(taken).toMatch(/class="case-issue"\s+href="#issue-1"/);
+    // The step whose screenshot is the evidence (step 3) carries it, and no other step does.
+    expect(taken.match(/class="step-issue"/g)).toHaveLength(1);
+    expect(taken).toMatch(
+      /<span class="step-n">3<\/span>[^]*?<a class="step-issue"\s+href="#issue-1"\s*>Issue 1<\/a>[^]*?<\/li>/,
+    );
+    expect(taken.slice(0, taken.indexOf('<span class="step-n">3</span>'))).not.toContain(
+      'step-issue',
+    );
   });
 
   it('says in words, instead of drawing it, when the element a step acted on is off the image', () => {

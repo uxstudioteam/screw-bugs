@@ -3,6 +3,8 @@ import { ReportRenderer, SESSION_NOTE, scrubBundle, scrubUrl } from '../core/ind
 import { allIssuesMarkdown, type CopyEvidence, issueMarkdown } from './agent-copy.js';
 import {
   askedOf,
+  type CaseStatus,
+  type Fix,
   isWebUrl,
   type ReportBundle,
   runFiles,
@@ -19,7 +21,7 @@ import {
   feedbackOf,
   type RenderOptions,
 } from './assets.js';
-import { feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
+import { feedbackLinkStyles, feedbackMarkup, feedbackStyles, metaAttributes } from './feedback.js';
 import {
   favicon,
   generatorMeta,
@@ -120,15 +122,24 @@ import { renderWalkthrough } from './walkthrough.js';
  * the player plays the case in a loop. With "Skip inactive" on (as the walkthrough's, and
  * remembered with it), it jumps over the stretches where nothing happened (`idleStretches`) while
  * it plays; a stretch that runs past the end of the case being looped starts the case again
- * instead. A timecode seeks the player there, playing on only when it was playing.
+ * instead. A timecode in an issue (or in the viewer it opened) brings the player into view, also
+ * when it is already open, and plays from there, "Skip inactive" skipping nothing for the first
+ * 1.5 s (or until playback goes back, as a loop does), so the moment is seen also where the
+ * picture stands still; one in a case's card seeks the
+ * player, playing on only when it was playing.
  * A link to a moment scrolls its card into the list again once the page has laid itself out. Until
  * the video gets to a time the page asked for (at most 2 s), its time picks no case: a video still
  * loading its first frames is at 0:00.
- * On a wide window the run summary card steps aside while at least half of the open player (its
- * video and controls, `.rp-left`) is on screen (`player-seen` on the page, from an
- * IntersectionObserver), and is back whenever less of it is, whichever way the reader scrolls.
- * The summary card's prompt, cut to one line on a narrower window, opens in full when tapped (or
- * with Enter or Space), only while it is cut. "Copy for agent" and "Copy all for agent" copy
+ * On a wide window the run summary card steps aside only while its box overlaps the open player's
+ * (`sum-covered` on the page, compared again on scroll, resize, the player opening or closing and
+ * any change of size of the card, the player or what is above it, once a frame at most), and is
+ * back as soon as they part. The card sticks only within
+ * the title, Issues and Tests, above the player, so in this layout it never steps aside.
+ * On a narrower window the summary card starts folded to its address row: its button (shown only
+ * by the script, and only there) or a click on the row (beside the address's link) opens it, and
+ * folds it again; a click that ends selecting text in the row does neither.
+ * The summary card's prompt is always in full: on a narrower window, whenever the card is open.
+ * "Copy for agent" and "Copy all for agent" copy
  * their issue's Markdown (`agent-copy.ts`), with the report's address (without its query,
  * credentials or fragment) and its files' addresses filled in at their marks; the label says "Copied" for 2 s, said aloud too. Where the browser will not copy, the
  * text is selected in a box under the button, and the hint says the keys to press.
@@ -147,6 +158,7 @@ export const REPORT_SCRIPT = `(()=>{${PLAYER_JS}
 const badImg=i=>{const f=i.closest('figure,.stack');if(!f||f.classList.contains('broken'))return;f.classList.add('broken');f.querySelectorAll('.unloaded').forEach(u=>u.removeAttribute('aria-hidden'))};
 const scan=()=>d.querySelectorAll('figure img,.stack img').forEach(i=>{if(i.complete&&i.naturalWidth===0)badImg(i)});
 d.addEventListener('error',e=>{const t=e.target;if(t instanceof Element&&t.matches('figure img,.stack img'))badImg(t)},true);
+r.classList.add('js');
 addEventListener('load',scan);
 d.addEventListener('DOMContentLoaded',()=>{
   chrome();scan();
@@ -156,7 +168,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   const np=d.getElementById('rp-now'),loopB=d.getElementById('rp-loop'),skipB=d.getElementById('rp-skip'),dlg=d.getElementById('viewer'),openB=d.getElementById('rp-open'),closeB=d.getElementById('rp-close');
   const idle=[...d.querySelectorAll('.idle[data-a]')].map(e=>({s:e.closest('.track').dataset.s,a:Number(e.dataset.a),b:Number(e.dataset.b)}));
   let skip=!!skipB;const sk='screw-bugs-skip';try{skip=skip&&localStorage.getItem(sk)!=='off'}catch(e){}if(skipB)skipB.setAttribute('aria-pressed',String(skip));
-  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lastT=0,P=null,fs=null,said=null,hold=null,holdAt=0;
+  const N=cards.length,dash=String.fromCharCode(8211);let cur=null,loop=false,lastT=0,P=null,fs=null,said=null,hold=null,holdAt=0,asked=null;
   const cap=d.getElementById('rp-cap'),caps=[...((d.getElementById('rp-steps')||{}).content||{children:[]}).children];
   const ov=d.getElementById('rp-video')?pointer('rp',{rows:caps,P:()=>P}):null;
   const timed=c=>!!c&&c.dataset.t0!==undefined;
@@ -181,7 +193,7 @@ d.addEventListener('DOMContentLoaded',()=>{
     if(seek&&P){if(playable(c)){const a=span(c)[0];lastT=a;to(c.dataset.s,a,seek==='play'||P.playing())}else P.none()}
     if(scroll)toCard(c);
   };
-  const to=(s,t,go)=>{hold=t;holdAt=Date.now();P.load(s,t,go)};
+  const to=(s,t,go)=>{asked=null;hold=t;holdAt=Date.now();P.load(s,t,go)};
   const caseAt=(s,t)=>{let f=null;for(const c of shown()){if(timed(c)&&c.dataset.s===s){const x=span(c);if(t>=x[0]&&t<x[1])f=c}}return f};
   const fadeOf=()=>{if(!list)return;const t=list.scrollTop>1,b=list.scrollTop+list.clientHeight<list.scrollHeight-1;fades.forEach(f=>f.classList.toggle('on',f.classList.contains('top')?t:b))};
   const fitList=()=>{if(stage&&left){const h=left.getBoundingClientRect().height,pl=left.querySelector('.player');stage.style.setProperty('--pb-h',Math.round(h)+'px');if(pl){const pr=pl.getBoundingClientRect(),ct=d.getElementById('rp-controls');stage.style.setProperty('--pb-rest',Math.round(h-pr.height)+'px');if(ct&&!ct.hidden)stage.style.setProperty('--pb-ctl',Math.round(ct.getBoundingClientRect().bottom-pr.bottom)+'px')}}fadeOf()};
@@ -202,13 +214,14 @@ d.addEventListener('DOMContentLoaded',()=>{
     tick:t=>{
       let a=null;for(const x of caps){if(x.dataset.s===P.cur()&&Number(x.dataset.t)<=t+0.02)a=x}if(a!==said){said=a;caption(cap,a)}ov.fx(t,ov.geo());
       if(!cur||P.down()!==null||P.v.seeking)return;if(hold!==null){if(Math.abs(t-hold)>0.05&&Date.now()-holdAt<2000)return;hold=null}const s=P.cur();
+      if(asked){if(asked.s!==s||t>=asked.t+1.5||t<asked.last-0.05)asked=null;else if(t>=asked.t-0.05)asked.last=t}
       const lp=loop&&timed(cur)&&cur.dataset.s===s,x=lp?span(cur):null;
       if(lp&&!P.v.paused&&t>=x[1]-0.03&&lastT<x[1]){lastT=x[0];P.v.currentTime=x[0];return}
-      if(skip&&!P.v.paused){const gap=idle.find(g=>g.s===s&&t>=g.a&&t<g.b-0.05);if(gap){let to=gap.b;if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0];lastT=to;P.v.currentTime=to;return}}
+      if(skip&&!asked&&!P.v.paused){const gap=idle.find(g=>g.s===s&&t>=g.a&&t<g.b-0.05);if(gap){let to=gap.b;if(lp&&lastT<x[1]&&to>=x[1]-0.03)to=x[0];lastT=to;P.v.currentTime=to;return}}
       if(!loop){const c=caseAt(s,t);if(c&&c!==cur)setCurrent(c,false,true)}
       lastT=t;
     },
-    seek:t=>{hold=null;lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
+    seek:t=>{hold=asked=null;lastT=t;const c=caseAt(P.cur(),t);if(c&&c!==cur)setCurrent(c,false,true)},
     jump:(s,t)=>{open();const c=caseAt(s,t);if(c){setCurrent(c,false,false);const go=()=>{if(cur===c)toCard(c,true)};go();requestAnimationFrame(go);if(d.readyState!=='complete')addEventListener('load',go,{once:true})}lastT=t;to(s,t,false)},
     ended:()=>{
       if(!cur)return false;
@@ -217,19 +230,20 @@ d.addEventListener('DOMContentLoaded',()=>{
       return false;
     },
   });
+  const toPlay=()=>{const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
   if(stage&&P&&openB){
     stage.classList.add('closed','openable');openB.hidden=false;if(closeB)closeB.hidden=false;
-    const go=()=>{open();P.v.play().catch(()=>{});const pl=d.querySelector('#rp-controls .play');if(pl)pl.focus({preventScroll:true})};
+    const go=()=>{open();P.v.play().catch(()=>{});toPlay()};
     d.addEventListener('keydown',e=>{if(e.key!==' '||isOpen()||e.defaultPrevented||d.querySelector('dialog[open]')||(e.target instanceof Element&&e.target.closest('button,a,input,textarea,select,summary,[role=slider],[role=button]')))return;e.preventDefault();go()},true);
     openB.addEventListener('click',go);const lab=stage.querySelector('.rp-watch');if(lab)lab.addEventListener('click',go);
     if(closeB)closeB.addEventListener('click',close);
     d.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!fs&&isOpen()&&!d.querySelector('dialog[open]')&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){e.preventDefault();close()}});
   }
-  const sp=d.querySelector('.sum-prompt');
-  if(sp){const tx=sp.querySelector('.sum-prompt-text'),flip=()=>{const o=!sp.classList.contains('open');sp.classList.toggle('open',o);sp.setAttribute('aria-expanded',String(o))};
-    const cut=()=>{const c=sp.classList.contains('open')||tx.scrollWidth>tx.clientWidth+1;if(c){sp.setAttribute('role','button');sp.tabIndex=0;sp.setAttribute('aria-expanded',String(sp.classList.contains('open')))}else{sp.removeAttribute('role');sp.removeAttribute('tabindex');sp.removeAttribute('aria-expanded')}};
-    cut();addEventListener('resize',cut);if(d.fonts&&d.fonts.ready)d.fonts.ready.then(cut);
-    sp.addEventListener('click',()=>{if(sp.hasAttribute('role'))flip()});sp.addEventListener('keydown',e=>{if(sp.hasAttribute('role')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();flip()}})}
+  const sum=d.querySelector('.sum'),sumB=sum&&sum.querySelector('.sum-tog');
+  if(sumB){const fold=f=>{sum.classList.toggle('folded',f);sumB.setAttribute('aria-expanded',String(!f))};
+    sum.classList.add('still');fold(true);sumB.hidden=false;requestAnimationFrame(()=>requestAnimationFrame(()=>sum.classList.remove('still')));sumB.addEventListener('click',()=>fold(!sum.classList.contains('folded')));
+    const row=sum.querySelector('.sum-top'),picked=()=>{const sl=getSelection();return !!sl&&!sl.isCollapsed&&sl.rangeCount>0&&sl.getRangeAt(0).intersectsNode(row)};
+    row.addEventListener('click',e=>{if(e.target instanceof Element&&!e.target.closest('a,button')&&!picked()&&getComputedStyle(sumB).display!=='none')fold(!sum.classList.contains('folded'))})}
   const cpSaid=d.getElementById('copy-said'),cpT=new Map();
   const here=()=>{try{const u=new URL(location.href);u.search='';u.hash='';u.username='';u.password='';return u.href}catch(e){return ''}},MO=String.fromCharCode(57344),MC=String.fromCharCode(57345);
   const filled=t=>{const base=here(),ps=t.split(MO);let o=ps[0];for(const x of ps.slice(1)){const i=x.indexOf(MC);if(i<0){o+=x;continue}const k=x.slice(0,i);let u='';if(k==='report')u=base;else if(k.slice(0,4)==='url:'){u=k.slice(4);try{u=new URL(u,base).href}catch(e){}}o+=u+x.slice(i+1)}return o};
@@ -238,7 +252,10 @@ d.addEventListener('DOMContentLoaded',()=>{
     const by=()=>{const box=b.parentElement;let ta=box.querySelector('.copy-fallback');if(!ta){ta=d.createElement('textarea');ta.className='copy-fallback';ta.readOnly=true;ta.setAttribute('aria-label','Text to copy for your coding agent');box.appendChild(ta)}ta.value=text;ta.focus();ta.select();let ok=false;try{ok=d.execCommand('copy')}catch(e){}if(ok){ta.remove();b.focus();copied(b,true)}else{const k='Press Ctrl+C (or '+String.fromCharCode(8984)+'C) to copy';const h=box.querySelector('.copy-hint');if(h)h.textContent=k;if(cpSaid)cpSaid.textContent=k}};
     if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(()=>copied(b,true),by);else by()};
   d.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',()=>copyFor(b)));
-  if(left&&window.IntersectionObserver)new IntersectionObserver(es=>{for(const e of es)rp.classList.toggle('player-seen',e.intersectionRatio>=0.5)},{threshold:[0,0.5,1]}).observe(left);
+  const sumW=d.querySelector('.rp-top > .sum');
+  if(stage&&sumW){let raf=0;const cover=()=>{raf=0;const a=sumW.getBoundingClientRect(),b=stage.getBoundingClientRect();rp.classList.toggle('sum-covered',a.width>0&&a.height>0&&b.width>0&&b.height>0&&a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)};
+    const soon=()=>{if(!raf)raf=requestAnimationFrame(cover)};addEventListener('scroll',soon,{passive:true});addEventListener('resize',soon);
+    if(window.ResizeObserver){const ro=new ResizeObserver(soon);for(const x of [stage,sumW,sumW.parentElement,sumW.closest('.rp-col')])if(x)ro.observe(x)}if(window.MutationObserver)new MutationObserver(soon).observe(stage,{attributes:true,attributeFilter:['class']});cover()}
   if(loopB)loopB.addEventListener('click',()=>{loop=!loop;loopB.setAttribute('aria-pressed',String(loop));paintNow()});
   if(skipB)skipB.addEventListener('click',()=>{skip=!skip;skipB.setAttribute('aria-pressed',String(skip));try{localStorage.setItem(sk,skip?'on':'off')}catch(e){}});
   let vCase=null,vIdx=0,opener=null;
@@ -265,7 +282,7 @@ d.addEventListener('DOMContentLoaded',()=>{
   d.addEventListener('click',e=>{
     const t=e.target;if(!(t instanceof Element))return;
     const tc=t.closest('a.tc[data-t]');
-    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null);if(dlg&&dlg.open)dlg.close();open();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,P.playing());return}
+    if(tc){if(!P||!P.has(tc.dataset.s))return;e.preventDefault();const s=tc.dataset.s,at=Number(tc.dataset.t),o=dlg&&dlg.open?vCase:null,c=caseAt(s,at)||tc.closest('.case')||(o&&o.matches('.case')?o:null),out=!!(o||tc).closest('.issue'),was=isOpen();if(out)opener=null;if(dlg&&dlg.open)dlg.close();open();if(out&&was)reveal();if(c&&!c.hidden)setCurrent(c,false,true);lastT=at;to(s,at,out||P.playing());if(out){asked={s,t:at,last:0};toPlay()}return}
     const go=t.closest('a[href^="#case-"]');
     if(go){const c=d.getElementById(go.getAttribute('href').slice(1));if(!c||!c.matches('.case[data-i]'))return;e.preventDefault();open();setCurrent(c,go.matches('.t-row')&&playable(c)?'play':true,false);toCard(c,true);return}
     const shot=t.closest('[data-shot]');
@@ -350,22 +367,42 @@ const reportStyles = /* css */ `
 .sum-url-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline; text-underline-offset: 2px; }
 .sum-url:hover .sum-url-text { color: var(--text); }
 .sum-hr + .sum-chips { margin-top: 20px; }
+/* The address row, with the button that folds the card on a narrower window (the script shows it). */
+.sum-top { display: flex; align-items: center; gap: 12px; }
+.sum-top > .sum-url { flex: 0 1 auto; min-width: 0; }
 @media (min-width: 1236px) {
+  .sum-tog { display: none; }
   .rp-top { display: grid; grid-template-columns: 260px 549px; grid-template-rows: auto 1fr; column-gap: 51px; width: 860px; margin-left: -311px; align-items: start; }
   .rp-top > .rp-head, .rp-top > .rp-rest { grid-column: 2; }
   /* It sticks under the top bar while the title, Issues and Tests scroll by (no further: its grid
-     area ends with them), no taller than the view, and fades away while the report's player is
-     open and on screen (\`.openable\`: the page's script gives it to a stage with a player to
-     open, so without script, or on a run with no video, it stays; \`.player-seen\`: the script's,
-     while at least half of the player is in view), and back as soon as less of it is. */
+     area ends with them), no taller than the view, and fades away only while it overlaps the
+     report's open player (\`.openable\`: the page's script gives it to a stage with a player to
+     open, so without script, or on a run with no video, it stays; \`.sum-covered\`: the script's,
+     while the card's box and the player's overlap), and back as soon as they part. Its grid area
+     keeps it above the player, so this is only a guard for a layout where they could meet. */
   .rp-top > .sum { position: sticky; top: calc(var(--bar) + 24px); grid-column: 1; grid-row: 1 / 3; max-height: calc(100dvh - var(--bar) - 48px); margin: 0; overflow-y: auto; transition: opacity .25s var(--ease-out), visibility .25s; }
-  .rp.player-seen:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
+  .rp.sum-covered:has(.rp-stage.openable:not(.closed)) .rp-top > .sum { opacity: 0; visibility: hidden; }
 }
-/* Narrower, the card is in the column, under the title, its prompt on one line until tapped. */
+/* Narrower, the card is in the column, under the title, folded to its address row until its
+   button (or the row) opens it (\`folded\`: the script's, so without script it is open), its prompt
+   then in full. */
 @media (max-width: 1235px) {
-  .sum-prompt-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sum-prompt.open .sum-prompt-text { white-space: pre-wrap; overflow: visible; }
-  .sum-prompt[role="button"] { cursor: pointer; }
+  .sum-tog:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin: -6px -6px -6px auto; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--muted); cursor: pointer; }
+  .sum-tog .icon { transition: transform .25s var(--ease-out); }
+  .sum-tog[aria-expanded="true"] .icon { transform: rotate(180deg); }
+  .sum-top:has(> .sum-tog:not([hidden])) { cursor: pointer; }
+  /* Folding and opening is one motion: the card's height (its rows, 0fr to 1fr, so no measuring),
+     its contents fading with it and the chevron turning, together, with one curve. Folded, the
+     contents are hidden once the card has closed, so nothing in them can be reached. The page's
+     first fold is instant (\`still\`), and reduced motion turns every transition off. */
+  .sum-more { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s; }
+  .sum-in { min-width: 0; min-height: 0; overflow-x: visible; overflow-y: clip; }
+  .sum.folded .sum-more { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .25s var(--ease-out), opacity .2s var(--ease-out), visibility 0s .25s; }
+  .sum.still .sum-more, .sum.still .sum-tog .icon { transition: none; }
+}
+/* Only a real pointer hovers: a tap leaves no hover background behind. */
+@media (max-width: 1235px) and (hover: hover) and (pointer: fine) {
+  .sum-tog:hover { background: var(--subtle); color: var(--text); }
 }
 
 /* Copying an issue for the reader's coding agent: "Copy all for agent" by the Issues heading, and
@@ -481,10 +518,31 @@ const reportStyles = /* css */ `
 .issue-title { margin: 0; max-width: 381px; font: 700 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--text); overflow-wrap: anywhere; }
 .issue-why { margin: 12px 0 0; max-width: 381px; font: 400 16px/22px var(--sans); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
 .issue-reason { margin: 12px 0 0; font: 400 16px/22px var(--sans); color: var(--fail-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An issue the run does not show says so, where its screenshots would be. */
+.issue-outside { margin: 20px 0 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; font: var(--t-body); letter-spacing: -0.3px; color: var(--body-muted); overflow-wrap: anywhere; }
+.issue-outside strong { font-weight: 600; color: var(--text); }
+/* Where an issue is in the video, when no screenshot of it says when. */
+.issue-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 20px 0 0; font: var(--t-small); color: var(--muted); }
+.issue-watch .iw-k { font: var(--t-small-strong); color: var(--ink); }
+.issue-watch .tc { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 14px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--divider); }
+.issue-watch a.tc::before { content: ""; width: 0; height: 0; margin-right: 7px; border: solid transparent; border-width: 4px 0 4px 7px; border-left-color: currentColor; }
+.issue-watch a.tc:hover { background: var(--accent); }
+.issue-watch .iw-case { min-width: 0; font-style: italic; font-synthesis: style; overflow-wrap: anywhere; }
 .issue-by { margin: 4px 0 0; font: var(--t-small); color: var(--muted); }
+/* What the run said, word for word, folded under a short reason a person reads first. */
+.more-info { margin: 6px 0 0; }
+.case .more-info { margin-left: 35px; max-width: 330px; }
+.skip .more-info { margin-left: 28px; }
+.more-info summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--muted); font: 400 12px/16px var(--sans); width: fit-content; border-radius: 4px; }
+.more-info summary::-webkit-details-marker { display: none; }
+.more-info summary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.more-info .chev { margin-left: -2px; transition: transform .2s ease; }
+.more-info[open] .chev { transform: rotate(90deg); }
+.more-text { margin: 6px 0 0; color: var(--muted); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An issue's evidence, under a divider: two columns, compared side by side (one alone takes the
    card's width, below). The screenshot that shows the bug sits on a red tile that reaches past it. */
-.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 25px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
+/* The column gap leaves 12 px between two red-tinted figures, which reach 12 px past their cells. */
+.ev-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 36px; margin: 24px 0 0; padding-top: 24px; border-top: 1px solid var(--divider); align-items: start; }
 .ev { margin: 0; container-type: inline-size; }
 .ev .frame { width: 100%; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); background: var(--bg); }
 .ev.ev-red, .ev-grid .thumb.role-actual { margin: -12px; padding: 12px; border-radius: 11px; background: var(--fail-subtle); }
@@ -559,6 +617,22 @@ const reportStyles = /* css */ `
 .agent-verdict .k { font: var(--t-small-strong); margin-right: 6px; }
 .agent-verdict .checked { display: block; margin-top: 2px; color: var(--muted); font: var(--t-small); }
 .reason { margin: 8px 0 0 35px; max-width: 330px; color: var(--st); font: 400 12px/16px var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The issues found in a case (also one that passed its checks), each a link to it in Issues: its
+   number as a red pill, then its title; the same pill on the steps that showed it and the row in
+   Tests. */
+.case-issues { list-style: none; display: grid; gap: 6px; margin: 10px 0 0 35px; padding: 0; max-width: 330px; }
+.case-issue { display: flex; align-items: baseline; gap: 8px; color: var(--fail-text); font: 400 12px/16px var(--sans); text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
+.case-issue:hover .ci-t { text-decoration: underline; text-underline-offset: 3px; }
+.case-issue:focus-visible, .step-issue:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus); }
+.ci-n, .step-issue, .t-issues { flex: none; padding: 0 7px; border-radius: 999px; background: var(--fail-subtle); color: var(--fail-text); font: var(--t-small-strong); white-space: nowrap; }
+.ci-t { min-width: 0; }
+/* A passed case with an issue: a warning sign after its check. */
+.st-pair { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.st-warn { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; color: var(--warn); cursor: help; }
+.st-warn svg { width: 18px; height: 18px; }
+.step-issues { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: baseline; }
+.step-issue { text-decoration: none; }
+.step-issue:hover { text-decoration: underline; text-underline-offset: 3px; }
 .thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0 35px; }
 .thumb { margin: 0; width: 92px; }
 .thumb.large { width: auto; }
@@ -715,13 +789,13 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .issue-list { gap: 12px; }
   .issue { padding: 16px; border-radius: 12px; }
   .issue-why { margin-top: 8px; }
-  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px; }
+  .ev-grid { margin-top: 16px; padding-top: 16px; gap: 16px 28px; }
   .ev.ev-red, .ev-grid .thumb.role-actual { margin: -8px; padding: 8px; border-radius: 10px; }
   /* A Tests row: the icon, the title wrapping beside it, its times under the title. */
   .t-list { border-radius: 12px; }
-  .t-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
+  .t-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 6px 10px; min-height: 0; padding: 14px; }
   .t-title { white-space: normal; overflow: visible; }
-  .t-row .time { grid-column: 2; justify-self: start; }
+  .t-row .time, .t-row .t-issues { grid-column: 2; justify-self: start; }
   .rp-open span { width: 52px; height: 52px; }
   .rp-open svg { width: 22px; height: 22px; margin-left: 3px; }
   .rp-sticky .window { box-shadow: none; }
@@ -735,8 +809,8 @@ a.tc:hover { background: var(--accent); color: var(--on-accent); }
   .case-head .st { width: 20px; height: 20px; margin-top: 0; }
   .case-head h3 { letter-spacing: -0.3px; }
   .case-head .st-label { margin-left: 8px; }
-  .case-body > .time, .reason, .agent-verdict, .thumbs { margin-left: 28px; }
-  .case-more { margin-left: 28px; }
+  .case-body > .time, .reason, .agent-verdict, .thumbs, .case-issues { margin-left: 28px; }
+  .case-more, .case .more-info { margin-left: 28px; }
   .case-body > .time { height: 24px; }
   .reason { font: 400 12px/16px var(--sans); }
   .after { padding-inline: 0; }
@@ -825,9 +899,11 @@ const uploadFiles = (step: CaseView['steps'][number]) => {
 const stepRow = (
   view: CaseView,
   step: CaseView['steps'][number],
+  issues: ReadonlyArray<CaseIssue>,
   sessions: ReadonlyMap<number, string>,
   meta: boolean,
 ) => {
+  const seen = issues.filter((issue) => issue.steps.has(step.index));
   const wait = waitNote(step.step, step.state === 'done' || step.state === 'decided');
   const decided = step.state === 'decided';
   const fb = metaAttributes(meta, { step: step.index });
@@ -841,7 +917,13 @@ const stepRow = (
         step.implicit
           ? html` <span class="note">(added: every case starts at the job URL)</span>`
           : ''
-      }${wait !== undefined ? html` <span class="note">(${wait})</span>` : ''}${uploadFiles(step)}</span
+      }${wait !== undefined ? html` <span class="note">(${wait})</span>` : ''}${uploadFiles(step)}${
+        seen.length > 0
+          ? html`<span class="step-issues"
+              >${seen.map((issue) => issueLink(issue, 'step-issue', meta, `Issue ${issue.n}`))}</span
+            >`
+          : ''
+      }</span
     >
     <span class="step-time"
       >${step.timing ? timecode(sessions, view.entry.session ?? 1, step.timing.startMs) : ''}</span
@@ -965,11 +1047,94 @@ const shotTemplate = (
     )}</template
   >`;
 
+/**
+ * Why a case did not pass, as a person reads it first: the plain reason (`CaseView.plainReason`,
+ * or `lead`, the agent's own words), in `className`; then what the run said word for word, folded
+ * under "More info", when that says more. Just the run's reason when there is nothing plainer.
+ */
+const reasonLead = (view: CaseView, className: string, lead?: string) => {
+  const said = view.entry.reason;
+  const plain = lead ?? view.plainReason;
+  const first = plain ?? said;
+  return first === undefined ? '' : html`<p class="${className}">${first}</p>`;
+};
+
+const reasonMore = (view: CaseView, lead?: string) => {
+  const said = view.entry.reason;
+  const plain = lead ?? view.plainReason;
+  return plain === undefined || said === undefined || said === plain
+    ? ''
+    : html`<details class="more-info">
+        <summary>${icon('chevron-right', { size: 14, className: 'chev' })}More info</summary>
+        <p class="more-text">${said}</p>
+      </details>`;
+};
+
+/** A link to an issue in Issues, as a case's card, step or row names it. */
+const issueLink = (issue: CaseIssue, className: string, meta: boolean, text: string | Markup) => {
+  const attrs = html`class="${className}"
+  href="${`#${issue.anchor}`}"${metaAttributes(meta, {
+    issue: issue.anchor,
+  })}`;
+  return html`<a ${attrs}>${text}</a>`;
+};
+
+/**
+ * The issues found in a case, under how it ended: each its number and title, linking to it in
+ * Issues, so a case that passed its checks still shows what the agent found in it.
+ */
+const caseIssueList = (issues: ReadonlyArray<CaseIssue>, meta: boolean) =>
+  issues.length === 0
+    ? ''
+    : html`<ul class="case-issues" aria-label="Issues found in this test">
+        ${issues.map(
+          (issue) =>
+            html`<li>
+              ${issueLink(
+                issue,
+                'case-issue',
+                meta,
+                html`<span class="ci-n">Issue ${String(issue.n)}</span
+                  ><span class="ci-t">${issue.title}</span>`,
+              )}
+            </li>`,
+        )}
+      </ul>`;
+
+/**
+ * A case's status icon, as on its card and its row in Tests. A case that passed its checks but in
+ * which the agent found an issue (outside what the case checks) gets a warning sign after its
+ * check, saying so as its tooltip and its label, the two kept together as one item so a layout
+ * that places the icon places both. A case that did not pass gets none: its status already says
+ * something went wrong.
+ */
+const caseStatusIcon = (status: CaseStatus, issues: ReadonlyArray<CaseIssue>) =>
+  status !== 'passed' || issues.length === 0
+    ? statusIcon(status)
+    : html`<span class="st-pair"
+        >${statusIcon(status)}<span
+          class="st-warn"
+          role="img"
+          aria-label="Unrelated issue found"
+          title="Unrelated issue found"
+          >${icon('triangle-alert', { size: 18, strokeWidth: 2.25 })}</span
+        ></span
+      >`;
+
+/** How many issues were found in a case, on its row in Tests (nothing when none). */
+const issueCount = ([first, ...rest]: ReadonlyArray<CaseIssue>) =>
+  first === undefined
+    ? ''
+    : html`<span class="t-issues"
+        >${rest.length === 0 ? `Issue ${first.n}` : `${rest.length + 1} issues`}</span
+      >`;
+
 /** One case: what it is, how it ended, its screenshots, and (folded) its steps and write-up. */
 const caseCard = (
   view: CaseView,
   position: number,
   span: CaseSpan | undefined,
+  issues: ReadonlyArray<CaseIssue>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
 ) => {
@@ -996,7 +1161,7 @@ const caseCard = (
   >
     <div class="case-body">
       <div class="case-head">
-        ${statusIcon(entry.status)}
+        ${caseStatusIcon(entry.status, issues)}
         <h3>
           <button type="button" class="case-go">${entry.title}</button
           ><span class="${entry.status === 'passed' ? 'sr' : 'st-label'}"
@@ -1020,7 +1185,10 @@ const caseCard = (
               </p>`
             : ''
       }
-      ${entry.reason && view.agentPassed === undefined ? html`<p class="reason">${entry.reason}</p>` : ''}
+      ${
+        view.agentPassed === undefined ? html`${reasonLead(view, 'reason')}${reasonMore(view)}` : ''
+      }
+      ${caseIssueList(issues, assets.meta)}
     </div>
     ${shotStack(view, shots, assets)}
     <details class="case-more">
@@ -1042,7 +1210,7 @@ const caseCard = (
       ${
         view.steps.length > 0
           ? html`<ol class="steps">
-              ${view.steps.map((step) => stepRow(view, step, sessions, assets.meta))}
+              ${view.steps.map((step) => stepRow(view, step, issues, sessions, assets.meta))}
             </ol>`
           : ''
       }
@@ -1084,11 +1252,166 @@ const shotHomes = (views: ReadonlyArray<CaseView>): ReadonlyMap<string, ShotHome
     ),
   );
 
+/**
+ * The agent's fixes as Issues lists them: most severe first, numbered from 1 in that order, each
+ * with its evidence (the screenshots it gave that carry its marks, in its order).
+ */
+interface FixIssue {
+  readonly fix: Fix;
+  /** Its place in the findings: marks' `fixes` and its anchor (`issue-<i + 1>`) count by it. */
+  readonly i: number;
+  readonly n: number;
+  readonly evidence: ReadonlyArray<ShotHome>;
+}
+
+const fixIssues = (
+  bundle: ReportBundle,
+  homes: ReadonlyMap<string, ShotHome>,
+): ReadonlyArray<FixIssue> =>
+  (bundle.findings?.fixes ?? [])
+    .map((fix, i) => ({ fix, i }))
+    .toSorted((a, b) => severityRank(a.fix.severity) - severityRank(b.fix.severity))
+    .map(({ fix, i }, k) => ({
+      fix,
+      i,
+      n: k + 1,
+      evidence: [...new Set((fix.evidence ?? []).map((e) => e.shot))].flatMap((id) => {
+        const home = homes.get(id);
+        return home !== undefined && home.shot.shot.marks.some((m) => m.fixes?.includes(i))
+          ? [home]
+          : [];
+      }),
+    }));
+
+/** An issue as a case's card names it, linked to it in Issues. */
+interface CaseIssue {
+  readonly n: number;
+  readonly anchor: string;
+  readonly title: string;
+  /** The case's steps whose screenshots are the issue's evidence. */
+  readonly steps: ReadonlySet<number>;
+}
+
+/**
+ * For each case, the issues that concern it, in Issues' order: every fix that names the case, or
+ * whose evidence is on one of its screenshots, so a case that passed its checks still says what
+ * was found in it.
+ */
+const issuesByCase = (
+  issues: ReadonlyArray<FixIssue>,
+): ReadonlyMap<string, ReadonlyArray<CaseIssue>> => {
+  const pairs = issues.flatMap(({ fix, i, n, evidence }) =>
+    [...new Set([...fix.caseIds, ...evidence.map((h) => h.view.entry.id)])].map(
+      (id) =>
+        [
+          id,
+          {
+            n,
+            anchor: `issue-${i + 1}`,
+            title: fix.title,
+            steps: new Set(
+              evidence.flatMap((h) => {
+                const step = h.shot.shot.shot?.step;
+                return h.view.entry.id === id && step !== undefined ? [step] : [];
+              }),
+            ),
+          },
+        ] as const,
+    ),
+  );
+  return new Map(
+    [...new Set(pairs.map(([id]) => id))].map((id) => [
+      id,
+      pairs.flatMap(([at, issue]) => (at === id ? [issue] : [])),
+    ]),
+  );
+};
+
 /** When a screenshot was taken, as a timecode that plays the video from there; none without a time. */
 const shotTime = (home: ShotHome, sessions: ReadonlyMap<number, string>) => {
   const at = home.shot.shot.shot?.atMs;
   return at === undefined ? undefined : timecode(sessions, home.view.entry.session ?? 1, at);
 };
+
+/** Where an issue is in the video, for one whose screenshots do not say when they were taken. */
+interface IssueMoment {
+  /** What the moment is to the issue: only `Shown in the video` says it can be seen there. */
+  readonly label: string;
+  readonly session: number;
+  readonly atMs: number;
+  readonly caseTitle: string;
+}
+
+/**
+ * The moment a test's part of the video is worth watching from: the step that decided it, for one
+ * that did not pass, else its start; none for a test without times.
+ */
+const caseMoment = (
+  label: string,
+  view: CaseView,
+  watchable: Watchable,
+): IssueMoment | undefined => {
+  const { entry } = view;
+  const session = entry.session ?? 1;
+  const decided = entry.steps?.find((s) => s.index === entry.step)?.startMs;
+  const atMs = (view.checkStatus === 'passed' ? undefined : decided) ?? entry.startMs;
+  return atMs === undefined || !watchable(session, atMs)
+    ? undefined
+    : { label, session, atMs, caseTitle: entry.title };
+};
+
+/** Whether a session's video was saved and reaches that time: else there is nothing to watch. */
+type Watchable = (session: number, atMs: number) => boolean;
+
+const watchableIn =
+  (bundle: ReportBundle, sessions: ReadonlyMap<number, string>): Watchable =>
+  (session, atMs) => {
+    const end = bundle.ledger.sessions?.find((s) => s.number === session)?.videoDurationMs;
+    return sessions.has(session) && (end === undefined || atMs <= end);
+  };
+
+/**
+ * Where a fix is in the video, always a moment that can be watched: the one it names; else, unless
+ * a screenshot of its evidence already links to one, the first of its tests that did not pass
+ * (else the first), called no more than that.
+ */
+const fixMoment = (
+  { fix, evidence }: FixIssue,
+  byId: ReadonlyMap<string, CaseView>,
+  watchable: Watchable,
+): IssueMoment | undefined => {
+  const video = fix.video;
+  const at = video === undefined ? undefined : byId.get(video.caseId);
+  if (video !== undefined && at !== undefined && watchable(at.entry.session ?? 1, video.ms))
+    return {
+      label: 'Shown in the video',
+      session: at.entry.session ?? 1,
+      atMs: video.ms,
+      caseTitle: at.entry.title,
+    };
+  const linked = evidence.some((h) => {
+    const atMs = h.shot.shot.shot?.atMs;
+    return atMs !== undefined && watchable(h.view.entry.session ?? 1, atMs);
+  });
+  if (linked) return undefined;
+  const label = fix.notShown === undefined ? 'Its test in the video' : 'Related test';
+  const moments = fix.caseIds.flatMap((id) => {
+    const view = byId.get(id);
+    const moment = view === undefined ? undefined : caseMoment(label, view, watchable);
+    return view === undefined || moment === undefined ? [] : [{ view, moment }];
+  });
+  return (moments.find((m) => m.view.checkStatus !== 'passed') ?? moments[0])?.moment;
+};
+
+/** An issue's line on where it is in the video, its time a link that plays it from there. */
+const momentRow = (moment: IssueMoment | undefined, sessions: ReadonlyMap<number, string>) =>
+  moment === undefined
+    ? ''
+    : html`<p class="issue-watch">
+        <span class="iw-k">${moment.label}</span>
+        ${timecode(sessions, moment.session, moment.atMs, moment.caseTitle)}
+        <span class="iw-case">${moment.caseTitle}</span>
+      </p>`;
 
 /** The viewer's shots of an issue, in the order its figures show them. */
 const homeTemplate = (
@@ -1158,15 +1481,18 @@ const copyEvidence = (
  * One issue per fix in the agent's write-up (most severe first, numbered in that order), then one
  * per failed case no fix names. A fix shows its evidence side by side: the screenshots the agent marked for it, from any
  * case, in the order it gave them, each zoomed in on those marks with every other mark on it
- * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases. A
- * failed case shows its reason and its Expected and Actual. Each issue ends with "Copy for agent",
+ * drawn too; without evidence, the Actual and Expected (or marked) screenshots of its cases, but
+ * none when the write-up says only the video shows it (`video`) or the run does not (`notShown`,
+ * whose words it shows). A
+ * failed case shows its reason and its Expected and Actual. Each issue links to the video: by the
+ * time of each screenshot of its evidence, else by a line of its own (`fixMoment`). Each ends with "Copy for agent",
  * and the heading has "Copy all for agent" (see `agent-copy.ts`); their steps come from the
  * scrubbed bundle.
  */
 const issuesBlock = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView>,
-  spans: ReadonlyMap<string, CaseSpan>,
+  issues: ReadonlyArray<FixIssue>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
 ) => {
@@ -1180,21 +1506,14 @@ const issuesBlock = (
       return view === undefined ? [] : [view];
     });
   const where = scrubUrl(bundle.spec.url);
-  const homes = shotHomes(views);
   const named = new Set(fixes.flatMap((f) => f.caseIds));
-  const order = fixes
-    .map((fix, i) => ({ fix, i }))
-    .toSorted((a, b) => severityRank(a.fix.severity) - severityRank(b.fix.severity));
-  const fixCards = order.map(({ fix, i }) => {
-    const given = [...new Set((fix.evidence ?? []).map((e) => e.shot))];
-    const evidence = given.flatMap((id) => {
-      const home = homes.get(id);
-      return home !== undefined && home.shot.shot.marks.some((m) => m.fixes?.includes(i))
-        ? [home]
-        : [];
-    });
+  const watchable = watchableIn(bundle, sessions);
+  const fixCards = issues.map((issue) => {
+    const { fix, i, evidence } = issue;
+    // One the run does not show, or only the video does, gets none of its tests' screenshots: they
+    // would claim they show it.
     const fallback =
-      evidence.length > 0
+      evidence.length > 0 || fix.notShown !== undefined || fix.video !== undefined
         ? []
         : fix.caseIds
             .flatMap((id) => {
@@ -1220,15 +1539,27 @@ const issuesBlock = (
               assets,
             }),
           )
-        : fallback.map((h, n) => cardShot(h.view, h.shot, n, true, assets));
+        : fallback.map((h, n) =>
+            cardShot(
+              h.view,
+              h.shot,
+              n,
+              true,
+              assets,
+              fallback.some((f) => f.shot.role === 'expected'),
+            ),
+          );
+    const moment = fixMoment(issue, byId, watchable);
     const fixMeta = metaAttributes(assets.meta, { issue: `issue-${i + 1}` });
     const fixAttrs = html`class="issue" id="${`issue-${i + 1}`}"${fixMeta}`;
     const markdown = issueMarkdown({
       title: fix.title,
       why: fix.why,
+      notShown: fix.notShown,
       where,
       cases: safeCases(fix.caseIds),
       evidence: copyEvidence(shown, assets, noteOf),
+      video: moment,
     });
     return {
       markdown,
@@ -1239,11 +1570,19 @@ const issuesBlock = (
           </h3>
           <p class="issue-why">${fix.why}</p>
           ${
+            fix.notShown !== undefined
+              ? html`<p class="issue-outside">
+                  <strong>Not shown in this run.</strong> ${fix.notShown}
+                </p>`
+              : ''
+          }
+          ${
             figures.length > 0
               ? html`<div class="${`ev-grid${figures.length > 1 ? ' two' : ''}`}">${figures}</div>`
               : ''
           }
-          ${homeTemplate(shown, sessions, assets)} ${copyFooter(n, `copy-fix-${i + 1}`, markdown)}
+          ${momentRow(moment, sessions)} ${homeTemplate(shown, sessions, assets)}
+          ${copyFooter(n, `copy-fix-${i + 1}`, markdown)}
         </article>`,
     };
   });
@@ -1252,7 +1591,11 @@ const issuesBlock = (
     .map((view) => {
       const shots = caseShots(view);
       const { large } = cardShots(shots);
-      const reason = view.agentFailed ?? view.entry.reason;
+      const moment = caseMoment(
+        view.checkStatus === 'failed' ? 'Failed in the video' : 'Its test in the video',
+        view,
+        watchable,
+      );
       const issueId = `issue-${view.entry.id}`;
       const caseMeta = metaAttributes(assets.meta, { issue: issueId, case: view.entry.id });
       const caseAttrs = html`class="issue" id="${issueId}"${caseMeta}`;
@@ -1265,37 +1608,49 @@ const issuesBlock = (
           large.map((shot) => ({ view, shot })),
           assets,
         ),
+        video: moment,
       });
       return {
         markdown,
         card: (n: number) =>
           html`<article ${caseAttrs}>
             <h3 class="issue-title">${n}. ${view.entry.title}</h3>
-            ${reason ? html`<p class="issue-reason">${reason}</p>` : ''}
+            ${reasonLead(view, 'issue-reason', view.agentFailed)}
             ${
               view.agentFailed !== undefined
                 ? html`<p class="issue-by">Agent's verdict · ${checksNote(view.checkStatus)}</p>`
                 : ''
             }
+            ${reasonMore(view, view.agentFailed)}
             ${
               large.length > 0
                 ? html`<div class="${`ev-grid${large.length > 1 ? ' two' : ''}`}">
-                    ${large.map((s) => cardShot(view, s, shots.indexOf(s), true, assets))}
+                    ${large.map((s) =>
+                      cardShot(
+                        view,
+                        s,
+                        shots.indexOf(s),
+                        true,
+                        assets,
+                        large.some((l) => l.role === 'expected'),
+                      ),
+                    )}
                   </div>`
                 : ''
             }
+            ${momentRow(moment, sessions)}
             ${shotTemplate(shots, sessions, view.entry.session ?? 1, assets)}
             ${copyFooter(n, `copy-case-${view.entry.id}`, markdown)}
           </article>`,
       };
     });
-  const issues = [...fixCards, ...caseCards];
-  return issues.length === 0
+  const cards = [...fixCards, ...caseCards];
+  return cards.length === 0
     ? ''
     : html`<section class="block" id="issues" aria-labelledby="issues-title">
         <div class="issues-head">
           <h2 id="issues-title" class="v4i">
-            ${statusIcon('failed')}<span>Issues <span class="n">(${issues.length})</span></span>
+            ${statusIcon('failed')}<span>Issues <span class="n">(${cards.length})</span></span>
           </h2>
           <button
             type="button"
@@ -1309,10 +1664,10 @@ const issuesBlock = (
         <template id="copy-all"
           >${allIssuesMarkdown(
             reportHeading(bundle),
-            issues.map((x) => x.markdown),
+            cards.map((x) => x.markdown),
           )}</template
         >
-        <div class="issue-list">${issues.map((x, n) => x.card(n + 1))}</div>
+        <div class="issue-list">${cards.map((x, n) => x.card(n + 1))}</div>
         <p class="sr" id="copy-said" aria-live="polite"></p>
       </section>`;
 };
@@ -1351,7 +1706,7 @@ const uncheckedBlock = (
             >
             ${spanLink(spans.get(view.entry.id), sessions)}
           </p>
-          ${view.entry.reason ? html`<p class="reason">${view.entry.reason}</p>` : ''}
+          ${reasonLead(view, 'reason')}${reasonMore(view)}
           <p class="skip-links">
             ${left.map((n) => html`<span class="k">Left untested</span> ${n.what} · `)}<a
               href="${`#${caseAnchor(view.entry.id)}`}"
@@ -1562,8 +1917,9 @@ const sourceLabel: Record<TriggerSource, string> = {
  * link to where Cloud posted the report (`CloudExtras.reply`: "Read the report on GitHub" or on
  * Slack) or, without one, to where the request came from (the GitHub comment or Slack message). A
  * part with nothing to say is left out, with the divider above it. On a wide window it stands left
- * of the column, beside the title; narrower, under the title, its prompt on one line until tapped
- * (the page's script).
+ * of the column, beside the title, always open; narrower, under the title, folded to its address
+ * row until its button opens it (the page's script, so without script the card is open), and open
+ * it shows the prompt in full.
  */
 const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: CloudExtras) => {
   const asked = askedOf(bundle.spec);
@@ -1571,67 +1927,80 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: C
   const siteRow = html`${icon('globe', { size: 15 })}<span class="sr">Tested: </span
     ><span class="sum-url-text">${shortUrl(site)}</span>`;
   return html`<aside class="sum" aria-label="Run summary">
-    ${
-      isWebUrl(site)
-        ? html`<a
-            class="sum-url"
-            href="${site}"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="${site}"
-            >${siteRow}</a
-          >`
-        : html`<p class="sum-url" title="${site}">${siteRow}</p>`
-    }
-    <hr class="sum-hr" />
-    <p class="sum-chips">
+    <div class="sum-top">
       ${
-        length !== undefined
-          ? html`<span class="pill mono"
-              >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
+        isWebUrl(site)
+          ? html`<a
+              class="sum-url"
+              href="${site}"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="${site}"
+              >${siteRow}</a
             >`
-          : ''
-      }<span class="pill"
-        >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
-          class="sr"
-          >Device: </span
-        >${bundle.device.label}</span
-      >${
-        extras.costUsd === undefined
-          ? ''
-          : html`<span class="pill mono"
-              ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
-            >`
+          : html`<p class="sum-url" title="${site}">${siteRow}</p>`
       }
-    </p>
-    <p class="sum-k">Summary</p>
-    ${verdictBlock(bundle)}
-    ${
-      asked === undefined
-        ? ''
-        : html`<hr class="sum-hr" />
-            <p class="sum-k">Prompt</p>
-            <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
-    }
-    ${
-      extras.reply !== undefined
-        ? html`<hr class="sum-hr" />
-            <a class="sum-src" href="${extras.reply.url}" target="_blank" rel="noopener noreferrer"
-              >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
-                'external-link',
-                { size: 15, className: 'ext' },
-              )}</a
-            >`
-        : asked?.url === undefined || asked.source === undefined
-          ? ''
-          : html`<hr class="sum-hr" />
-              <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
-                >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
-                  'external-link',
-                  { size: 15, className: 'ext' },
-                )}</a
-              >`
-    }
+      <button class="sum-tog" type="button" aria-expanded="true" aria-controls="sum-more" hidden>
+        <span class="sr">Run summary</span>${icon('chevron-down', { size: 18 })}
+      </button>
+    </div>
+    <div class="sum-more" id="sum-more">
+      <div class="sum-in">
+        <hr class="sum-hr" />
+        <p class="sum-chips">
+          ${
+            length !== undefined
+              ? html`<span class="pill mono"
+                  >${clockIcon}<span class="sr">Took </span>${formatClock(length)}</span
+                >`
+              : ''
+          }<span class="pill"
+            >${icon(bundle.device.kind === 'mobile' ? 'smartphone' : 'monitor', { size: 15 })}<span
+              class="sr"
+              >Device: </span
+            >${bundle.device.label}</span
+          >${
+            extras.costUsd === undefined
+              ? ''
+              : html`<span class="pill mono"
+                  ><span class="sr">Cost: </span>${formatCost(extras.costUsd)}</span
+                >`
+          }
+        </p>
+        <p class="sum-k">Summary</p>
+        ${verdictBlock(bundle)}
+        ${
+          asked === undefined
+            ? ''
+            : html`<hr class="sum-hr" />
+                <p class="sum-k">Prompt</p>
+                <div class="sum-prompt"><p class="sum-prompt-text">${asked.prompt}</p></div>`
+        }
+        ${
+          extras.reply !== undefined
+            ? html`<hr class="sum-hr" />
+                <a
+                  class="sum-src"
+                  href="${extras.reply.url}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >${triggerIcon(extras.reply.source)}<span>${replyLabel[extras.reply.source]}</span>${icon(
+                    'external-link',
+                    { size: 15, className: 'ext' },
+                  )}</a
+                >`
+            : asked?.url === undefined || asked.source === undefined
+              ? ''
+              : html`<hr class="sum-hr" />
+                  <a class="sum-src" href="${asked.url}" target="_blank" rel="noopener noreferrer"
+                    >${triggerIcon(asked.source)}<span>${sourceLabel[asked.source]}</span>${icon(
+                      'external-link',
+                      { size: 15, className: 'ext' },
+                    )}</a
+                  >`
+        }
+      </div>
+    </div>
   </aside>`;
 };
 
@@ -1642,6 +2011,7 @@ const summaryCard = (bundle: ReportBundle, length: number | undefined, extras: C
 const testsBlock = (
   views: ReadonlyArray<CaseView>,
   spans: ReadonlyMap<string, CaseSpan>,
+  caseIssues: ReadonlyMap<string, ReadonlyArray<CaseIssue>>,
   { meta }: Assets,
 ) => {
   const caseAttr = (view: CaseView) =>
@@ -1682,11 +2052,12 @@ const testsBlock = (
                     class="t-row s-${view.entry.status}"
                     href="#${caseAnchor(view.entry.id)}"
                     ${caseAttr(view)}
-                    >${statusIcon(view.entry.status)}<span class="t-title"
+                    >${caseStatusIcon(view.entry.status, caseIssues.get(view.entry.id) ?? [])}<span
+                      class="t-title"
                       >${view.entry.title}<span class="sr"
                         >: ${statusLabel[view.entry.status]}</span
                       ></span
-                    >${timeChip(spans.get(view.entry.id))}</a
+                    >${issueCount(caseIssues.get(view.entry.id) ?? [])}${timeChip(spans.get(view.entry.id))}</a
                   >
                 </li>`,
             )}
@@ -1704,6 +2075,7 @@ const stageBlock = (
   bundle: ReportBundle,
   views: ReadonlyArray<CaseView>,
   spans: ReadonlyMap<string, CaseSpan>,
+  caseIssues: ReadonlyMap<string, ReadonlyArray<CaseIssue>>,
   playable: ReadonlyArray<Playable>,
   sessions: ReadonlyMap<number, string>,
   assets: Assets,
@@ -1717,7 +2089,16 @@ const stageBlock = (
     </div>
     <div class="rp-right">
       <div class="rp-list" id="rp-list" role="region" aria-label="Tests" tabindex="0">
-        ${views.map((view, i) => caseCard(view, i + 1, spans.get(view.entry.id), sessions, assets))}
+        ${views.map((view, i) =>
+          caseCard(
+            view,
+            i + 1,
+            spans.get(view.entry.id),
+            caseIssues.get(view.entry.id) ?? [],
+            sessions,
+            assets,
+          ),
+        )}
       </div>
       <div class="rp-fade top" aria-hidden="true"></div>
       <div class="rp-fade bottom" aria-hidden="true"></div>
@@ -1893,9 +2274,15 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
   const assets = assetsOf(options);
   const feedback = feedbackOf(options);
   const extras = cloudExtrasOf(options);
-  const csp = reportCsp(assets.origin, feedback?.origin ?? false, extras.account);
+  const csp = reportCsp(
+    assets.origin,
+    typeof feedback === 'object' ? feedback.origin : false,
+    extras.account,
+  );
   const views = caseViews(bundle);
   const spans = caseSpans(bundle);
+  const issues = fixIssues(bundle, shotHomes(views));
+  const caseIssues = issuesByCase(issues);
   const playable = playableSessions(bundle, assets);
   const sessions = new Map(playable.map((p) => [p.number, p.src]));
   const nextTests = findings?.nextTests ?? [];
@@ -1918,13 +2305,13 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
           ${`${findings?.headline ?? verdictOf(bundle)} · screw-bugs report ${bundle.jobId}`}
         </title>
         <style>
-          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback ? feedbackStyles : '') + (extras.account === undefined ? '' : accountStyles))}
+          ${new Markup(styles + reportStyles + floatStyles + fullscreenStyles + (feedback === 'issues' ? feedbackLinkStyles : feedback ? feedbackStyles : '') + (extras.account === undefined ? '' : accountStyles))}
         </style>
       </head>
       <body>
         ${scriptTag}
         <div class="${`rp fs device-${bundle.device.kind}`}" style="${shapeStyle(bundle)}">
-          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback !== undefined, 'lean', extras.account)}
+          ${topBar(bundle.startedAt, bundle.jobId, walkthrough ? { href: walkthrough, name: 'Walkthrough', icon: 'play' } : undefined, options?.share !== false, feedback === 'issues' ? 'issues' : feedback ? 'form' : undefined, 'lean', extras.account)}
           <main class="rp-main fs-main">
             <div class="rp-col">
               <div class="rp-top">
@@ -1944,11 +2331,11 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
                             <strong>In progress.</strong> This report shows the run so far.
                           </div>`
                   }
-                  ${issuesBlock(bundle, views, spans, sessions, assets)}
-                  ${testsBlock(views, spans, assets)}
+                  ${issuesBlock(bundle, views, issues, sessions, assets)}
+                  ${testsBlock(views, spans, caseIssues, assets)}
                 </div>
               </div>
-              ${stageBlock(bundle, views, spans, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
+              ${stageBlock(bundle, views, spans, caseIssues, playable, sessions, assets, options?.assetBaseUrl !== undefined)}
               <div class="after">
                 ${uncheckedBlock(bundle, views, spans, sessions)}
                 ${
@@ -1971,7 +2358,7 @@ export const renderHtmlReport = (bundle: ReportBundle, options?: RenderOptions):
             </div>
           </main>
           ${walkthrough ? walkthroughFloat(walkthrough, views, assets) : ''} ${viewerDialog}
-          ${[feedback ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : '', accountTag]}
+          ${[typeof feedback === 'object' ? feedbackMarkup(feedback, bundle, 'report', options?.assetBaseUrl !== undefined) : '', accountTag]}
         </div>
       </body>
     </html> `;

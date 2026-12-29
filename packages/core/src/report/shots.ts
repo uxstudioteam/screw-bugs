@@ -147,7 +147,7 @@ export const OPEN_FROM_RUN_FOLDER = 'Open this report from its run folder in a b
 
 /**
  * What a screenshot's frame says when its image cannot load. It lies under the image, so without
- * script it shows only then; the page's script also hides the boxes drawn over the frame.
+ * script it shows through. With script it stays hidden until an error also hides the boxes.
  */
 const unloadedShot = (href: string) =>
   html`<span class="unloaded" aria-hidden="true"
@@ -213,6 +213,13 @@ export const framesOf = (options: {
   const frames = variants.map(({ crop, variant, min }) => {
     const frame =
       crop ?? (size ? { x: 0, y: 0, width: size.width, height: size.height } : undefined);
+    // WebKit can skip a lazy image whose negative offset puts its zero-height box outside the
+    // crop. Give it the whole image's aspect ratio before it loads.
+    const zoom =
+      crop && size
+        ? html`width="${size.width}" height="${size.height}"
+          style="${zoomedStyle(crop, size.width)}"`
+        : '';
     return html`<${tag}
       ${options.opens === 'viewer' ? new Markup('type="button"') : ''}
       class="${`frame${crop ? ' zoom' : ''}${variant}`}"
@@ -222,7 +229,7 @@ export const framesOf = (options: {
         src="${src}"
         alt="${alt(crop !== undefined)}"
         loading="lazy"
-        ${crop && size ? html` style="${zoomedStyle(crop, size.width)}"` : ''}
+        ${zoom}
       />${size && frame ? overlays(options.items.filter(shows(crop)), frame, size, min, elements) : ''}</${tag}
     >`;
   });
@@ -333,7 +340,8 @@ export const shotCaption = (shot: CaseShot): string =>
 /**
  * A screenshot in a case card: a frame zoomed in on its marks (whole when it has none) that opens
  * the screenshot viewer at it (`n`, its place in the case), or the image itself without script.
- * `large` ones (Actual, Expected) carry their label under them.
+ * `large` ones carry their label under them, except Actual with no Expected beside it (`paired`):
+ * every screenshot is of the page as it was, so alone it needs no label.
  */
 export const cardShot = (
   view: CaseView,
@@ -341,6 +349,7 @@ export const cardShot = (
   n: number,
   large: boolean,
   assets: Assets,
+  paired = false,
 ) => {
   const file = safeRelative(shot.shot.path);
   const label = shotCaption(shot);
@@ -362,7 +371,8 @@ export const cardShot = (
   const fb = metaAttributes(assets.meta, { shot: shot.shot.shot?.id });
   const attrs = html`class="${`shot thumb${large ? ' large' : ''} role-${shot.role}`}"${fb}`;
   return html`<figure ${attrs}>
-    ${frames} ${large ? html`<figcaption>${label}</figcaption>` : ''}
+    ${frames}
+    ${large && (shot.role !== 'actual' || paired) ? html`<figcaption>${label}</figcaption>` : ''}
   </figure>`;
 };
 

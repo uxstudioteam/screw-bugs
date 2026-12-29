@@ -452,6 +452,23 @@ describe('the Feedback button', () => {
     expect(cspOf(off.walkthrough)).toBe(walkthroughCsp(undefined, false));
   });
 
+  it("is a link to the project's GitHub issues in a new tab on the local pages, with no form", () => {
+    const local = pages({ feedback: 'issues' });
+    for (const page of [local.report, local.walkthrough]) {
+      expect(page).toMatch(
+        /<a\s+class="fb-open"\s+href="https:\/\/github\.com\/uxstudioteam\/screw-bugs\/issues"\s+target="_blank"\s+rel="noopener noreferrer"\s+aria-label="Feedback on GitHub issues"\s*>/,
+      );
+      expect(page).not.toMatch(/<button\s+type="button"\s+class="fb-open"/);
+      expect(page).not.toContain('class="fb"');
+      expect(page).not.toContain('id="fb-bar"');
+      expect(page).not.toContain('.fb-bar {');
+      expect(page).toContain('.menubar .ends a.fb-open:not(.share-btn) {');
+      expect(cspOf(page)).not.toContain('connect-src');
+    }
+    expect(cspOf(local.report)).toBe(reportCsp(undefined, false));
+    expect(cspOf(local.walkthrough)).toBe(walkthroughCsp(undefined, false));
+  });
+
   it('sends to another Cloud, with its cookies only when asked', () => {
     const dev = pages({ feedback: { origin: 'http://localhost:3000' } });
     expect(dev.report).toContain('data-origin="http://localhost:3000"');
@@ -571,23 +588,19 @@ describe("the local reports' feedback setting", () => {
   const withEnv = (env: Record<string, string>) =>
     localFeedback.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
-  it.effect('sends to screw-bugs Cloud by default, or the Cloud SCREW_BUGS_CLOUD_URL names', () =>
+  it.effect("links the project's GitHub issues, whatever Cloud SCREW_BUGS_CLOUD_URL names", () =>
     Effect.gen(function* () {
-      expect(yield* withEnv({})).toEqual({ origin: 'https://screwbugs.dev' });
-      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://localhost:3000/' })).toEqual({
-        origin: 'http://localhost:3000',
-      });
+      expect(yield* withEnv({})).toBe('issues');
+      expect(yield* withEnv({ SCREW_BUGS_FEEDBACK: '1' })).toBe('issues');
+      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://localhost:3000/' })).toBe('issues');
+      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://cloud.example' })).toBe('issues');
     }),
   );
 
-  it.effect('is off with SCREW_BUGS_FEEDBACK=0, or a Cloud URL screw-bugs does not allow', () =>
+  it.effect('is off with SCREW_BUGS_FEEDBACK=0', () =>
     Effect.gen(function* () {
       for (const value of ['0', 'false', 'no', 'OFF'])
         expect(yield* withEnv({ SCREW_BUGS_FEEDBACK: value })).toBe(false);
-      expect(yield* withEnv({ SCREW_BUGS_FEEDBACK: '1' })).toEqual({
-        origin: 'https://screwbugs.dev',
-      });
-      expect(yield* withEnv({ SCREW_BUGS_CLOUD_URL: 'http://cloud.example' })).toBe(false);
     }),
   );
 });
@@ -611,10 +624,12 @@ describe("Cloud's extras on the report", () => {
   it('starts the card with the tested address, without its scheme and trailing slash, then a divider', () => {
     const card = cardOf(renderHtmlReport(bundle));
     expect(card).toMatch(
-      /^<aside class="sum" aria-label="Run summary">\s*<a\s+class="sum-url"\s+href="https:\/\/a\.dev\/"\s+target="_blank"\s+rel="noopener noreferrer"\s+title="https:\/\/a\.dev\/"/,
+      /^<aside class="sum" aria-label="Run summary">\s*<div class="sum-top">\s*<a\s+class="sum-url"\s+href="https:\/\/a\.dev\/"\s+target="_blank"\s+rel="noopener noreferrer"\s+title="https:\/\/a\.dev\/"/,
     );
     expect(card).toContain('<span class="sum-url-text">a.dev</span>');
-    expect(card).toMatch(/<\/a\s*>\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/);
+    expect(card).toMatch(
+      /<\/a\s*>\s*<button class="sum-tog"[^>]*>[\s\S]*?<\/button>\s*<\/div>\s*<div class="sum-more" id="sum-more">\s*<div class="sum-in">\s*<hr class="sum-hr" \/>\s*<p class="sum-chips">/,
+    );
     const deep = cardOf(
       renderHtmlReport(withSpec({ url: 'http://staging.copyfol.io/app/?q=<b>&x="1"/' })),
     );
@@ -667,7 +682,7 @@ describe("Cloud's extras on the report", () => {
       }),
     );
     expect(github).toMatch(
-      /<a class="sum-src" href="https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1" target="_blank" rel="noopener noreferrer"\s*>/,
+      /<a\s+class="sum-src"\s+href="https:\/\/github\.com\/acme\/app\/pull\/7#issuecomment-1"\s+target="_blank"\s+rel="noopener noreferrer"\s*>/,
     );
     expect(github).toContain('<span>Read the report on GitHub</span>');
     expect(github).not.toContain('acme.slack.com');
