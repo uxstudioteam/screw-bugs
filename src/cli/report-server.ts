@@ -5,6 +5,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ByteSize,
+  Clock,
   Config,
   Context,
   Duration,
@@ -41,10 +42,12 @@ import {
   keepSecure,
   linkOrigin,
   schemeOf,
+  shortNameOf,
   speaksHttps,
   urlHost,
 } from './https.js';
 import { isCi } from './environment.js';
+import { logServer } from './report-log.js';
 import { TAILNET, Tailnet } from './tailnet.js';
 
 /**
@@ -383,6 +386,11 @@ const requestSegments = (url: string): ReadonlyArray<string> | undefined => {
  * a loopback host, on 127.0.0.1 or localhost) by name: a Host check, so a web page cannot reach it
  * through DNS rebinding. `port` may be a function, read per request, so the handler can be made
  * before the server knows its port.
+ *
+ * With `short`, a GET or HEAD of a file we may serve that is addressed to this machine's short name
+ * (`shortNameOf`) is sent on to the same path at `short.origin`, the one links have: people type the
+ * short name, which their tailnet resolves. It answers nothing else there (no file, share or
+ * identity), so the Host check keeps its meaning.
  */
 export const makeReportApp = Effect.fnUntraced(function* (
   root: string,
@@ -392,6 +400,10 @@ export const makeReportApp = Effect.fnUntraced(function* (
   host: string = REPORT_HOST,
   boundAt: () => string | undefined = () => undefined,
   secure: () => boolean = () => false,
+  short?: {
+    readonly name: Effect.Effect<string | undefined>;
+    readonly origin: Effect.Effect<string>;
+  },
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
   const names = isLoopback(host) ? [urlHost(host), REPORT_HOST, 'localhost'] : [urlHost(host)];
@@ -443,11 +455,31 @@ export const makeReportApp = Effect.fnUntraced(function* (
       return servable(relative) ? relative : undefined;
     });
 
+  /** Where a request addressed to this machine's short name goes, or undefined for any other. */
+  const atLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
+    Effect.gen(function* () {
+      if (short === undefined || (request.method !== 'GET' && request.method !== 'HEAD'))
+        return undefined;
+      const segments = requestSegments(request.url);
+      if (!segments) return undefined;
+      const name = yield* short.name;
+      if (name === undefined || request.headers['host'] !== `${name}:${portNow()}`)
+        return undefined;
+      return `${yield* short.origin}/${segments.map(encodeURIComponent).join('/')}`;
+    });
+
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const host = request.headers['host'];
     if (!addressed(host)) {
-      return HttpServerResponse.text('Forbidden', { status: 403 });
+      const location = yield* atLinkOrigin(request);
+      // Temporary and never stored: the origin of links changes with the certificate.
+      return location === undefined
+        ? HttpServerResponse.text('Forbidden', { status: 403 })
+        : HttpServerResponse.empty({
+            status: 307,
+            headers: { location, 'cache-control': 'no-store' },
+          });
     }
     // This server's origin as the browser reached it: what a post's `Origin` must be.
     const base = `${schemeOf(request)}://${host}`;
@@ -575,6 +607,11 @@ export const listen = (
     // The Share button's routes, when this process can share (see `ShareSource`): on loopback
     // with Cloud's callback, elsewhere (a tailnet address) with its pairing code.
     const share = yield* makeShareRoutes(root);
+    const origin = Effect.suspend(() =>
+      linkOrigin(setting, bound, holding.dual.secure(), (address) =>
+        Effect.succeed(address === boundAt),
+      ),
+    );
     const app = yield* makeReportApp(
       root,
       () => bound,
@@ -583,6 +620,7 @@ export const listen = (
       host,
       () => boundAt,
       holding.dual.secure,
+      { name: shortNameOf(setting), origin },
     );
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host });
     // Runs before the server's own close (finalizers run in reverse): when the handler never got
@@ -604,39 +642,47 @@ export const listen = (
       released = true;
       holding.release();
     });
-    return yield* linkOrigin(setting, bound, holding.dual.secure(), (address) =>
-      Effect.succeed(address === boundAt),
-    );
+    return yield* origin;
   }).pipe(Effect.provide(NodeHttpServer.layerHttpServices));
 
 /** How long to wait for whatever holds a port to answer the identity challenge. */
 export const IDENTITY_TIMEOUT = Duration.seconds(2);
 
 /**
- * The report server of this folder (the one that can read `secret`) on `port`, and whether it
- * answers https; none when anything else is there (another program, a server for another folder or
- * user, a wrong or late answer). Asked over http, which it always answers, at `at` (by default the
- * report host). Nothing stops a process from taking the port after this check; links would then
- * reach it until this process takes the port back (see `ReportServer`).
+ * What answers on `port`: the report server of this folder (the one that can read `secret`), with
+ * whether it answers https; `other` for anything else that answers (another program, a server for
+ * another folder or user, a wrong answer); `none` when nothing answers in time. Asked over http,
+ * which our server always answers, at `at` (by default the report host). Nothing stops a process
+ * from taking the port after this check; links would then reach it until this process takes the
+ * port back (see `ReportServer`).
  */
-const serverOf = (port: number, rootId: string, secret: Uint8Array, at?: string) =>
+const holderOf = (port: number, rootId: string, secret: Uint8Array, at?: string) =>
   Effect.gen(function* () {
     const nonce = yield* randomHex(32);
     const host = at ?? (yield* reportHost);
-    const answer = yield* HttpClient.get(
+    const response = yield* HttpClient.get(
       `http://${urlHost(host)}:${port}${IDENTITY_PATH}?nonce=${nonce}`,
-    ).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
-      Effect.scoped,
     );
-    return answer.root === rootId && answer.proof === proofOf(secret, nonce, rootId, port)
-      ? Option.some({ https: answer.https === true })
-      : Option.none();
+    const answer = yield* HttpClientResponse.filterStatusOk(response).pipe(
+      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Identity)),
+      Effect.option,
+    );
+    return Option.isSome(answer) &&
+      answer.value.root === rootId &&
+      answer.value.proof === proofOf(secret, nonce, rootId, port)
+      ? { https: answer.value.https === true }
+      : ('other' as const);
   }).pipe(
+    Effect.scoped,
     Effect.timeout(IDENTITY_TIMEOUT),
     Effect.provide(NodeHttpClient.layerNodeHttp),
-    Effect.catch(() => Effect.succeed(Option.none<{ readonly https: boolean }>())),
+    Effect.catch(() => Effect.succeed('none' as const)),
+  );
+
+/** This folder's report server on `port`, when it is the one that answers (see `holderOf`). */
+const serverOf = (port: number, rootId: string, secret: Uint8Array, at?: string) =>
+  holderOf(port, rootId, secret, at).pipe(
+    Effect.map((holder) => (typeof holder === 'string' ? Option.none() : Option.some(holder))),
   );
 
 /** Whether the report server of this folder answers on `port` (see `serverOf`). */
@@ -805,13 +851,14 @@ export const TAKEOVER_INTERVAL = Duration.seconds(2);
  * when it runs as a systemd user unit, which starts from the user manager's environment, not
  * this process's: each one set here with its value, every other unset there (`UnsetEnvironment`),
  * as `Config` reads an empty one as unset too. `--setenv=NAME=` would give an empty value, not
- * none.
+ * none. A setting the server starts to read belongs here too.
  */
 export const UNIT_ENVIRONMENT = [
   'PATH',
   'HOME',
   'SCREW_BUGS_SERVE',
   'SCREW_BUGS_REPORT_HOST',
+  'SCREW_BUGS_HTTPS',
   'SCREW_BUGS_CLOUD_URL',
   'SCREW_BUGS_FEEDBACK',
   // Whether the report host may be the tailnet (`hostSettingOf`).
@@ -833,8 +880,11 @@ export const UNIT_ENVIRONMENT = [
   'no_proxy',
 ] as const;
 
-/** How long `systemd-run` may take to start the report server's unit before a plain spawn. */
-export const UNIT_START_TIMEOUT = Duration.seconds(2);
+/**
+ * How long systemd may take to start the report server's unit before a plain spawn: well within
+ * `LINK_WAIT`, so the spawned server still has time to answer.
+ */
+export const UNIT_START_TIMEOUT = Duration.seconds(1);
 
 /**
  * Whether the process whose `/proc/self/cgroup` reads `cgroup` runs under the systemd user
@@ -843,14 +893,27 @@ export const UNIT_START_TIMEOUT = Duration.seconds(2);
  */
 export const underUserManager = (cgroup: string) => /\/user@[^/]+\.service\//.test(cgroup);
 
-/** The systemd user unit a runs folder's report server runs as: one per folder. */
-export const reportUnitName = (root: string) =>
-  `screw-bugs-reports-${hex(sha256(new TextEncoder().encode(root))).slice(0, 16)}`;
+/**
+ * The systemd user unit a runs folder's report server on `host` (`reportHost`) runs as: one per
+ * folder and host, as servers on two hosts can both have the folder's port.
+ */
+export const reportUnitName = (root: string, host: string) =>
+  `screw-bugs-reports-${hex(sha256(new TextEncoder().encode(`${root}\n${host}`))).slice(0, 16)}`;
 
-/** Starts a detached report server for a runs folder; the process ID, or 0 for a systemd unit. */
+/**
+ * A report server just launched: the systemd unit that runs it, which outlives this process's
+ * session, or the ID of a process of its own, which may end with it.
+ */
+export type Launched = { readonly unit: string } | { readonly pid: number };
+
+/** How a report server was launched, for the log. */
+const described = (launched: Launched) =>
+  'unit' in launched ? `systemd unit ${launched.unit}` : `process ${launched.pid}`;
+
+/** Starts a detached report server for a runs folder. */
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
-  { readonly launch: (root: string) => Effect.Effect<number, unknown> }
+  { readonly launch: (root: string) => Effect.Effect<Launched, unknown> }
 >()('screw-bugs/ReportServerLauncher') {
   /**
    * Runs `command` with `args`, then the runs folder, so it outlives this process.
@@ -862,9 +925,11 @@ export class ReportServerLauncher extends Context.Service<
    * Code) stops that scope when it closes the session, which kills every process in it, process
    * group and session notwithstanding. A process already under the user manager loses nothing by
    * it, as both end with the manager; one in a login session's scope (an SSH session, without
-   * linger) does not move there, as its detached server outlives a logout. Where that fails (a
-   * `systemd-run` older than 254, a unit of that name still loaded, whose server then holds the
-   * port), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
+   * linger) does not move there, as its detached server outlives a logout. A unit of that name
+   * already running (`systemctl is-active`; one started a moment ago may not answer yet) counts as
+   * started: a plain spawn would race it for the port. The environment goes by name, never by
+   * value, as command lines are public. Where that fails (a
+   * `systemd-run` older than 254), elsewhere (macOS) and without `systemdRun`, as a detached process with no stdio,
    * unreferenced, so it outlives this one and does not keep it running: the spawner leaves an
    * unreferenced child alone when its scope closes. It keeps this process's working directory: a
    * `cwd` would make the spawner check the folder first, a filesystem call the MCP server's
@@ -873,7 +938,12 @@ export class ReportServerLauncher extends Context.Service<
   static readonly layer = (
     command: string,
     args: ReadonlyArray<string>,
-    options: { readonly systemdRun?: string; readonly cgroupFile?: string } = {},
+    options: {
+      readonly systemdRun?: string;
+      /** For tests: `systemctl`. */
+      readonly systemctl?: string;
+      readonly cgroupFile?: string;
+    } = {},
   ) =>
     Layer.effect(
       ReportServerLauncher,
@@ -897,50 +967,71 @@ export class ReportServerLauncher extends Context.Service<
               }),
             )
             .pipe(
-              Effect.flatMap((handle) => handle.unref.pipe(Effect.as(Number(handle.pid)))),
+              Effect.flatMap((handle) =>
+                handle.unref.pipe(Effect.as<Launched>({ pid: Number(handle.pid) })),
+              ),
+              Effect.scoped,
+            );
+        /** Runs a command to its end; its exit code. */
+        const exitCode = (
+          command: string,
+          args: ReadonlyArray<string>,
+          env: Record<string, string | undefined> = {},
+        ) =>
+          spawner
+            .spawn(
+              ChildProcess.make(command, args, {
+                env,
+                extendEnv: true,
+                stdin: 'ignore',
+                stdout: 'ignore',
+                stderr: 'ignore',
+              }),
+            )
+            .pipe(
+              Effect.flatMap((handle) => handle.exitCode),
               Effect.scoped,
             );
         const asUnit = (systemdRun: string, root: string) =>
           Effect.gen(function* () {
-            const environment: Array<string> = [];
-            for (const name of UNIT_ENVIRONMENT) {
-              const value = yield* Config.option(Config.String(name));
-              // One not set here is unset there too, so the user manager's own value (its
-              // environment is not this process's) never takes its place.
-              environment.push(
-                Option.isSome(value)
-                  ? `--setenv=${name}=${value.value}`
-                  : `--property=UnsetEnvironment=${name}`,
-              );
-            }
-            const code = yield* spawner
-              .spawn(
-                ChildProcess.make(
-                  systemdRun,
-                  [
-                    '--user',
-                    '--quiet',
-                    '--collect',
-                    '--expand-environment=no',
-                    `--unit=${reportUnitName(root)}`,
-                    `--working-directory=${root}`,
-                    '--property=StandardOutput=null',
-                    '--property=StandardError=null',
-                    ...environment,
-                    '--',
-                    command,
-                    ...args,
-                    root,
-                  ],
-                  { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+            const unit = reportUnitName(root, yield* reportHost);
+            const values: Record<string, string | undefined> = {};
+            for (const name of UNIT_ENVIRONMENT)
+              values[name] = Option.getOrUndefined(yield* Config.option(Config.String(name)));
+            const code = yield* exitCode(
+              systemdRun,
+              [
+                '--user',
+                '--quiet',
+                '--collect',
+                '--expand-environment=no',
+                `--unit=${unit}`,
+                `--working-directory=${root}`,
+                '--property=StandardOutput=null',
+                '--property=StandardError=null',
+                // One not set here is unset there too, so the user manager's own value (its
+                // environment is not this process's) never takes its place.
+                ...UNIT_ENVIRONMENT.map((name) =>
+                  values[name] === undefined
+                    ? `--property=UnsetEnvironment=${name}`
+                    : `--setenv=${name}`,
                 ),
-              )
-              .pipe(
-                Effect.flatMap((handle) => handle.exitCode),
-                Effect.scoped,
-              );
-            if (code !== 0) return yield* Effect.fail(`systemd-run exited with ${code}`);
-            return 0;
+                '--',
+                command,
+                ...args,
+                root,
+              ],
+              values,
+            );
+            if (code === 0) return { unit } satisfies Launched;
+            const running = yield* exitCode(options.systemctl ?? 'systemctl', [
+              '--user',
+              '--quiet',
+              'is-active',
+              `${unit}.service`,
+            ]);
+            if (running === 0) return { unit } satisfies Launched;
+            return yield* Effect.fail(`systemd-run exited with ${code}`);
           }).pipe(Effect.timeout(UNIT_START_TIMEOUT));
         return {
           launch: (root: string) =>
@@ -960,16 +1051,25 @@ export class ReportServerLauncher extends Context.Service<
 /** The longest to wait for the detached report server, for its check and its start. */
 export const LINK_WAIT = Duration.seconds(2);
 
+/**
+ * The longest a long-lived process (`ReportServer`) waits for the detached report server once
+ * systemd started its unit: it will answer, late on a busy machine, and its links outlive this
+ * process's session, so waiting beats taking its port for a server that would not.
+ */
+export const UNIT_WAIT = Duration.seconds(10);
+
 /** How often to check whether a detached server just started answers yet. */
 export const LINK_POLL = Duration.millis(100);
 
 /**
  * The project's detached report server for the runs folder `root` (see `serveDetached`): the one
  * on the stable port when it passes the identity check, else one `launcher` starts, once it
- * answers. Its base URL with the port and secret it proved itself with; undefined, starting
+ * answers: its base URL with the port and secret it proved itself with. No server, starting
  * nothing, with `SCREW_BUGS_SERVE=0`, in CI, on Windows (no secret, so it could never be reused)
- * or without the folder; and undefined when none answers within `wait` (`LINK_WAIT`) in all.
- * `preferredPort` and `windows` are for tests.
+ * or without the folder; and none when none answers within `wait` (`LINK_WAIT`) in all, or within
+ * `unitWait`, when given, once a systemd unit runs it (unless something else answers on the port).
+ * `unit` says whether one does, so the caller leaves the port to it. `preferredPort` and `windows`
+ * are for tests.
  */
 export const detachedServer = (
   root: string,
@@ -978,32 +1078,81 @@ export const detachedServer = (
     readonly preferredPort?: number | undefined;
     readonly windows?: boolean | undefined;
     readonly wait?: Duration.Duration | undefined;
+    readonly unitWait?: Duration.Duration | undefined;
   } = {},
 ) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    if (!(yield* serveEnabled) || (yield* isCi)) return undefined;
-    if (!(yield* fs.exists(root))) return undefined;
-    const folder = yield* folderOf(
-      root,
-      options.windows === undefined ? {} : { windows: options.windows },
+    const wait = options.wait ?? LINK_WAIT;
+    /** Whether a systemd unit runs the server that was launched. */
+    let unit = false;
+    /** Whether something else answers on the port, which the server then cannot have. */
+    let taken = false;
+    const findOrStart = Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      if (!(yield* serveEnabled) || (yield* isCi)) return undefined;
+      if (!(yield* fs.exists(root))) return undefined;
+      const folder = yield* folderOf(
+        root,
+        options.windows === undefined ? {} : { windows: options.windows },
+      );
+      if (Option.isNone(folder.secret)) return undefined;
+      const secret = folder.secret.value;
+      const port = options.preferredPort ?? stablePortOf(folder.rootId);
+      const find = holderOf(port, folder.rootId, secret);
+      let holder = yield* find;
+      if (typeof holder === 'string') {
+        const launched = yield* launcher.launch(root);
+        unit = 'unit' in launched;
+        let launchedAt = yield* Clock.currentTimeMillis;
+        yield* Effect.forkDetach(
+          logServer(
+            root,
+            `launched a report server (${described(launched)}): ` +
+              `${holder === 'none' ? 'none answered' : 'something else answered'} on port ${port}`,
+          ),
+        );
+        while (typeof (holder = yield* find) === 'string') {
+          taken = holder === 'other';
+          yield* Effect.sleep(LINK_POLL);
+          // The unit may have ended just as it was asked for (it was stopping, say).
+          const now = yield* Clock.currentTimeMillis;
+          if (unit && !taken && now - launchedAt >= Duration.toMillis(LINK_WAIT)) {
+            yield* launcher.launch(root);
+            launchedAt = now;
+          }
+        }
+      }
+      const base = yield* reusedBase(port, holder.https, folder.rootId, secret);
+      return { base, port, secret };
+    });
+    const deadline = Effect.gen(function* () {
+      yield* Effect.sleep(wait);
+      const until =
+        (yield* Clock.currentTimeMillis) +
+        Duration.toMillis(options.unitWait ?? wait) -
+        Duration.toMillis(wait);
+      while (unit && !taken && (yield* Clock.currentTimeMillis) < until)
+        yield* Effect.sleep(LINK_POLL);
+      // In the background, so the wait stays what it is whatever the disk does.
+      yield* Effect.forkDetach(
+        logServer(
+          root,
+          taken
+            ? 'no report server started: something else holds its port'
+            : 'gave up waiting for the report server to answer',
+        ),
+      );
+      return undefined;
+    });
+    const server = yield* Effect.raceFirst(findOrStart, deadline).pipe(
+      Effect.catch((error) =>
+        Effect.forkDetach(
+          logServer(root, `could not find or launch a report server: ${String(error)}`),
+        ).pipe(Effect.as(undefined)),
+      ),
     );
-    if (Option.isNone(folder.secret)) return undefined;
-    const secret = folder.secret.value;
-    const port = options.preferredPort ?? stablePortOf(folder.rootId);
-    const find = serverOf(port, folder.rootId, secret);
-    let found = yield* find;
-    if (Option.isNone(found)) {
-      yield* launcher.launch(root);
-      while (Option.isNone((found = yield* find))) yield* Effect.sleep(LINK_POLL);
-    }
-    const base = yield* reusedBase(port, found.value.https, folder.rootId, secret);
-    return { base, port, secret };
-  }).pipe(
-    Effect.timeoutOption(options.wait ?? LINK_WAIT),
-    Effect.map(Option.getOrUndefined),
-    Effect.catch(() => Effect.succeed(undefined)),
-  );
+    return { server, unit };
+  });
 
 /**
  * Report URLs for a long-lived process (the MCP server). With a `ReportServerLauncher` (as in
@@ -1015,7 +1164,10 @@ export const detachedServer = (
  * again when nothing holds it (the server it reused belonged to a process that ended, or stopped
  * idling), so it lives at least as long as this process. Where there can be no detached server
  * (`SCREW_BUGS_SERVE=0` aside: in CI and on Windows), or none answers in time, or something else
- * holds the stable port, it serves in this process, as follows. When that server is on the stable
+ * holds the stable port, it serves in this process, as follows. It never takes the stable port
+ * while a systemd unit was started to serve there: it waits longer for it (`UNIT_WAIT`), then serves
+ * on a free port until a later call finds it, as this process may be killed with its session, with
+ * no chance to hand the port over. When its own server is on the stable
  * port, this process starts the detached server as it ends (outside CI and Windows), which takes the
  * port over, so those links outlive it too.
  *
@@ -1048,8 +1200,9 @@ export class ReportServer extends Context.Service<
     options: {
       readonly preferredPort?: number | undefined;
       readonly windows?: boolean;
-      /** For tests: how long to wait for the detached server (`LINK_WAIT`). */
+      /** For tests: how long to wait for the detached server (`LINK_WAIT`, `UNIT_WAIT`). */
       readonly wait?: Duration.Duration;
+      readonly unitWait?: Duration.Duration;
     } = {},
   ) =>
     Layer.effect(
@@ -1091,11 +1244,26 @@ export class ReportServer extends Context.Service<
           yield* Effect.addFinalizer(() =>
             Effect.suspend(() =>
               preferred !== undefined && handOver
-                ? launcher.value.launch(root).pipe(Effect.ignore)
+                ? launcher.value.launch(root).pipe(
+                    Effect.flatMap((launched) =>
+                      logServer(
+                        root,
+                        `launched a report server (${described(launched)}): ` +
+                          'the process that served the links itself is ending',
+                      ),
+                    ),
+                    Effect.ignore,
+                  )
                 : Effect.void,
-            ),
+            ).pipe(Effect.provide(services)),
           );
         }
+
+        /** Logs that this process serves links itself, which then end with it. */
+        const servingHere = (base: string) =>
+          logServer(root, `this process serves the reports itself at ${base}, until it ends`).pipe(
+            Effect.provide(services),
+          );
 
         const fallbackServer = Effect.suspend(() =>
           fallback !== undefined
@@ -1109,6 +1277,7 @@ export class ReportServer extends Context.Service<
                     fallback = base;
                   }),
                 ),
+                Effect.tap(servingHere),
               ),
         );
 
@@ -1130,6 +1299,7 @@ export class ReportServer extends Context.Service<
             if (Option.isSome(bound)) {
               preferred = bound.value;
               handOver = !ci && secret !== undefined;
+              yield* servingHere(bound.value);
             } else yield* Scope.close(attempt, Exit.void);
           }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
@@ -1147,6 +1317,8 @@ export class ReportServer extends Context.Service<
 
         /** Whether the watch over the detached server's port runs; it starts with its first URL. */
         let watching = false;
+        /** Whether a unit once did not answer within `UNIT_WAIT`: later calls wait less for it. */
+        let unitMissed = false;
         /** Whether the last URL given is the detached server's. */
         let onDetached = false;
 
@@ -1157,13 +1329,25 @@ export class ReportServer extends Context.Service<
          */
         const watch = (start: ReportServerLauncher['Service'], port: number, secret: Uint8Array) =>
           Effect.gen(function* () {
+            /** Whether the port was free the last time too, so a server that cannot start is logged once. */
+            let wasFree = false;
             while (preferred === undefined) {
               yield* Effect.sleep(TAKEOVER_INTERVAL);
               const free = yield* Effect.scoped(listen(root, port, secret, { https: false })).pipe(
                 Effect.as(true),
                 Effect.catch(() => Effect.succeed(false)),
               );
-              if (free && preferred === undefined) yield* start.launch(root).pipe(Effect.ignore);
+              if (free && preferred === undefined) {
+                const launched = yield* start.launch(root).pipe(Effect.option);
+                if (!wasFree)
+                  yield* logServer(
+                    root,
+                    Option.isSome(launched)
+                      ? `launched a report server (${described(launched.value)}): the one on port ${port} is gone`
+                      : `could not launch a report server: the one on port ${port} is gone`,
+                  );
+              }
+              wasFree = free;
             }
           }).pipe(Effect.provide(services), Effect.forkIn(scope));
 
@@ -1172,14 +1356,22 @@ export class ReportServer extends Context.Service<
           onDetached = false;
           if (preferred !== undefined) return Option.some(preferred);
           if (Option.isSome(launcher)) {
-            const detached = yield* detachedServer(root, launcher.value, options);
+            const { server: detached, unit } = yield* detachedServer(root, launcher.value, {
+              ...options,
+              unitWait: unitMissed ? undefined : (options.unitWait ?? UNIT_WAIT),
+            });
             if (detached !== undefined) {
+              unitMissed = false;
               if (!watching) {
                 watching = true;
                 yield* watch(launcher.value, detached.port, detached.secret);
               }
               onDetached = true;
               return Option.some(detached.base);
+            }
+            if (unit) {
+              unitMissed = true;
+              return yield* fallbackServer.pipe(Effect.option);
             }
           }
           // A scope per attempt, kept only when this process ends up serving on the preferred port.
@@ -1200,6 +1392,7 @@ export class ReportServer extends Context.Service<
           if (Option.isSome(served) && served.value.on === 'preferred') {
             preferred = served.value.base;
             handOver = !ci && Option.isSome(served.value.secret);
+            yield* servingHere(preferred);
           } else yield* Scope.close(attempt, Exit.void);
           return Option.map(served, (s) => s.base);
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));

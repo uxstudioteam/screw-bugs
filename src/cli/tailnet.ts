@@ -44,7 +44,7 @@ export type TailnetStatus =
     }
   | { readonly running: false; readonly why: string };
 
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+export const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 
 /**
  * This machine's host on a running tailnet: its MagicDNS name without the trailing dot, lowercase,

@@ -10,7 +10,7 @@ import {
 } from 'node:tls';
 import { Config, Deferred, Duration, Effect, Redacted } from 'effect';
 import type { HttpServerRequest } from 'effect/http';
-import { Tailnet, type TailnetCertificate, TailnetCertificates } from './tailnet.js';
+import { IPV4, Tailnet, type TailnetCertificate, TailnetCertificates } from './tailnet.js';
 
 /*
  * HTTPS for the pages screw-bugs serves on the tailnet (reports and sign-ins), with this machine's
@@ -59,6 +59,20 @@ const certifiedName = (setting: HostSetting) =>
 export const speaksHttps = (setting: HostSetting) =>
   Effect.gen(function* () {
     return (yield* httpsEnabled) && (yield* certifiedName(setting)) !== undefined;
+  });
+
+/**
+ * This machine's short name on the tailnet (`pop-os` for `pop-os.tail1234.ts.net`), when servers on
+ * this host are at its MagicDNS name; undefined for any other host. Devices on the tailnet resolve
+ * it too, so people type it; no certificate has it, so links never use it.
+ */
+export const shortNameOf = (setting: HostSetting) =>
+  Effect.gen(function* () {
+    if (setting.fromTailnet !== true && !setting.host.endsWith('.ts.net')) return undefined;
+    const status = yield* (yield* Tailnet).status;
+    if (!status.running || status.host !== setting.host || IPV4.test(status.host)) return undefined;
+    const dot = status.host.indexOf('.');
+    return dot > 0 ? status.host.slice(0, dot) : undefined;
   });
 
 /** A host as it goes in a URL: an IPv6 address in brackets. */

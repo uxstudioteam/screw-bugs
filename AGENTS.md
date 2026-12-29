@@ -137,7 +137,11 @@ All code must:
   project's MCP servers that gave links to it. Only where there is no detached server (in CI, on
   Windows), or none answers in time, or something else holds the stable port, does the MCP server
   serve in its own process, as below; nothing it serves needs the MCP process (`live.html` is a
-  file like the others). When it served the stable port that way (with a launcher, so not in CI
+  file like the others). It never serves on the stable port itself once a systemd unit was started
+  to (`Launched`'s `unit`, see the CLI section), as a client may kill it with its session (SIGKILL)
+  before it can hand the port over: it waits up to `UNIT_WAIT` (10 s; `LINK_WAIT` once that failed,
+  or while something else answers on the port), then serves on a free port until a later call finds
+  the unit's server. When it served the stable port itself (no unit; with a launcher, so not in CI
   or on Windows), it starts the detached server as it ends, which takes the
   port over, so those links outlive it too; whether it does is decided when it starts serving
   there, so ending reads no files. It binds
@@ -151,7 +155,12 @@ All code must:
   once per process (`Tailnet`, `TailnetLive`), and 127.0.0.1 with one stderr line when Tailscale
   is not running), checks the Host header (only that value
   and the address it bound, plus 127.0.0.1 and localhost when it is loopback) and serves only
-  report files inside `.screw-bugs/runs`, plus the Share button's routes (below).
+  report files inside `.screw-bugs/runs`, plus the Share button's routes (below). The one other
+  Host it knows is this machine's short name on the tailnet (`shortNameOf`: `pop-os` for
+  `pop-os.<tailnet>.ts.net`, only when the server is at that MagicDNS name and Tailscale says it is
+  this machine's): a GET or HEAD of a path it may serve there gets a 307 to the same path at the
+  origin links have (`linkOrigin`), never content; a post, a share route, the identity check and
+  anything else get the 403. Sign-in servers have no short name.
   Each project has a stable port in 41000–41999 (a hash of its runs folder's real path). A server
   already there is reused only if it answers `GET /.screw-bugs/identity?nonce=…` with an
   HMAC-SHA256 of the nonce, the folder's hash and its port under the project's private secret
@@ -573,16 +582,22 @@ All code must:
   command `screw-bugs __serve-reports <runs folder>`, `src/cli/report-links.ts`; from a process under the systemd user
   manager (`underUserManager`: a client's scope for its session, as T3 Code makes, which it
   stops with everything in it when it closes the session) started as a transient systemd user
-  unit, `systemd-run --user --expand-environment=no` (`reportUnitName`, one per runs folder, with
-  each variable it reads, `UNIT_ENVIRONMENT`, Node's TLS and proxy ones and `NODE_OPTIONS`
-  included, set to this process's value or unset as here), so it leaves that cgroup; otherwise (a login session's scope, whose detached process
+  unit, `systemd-run --user --expand-environment=no` (`reportUnitName`, one per runs folder and report host, with
+  each variable it reads, `UNIT_ENVIRONMENT` (a setting the server starts to read belongs there
+  too), Node's TLS and proxy ones and `NODE_OPTIONS`
+  included, set to this process's value, by name and never by value on a command line, or unset as
+  here), so it leaves that cgroup; a unit of that name already running counts as started; systemd
+  has `UNIT_START_TIMEOUT` (1 s, well within `LINK_WAIT`); otherwise (a login session's scope, whose detached process
   outlives a logout without linger; macOS) or where that fails (a `systemd-run` older than 254)
   spawned through `ChildProcessSpawner`, detached, no stdio, unreferenced), with the same `listen` code, port,
   secret and check. It serves only on the stable port (ending at once if that is taken, then the
   command gives paths) and stops after `IDLE_TIMEOUT` (2 hours) without a request; the project's
   MCP servers use the same server and start it again while they run (see the MCP contract). The
   command waits for it at most `LINK_WAIT`
-  (2 s) in all, then gives the path. Paths only, starting nothing, with `SCREW_BUGS_SERVE=0`, in CI
+  (2 s) in all, then gives the path. Why a report server was launched, started, did not start or stopped, and when
+  a process serves reports itself, is a line in `.screw-bugs/report-server.log` (`logServer`, mode
+  0600, moved to `.log.1` past 256 KiB; best effort, never delaying a server or a reply by more than
+  a second), never in a reply. Paths only, starting nothing, with `SCREW_BUGS_SERVE=0`, in CI
   (`CI=true`) and on Windows (no secret, so it could never be reused). `report --serve` and
   `walkthrough --serve` are unchanged. `--format markdown` starts nothing. When any page is given
   as a URL (`status`: also `live.html`), the command writes the MCP replies' line on serving it
