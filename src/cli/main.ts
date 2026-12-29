@@ -1,6 +1,7 @@
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Deferred, Effect, Option, Path, Schema, Stdio } from 'effect';
+import { Deferred, Effect, Layer, Option, Path, Schema, Stdio } from 'effect';
 import { ExitCode } from './exit-codes.js';
+import { ProcessIdLive } from './process-id.js';
 import { SERVE_REPORTS_COMMAND, serveDetached } from './report-links.js';
 import { detachedShareLayer } from './serve-reports.js';
 import { runMain } from './signals.js';
@@ -36,5 +37,6 @@ runMain(
     // Imported here, not at the top, so the report server above never loads it.
     const { appLayer, runCli } = yield* Effect.promise(() => import('./app.js'));
     return yield* runCli(args).pipe(Effect.provide(appLayer(projectRoot)));
-  }).pipe(Effect.provide(NodeServices.layer)),
+    // The process ID is for the report servers' log.
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, ProcessIdLive))),
 );

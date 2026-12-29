@@ -1109,11 +1109,14 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   `report <job-id> --serve` instead, which serves the run on a free port if it has to. The MCP server's instructions tell agents this too, so they do not
   start a file server of their own.
 - **If links stop working soon after an agent finishes**, the agent's host may have stopped
-  the background server. For example, on Linux, T3 Code can stop the whole systemd scope when
-  it unloads Codex. Both the CLI and MCP start the server in that scope. The saved run stays
-  on disk. Once the link stops working, run the printed `status` command in the project folder
-  in a terminal outside the agent session. Running it while the old server still answers just
-  reuses that server.
+  the background server with the session. On Linux this is handled for hosts that run each session
+  in a systemd scope, as T3 Code does: the server then runs as a systemd user unit of its own
+  (`systemctl --user list-units 'screw-bugs-reports-*'` lists them). It can still happen on macOS,
+  or with systemd older than 254. The saved run stays on disk: run the printed `status` command in
+  the project folder, in a terminal outside the agent session.
+- **To see why a link stopped,** read `.screw-bugs/report-server.log` in the project: it has a line
+  for each time a report server was launched, started or stopped, and why. A start with no stop after
+  it was a server that was killed.
 - From a terminal (or an agent using the CLI), `run`, `status`, `report`, `walkthrough` and
   `findings` print the report's and walkthrough's URLs in place of their paths (with `--json`,
   `reportUrl` and `walkthroughUrl` beside `reportPath` and `walkthroughPath`), and `status` that of
@@ -1141,9 +1144,11 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   -4`). The sign-in live view follows this setting unless `SCREW_BUGS_SIGN_IN_HOST` is set. Links then use what you set. The
   server listens only on the one address that resolves to, never on every interface, and answers
   requests addressed to the name you set or to that address, so `http://100.x.y.z:…` works with
-  the name set (but a bare `http://pop-os:…` only when you set `pop-os`). A name is looked up each
+  the name set. At the machine's MagicDNS name, it also sends a page asked for by the short name
+  (`http://pop-os:…`) on to the address its links have; `https://pop-os:…` cannot work, as the
+  certificate has only the full name. A name is looked up each
   time a server starts. A link with the MagicDNS name is usually `https://` (see HTTPS on the
-  tailnet, below). The short name (`pop-os`) works too, but what it resolves to depends on
+  tailnet, below). You can set the short name (`pop-os`) too, but what it resolves to depends on
   this machine's DNS setup: without Tailscale's DNS it can resolve to a LAN address (opening
   reports to your LAN) or to loopback, which is refused (many Linux systems map the machine's own
   name to 127.0.1.1). Check with `getent hosts pop-os`. The Share button works there with a
@@ -1185,7 +1190,7 @@ command prints paths.
   just have been stopping), then takes a free port, whose links last as long as it runs.
 - An MCP server that is not on the project's port tries it again each time it gives a URL. Once it
   is free, it starts the background server there (or, in CI and on Windows, serves there itself)
-  and gives that URL from then on; a free-port server it started keeps running, so links it gave
+  and gives that URL from then on; one started as a systemd unit gets up to 10 seconds to answer; a free-port server it started keeps running, so links it gave
   before still work.
 - An MCP server that gave out the project's port's URL checks every 2 seconds in the background
   whether the port is still held, and starts the background server there again as soon as it is
@@ -1217,7 +1222,7 @@ out then reach that process until screw-bugs serves on the port again.
 
 Both listen on one address: 127.0.0.1, or this machine's tailnet name when Tailscale is running
 (see On another device, above). They answer only requests addressed to that host or its address (and, on
-127.0.0.1, `localhost`), and
+127.0.0.1, `localhost`; the short name only gets sent on, see above), and
 serve only the project's run folders, read-only: reports, screenshots, videos and JSON files. They
 never list folders or serve dotfiles, anything outside `.screw-bugs/runs` or symlinks out of it.
 Videos are served with HTTP range requests, so they play and seek (unlike `python3 -m

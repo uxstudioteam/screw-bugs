@@ -6,6 +6,30 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `.screw-bugs/report-server.log` says when a project's report server was launched, started and
+  stopped, and why, so a link that stopped working can be explained. A server that was killed
+  leaves a start with no stop.
+
+### Fixed
+
+- On Linux, report, walkthrough and live page links no longer stop working minutes after an agent
+  finishes. A client that runs each session in a systemd scope (T3 Code does) stops that scope when
+  it closes an idle session, which killed the report server with it. From such a session, the server
+  now runs as a systemd user unit of its own (`systemd-run --user`, one per project), with the
+  settings of the process that started it. It still stops after 2 hours without a request. From a
+  login session (as over SSH), on macOS, or with a `systemd-run` older than 254, it is started as
+  before.
+- An MCP server waits longer (up to 10 seconds) for such a unit to answer on a busy machine, and
+  never takes the project's port from it. It used to serve the links itself after 2 seconds, and
+  they ended with it.
+- Where there is no such unit, links an MCP server served from its own process, on the project's
+  port, keep working when it stops or restarts: it starts the detached report server as it ends.
+- Report links typed with the machine's short tailnet name (`http://pop-os:<port>/…`) open: the
+  report server sends the browser on to the address its links have. It used to answer 403. With
+  `https://` the short name still cannot work, as the certificate has only the full name.
+
 ## [0.1.22] - 2026-12-25
 
 ### Changed
@@ -183,25 +207,6 @@ All notable changes to screw-bugs are listed here. The format follows
   0.5 s of CPU instead of 1.07 s, and with the smaller young generation above uses 101 MB of memory
   instead of 168 MB (154 MB once a share loaded the engine). Together with the two changes above, a
   server that used 225 MB now uses 101 MB.
-
-### Fixed
-
-- Report, walkthrough and live page links an MCP server served from its own process, on the
-  project's stable port, no longer stop working when that MCP server stops or restarts (as a
-  client does when it ends or reconnects a session). That happened when the detached report server
-  did not answer within its 2 seconds, as on a busy machine during a run: the MCP server then
-  served the links itself, and the detached server started late found the port taken and ended.
-  Now the MCP server starts the detached server as it ends, which takes the port over and serves
-  those links until it idles out.
-- On Linux, when started from a process under the systemd user manager, the detached report
-  server now runs as a systemd user unit of its own (`systemd-run --user`, one per project), no
-  longer in the cgroup of the process that started it. A client that runs each session in a
-  systemd scope (T3 Code does) stops that scope when it closes an idle session, which killed the
-  report server with it, minutes after its links were given. Each variable the server reads
-  (Node's TLS and proxy settings and `NODE_OPTIONS` included) is set as in the process that
-  started it, or unset when unset there. From a login session
-  (as over SSH, where a detached process outlives a logout), on macOS, or with a `systemd-run`
-  older than 254, it is spawned as before.
 
 ## [0.1.14] - 2026-12-02
 

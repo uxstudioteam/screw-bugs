@@ -24,6 +24,8 @@ import {
   CERTIFICATE_RETRY,
   CERTIFICATE_WAIT,
   dualServer,
+  type HostSetting,
+  shortNameOf,
 } from '../src/cli/https.js';
 import {
   folderOf,
@@ -158,6 +160,33 @@ const project = Effect.gen(function* () {
 const REPORT = '/job-1/report.html';
 
 layer(NodeServices.layer)('https on the tailnet', (it) => {
+  it.effect('the short name is only that of this machine on its tailnet', () =>
+    Effect.gen(function* () {
+      const variable = 'SCREW_BUGS_REPORT_HOST';
+      const name = 'pop-os.tail1234.ts.net';
+      const short = (setting: HostSetting, host: string | undefined) =>
+        shortNameOf(setting).pipe(
+          Effect.provideService(Tailnet, {
+            status: Effect.succeed(
+              host === undefined
+                ? { running: false as const, why: 'stopped' }
+                : { running: true as const, host },
+            ),
+            host: Effect.succeed(host),
+          }),
+        );
+      expect(yield* short({ host: name, variable, fromTailnet: true }, name)).toBe('pop-os');
+      expect(yield* short({ host: name, variable }, name)).toBe('pop-os');
+      // Set by the person to anything else, off, or with MagicDNS off.
+      expect(yield* short({ host: 'pop-os', variable }, name)).toBeUndefined();
+      expect(yield* short({ host: '127.0.0.1', variable }, name)).toBeUndefined();
+      expect(yield* short({ host: 'other.tail1234.ts.net', variable }, name)).toBeUndefined();
+      expect(yield* short({ host: name, variable }, undefined)).toBeUndefined();
+      const ip = '100.64.0.7';
+      expect(yield* short({ host: ip, variable, fromTailnet: true }, ip)).toBeUndefined();
+    }),
+  );
+
   it.effect('answers https and http on one port, and links to https', () =>
     Effect.gen(function* () {
       const { runs } = yield* project;

@@ -26,8 +26,10 @@ import {
   ReportServerLauncher,
   serveDetached,
 } from '../src/cli/report-links.js';
+import { LOG_FILE } from '../src/cli/report-log.js';
 import {
   folderOf,
+  type Launched,
   ReportServer,
   reportUnitName,
   servesSameRoot,
@@ -80,6 +82,7 @@ const answers = (runs: string, port: number) =>
  */
 const fakeLauncher = (
   launch: (root: string) => Effect.Effect<void, unknown, FileSystem.FileSystem | Path.Path>,
+  as: Launched = { pid: 0 },
 ) => {
   const launched: Array<string> = [];
   return {
@@ -88,7 +91,7 @@ const fakeLauncher = (
       launch: (root) =>
         Effect.sync(() => launched.push(root)).pipe(
           Effect.andThen(launch(root)),
-          Effect.as(0),
+          Effect.as(as),
           Effect.provide(NodeServices.layer),
         ),
     }),
@@ -324,7 +327,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       Effect.gen(function* () {
         const root = yield* tempRoot;
         // Boundary (test): a plain Node child that waits, and signals to see whether it lives.
-        const pid = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+        const launched = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
           Effect.provide(
             ReportServerLauncher.layer(process.execPath, [
               '-e',
@@ -332,6 +335,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
             ]).pipe(Layer.provide(NodeServices.layer)),
           ),
         );
+        const pid = 'pid' in launched ? launched.pid : 0;
+        expect(pid).toBeGreaterThan(0);
         const alive = () => {
           try {
             process.kill(pid, 0);
@@ -370,13 +375,15 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
 
   /**
    * Launches through `ReportServerLauncher.layer` with a fake `systemd-run` (a shell script that
-   * writes its arguments to `args` and exits with `exit`, or none at all), whose plain spawn
+   * writes its arguments to `args`, the report settings it sees to `env`, and exits with `exit`, or
+   * none at all) and a fake `systemctl` that says whether the unit is `active`, whose plain spawn
    * writes `spawned` in the runs folder; with exactly the environment `env`.
    */
   const launchWith = (
     systemdExit: number | 'missing',
     env: Record<string, string>,
     cgroup = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-t3code.slice/t3code-claude-1.scope\n',
+    active = false,
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -384,35 +391,43 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       const root = yield* tempRoot;
       const bin = yield* tempRoot;
       const argsFile = path.join(bin, 'args');
+      const envFile = path.join(bin, 'env');
       const systemdRun = path.join(bin, 'systemd-run');
+      const systemctl = path.join(bin, 'systemctl');
       const cgroupFile = path.join(bin, 'cgroup');
       yield* fs.writeFileString(cgroupFile, cgroup);
       if (systemdExit !== 'missing') {
         yield* fs.writeFileString(
           systemdRun,
-          `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit ${systemdExit}\n`,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n` +
+            `env | grep '^SCREW_BUGS_' | sort > '${envFile}'\nexit ${systemdExit}\n`,
         );
         yield* fs.chmod(systemdRun, 0o755);
       }
+      yield* fs.writeFileString(systemctl, `#!/bin/sh\nexit ${active ? 0 : 3}\n`);
+      yield* fs.chmod(systemctl, 0o755);
       // Boundary (test): a plain Node child that marks that it ran, in the folder it is given.
-      const pid = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
+      const launched = yield* ReportServerLauncher.use((launcher) => launcher.launch(root)).pipe(
         Effect.provide(
           ReportServerLauncher.layer(
             process.execPath,
             ['-e', "require('fs').writeFileSync(process.argv[1] + '/spawned', '')"],
-            { systemdRun, cgroupFile },
+            { systemdRun, systemctl, cgroupFile },
           ).pipe(Layer.provide(NodeServices.layer)),
         ),
         Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
       );
       const spawned = path.join(root, 'spawned');
-      for (let i = 0; i < 100 && pid !== 0 && !(yield* fs.exists(spawned)); i++) {
+      for (let i = 0; i < 100 && 'pid' in launched && !(yield* fs.exists(spawned)); i++) {
         yield* Effect.sleep('20 millis');
       }
       const args = (yield* fs.exists(argsFile))
         ? (yield* fs.readFileString(argsFile)).trimEnd().split('\n')
         : undefined;
-      return { root, pid, args, spawned: yield* fs.exists(spawned) };
+      const seen = (yield* fs.exists(envFile))
+        ? (yield* fs.readFileString(envFile)).trimEnd().split('\n')
+        : undefined;
+      return { root, launched, args, seen, spawned: yield* fs.exists(spawned) };
     });
 
   it.effect.skipIf(process.platform === 'win32')(
@@ -420,35 +435,53 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
-          const { root, pid, args, spawned } = yield* launchWith(0, {
-            PATH: '/usr/bin',
+          const { root, launched, args, seen, spawned } = yield* launchWith(0, {
+            PATH: '/usr/bin:/bin',
             SCREW_BUGS_REPORT_HOST: 'pop-os',
+            SCREW_BUGS_HTTPS: '0',
           });
-          expect(pid).toBe(0);
+          const unit = reportUnitName(root, 'pop-os');
+          expect(launched).toEqual({ unit });
           expect(spawned).toBe(false);
           expect(args).toEqual([
             '--user',
             '--quiet',
             '--collect',
             '--expand-environment=no',
-            `--unit=${reportUnitName(root)}`,
+            `--unit=${unit}`,
             `--working-directory=${root}`,
             '--property=StandardOutput=null',
             '--property=StandardError=null',
-            // Each variable set here with its value; every other unset there, so the user
-            // manager's own value never takes its place.
-            '--setenv=PATH=/usr/bin',
+            // Each variable set here by name (values never go on a command line); every other
+            // unset there, so the user manager's own value never takes its place.
+            '--setenv=PATH',
             '--property=UnsetEnvironment=HOME',
             '--property=UnsetEnvironment=SCREW_BUGS_SERVE',
-            '--setenv=SCREW_BUGS_REPORT_HOST=pop-os',
-            ...UNIT_ENVIRONMENT.slice(4).map((name) => `--property=UnsetEnvironment=${name}`),
+            '--setenv=SCREW_BUGS_REPORT_HOST',
+            '--setenv=SCREW_BUGS_HTTPS',
+            ...UNIT_ENVIRONMENT.slice(5).map((name) => `--property=UnsetEnvironment=${name}`),
             '--',
             process.execPath,
             '-e',
             "require('fs').writeFileSync(process.argv[1] + '/spawned', '')",
             root,
           ]);
-          expect(reportUnitName(root)).toMatch(/^screw-bugs-reports-[0-9a-f]{16}$/);
+          expect(seen).toEqual(['SCREW_BUGS_HTTPS=0', 'SCREW_BUGS_REPORT_HOST=pop-os']);
+          expect(unit).toMatch(/^screw-bugs-reports-[0-9a-f]{16}$/);
+          // Servers on two hosts can both have the folder's port, so each has a unit.
+          expect(reportUnitName(root, '127.0.0.1')).not.toBe(unit);
+        }),
+      ),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'the launcher spawns nothing beside a unit of the folder that is already running',
+    () =>
+      TestClock.withLive(
+        Effect.gen(function* () {
+          const { root, launched, spawned } = yield* launchWith(1, {}, undefined, true);
+          expect(launched).toEqual({ unit: reportUnitName(root, '127.0.0.1') });
+          expect(spawned).toBe(false);
         }),
       ),
   );
@@ -458,13 +491,13 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
     () =>
       TestClock.withLive(
         Effect.gen(function* () {
-          const { pid, args, spawned } = yield* launchWith(
+          const { launched, args, spawned } = yield* launchWith(
             0,
             {},
             '0::/user.slice/user-1000.slice/session-4.scope\n',
           );
           expect(args).toBeUndefined();
-          expect(pid).toBeGreaterThan(0);
+          expect(launched).toHaveProperty('pid');
           expect(spawned).toBe(true);
         }),
       ),
@@ -519,8 +552,8 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       TestClock.withLive(
         Effect.gen(function* () {
           for (const exit of [1, 'missing'] as const) {
-            const { pid, spawned } = yield* launchWith(exit, {});
-            expect(pid).toBeGreaterThan(0);
+            const { launched, spawned } = yield* launchWith(exit, {});
+            expect(launched).toHaveProperty('pid');
             expect(spawned).toBe(true);
           }
         }),
@@ -540,6 +573,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       readonly windows?: boolean;
       readonly env?: Record<string, string>;
       readonly wait?: Duration.Duration;
+      readonly unitWait?: Duration.Duration;
       /** Instead of the real filesystem. */
       readonly fileSystem?: Layer.Layer<FileSystem.FileSystem, never, FileSystem.FileSystem>;
     },
@@ -549,6 +583,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         preferredPort: options.preferredPort,
         ...(options.windows === undefined ? {} : { windows: options.windows }),
         ...(options.wait === undefined ? {} : { wait: options.wait }),
+        ...(options.unitWait === undefined ? {} : { unitWait: options.unitWait }),
       }).pipe(
         Layer.provide(launcher),
         Layer.provide(options.fileSystem ?? Layer.empty),
@@ -703,6 +738,110 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
           yield* Scope.close(detached, Exit.void);
         }),
       ),
+  );
+
+  it.effect('the MCP server waits longer for a systemd unit, then gives its links', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const all = yield* Scope.make();
+        const launcher = fakeLauncher(
+          (root) =>
+            Effect.sleep('600 millis').pipe(
+              Effect.andThen(serveDetached(root, { preferredPort: port })),
+              Effect.forkIn(all),
+              Effect.asVoid,
+            ),
+          { unit: 'reports' },
+        );
+        const server = yield* mcpServer(projectRoot, launcher.layer, all, {
+          preferredPort: port,
+          wait: Duration.millis(200),
+        });
+        expect(yield* server.urlOf(report)).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+        expect(yield* server.detached!).toBe(true);
+        expect(launcher.launched).toEqual([runs]);
+        yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('the MCP server never takes the port of a systemd unit that does not answer', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const all = yield* Scope.make();
+        const launcher = fakeLauncher(() => Effect.void, { unit: 'reports' });
+        const server = yield* mcpServer(projectRoot, launcher.layer, all, {
+          preferredPort: port,
+          wait: Duration.millis(200),
+          unitWait: Duration.millis(500),
+        });
+        const url = yield* server.urlOf(report);
+        // A link that works, on a port of its own; the project's stays free for the unit.
+        expect(yield* fetchText(url!)).toBe('<title>report</title>');
+        expect(Number(new URL(url!).port)).not.toBe(port);
+        expect(yield* server.detached!).toBe(false);
+        // Late, the unit serves: the next call finds it there.
+        yield* serveDetached(runs, { preferredPort: port }).pipe(Effect.forkIn(all));
+        for (let i = 0; i < 50 && !(yield* answers(runs, port)); i++)
+          yield* Effect.sleep('20 millis');
+        expect(yield* server.urlOf(report)).toBe(`http://127.0.0.1:${port}/job-1/report.html`);
+        expect(yield* fetchText(url!)).toBe('<title>report</title>');
+        yield* Scope.close(all, Exit.void);
+      }),
+    ),
+  );
+
+  it.effect('waits no longer for a systemd unit while something else answers on its port', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { projectRoot, report } = yield* project;
+        const other = yield* project;
+        const { base } = yield* startReportServer(other.runs, { port: 0 });
+        const port = Number(new URL(base).port);
+        const launcher = fakeLauncher(() => Effect.void, { unit: 'reports' });
+        const server = yield* mcpServer(projectRoot, launcher.layer, yield* Effect.scope, {
+          preferredPort: port,
+          wait: Duration.millis(200),
+          unitWait: Duration.minutes(1),
+        });
+        const url = yield* server.urlOf(report).pipe(Effect.timeout('5 seconds'));
+        expect(Number(new URL(url!).port)).not.toBe(port);
+        expect(yield* fetchText(url!)).toBe('<title>report</title>');
+      }).pipe(Effect.scoped),
+    ),
+  );
+
+  it.effect('logs when a report server starts and stops, and why', () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { projectRoot, runs, report } = yield* project;
+        const port = yield* freePort;
+        const log = fs
+          .readFileString(path.join(projectRoot, '.screw-bugs', LOG_FILE))
+          .pipe(Effect.map((text) => text.trimEnd().split('\n')));
+        const scope = yield* Scope.make();
+        const launcher = fakeLauncher((root) =>
+          serveDetached(root, { preferredPort: port }).pipe(Effect.forkIn(scope), Effect.asVoid),
+        );
+        yield* urlsWith(projectRoot, [report], launcher.layer, { preferredPort: port });
+        yield* serveDetached(runs, { preferredPort: port });
+        yield* Scope.close(scope, Exit.void);
+        const lines = yield* log;
+        const has = (text: string) => lines.filter((line) => line.includes(text)).length;
+        expect(has(`launched a report server (process 0): none answered on port ${port}`)).toBe(1);
+        expect(has(`report server started at http://127.0.0.1:${port}; it stops after 2h`)).toBe(1);
+        expect(has(`report server not started: could not listen on port ${port}`)).toBe(1);
+        expect(has(`report server at http://127.0.0.1:${port} stopped: it was told to end`)).toBe(
+          1,
+        );
+      }),
+    ),
   );
 
   it.effect('the MCP server on the detached server starts nothing as it ends', () =>

@@ -1,5 +1,6 @@
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref } from 'effect';
 import { runsDir } from '../store-local/index.js';
+import { logServer } from './report-log.js';
 import {
   detachedServer,
   fileUrl,
@@ -58,7 +59,8 @@ export const STOP_GRACE = Duration.seconds(1);
  * that stopped it gets its answer) or the process is stopped. Ends at once when the folder
  * has no secret (Windows, see `noProofs`; nothing could reuse it) or the port is taken (the server
  * there is this folder's, started at the same time, or something else's: the command that started
- * this one then gives paths). `preferredPort` is for tests.
+ * this one then gives paths). Its start and end, with why, go to the log (`logServer`).
+ * `preferredPort` is for tests.
  */
 export const serveDetached = (
   root: string,
@@ -76,10 +78,22 @@ export const serveDetached = (
     const bound = yield* listen(root, port, folder.secret.value, { onRequest: timer.touch }).pipe(
       Effect.option,
     );
-    if (Option.isNone(bound)) return false;
-    yield* options.stop === undefined
-      ? timer.idle
-      : Effect.raceFirst(timer.idle, options.stop.pipe(Effect.andThen(Effect.sleep(STOP_GRACE))));
+    if (Option.isNone(bound)) {
+      yield* logServer(root, `report server not started: could not listen on port ${port}`);
+      return false;
+    }
+    const idle = `${Duration.format(IDLE_TIMEOUT)} without a request`;
+    yield* logServer(root, `report server started at ${bound.value}; it stops after ${idle}`);
+    const ended = (why: string) =>
+      logServer(root, `report server at ${bound.value} stopped: ${why}`);
+    const why = yield* Effect.raceFirst(
+      timer.idle.pipe(Effect.as(idle)),
+      (options.stop ?? Effect.never).pipe(
+        Effect.andThen(Effect.sleep(STOP_GRACE)),
+        Effect.as('it cannot share runs any more, as screw-bugs changed on disk'),
+      ),
+    ).pipe(Effect.onInterrupt(() => ended('it was told to end (such as by SIGTERM)')));
+    yield* ended(why);
     return true;
   }).pipe(
     Effect.scoped,
@@ -112,7 +126,7 @@ export class ReportLinks extends Context.Service<
         const root = yield* runsDir(projectRoot);
 
         const findOrStart = detachedServer(root, launcher, options).pipe(
-          Effect.map((served) => served?.base),
+          Effect.map(({ server }) => server?.base),
           Effect.provide(services),
         );
         // Once per command: every page it names is on the same server.

@@ -101,10 +101,22 @@ const callApp = (
   host = '127.0.0.1:1',
   serverHost?: string,
   boundAt?: string,
+  options: { readonly short?: string; readonly method?: string } = {},
 ) =>
   Effect.gen(function* () {
-    const app = yield* makeReportApp(root, 1, undefined, undefined, serverHost, () => boundAt);
-    const request = HttpServerRequest.fromWeb(new Request('http://127.0.0.1:1/')).modify({
+    const app = yield* makeReportApp(
+      root,
+      1,
+      undefined,
+      undefined,
+      serverHost,
+      () => boundAt,
+      () => false,
+      { name: Effect.succeed(options.short), origin: Effect.succeed(`https://${serverHost}:1`) },
+    );
+    const request = HttpServerRequest.fromWeb(
+      new Request('http://127.0.0.1:1/', { method: options.method ?? 'GET' }),
+    ).modify({
       url,
       headers: Headers.fromInput({ host }),
     });
@@ -371,6 +383,40 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
       expect(yield* status('localhost:1', '100.64.0.7')).toBe(403);
       expect(yield* status('[fd7a::1]:1', 'fd7a::1')).toBe(200);
       expect(yield* status('fd7a::1:1', 'fd7a::1')).toBe(403);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends the machine's short name on to where links go, and answers nothing there", () =>
+    Effect.gen(function* () {
+      const { runs } = yield* project;
+      const name = 'pop-os.tail1234.ts.net';
+      const at = (host: string, url: string, options: { short?: string; method?: string } = {}) =>
+        callApp(runs, url, host, name, '100.64.0.7', { short: 'pop-os', ...options });
+      const page = '/job-1/report.html';
+      for (const method of ['GET', 'HEAD']) {
+        const moved = yield* at('pop-os:1', `${page}?v=2`, { method });
+        expect(moved.status).toBe(307);
+        expect(moved.headers['location']).toBe(`https://${name}:1${page}`);
+        expect(moved.headers['cache-control']).toBe('no-store');
+      }
+      // The page is there; the full name and the address still answer it themselves.
+      expect((yield* at(`${name}:1`, page)).status).toBe(200);
+      expect((yield* at('100.64.0.7:1', page)).status).toBe(200);
+      // Nothing but files we may serve: no post, share, identity or listing.
+      expect((yield* at('pop-os:1', page, { method: 'POST' })).status).toBe(403);
+      for (const url of [
+        '/.screw-bugs/share/ready?origin=x',
+        `/.screw-bugs/identity?nonce=${'0'.repeat(64)}`,
+        '//evil.example/report.html',
+        '/job-1/%0d%0aset-cookie:a.html',
+        '/job-1/',
+        '/',
+      ])
+        expect([url, (yield* at('pop-os:1', url)).status]).toEqual([url, 403]);
+      // No other name or port.
+      for (const host of ['pop-os:2', 'pop-os', 'pop:1', 'tail1234:1', 'pop-os.evil.example:1'])
+        expect([host, (yield* at(host, page)).status]).toEqual([host, 403]);
+      expect((yield* callApp(runs, page, 'pop-os:1', name)).status).toBe(403);
     }).pipe(Effect.scoped),
   );
 

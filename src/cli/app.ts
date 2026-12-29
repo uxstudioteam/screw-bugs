@@ -3,11 +3,12 @@ import { Console, Duration, Effect, type FileSystem, Layer, Option, Path } from 
 import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
-import { AppVersion, Engine, Notifier, ProcessId } from '../core/index.js';
+import { AppVersion, Engine, Notifier } from '../core/index.js';
 import type { JobId } from '../schema/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
 import { root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
+import { ProcessIdLive } from './process-id.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
 import { RunningBuild, short } from './build-info.js';
@@ -23,9 +24,6 @@ import { CLI_WAIT, UpdateCheck } from './update-check.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
-
-/** Boundary: the ID of this operating-system process, read here and nowhere else. */
-const ProcessIdLive = Layer.sync(ProcessId, () => process.pid);
 
 /** The version recorded in each ledger: ours, from package.json. */
 const AppVersionLive = Layer.effect(
