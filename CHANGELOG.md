@@ -6,6 +6,8 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-30
+
 ### Added
 
 - `.screw-bugs/report-server.log` says when a project's report server was launched, started and
@@ -780,7 +782,8 @@ First public release.
   for how screw-bugs was installed; `doctor` also says when a checkout needs `pnpm build` or the MCP
   server needs a restart.
 
-[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.22...HEAD
+[Unreleased]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.23...HEAD
+[0.1.23]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/uxstudioteam/screw-bugs/compare/v0.1.19...v0.1.20
