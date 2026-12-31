@@ -109,6 +109,7 @@ const user = Effect.gen(function* () {
       readonly newest?: string;
       /** Whether a process runs, for the lock. */
       readonly isRunning?: (pid: number) => boolean;
+      readonly files?: FileSystem.FileSystem;
     } = {},
   ) =>
     Effect.gen(function* () {
@@ -143,6 +144,7 @@ const user = Effect.gen(function* () {
                   doctor: Effect.succeed(ready),
                 } as unknown as Operations['Service']),
                 Layer.succeed(PlaywrightDownloads, { download: () => Effect.succeed(true) }),
+                Layer.succeed(FileSystem.FileSystem, options.files ?? fs),
                 Layer.succeed(PackageInfo, {
                   name: 'screw-bugs',
                   version,
@@ -478,6 +480,36 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
         yield* fs.remove(receipt, { recursive: true });
         yield* fs.writeFileString(receipt, text);
         expect((yield* activate('3.0.0')).previous).toBe('1.0.0');
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'is done or undone, never both, when it is told to stop as a file changes',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, activate, current } = yield* user;
+        yield* activate('1.0.0');
+        for (const file of ['current', 'install.json']) {
+          const reached = yield* Deferred.make<void>();
+          // As Node's: once asked for, it happens, also when nobody waits for it any more.
+          const rename = (from: string, to: string) =>
+            to !== path.join(home, file)
+              ? fs.rename(from, to)
+              : Effect.andThen(Effect.sleep(Duration.millis(200)), fs.rename(from, to)).pipe(
+                  Effect.forkDetach({ startImmediately: true }),
+                  Effect.tap(() => Deferred.succeed(reached, undefined)),
+                  Effect.flatMap(Fiber.join),
+                );
+          const files = { ...fs, rename };
+          const running = yield* activate('2.0.0', {}, { files }).pipe(Effect.forkScoped);
+          yield* Deferred.await(reached);
+          yield* Fiber.interrupt(running);
+          yield* Effect.sleep(Duration.millis(400));
+          expect(yield* readJson(path.join(home, 'install.json'))).toMatchObject({
+            version: yield* current,
+          });
+          yield* activate('1.0.0');
+        }
       }),
   );
 
