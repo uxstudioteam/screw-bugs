@@ -366,11 +366,12 @@ All code must:
   no lockfile), marked `VERSION_MARK` once whole, and `current` is a symbolic link to the one in use.
   The copy that runs `install` or `update` only downloads; the new version then switches to itself
   (the hidden command `screw-bugs __activate <json>`): what can fail comes first, the switch is one
-  rename, and it is undone when the link service does not start on the new version (exit
-  `InstallFailed`, 11). `install.json` is the receipt: version, the answer about links, the launcher,
+  rename, and until the receipt is written any failure or a signal undoes it, such as the link service
+  not starting on the new version (exit `InstallFailed`, 11). `install.json` is the receipt: version, the answer about links, the launcher,
   and when each old version was replaced (kept `REPLACED_KEPT`, 7 days, and the one before always, as running
   MCP servers still load from it). The launcher is `~/.local/bin/screw-bugs`; a file there that is
-  not ours is never replaced or removed. One `install`, `update` or `uninstall` at a time.
+  not ours is never replaced or removed. One `install`, `update` or `uninstall` at a time
+  (`install.lock`, taken over only from a process that no longer runs).
 - `update` installs the newest version on the installed one's channel, never an older one.
   `uninstall` removes only what `install` made, and never runs, test accounts, project configs or
   Playwright's downloads. Nothing else installs or updates screw-bugs. Windows gets the `npm i -g` command.

@@ -1,6 +1,16 @@
 import { NodeServices } from '@effect/platform-node';
 import { describe, expect, it, layer } from '@effect/vitest';
-import { Clock, ConfigProvider, Duration, Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import {
+  Clock,
+  ConfigProvider,
+  Duration,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+} from 'effect';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { detectInstall, updateCommandFor, VERSION_MARK } from '../src/cli/install-method.js';
 import { linkRegistry } from '../src/cli/link-registry.js';
@@ -66,6 +76,7 @@ const user = Effect.gen(function* () {
     program: undefined as ServiceProgram | undefined,
     available: true,
     broken: new Set<string>(),
+    onInstall: Effect.void as Effect.Effect<void>,
   };
 
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
@@ -75,7 +86,7 @@ const user = Effect.gen(function* () {
       Effect.gen(function* () {
         service.program = program;
         const version = path.basename(yield* fs.readLink(path.join(home, 'current')));
-        if (version === 'refused') return yield* new LoginServiceFailed({ message: 'refused' });
+        yield* service.onInstall;
         if (service.broken.has(version)) return;
         yield* registry.setRunning({ version, startedAt: yield* Clock.currentTimeMillis });
       }).pipe(
@@ -262,17 +273,27 @@ layer(NodeServices.layer, { excludeTestServices: true })('install and update', (
     Effect.gen(function* () {
       const { fs, path, home, as } = yield* user;
       const lock = path.join(home, 'install.lock');
+      const owner = path.join(lock, 'owner');
       yield* fs.makeDirectory(lock, { recursive: true });
+      // One that runs, for however long.
+      yield* fs.writeFileString(owner, `${process.pid}-abc`);
+      const long = new Date(0);
+      yield* fs.utimes(lock, long, long);
       const install = yield* as('1.0.0');
       const error = yield* install.install(input).pipe(Effect.flip);
       expect(error).toMatchObject({ reason: 'busy' });
       expect(error.message).toContain(lock);
-      expect(yield* fs.exists(lock)).toBe(true);
-      // Left by one that was killed an hour ago.
-      const old = new Date((yield* Clock.currentTimeMillis) - 3_600_000);
-      yield* fs.utimes(lock, old, old);
-      expect(yield* install.install(input)).toEqual({ code: 0 });
-      expect(yield* fs.exists(lock)).toBe(false);
+      expect(yield* fs.readFileString(owner)).toBe(`${process.pid}-abc`);
+      // Left by one that was killed: no process has an ID this high.
+      yield* fs.writeFileString(owner, '2147483647-abc');
+      const both = yield* Effect.all(
+        [install.install(input).pipe(Effect.result), install.install(input).pipe(Effect.result)],
+        { concurrency: 'unbounded' },
+      );
+      // Of two that find it, one goes ahead.
+      expect(both.map((result) => result._tag).sort()).toEqual(['Failure', 'Success']);
+      const left = (yield* fs.readDirectory(home)).filter((file) => file.includes('lock'));
+      expect(left).toEqual([]);
     }),
   );
 
@@ -370,6 +391,40 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
   );
 
   it.effect.skipIf(process.platform === 'win32')(
+    'goes back when it is told to stop halfway, or cannot write down what it did',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, service, activate, current } = yield* user;
+        yield* activate('1.0.0', { links: true });
+        service.broken.add('2.0.0');
+        const halfway = yield* activate('2.0.0').pipe(Effect.forkScoped);
+        while ((yield* current) !== '2.0.0') yield* Effect.sleep(Duration.millis(5));
+        yield* Fiber.interrupt(halfway);
+        expect(yield* current).toBe('1.0.0');
+        expect(service.program).toBeDefined();
+
+        // Something is in the receipt's place once the version is switched.
+        const receipt = path.join(home, 'install.json');
+        const text = yield* fs.readFileString(receipt);
+        service.onInstall = Effect.suspend(() => {
+          service.onInstall = Effect.void;
+          return fs
+            .remove(receipt)
+            .pipe(
+              Effect.andThen(fs.makeDirectory(path.join(receipt, 'x'), { recursive: true })),
+              Effect.orDie,
+            );
+        });
+        const error = yield* activate('3.0.0').pipe(Effect.flip);
+        expect(error.message).toContain('screw-bugs 1.0.0 is still the one installed');
+        expect(yield* current).toBe('1.0.0');
+        yield* fs.remove(receipt, { recursive: true });
+        yield* fs.writeFileString(receipt, text);
+        expect((yield* activate('3.0.0')).previous).toBe('1.0.0');
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
     'leaves nothing on when the link service does not start on a first install',
     () =>
       Effect.gen(function* () {
@@ -423,7 +478,10 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
         const receipt = path.join(home, 'install.json');
         yield* fs.writeFileString(
           receipt,
-          JSON.stringify({ version: '1.1.0', replaced: { '1.0.0': 1, '../../..': 1 } }),
+          JSON.stringify({
+            version: '1.1.0',
+            replaced: { '1.0.0': 1, '../../..': 1, '..': 1, '.': 1 },
+          }),
         );
         yield* activate('1.2.0');
         expect((yield* fs.readDirectory(path.join(home, 'versions'))).sort()).toEqual([

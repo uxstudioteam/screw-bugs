@@ -12,7 +12,7 @@ import {
   Ref,
   Scope,
 } from 'effect';
-import { HttpClient } from 'effect/http';
+import { HttpClient, HttpClientRequest } from 'effect/http';
 import type { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { createServer } from 'node:http';
@@ -28,7 +28,7 @@ import { linkServiceLayer, serveLinks } from '../src/cli/link-service.js';
 import { LoginService } from '../src/cli/login-service.js';
 import { ReportLinks, ReportServerLauncher } from '../src/cli/report-links.js';
 import { LinkService, ReportServer } from '../src/cli/report-server.js';
-import { ShareSource, UploadsRunning } from '../src/cli/share.js';
+import { SHARE_PATHS, ShareSource, UploadsRunning } from '../src/cli/share.js';
 import type { TailnetStatus } from '../src/cli/tailnet.js';
 import { tempRoot } from './fakes.js';
 
@@ -281,6 +281,40 @@ layer(platform, { excludeTestServices: true })('the link service', (it) => {
       status = down;
       yield* Effect.sleep(Duration.millis(300));
       expect((yield* answer(url))?.status).toBe(200);
+    }),
+  );
+
+  it.effect('shares only runs whose links were given out, also through a link to another', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home } = yield* turnedOn;
+      const { runs } = yield* project;
+      const read: Array<string> = [];
+      const cloud = 'http://127.0.0.1:1';
+      yield* serveLinks(home, {
+        version: '1.0.0',
+        shareOf: () =>
+          Layer.succeed(ShareSource, {
+            bundle: (jobId) =>
+              Effect.sync(() => read.push(jobId)).pipe(Effect.andThen(Effect.fail('x'))),
+          }),
+        lookup: Effect.succeed(down),
+      }).pipe(env({}), Effect.forkScoped);
+      const base = yield* baseOf(home, runs, JOB, { ...LOCAL, SCREW_BUGS_CLOUD_URL: cloud });
+      const share = (jobId: string) =>
+        HttpClient.execute(
+          HttpClientRequest.get(`${base}${SHARE_PATHS.start}?run=${jobId}`, {
+            headers: { 'sec-fetch-site': 'same-origin' },
+          }),
+        ).pipe(Effect.option);
+      yield* share(JOB);
+      expect(read).toEqual([JOB]);
+      yield* share(OTHER_JOB);
+      yield* fs.remove(path.join(runs, JOB), { recursive: true });
+      yield* fs.symlink(path.join(runs, OTHER_JOB), path.join(runs, JOB));
+      yield* share(JOB);
+      expect(read).toEqual([JOB]);
     }),
   );
 

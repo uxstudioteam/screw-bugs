@@ -159,10 +159,19 @@ export const serveLinks = (
           Effect.provide(options.shareOf(path.dirname(path.dirname(project.root)))),
         );
         const share = {
+          // The run its folder really is, as for the files (`makeReportApp`): one that was replaced
+          // by a link to another run never shares that one.
           bundle: (jobId: JobId) =>
-            Effect.flatMap(allows(jobId), (known) =>
-              known ? source.bundle(jobId) : Effect.fail('its link was not given out'),
-            ),
+            Effect.gen(function* () {
+              const real = yield* fs.realPath(path.join(project.root, jobId));
+              const known =
+                path.dirname(real) === project.root &&
+                (yield* allows(jobId)) &&
+                (yield* allows(path.basename(real)));
+              return yield* known
+                ? source.bundle(jobId)
+                : Effect.fail('its link was not given out');
+            }),
         };
         let failure: unknown = 'every port it may have is taken';
         for (const port of ports) {

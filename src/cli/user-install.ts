@@ -26,6 +26,7 @@ import { SERVE_LINKS_COMMAND } from './link-service.js';
 import { LoginService, type ServiceProgram } from './login-service.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
+import { processes } from './process-id.js';
 import { UNIT_ENVIRONMENT } from './report-server.js';
 import { downloadMissing, PlaywrightDownloads, type SetupResult } from './setup.js';
 
@@ -51,8 +52,8 @@ export const REPLACED_KEPT = Duration.days(7);
 /** How long to wait for the link service to run on the new version. */
 export const SERVICE_START_WAIT = Duration.seconds(20);
 
-/** An `install` that stopped without cleaning up holds others back for at most this long. */
-const LOCK_STALE = Duration.minutes(30);
+/** A version's folder, such as `1.2.3` or `1.2.3-mb2x`: one name, never `.` or `..`. */
+const VERSION_FOLDER = /^\d[^/\\]*$/;
 
 const Receipt = Schema.Struct({
   version: Schema.String,
@@ -153,6 +154,7 @@ export class UserInstall extends Context.Service<
       /** For tests. */
       readonly npm?: string;
       readonly startWait?: Duration.Duration;
+      readonly processes?: typeof processes;
     },
   ) =>
     Layer.effect(
@@ -213,43 +215,64 @@ export class UserInstall extends Context.Service<
             doing(`write ${places.receipt}`),
           );
 
-        /** One `install`, `update` or `uninstall` at a time. */
+        /**
+         * One `install`, `update` or `uninstall` at a time: the lock is a folder that names its
+         * owner, made with one rename, so it is never there without it.
+         */
+        const { id: pid, isRunning } = options.processes ?? processes;
         const locked =
           (places: Places) =>
-          <A, E, R>(effect: Effect.Effect<A, E, R>) => {
-            const lock = path.join(places.home, 'install.lock');
-            const make = fs.makeDirectory(lock, { mode: 0o700 });
-            const take = make.pipe(
-              Effect.catch(() =>
-                Effect.gen(function* () {
-                  const { mtime } = yield* fs.stat(lock);
-                  const age =
-                    (yield* Clock.currentTimeMillis) -
-                    Option.match(mtime, { onNone: () => 0, onSome: (at) => at.getTime() });
-                  if (age < Duration.toMillis(LOCK_STALE)) return yield* Effect.fail(undefined);
-                  yield* fs.remove(lock, { recursive: true, force: true });
-                  yield* make;
-                }),
-              ),
-              Effect.mapError(() =>
-                failed(
-                  `Another \`${name} install\`, \`update\` or \`uninstall\` is running. ` +
-                    `If none is, remove the folder ${lock} and run this again.`,
-                  'busy',
+          <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            Effect.gen(function* () {
+              const lock = path.join(places.home, 'install.lock');
+              const ownerFile = path.join(lock, 'owner');
+              const token = `${pid}-${(yield* Clock.currentTimeNanos).toString(36)}`;
+              const mine = `${lock}.${token}`;
+              const owner = fs.readFileString(ownerFile).pipe(Effect.orElseSucceed(() => ''));
+              const discard = (folder: string) =>
+                Effect.ignore(fs.remove(folder, { recursive: true, force: true }));
+              /** A lock left by one that was killed, put aside. */
+              let abandoned: string | undefined;
+              yield* fs
+                .makeDirectory(places.home, { recursive: true, mode: 0o700 })
+                .pipe(doing(`make the folder ${places.home}`));
+              // Fails while there is a lock: a folder with a file in it is never replaced.
+              const take = fs.rename(mine, lock);
+              const reclaim = Effect.gen(function* () {
+                const theirs = yield* owner;
+                const theirPid = Number(/^(\d+)-\w+$/.exec(theirs)?.[1] ?? Number.NaN);
+                if (Number.isNaN(theirPid) || isRunning(theirPid))
+                  return yield* Effect.fail(theirs);
+                // To a place named for its owner, kept until this one is done: of two that find it
+                // abandoned, only one can move it there, so neither moves the other's new lock.
+                yield* fs.rename(lock, `${lock}.${theirs}`);
+                abandoned = `${lock}.${theirs}`;
+                yield* take;
+              });
+              const acquire = Effect.gen(function* () {
+                yield* fs.makeDirectory(mine, { mode: 0o700 });
+                yield* fs.writeFileString(path.join(mine, 'owner'), token);
+                yield* take.pipe(Effect.catch(() => reclaim));
+              }).pipe(
+                Effect.tapError(() => discard(mine)),
+                Effect.mapError(() =>
+                  failed(
+                    `Another \`${name} install\`, \`update\` or \`uninstall\` is running. ` +
+                      `If none is, remove the folder ${lock} and run this again.`,
+                    'busy',
+                  ),
                 ),
-              ),
-            );
-            return fs.makeDirectory(places.home, { recursive: true, mode: 0o700 }).pipe(
-              doing(`make the folder ${places.home}`),
-              Effect.andThen(
-                Effect.acquireUseRelease(
-                  take,
-                  () => effect,
-                  () => Effect.ignore(fs.remove(lock, { recursive: true, force: true })),
-                ),
-              ),
-            );
-          };
+              );
+              return yield* Effect.acquireUseRelease(
+                acquire,
+                () => effect,
+                () =>
+                  Effect.gen(function* () {
+                    if ((yield* owner) === token) yield* discard(lock);
+                    if (abandoned !== undefined) yield* discard(abandoned);
+                  }),
+              );
+            });
 
         /** Runs npm in `cwd`, its errors shown as they come; what it printed, when it worked. */
         const runNpm = (cwd: string, args: ReadonlyArray<string>) =>
@@ -385,7 +408,7 @@ export class UserInstall extends Context.Service<
               .install(yield* program(places))
               .pipe(
                 Effect.mapError((error) =>
-                  failed(`The link service did not start: ${error.message}.`),
+                  failed(`The link service did not start: ${error.message}.`, 'link_service'),
                 ),
               );
             yield* Effect.gen(function* () {
@@ -398,7 +421,8 @@ export class UserInstall extends Context.Service<
             }).pipe(
               Effect.timeoutOrElse({
                 duration: options.startWait ?? SERVICE_START_WAIT,
-                orElse: () => Effect.fail(failed('The link service did not start.')),
+                orElse: () =>
+                  Effect.fail(failed('The link service did not start.', 'link_service')),
               }),
             );
           });
@@ -519,70 +543,82 @@ export class UserInstall extends Context.Service<
               const receipt = yield* readReceipt(places);
               const before = yield* readLink(places.current);
               const wantsLinks = input.links ?? receipt?.links;
-              const canHaveLinks =
-                wantsLinks === true && !(yield* isCi) && (yield* manager.available);
+              const reachable = !(yield* isCi) && (yield* manager.available);
+              const canHaveLinks = wantsLinks === true && reachable;
 
               const use = (target: string) =>
                 linkAtomically(target, places.current).pipe(
                   Effect.provide(services),
                   doing(`switch to ${target}`),
                 );
-              yield* use(mine);
-              const settle = canHaveLinks
-                ? startLinks(places, version)
-                : // Wanted, but out of reach from here (a session without the service manager): one
-                  // that runs goes on, with the new version from its next start.
-                  wantsLinks
-                  ? Effect.void
-                  : stopLinks(places);
-              yield* settle.pipe(
-                // Back to what worked before; without anything before, no link service.
-                Effect.tapError(() =>
-                  before !== undefined && receipt !== undefined
-                    ? use(before).pipe(
-                        Effect.andThen(
-                          receipt.links === true
-                            ? startLinks(places, receipt.version)
-                            : stopLinks(places),
-                        ),
-                        Effect.ignore,
-                      )
-                    : stopLinks(places).pipe(
-                        Effect.andThen(fs.remove(places.current, { force: true })),
-                        Effect.ignore,
-                      ),
-                ),
+              /** Brings the link service in line with the answer `wanted`, on version `running`. */
+              const settle = (wanted: boolean | undefined, running: string) =>
+                wanted !== true
+                  ? stopLinks(places)
+                  : reachable
+                    ? startLinks(places, running)
+                    : // Wanted, but out of reach from here (a session without the service manager):
+                      // one that runs goes on, with the new version from its next start.
+                      Effect.void;
+              const hadLauncher = yield* readLink(places.launcher);
+              /** Everything back as it was; without an install before, nothing in use. */
+              const undo = Effect.gen(function* () {
+                if (before !== undefined && receipt !== undefined) {
+                  yield* use(before);
+                  return yield* settle(receipt.links, receipt.version);
+                }
+                yield* Effect.ignore(stopLinks(places));
+                yield* fs.remove(places.current, { force: true });
+                if (hadLauncher === undefined && (yield* readLink(places.launcher)) !== undefined)
+                  yield* fs.remove(places.launcher, { force: true });
+              }).pipe(Effect.ignore);
+
+              const previous = before === undefined ? undefined : path.basename(before);
+              const old: Array<string> = [];
+              const launcher = yield* Effect.gen(function* () {
+                yield* use(mine);
+                yield* settle(wantsLinks, version);
+                const linked = yield* linkLauncher(places);
+                const now = yield* Clock.currentTimeMillis;
+                const replaced: Record<string, number> = {};
+                const all = {
+                  ...receipt?.replaced,
+                  ...(previous !== undefined && before !== mine ? { [previous]: now } : {}),
+                };
+                for (const [folderName, at] of Object.entries(all)) {
+                  if (folderName === path.basename(folder) || !VERSION_FOLDER.test(folderName))
+                    continue;
+                  if (folderName === previous || now - at < Duration.toMillis(REPLACED_KEPT))
+                    replaced[folderName] = at;
+                  else old.push(folderName);
+                }
+                yield* writeReceipt(places, {
+                  version,
+                  ...(wantsLinks === undefined ? {} : { links: wantsLinks }),
+                  ...(linked.change === 'linked' ? { launcher: linked.path } : {}),
+                  replaced,
+                });
+                return linked;
+              }).pipe(
+                // Also when it is told to stop halfway: the receipt is what makes it done.
+                Effect.onError(() => undo),
                 Effect.mapError((failure) =>
                   failed(
                     `${failure.message} ` +
-                      (receipt === undefined
-                        ? `Nothing was installed; \`${name} install --no-keep-links\` does without it.`
-                        : `${name} ${receipt.version} is still the one installed.`),
-                    'link_service',
+                      (receipt !== undefined
+                        ? `${name} ${receipt.version} is still the one installed.`
+                        : 'Nothing was installed' +
+                          (failure.reason === 'link_service'
+                            ? `; \`${name} install --no-keep-links\` does without it.`
+                            : '.')),
+                    failure.reason,
                   ),
                 ),
               );
-
-              const launcher = yield* linkLauncher(places);
-              const now = yield* Clock.currentTimeMillis;
-              const replaced = { ...receipt?.replaced };
-              const previous = before === undefined ? undefined : path.basename(before);
-              if (previous !== undefined && before !== mine) replaced[previous] = now;
-              delete replaced[path.basename(folder)];
-              for (const [old, at] of Object.entries(replaced)) {
-                if (old === previous || now - at < Duration.toMillis(REPLACED_KEPT)) continue;
-                if (path.basename(old) !== old) continue;
+              for (const folderName of old)
                 yield* fs
-                  .remove(path.join(places.versions, old), { recursive: true, force: true })
+                  .remove(path.join(places.versions, folderName), { recursive: true, force: true })
                   .pipe(Effect.ignore);
-                delete replaced[old];
-              }
-              yield* writeReceipt(places, {
-                version,
-                ...(wantsLinks === undefined ? {} : { links: wantsLinks }),
-                ...(launcher.change === 'linked' ? { launcher: launcher.path } : {}),
-                replaced,
-              });
 
               const lingerCommand = canHaveLinks ? yield* manager.lingerCommand : undefined;
               const links: LinksResult = canHaveLinks
