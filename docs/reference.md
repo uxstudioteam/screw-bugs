@@ -40,6 +40,41 @@ agent in the project. Claude Code asks once to approve the servers in `.mcp.json
 you refresh its MCP servers. Run `npx -y screw-bugs@next setup` to set the
 project up with the `next` channel instead (see below).
 
+### Install for your user
+
+`setup` is all a project needs. On macOS and Linux you can also install screw-bugs once for your
+user, for the `screw-bugs` command everywhere and links to reports that do not stop working:
+
+```sh
+npx -y screw-bugs@latest install
+```
+
+- It downloads this version with npm into a folder of its own
+  (`~/.local/share/screw-bugs`, or under `$XDG_DATA_HOME`; on macOS
+  `~/Library/Application Support/screw-bugs`), makes the command `~/.local/bin/screw-bugs`, and
+  says what to add to your shell's startup file when that folder is not on your PATH. A file there
+  that it did not make is left alone.
+- It downloads Playwright's ffmpeg or Chromium when they are missing, as `setup` does
+  (`--no-downloads` skips that), and ends with `doctor`'s report (exit code 4 when something is
+  still missing).
+- **It asks whether to keep report links open** with a background service of your user (a systemd
+  user service, or a launchd agent on macOS): see [Links that stay open](#links-that-stay-open).
+  `--keep-links` or `--no-keep-links` answers without asking, and changes the answer later. It asks
+  only in a terminal, never in CI or with `--json`; without an answer it starts no service, and
+  says so. An agent should ask you before it turns the service on.
+
+`screw-bugs update` installs the newest version, on the same channel (`latest`, or `next` when you
+installed with `npx -y screw-bugs@next install`), and restarts the service on it once uploads
+in progress are done. The switch is the last step: when a download fails, or the service does not
+start on the new version, the one before stays in use (exit code 11). Agents' MCP servers that are
+running go on with the version they started with until they restart.
+
+`screw-bugs uninstall` stops the service and removes all of the above. Your runs, test accounts and
+project configs stay; it lists the projects whose links stop opening. Playwright's downloads are
+kept too, as other tools use the same folder.
+
+On Windows, use `npm i -g screw-bugs@latest` instead.
+
 ### Or ask your coding agent to do it
 
 Paste this into your coding agent, in your project. It runs `setup` for itself, handles what
@@ -864,6 +899,8 @@ npx screw-bugs accounts sign-in trial-user --url http://localhost:3000 --about "
 | `answer <job-id> <question-id>`                 | Answer a question a waiting run asked                   |
 | `mcp`                                           | Serve the MCP server over stdio                         |
 | `setup [--agent <name>] [--no-downloads]`       | Set up this project in one command (above)              |
+| `install [--keep-links] [--no-downloads]`       | Install screw-bugs for your user (above)                |
+| `update`, `uninstall`                           | Update that install, or remove it                       |
 | `init`                                          | Write `screw-bugs.json` for this project                |
 | `accounts [sign-in <label> \| remove <label>]`  | List, sign in to or remove test accounts                |
 | `report <job-id> [--format markdown]`           | Write the report, or print a PR summary                 |
@@ -1099,6 +1136,8 @@ desktop app, cannot open `file://` pages, but they can open `http://127.0.0.1`. 
   without a request; while the MCP server runs, it starts the server again whenever it stopped. In
   CI and on Windows the MCP server serves the pages itself instead, for as long as it runs.
   `SCREW_BUGS_SERVE=0` turns it off, and replies then give the paths.
+- With [a user install that keeps links open](#links-that-stay-open), links come from its
+  background service instead, and none of the above ends them.
 - **If a link stops opening** (the report server stopped), run the command the reply or output
   gives on its last line, such as `npx -y screw-bugs@latest status <job-id>` in the project
   folder: it starts the report server again on the same port, so the same links work again, and
@@ -1229,6 +1268,33 @@ Videos are served with HTTP range requests, so they play and seek (unlike `pytho
 http.server`). A URL works as long as some process serves the project on its port.
 The one other thing they answer is the Share button's routes, under `/.screw-bugs/share/` (below).
 
+### Links that stay open
+
+With `screw-bugs install --keep-links` (see [Install for your user](#install-for-your-user)), one
+small background service of your user serves the links of all your projects. The operating system
+starts it when you log in and again whenever it stops, so a link works for as long as the run is on
+disk: after the agent's session ends, after a restart, and without running any command.
+
+- **It serves only runs whose link was given out,** by a command or an MCP server, from then on.
+  Runs made in CI or with `SCREW_BUGS_SERVE=0` are never served.
+- **Who can open them:** the same as without it (see "On another device" above). With Tailscale,
+  anyone allowed on your tailnet who has or finds a link can read that run and start sharing it;
+  without it, or with `SCREW_BUGS_REPORT_HOST=127.0.0.1`, only this machine can.
+- Each project gets a port between 42000 and 42999 and keeps it, so links given before work again
+  after an update or a restart. `SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_HTTPS`,
+  `SCREW_BUGS_CLOUD_URL` and `SCREW_BUGS_FEEDBACK` count as they were set for the command or MCP
+  server that gave the link; another setting gets another port.
+- It moves to your tailnet address by itself when Tailscale starts after it.
+- On Linux it stops when you log out, unless your user lingers (`loginctl enable-linger`; `doctor`
+  says so); on macOS it always does. It starts again at the next login.
+- When it does not answer within a few seconds, links come from the report server above, as
+  without it. `doctor`'s `links` check says whether it runs. Its own output is in
+  `journalctl --user -u screw-bugs-links` (Linux), and what it does with a project in that project's
+  `.screw-bugs/report-server.log`.
+- **To turn it off,** run `screw-bugs install --no-keep-links`.
+- It is not available in containers without a user service manager, in CI or on Windows, where links
+  work as without it.
+
 ### Sharing
 
 A report or walkthrough opened through the report server (its URL) has a
@@ -1338,6 +1404,9 @@ error, not a prompt. Exit codes:
 | 6    | Findings do not fit the run          |
 | 7    | Upload files missing or unusable     |
 | 8    | `setup` left an agent's config alone |
+| 9    | A test account needs a sign-in       |
+| 10   | `share` did not share the run        |
+| 11   | An install, update or removal failed |
 | 70   | Internal error (please report it)    |
 | 130  | Stopped by Ctrl+C or SIGTERM         |
 
@@ -1352,7 +1421,7 @@ timeout) is tried again on the next start, or after an hour in a running MCP ser
 cached in your cache folder (`~/.cache/screw-bugs/update-check.json`, or under `$XDG_CACHE_HOME`,
 `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), not in the project. screw-bugs never
 updates itself; when a newer version is known it says so, with the exact command for how you
-installed it (`npm i -g`, `pnpm add -g`, `<pm> add` in your project, keeping the `package.json`
+installed it (`screw-bugs update`, `npm i -g`, `pnpm add -g`, `<pm> add` in your project, keeping the `package.json`
 section it is in, `-D` when none, `npx -y screw-bugs@latest mcp` in the MCP config, or `git pull &&
 pnpm build` in a checkout). On macOS and Linux a project's or checkout's command starts with
 `cd <folder> &&`; on Windows it names the folder to run it in instead, because `cd` in cmd does

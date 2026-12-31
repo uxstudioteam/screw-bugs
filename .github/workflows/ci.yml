@@ -92,3 +92,30 @@ jobs:
           bash fix.sh
           npx screw-bugs doctor
           npx screw-bugs doctor --json
+
+  # Installs the packed build for the user, as `npx -y screw-bugs@latest install` does from npm, with
+  # the link service where the runner has a service manager for the user (macOS does), updates it
+  # and removes it again. `CI` is unset for the steps, as screw-bugs never starts a service in CI.
+  install:
+    name: User install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0 (version from packageManager)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pack this build, and the same one as a newer version
+        run: bash .github/scripts/pack-versions.sh "$RUNNER_TEMP/first" "$RUNNER_TEMP/newer"
+      - name: Install, open a link, update, uninstall
+        run: env -u CI bash .github/scripts/try-install.sh "$RUNNER_TEMP/first" "$RUNNER_TEMP/newer"

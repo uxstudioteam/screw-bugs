@@ -15,5 +15,7 @@ export default defineConfig({
   },
   test: {
     include: ['test/**/*.test.ts'],
+    // Never the user's own install, link service or its registry (`userHome`).
+    env: { SCREW_BUGS_HOME: '/nonexistent/screw-bugs' },
   },
 });

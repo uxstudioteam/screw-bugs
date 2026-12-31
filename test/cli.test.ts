@@ -21,6 +21,7 @@ import {
 import { HttpClient } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { runCli } from '../src/cli/app.js';
+import { activate } from '../src/cli/commands.js';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { ReportLinks, ReportServerLauncher } from '../src/cli/report-links.js';
 import { folderOf, stablePortOf, startReportServer } from '../src/cli/report-server.js';
@@ -29,6 +30,7 @@ import { PlaywrightDownloads, Setup } from '../src/cli/setup.js';
 import { PackageInfo } from '../src/cli/package-info.js';
 import { RunningBuild } from '../src/cli/build-info.js';
 import { UpdateCheck } from '../src/cli/update-check.js';
+import { type InstallResult, UserInstall } from '../src/cli/user-install.js';
 import { ProjectShares } from '../src/cli/share-ticket.js';
 import {
   fakeCloud,
@@ -73,9 +75,20 @@ const testApp = (
     readonly links?: Layer.Layer<ReportLinks, never, FileSystem.FileSystem | Path.Path>;
     /** What `setup` downloads with; by default nothing is downloaded and every download fails. */
     readonly downloads?: PlaywrightDownloads['Service'];
+    /** `install`, `update` and `uninstall`; by default there is nothing they do. */
+    readonly user?: Partial<UserInstall['Service']>;
   } = {},
 ) =>
-  Setup.layer(root).pipe(
+  Layer.merge(
+    Setup.layer(root),
+    Layer.succeed(UserInstall, {
+      undecided: Effect.succeed(false),
+      install: () => Effect.die('not expected'),
+      activate: () => Effect.die('not expected'),
+      uninstall: Effect.die('not expected'),
+      ...options.user,
+    }),
+  ).pipe(
     Layer.provide(
       Layer.succeed(
         PlaywrightDownloads,
@@ -193,6 +206,109 @@ const capturing = () => {
 };
 
 layer(NodeServices.layer)('cli', (it) => {
+  it.effect('install, update and uninstall say what they did, and end with its code', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const asked: Array<unknown> = [];
+      const outcome = { code: ExitCode.Ok as ExitCode, upToDate: '' };
+      const user: Partial<UserInstall['Service']> = {
+        // Never asked here: there is no terminal in tests.
+        undecided: Effect.succeed(true),
+        install: (input) =>
+          Effect.sync(() => {
+            asked.push(input);
+            return outcome.upToDate ? { upToDate: outcome.upToDate } : { code: outcome.code };
+          }),
+        uninstall: Effect.succeed({
+          installed: true,
+          version: '1.0.0',
+          removed: ['/home/a/.local/bin/screw-bugs'],
+          projects: ['/work/app'],
+        }),
+      };
+      const { printed, run } = capturing();
+      const cli = (...args: ReadonlyArray<string>) =>
+        run(runCli(args)).pipe(
+          Effect.provide(testApp(root, BrowserFound, { user })),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromEnv({ env: { CI: 'true' } }),
+          ),
+        );
+      expect(yield* cli('install')).toBe(ExitCode.Ok);
+      expect(yield* cli('install', '--keep-links', '--json')).toBe(ExitCode.Ok);
+      expect(yield* cli('install', '--no-keep-links', '--no-downloads')).toBe(ExitCode.Ok);
+      expect(asked).toEqual([
+        { downloads: true, json: false },
+        { links: true, downloads: true, json: true },
+        { links: false, downloads: false, json: false },
+      ]);
+      // The new version printed what it did.
+      expect(printed).toEqual([]);
+
+      outcome.code = ExitCode.InstallFailed;
+      expect(yield* cli('update')).toBe(ExitCode.InstallFailed);
+      expect(asked.at(-1)).toEqual({ update: true, downloads: true, json: false });
+      outcome.upToDate = '1.0.0';
+      expect(yield* cli('update')).toBe(ExitCode.Ok);
+      expect(printed.pop()).toBe('screw-bugs 1.0.0 is the newest version.');
+
+      expect(yield* cli('uninstall')).toBe(ExitCode.Ok);
+      const said = printed.pop();
+      expect(said).toContain('/home/a/.local/bin/screw-bugs');
+      expect(said).toContain('/work/app');
+      yield* cli('uninstall', '--json');
+      expect(JSON.parse(printed.pop() ?? '')).toMatchObject({ ok: true, projects: ['/work/app'] });
+    }),
+  );
+
+  it.effect('an installed version says how links are kept and what is left to do', () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const result: InstallResult = {
+        version: '1.1.0',
+        previous: '1.0.0',
+        folder: '/home/a/share/versions/1.1.0',
+        launcher: { path: '/home/a/.local/bin/screw-bugs', change: 'linked', onPath: false },
+        links: { state: 'undecided' },
+        downloads: [{ what: 'ffmpeg', ok: false }],
+        doctor: { ok: true, checks: [] },
+      };
+      const said = (over: Partial<InstallResult>) =>
+        Effect.gen(function* () {
+          const { printed, run } = capturing();
+          const code = yield* run(
+            activate({ home: '/home/a/share', downloads: true, json: false }),
+          ).pipe(
+            Effect.as(ExitCode.Ok as ExitCode),
+            Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
+            Effect.provide(
+              testApp(root, BrowserFound, {
+                user: { activate: () => Effect.succeed({ ...result, ...over }) },
+              }),
+            ),
+          );
+          return { code, text: printed.join('\n') };
+        });
+      const first = yield* said({});
+      expect(first.code).toBe(ExitCode.Ok);
+      expect(first.text).toContain('screw-bugs 1.1.0 is installed (it was 1.0.0)');
+      expect(first.text).toContain('export PATH=/home/a/.local/bin:"$PATH"');
+      expect(first.text).toContain('ask the user, then run `screw-bugs install --keep-links`');
+      expect(first.text).toContain('anyone allowed on your tailnet');
+      expect(first.text).toContain("Could not download Playwright's ffmpeg");
+      const on = yield* said({
+        links: { state: 'on', lingerCommand: 'loginctl enable-linger' },
+        launcher: { ...result.launcher, shadowedBy: '/usr/bin/screw-bugs' },
+        doctor: { ok: false, checks: [] },
+      });
+      expect(on.code).toBe(ExitCode.NotReady);
+      expect(on.text).toContain('kept open by a background service');
+      expect(on.text).toContain('`loginctl enable-linger`');
+      expect(on.text).toContain('runs another copy, /usr/bin/screw-bugs');
+    }),
+  );
+
   it.effect('doctor shows a newer version as a warning; commands check in the background', () =>
     Effect.gen(function* () {
       const root = yield* tempRoot;

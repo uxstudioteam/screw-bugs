@@ -402,7 +402,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerNodeHttp))('report 
         yield* fs.writeFileString(
           systemdRun,
           `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n` +
-            `env | grep '^SCREW_BUGS_' | sort > '${envFile}'\n` +
+            `env | grep '^SCREW_BUGS_' | grep -v '^SCREW_BUGS_HOME=' | sort > '${envFile}'\n` +
             (systemdExit === 'hangs' ? "trap '' TERM\nexec sleep 5\n" : `exit ${systemdExit}\n`),
         );
         yield* fs.chmod(systemdRun, 0o755);

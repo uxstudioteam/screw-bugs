@@ -1,4 +1,15 @@
-import { Clock, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref } from 'effect';
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  identity,
+  Layer,
+  Option,
+  Path,
+  Ref,
+} from 'effect';
 import { runsDir } from '../store-local/index.js';
 import { logServer } from './report-log.js';
 import {
@@ -6,7 +17,9 @@ import {
   fileUrl,
   folderOf,
   listen,
+  LinkService,
   ReportServerLauncher,
+  serviceUrl,
   stablePortOf,
 } from './report-server.js';
 
@@ -131,12 +144,23 @@ export class ReportLinks extends Context.Service<
         );
         // Once per command: every page it names is on the same server.
         const base = yield* Effect.cached(findOrStart);
+        const service = yield* Effect.serviceOption(LinkService);
+        const fromService = (file: string) =>
+          serviceUrl(path, root, file).pipe(
+            Option.isSome(service) ? Effect.provideService(LinkService, service.value) : identity,
+          );
+        let missed = false;
 
         return {
           urlOf: (file: string) =>
-            base.pipe(
-              Effect.map((url) => (url === undefined ? undefined : fileUrl(path, url, root, file))),
-            ),
+            Effect.gen(function* () {
+              // Once per command too: a service that does not answer is waited for only once.
+              const served = missed ? undefined : yield* fromService(file);
+              if (served !== undefined) return served;
+              missed = true;
+              const url = yield* base;
+              return url === undefined ? undefined : fileUrl(path, url, root, file);
+            }),
         };
       }),
     );

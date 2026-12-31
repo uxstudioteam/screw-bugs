@@ -38,6 +38,12 @@ export const ExitCode = {
    * message says which, in one sentence; nothing was shared.
    */
   ShareFailed: 10,
+  /**
+   * `install` or `update` could not download the new version, switch to it or start its link
+   * service, or `uninstall` could not stop that service. The message says which; what was
+   * installed before still is.
+   */
+  InstallFailed: 11,
   /** A bug in screw-bugs. */
   Internal: 70,
   /**

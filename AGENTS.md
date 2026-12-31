@@ -21,7 +21,8 @@ All code must:
   (`FileSystem` has none), zlib's `inflateSync` for the PNG frames of `stillVideo`
   (`src/browser-playwright/still.ts`; Effect has no zlib), and the few process details `NodeRuntime.runMain` does not cover
   (`src/cli/signals.ts`, the process ID layer, `process.platform` for the user's cache folder
-  and `process.execPath` for the detached report server in `src/cli/app.ts` and for
+  and the user's service manager, and `process.execPath` for the detached report server and the
+  user install, in `src/cli/app.ts`, and for
   Playwright's own CLI in `src/cli/setup.ts`), and `node:http`'s `createServer` and `node:tls` for the
   server that answers http and https on one port (`src/cli/https.ts`), which the report server
   (`src/cli/report-server.ts`) and the sign-in server (`src/cli/sign-in.ts`) use
@@ -129,7 +130,9 @@ All code must:
   starts on first need; `SCREW_BUGS_SERVE=0` turns it off. It is the project's detached report
   server, the CLI's (see the CLI section; `ReportServer` with a `ReportServerLauncher`,
   `detachedServer`), not one in the MCP process, so the links an MCP server gave keep working after
-  it stops or restarts, until that server's `IDLE_TIMEOUT` (2 hours without a request): the one on
+  it stops or restarts, until that server's `IDLE_TIMEOUT` (2 hours without a request; with the
+  user's link service on, links are on that instead and do not end, see User install and link
+  service): the one on
   the stable port when it passes the identity check, else one it starts there, waiting for it at
   most `LINK_WAIT`. While the MCP server runs it checks that port every `TAKEOVER_INTERVAL` by
   binding it for a moment (no request, so it never keeps the server from idling) and starts the
@@ -353,6 +356,55 @@ All code must:
   410 once it ended. It ends on save or cancel, after `SIGN_IN_IDLE` (15 minutes) without a
   request, or with its process. The MCP server keeps one open per label and gives the same link
   again for the same origin.
+
+## User install and link service
+
+- `screw-bugs install` (macOS and Linux; `src/cli/user-install.ts`) installs one copy for the user
+  in their screw-bugs folder (`userHome`: `$XDG_DATA_HOME/screw-bugs`, `~/.local/share/screw-bugs`,
+  `~/Library/Application Support/screw-bugs`; `SCREW_BUGS_HOME` elsewhere, which the tests set so they never
+  touch the user's own): npm installs the exact version into `versions/<version>` (`--ignore-scripts`,
+  no lockfile), marked `VERSION_MARK` once whole, and `current` is a symbolic link to the one in use.
+  The copy that runs `install` or `update` only downloads; the new version then switches to itself
+  (the hidden command `screw-bugs __activate <json>`): what can fail comes first, the switch is one
+  rename, and until the receipt is written any failure or a signal undoes it, such as the link service
+  not starting on the new version (exit `InstallFailed`, 11). No change of a file is interrupted while the lock is held (Node cannot take back one it was asked for): of the switch only its wait for the link service is, of `uninstall` nothing. `install.json` is the receipt: version, the answer about links, the launcher,
+  and when each old version was replaced (kept `REPLACED_KEPT`, 7 days, and the one before always, as running
+  MCP servers still load from it). The launcher is `~/.local/bin/screw-bugs`; a file there that is
+  not ours is never replaced or removed. One `install`, `update` or `uninstall` at a time
+  (`install.lock`, a folder with one file named for its owner, changing hands only by renaming that
+  file: from a process that no longer runs, or from the installer to the version that activates
+  itself, which gives it back).
+- `update` installs the newest version on the installed one's channel, never an older one.
+  `uninstall` removes only what `install` made, and never runs, test accounts, project configs or
+  Playwright's downloads. Nothing else installs or updates screw-bugs. Windows gets the `npm i -g` command.
+- The link service (`src/cli/link-service.ts`, the hidden command `screw-bugs __serve-links <user's
+  folder>`) is one process per user that the operating system keeps running (`LoginService`: the
+  systemd user service `screw-bugs-links.service`, or the launchd agent `dev.screwbugs.links`). Only `install` turns it on,
+  after the user said yes: asked once, only at an interactive terminal outside CI and `--json`,
+  with who can then read a run; `--keep-links` and `--no-keep-links` answer it. Without an answer
+  nothing is started, and the output tells an agent to ask the user. Never in CI.
+- It serves files and the Share routes with the report servers' own code (`listen`), never a job or
+  a browser, and loads `app.js` only for a share. One listener per project and settings
+  (`LINK_SETTINGS`, as the process that gave the link had them; the service's own environment
+  counts for none), each on a port of its own in 42000–42999, saved once it has one and never
+  changed after: a busy one is tried again. Not the report servers' 41000–41999, or an older
+  screw-bugs would take it for its own server.
+- It serves only runs whose link was given out: `linkRegistry` (`links/` in the user's folder,
+  files only, read and written by any version) has one file per run, written by whatever gives the
+  link. A run of the same folder that is not there is a 404 and cannot be shared. Runs in CI or
+  with `SCREW_BUGS_SERVE=0` are never registered. A project whose folder is gone, or is another
+  folder now, is not served, and is dropped after `GONE_KEPT` (7 days).
+- It asks Tailscale again as it runs (`TAILNET_EVERY`) and moves its listeners when the answer or a
+  project's secret changed, never while a share uploads; a tailnet that only went down changes
+  nothing. Told to stop, it serves until running uploads end (`UploadsRunning`, at most
+  `DRAIN_WAIT`, under the unit's `TimeoutStopSec`).
+- Whatever gives a link (`ReportLinks`, `ReportServer`) asks `LinkService` first: it registers the
+  run and waits for a proven server (`provenBase`, the identity check) for at most `SERVICE_WAIT`
+  (4 s), asking for the service to be started when it does not answer at once. When it is off or does not
+  answer, links come from the report servers as described above and below. `status` is still the command
+  that brings a link back.
+- `.github/scripts/npm-registry.mjs` serves packed tarballs as an npm registry, to try `install` and
+  `update` with an unreleased build (CI's `install` job, or by hand in a temporary `HOME`).
 
 ## Run files
 
@@ -620,7 +672,8 @@ All code must:
   the next write removes after an hour; a broken cache file is empty). Off with `CI=true` or
   `SCREW_BUGS_UPDATE_CHECK=0`.
   The CLI says a newer version in one stderr line at most once a day, only to a terminal, never
-  with `--json` and never for `mcp`. screw-bugs never installs an update.
+  with `--json` and never for `mcp`. screw-bugs never installs an update on its own; only
+  `screw-bugs update` does, for a copy that `screw-bugs install` installed (its update command).
 - A running version whose prerelease starts with `next` (`0.1.1-next.57.gfa82ee8`, from `next.yml`)
   is on the `next` channel: its update check asks `…/<name>/next` instead of `…/latest`, keeps its
   own cache (`update-check-next.json`, so the channels never mix) and every command it suggests
@@ -658,7 +711,8 @@ All code must:
   untouched, and it prints the entry to add (`SetupIncomplete`, 8). Running it again changes only
   what is out of date. Project scope only: it never writes a user-wide config.
 - `doctor` installs nothing; it suggests commands. A check with `severity: 'warning'` (the update
-  check, the tailnet check, the https check) never fails doctor or changes its exit code.
+  check, the tailnet check, the https check, the `links` check, which comes only when the user's
+  link service is on) never fails doctor or changes its exit code.
 - Doctor's `tailnet` check (`checkTailnet`) comes only when Tailscale is running or a host setting
   is `tailnet`, and not for a report host set otherwise. With `SCREW_BUGS_REPORT_HOST` unset and
   Tailscale running (not in CI), it passes, saying reports (and sign-ins, unless their host is set)

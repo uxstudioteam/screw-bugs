@@ -15,7 +15,7 @@ import { isAtLeast, minimumNode } from './node-version.js';
 import { PackageInfo } from './package-info.js';
 import { isCi } from './environment.js';
 import { httpsEnabled } from './https.js';
-import { hostSettingOf } from './report-server.js';
+import { hostSettingOf, LinkService } from './report-server.js';
 import { TAILNET, Tailnet, TailnetCertificates, type TailnetStatus } from './tailnet.js';
 
 /** Room for a few runs' screenshots, traces and videos. */
@@ -285,6 +285,44 @@ export const httpsCheck: Effect.Effect<DoctorCheck | undefined> = Effect.gen(fun
   return checkHttps(status.host, { enabled, denied });
 });
 
+/** How the link service does, when the user has it (see `link-service.ts`); a warning at most. */
+export const checkLinks = (
+  state: Effect.Success<LinkService['Service']['state']>,
+): DoctorCheck | undefined => {
+  if (state === undefined) return undefined;
+  if (!state.running)
+    return {
+      id: 'links',
+      ok: false,
+      severity: 'warning',
+      detail: 'The background service that keeps report links open does not run.',
+      fix: {
+        action: 'Set the service up again',
+        command: 'screw-bugs install --keep-links',
+        why: 'Until it runs, report links stop working after a while, and older ones do not open.',
+      },
+    };
+  return {
+    id: 'links',
+    ok: true,
+    detail:
+      `Report links are kept open by a background service${state.version ? ` (${state.version})` : ''}` +
+      (state.lingerCommand
+        ? `; it stops while you are logged out, which \`${state.lingerCommand}\` changes`
+        : ''),
+  };
+};
+
+/** `checkLinks` for this process. */
+const linksCheck: Effect.Effect<DoctorCheck | undefined> = Effect.serviceOption(LinkService).pipe(
+  Effect.flatMap(
+    Option.match({
+      onNone: () => Effect.succeed(undefined),
+      onSome: (service) => Effect.map(service.state, checkLinks),
+    }),
+  ),
+);
+
 const formatGb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 /** The statfs boundary: the only Node file system call left (see the import). */
@@ -314,7 +352,7 @@ export const runDoctor = (
     // What this process loaded when it started (an MCP server may run an older build than is on
     // disk now); without the service, the version alone.
     const running = yield* Effect.serviceOption(RunningBuild);
-    const [found, ffmpeg, free, updateCheck, tailnet, https] = yield* Effect.all(
+    const [found, ffmpeg, free, updateCheck, tailnet, https, links] = yield* Effect.all(
       [
         browser.detect.pipe(Effect.orElseSucceed(() => undefined)),
         lookupFfmpeg,
@@ -322,6 +360,7 @@ export const runDoctor = (
         update ?? Effect.succeed(undefined),
         tailnetCheck,
         httpsCheck,
+        linksCheck,
       ],
       { concurrency: 'unbounded' },
     );
@@ -344,6 +383,7 @@ export const runDoctor = (
       checkDisk(projectRoot, free),
       ...(tailnet ? [tailnet] : []),
       ...(https ? [https] : []),
+      ...(links ? [links] : []),
       ...(updateCheck ? [updateCheck] : []),
     ];
     return { ok: checks.every(passes), checks };

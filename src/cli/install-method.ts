@@ -6,6 +6,8 @@ export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
 export type InstallMethod =
   /** A clone of the repository, run from its `dist/`. */
   | { readonly kind: 'git'; readonly root: string }
+  /** `screw-bugs install`: a version in the user's screw-bugs folder, `home` (`user-install.ts`). */
+  | { readonly kind: 'user'; readonly home: string }
   /** npx's cache (`~/.npm/_npx/…`): the MCP config runs `npx screw-bugs …`. */
   | { readonly kind: 'npx' }
   | { readonly kind: 'global'; readonly manager: 'npm' | 'pnpm' }
@@ -21,6 +23,9 @@ export type InstallMethod =
     }
   /** Somewhere else: the npm command is the best guess. */
   | { readonly kind: 'unknown' };
+
+/** The file `screw-bugs install` leaves in a version's folder once that version is whole. */
+export const VERSION_MARK = 'screw-bugs-version';
 
 /** Where a project's package.json lists a dependency. */
 export type DependencySection = 'dependencies' | 'devDependencies' | 'optionalDependencies';
@@ -116,6 +121,12 @@ export const detectInstall = (packageRoot: string, name: string) =>
     // `node_modules/.pnpm/…`: its outermost node_modules is still the project's.
     const where = classifyInstallPath(packageRoot);
     if (where.kind !== 'project') return where satisfies InstallMethod;
+    // `<home>/versions/<version>/node_modules/screw-bugs`, with `install`'s mark in the version's
+    // folder.
+    if (yield* exists(path.join(where.project, VERSION_MARK))) {
+      const home = path.dirname(path.dirname(where.project));
+      return { kind: 'user', home } satisfies InstallMethod;
+    }
     let manager: PackageManager = 'npm';
     for (const [file, locked] of LOCK_FILES) {
       if (yield* exists(path.join(where.project, file))) {
@@ -205,6 +216,9 @@ export const updateCommandFor = (
         ...inFolder(method.root, 'git pull && pnpm build'),
         runs: 'shell',
       };
+    case 'user':
+      // It keeps the channel itself.
+      return { command: `${name} update`, runs: 'shell' };
     case 'npx':
       return { command: `npx -y ${latest} mcp`, runs: 'config' };
     case 'global':

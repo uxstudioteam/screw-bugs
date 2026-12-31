@@ -494,6 +494,33 @@ export class PlaywrightDownloads extends Context.Service<
   );
 }
 
+/**
+ * Downloads what doctor finds missing (ffmpeg; Chromium only without a browser), unless
+ * `download` is false; what it downloaded and doctor's report after it.
+ */
+export const downloadMissing = (download: boolean, quiet: boolean) =>
+  Effect.gen(function* () {
+    const operations = yield* Operations;
+    const downloads = yield* PlaywrightDownloads;
+    const doctor = yield* operations.doctor;
+    const done: Array<{ what: Download; ok: boolean }> = [];
+    if (!download) return { doctor, downloads: done };
+    const failing = (id: string) => doctor.checks.some((check) => check.id === id && !check.ok);
+    const wanted: ReadonlyArray<Download> = [
+      ...(failing('video') ? (['ffmpeg'] as const) : []),
+      ...(failing('browser') ? (['chromium'] as const) : []),
+    ];
+    for (const what of wanted) {
+      // On standard error, so `--json` keeps standard output for its JSON, and a download that
+      // stalls (no network, as in a coding agent's sandbox) is never silent.
+      yield* Console.error(
+        `Downloading ${DOWNLOAD_NAMES[what]} (needs network; --no-downloads skips this)…`,
+      );
+      done.push({ what, ok: yield* downloads.download(what, quiet) });
+    }
+    return { doctor: wanted.length > 0 ? yield* operations.doctor : doctor, downloads: done };
+  });
+
 export interface SetupInput {
   /** The agents to set up; none: the ones found (see `detectAgents`). */
   readonly agents: ReadonlyArray<AgentId>;
@@ -698,26 +725,13 @@ export class Setup extends Context.Service<
                     ),
                   );
 
-              let doctor = yield* operations.doctor;
-              const done: Array<{ what: Download; ok: boolean }> = [];
-              if (input.downloads) {
-                const failing = (id: string) =>
-                  doctor.checks.some((check) => check.id === id && !check.ok);
-                const wanted: ReadonlyArray<Download> = [
-                  ...(failing('video') ? (['ffmpeg'] as const) : []),
-                  ...(failing('browser') ? (['chromium'] as const) : []),
-                ];
-                for (const what of wanted) {
-                  // On standard error, so `--json` keeps standard output for its JSON, and a
-                  // download that stalls (no network, as in a coding agent's sandbox) is never
-                  // silent.
-                  yield* Console.error(
-                    `Downloading ${DOWNLOAD_NAMES[what]} (needs network; --no-downloads skips this)…`,
-                  );
-                  done.push({ what, ok: yield* downloads.download(what, input.quiet) });
-                }
-                if (wanted.length > 0) doctor = yield* operations.doctor;
-              }
+              const { doctor, downloads: done } = yield* downloadMissing(
+                input.downloads,
+                input.quiet,
+              ).pipe(
+                Effect.provideService(Operations, operations),
+                Effect.provideService(PlaywrightDownloads, downloads),
+              );
 
               return {
                 launch: commandLine(npxLaunch(name, version)),

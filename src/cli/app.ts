@@ -1,13 +1,16 @@
 import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
-import { Console, Duration, Effect, type FileSystem, Layer, Option, Path } from 'effect';
+import { Console, Duration, Effect, type FileSystem, Layer, Option, Path, Schema } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { CliError, Command } from 'effect/cli';
 import { BrowserPlaywright } from '../browser-playwright/index.js';
 import { AppVersion, Engine, Notifier } from '../core/index.js';
 import type { JobId } from '../schema/index.js';
 import { AccountBookLocal, StorageLocal } from '../store-local/index.js';
-import { root } from './commands.js';
+import { activate, root } from './commands.js';
 import { ExitCode } from './exit-codes.js';
+import { userHome } from './link-registry.js';
+import { linkServiceLayer } from './link-service.js';
+import { LoginService } from './login-service.js';
 import { ProcessIdLive } from './process-id.js';
 import { Operations } from './operations.js';
 import { PackageInfo } from './package-info.js';
@@ -21,6 +24,7 @@ import { joinTicket, ProjectShares } from './share-ticket.js';
 import { SignIns } from './sign-in.js';
 import { TailnetLive } from './tailnet.js';
 import { CLI_WAIT, UpdateCheck } from './update-check.js';
+import { ActivationJson, UserInstall } from './user-install.js';
 
 /** Progress goes nowhere yet; the terminal and MCP notifiers come with real runs. */
 const NotifierSilent = Layer.succeed(Notifier, { notify: () => Effect.void });
@@ -67,6 +71,21 @@ const ReportServerLauncherLive = Layer.unwrap(
   ),
 );
 
+/** The operating system's service manager for the user. Boundary: `process.platform`. */
+const LoginServiceLive = LoginService.layer(process.platform);
+
+/** The user's link service, as this process sees it. */
+const LinkServiceLive = Layer.unwrap(
+  Effect.map(userHome(process.platform), (home) => linkServiceLayer(home)),
+).pipe(Layer.provide(LoginServiceLive));
+
+/** `install`, `update` and `uninstall`. Boundary: `process.execPath`, as above. */
+const UserInstallLive = Layer.unwrap(
+  Effect.map(userHome(process.platform), (home) =>
+    UserInstall.layer(home, { node: process.execPath }),
+  ),
+).pipe(Layer.provide(LoginServiceLive));
+
 /**
  * The production wiring: the engine on top of the local adapters, the report server and `setup`,
  * for one project folder. It needs the platform (`FileSystem`, `Path`) from outside: `NodeServices` in production and tests.
@@ -97,9 +116,11 @@ export const appLayer = (projectRoot: string) => {
     // Starts nothing until a CLI command first gives a report URL.
     Layer.merge(ReportLinks.layer(projectRoot).pipe(Layer.provide(ReportServerLauncherLive))),
   );
-  return Setup.layer(projectRoot).pipe(
+  return Layer.merge(Setup.layer(projectRoot), UserInstallLive).pipe(
     Layer.provide(PlaywrightDownloads.layer),
     Layer.provideMerge(operations),
+    // What gives links asks it first, and doctor how it does.
+    Layer.provideMerge(LinkServiceLive),
     // Under everything, and given to the program too: every link and server of the process uses
     // the one lookup of Tailscale (`SCREW_BUGS_REPORT_HOST=tailnet`).
     Layer.provideMerge(TailnetLive),
@@ -198,6 +219,19 @@ const startUpdateCheck = (args: ReadonlyArray<string>): Effect.Effect<Effect.Eff
       }),
     ),
   );
+
+/** Runs `ACTIVATE_COMMAND` with its arguments; resolves to the process exit code. */
+export const runActivate = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const input = yield* Schema.decodeUnknownEffect(Schema.Tuple([ActivationJson]))(args).pipe(
+      Effect.option,
+    );
+    if (Option.isNone(input)) return ExitCode.Usage;
+    return yield* activate(input.value[0]).pipe(
+      Effect.as<ExitCode>(ExitCode.Ok),
+      Effect.catchTag('ExitWith', (exit) => Effect.succeed(exit.code)),
+    );
+  });
 
 const VERSION_FLAGS: ReadonlySet<string> = new Set(['--version', '-v']);
 

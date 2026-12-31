@@ -75,6 +75,17 @@ Something not working? Run `npx -y screw-bugs@latest doctor`. It tells you what 
 command that fixes it. You can also
 [ask your agent to do the setup](docs/reference.md#or-ask-your-coding-agent-to-do-it).
 
+### Install it for good (optional, macOS and Linux)
+
+```sh
+npx -y screw-bugs@latest install
+```
+
+This gives you the `screw-bugs` command in every project and asks whether to keep the links to your
+reports open with a small background service, so they still open after your agent or computer
+restarts. `screw-bugs update` gets the newest version and `screw-bugs uninstall` removes it again
+([details](docs/reference.md#install-for-your-user)).
+
 ## What you get
 
 Every run is saved in `.screw-bugs/runs/<job-id>/` in your project:
