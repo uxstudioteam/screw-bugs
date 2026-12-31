@@ -200,7 +200,8 @@ export const TailnetCertificates = Context.Reference<{
   }),
 });
 
-const TailnetCertificatesLive = Layer.effect(
+/** The certificates alone, for the link service, which looks Tailscale up again as it runs. */
+export const TailnetCertificatesLive = Layer.effect(
   TailnetCertificates,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

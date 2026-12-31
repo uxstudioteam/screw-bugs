@@ -12,6 +12,7 @@ import {
   Effect,
   Exit,
   FileSystem,
+  identity,
   Layer,
   Option,
   Path,
@@ -84,7 +85,9 @@ export const reportHost = Effect.suspend(() =>
 );
 
 /** `reportHost`, with where it came from (for `speaksHttps` and `linkOrigin`). */
-const reportSetting = Effect.suspend(() => hostSettingOf('SCREW_BUGS_REPORT_HOST', 'report_host'));
+export const reportSetting = Effect.suspend(() =>
+  hostSettingOf('SCREW_BUGS_REPORT_HOST', 'report_host'),
+);
 
 /**
  * A server's host setting (`SCREW_BUGS_REPORT_HOST`, `SCREW_BUGS_SIGN_IN_HOST`): one address or
@@ -391,6 +394,9 @@ const requestSegments = (url: string): ReadonlyArray<string> | undefined => {
  * (`shortNameOf`) is sent on to the same path at `short.origin`, the one links have: people type the
  * short name, which their tailnet resolves. It answers nothing else there (no file, share or
  * identity), so the Host check keeps its meaning.
+ *
+ * `allows` says which runs it serves, by the name of their folder (the link service's: only runs whose
+ * links were given out); any other is not found.
  */
 export const makeReportApp = Effect.fnUntraced(function* (
   root: string,
@@ -404,6 +410,7 @@ export const makeReportApp = Effect.fnUntraced(function* (
     readonly name: Effect.Effect<string | undefined>;
     readonly origin: Effect.Effect<string>;
   },
+  allows: (jobId: string) => Effect.Effect<boolean> = () => Effect.succeed(true),
 ) {
   const portNow = typeof port === 'number' ? () => port : port;
   const names = isLoopback(host) ? [urlHost(host), REPORT_HOST, 'localhost'] : [urlHost(host)];
@@ -452,7 +459,11 @@ export const makeReportApp = Effect.fnUntraced(function* (
       const real = yield* fs.realPath(resolved.value).pipe(Effect.option);
       if (Option.isNone(real) || !real.value.startsWith(realRoot + path.sep)) return undefined;
       const relative = path.relative(realRoot, real.value).split(path.sep);
-      return servable(relative) ? relative : undefined;
+      if (!servable(relative)) return undefined;
+      // Both as asked and as resolved: a link in one run must not lead into another.
+      for (const run of new Set([segments[0]!, relative[0]!]))
+        if (!(yield* allows(run))) return undefined;
+      return relative;
     });
 
   /** Where a request addressed to this machine's short name goes, or undefined for any other. */
@@ -591,6 +602,8 @@ export const listen = (
   options: {
     readonly onRequest?: Effect.Effect<void>;
     readonly https?: boolean;
+    /** The runs to serve (see `makeReportApp`); every run of the folder when not given. */
+    readonly allows?: (jobId: string) => Effect.Effect<boolean>;
     readonly beforeServe?: (state: {
       readonly port: number;
       readonly held: () => number;
@@ -621,6 +634,7 @@ export const listen = (
       () => boundAt,
       holding.dual.secure,
       { name: shortNameOf(setting), origin },
+      options.allows,
     );
     const server = yield* NodeHttpServer.make(() => holding.server, { port, host });
     // Runs before the server's own close (finalizers run in reverse): when the handler never got
@@ -700,6 +714,18 @@ const reusedBase = (port: number, https: boolean, rootId: string, secret: Uint8A
       ),
     ),
   );
+
+/**
+ * The base URL for links to this folder's server on `port`, when it is the one that answers there
+ * (see `holderOf`).
+ */
+export const provenBase = (port: number, folder: Folder) =>
+  Effect.gen(function* () {
+    if (Option.isNone(folder.secret)) return undefined;
+    const server = yield* serverOf(port, folder.rootId, folder.secret.value);
+    if (Option.isNone(server)) return undefined;
+    return yield* reusedBase(port, server.value.https, folder.rootId, folder.secret.value);
+  });
 
 /** How often to try the preferred port again after its holder failed the challenge. */
 export const BIND_RETRIES = 2;
@@ -911,6 +937,43 @@ const described = (launched: Launched) =>
   'unit' in launched ? `systemd unit ${launched.unit}` : `process ${launched.pid}`;
 
 /** Starts a detached report server for a runs folder. */
+/**
+ * The user's link service (`src/cli/link-service.ts`), for whatever gives links: asked first, and
+ * where it is off or absent, links come from the report servers of this file.
+ */
+export class LinkService extends Context.Service<
+  LinkService,
+  {
+    /**
+     * The base URL for links to the run `jobId` of the runs folder `root`, once the service serves
+     * it; undefined when the service is off or does not answer, and wherever runs are to stay
+     * private to this process (`SCREW_BUGS_SERVE=0`, CI).
+     */
+    readonly baseOf: (root: string, jobId: string) => Effect.Effect<string | undefined>;
+    /** For doctor: how the service does; undefined when it is off. */
+    readonly state: Effect.Effect<
+      | {
+          readonly running: boolean;
+          /** The version that runs. */
+          readonly version: string | undefined;
+          /** The command that keeps it running while the user is logged out, when it ends then. */
+          readonly lingerCommand: string | undefined;
+        }
+      | undefined
+    >;
+  }
+>()('screw-bugs/LinkService') {}
+
+/** The link service's URL of `file` in the runs folder `root`; undefined without one. */
+export const serviceUrl = (path: Path.Path, root: string, file: string) =>
+  Effect.gen(function* () {
+    const service = yield* Effect.serviceOption(LinkService);
+    const jobId = path.relative(root, file).split(path.sep)[0];
+    if (Option.isNone(service) || !jobId || jobId === '..') return undefined;
+    const base = yield* service.value.baseOf(root, jobId);
+    return base === undefined ? undefined : fileUrl(path, base, root, file);
+  });
+
 export class ReportServerLauncher extends Context.Service<
   ReportServerLauncher,
   {
@@ -1411,15 +1474,24 @@ export class ReportServer extends Context.Service<
           return Option.map(served, (s) => s.base);
         }).pipe(Semaphore.withPermit(lock), Effect.provide(services));
 
+        // The layer's own: a call may come from a place without it (the MCP SDK's callbacks).
+        const service = yield* Effect.serviceOption(LinkService);
+        const fromService = (file: string) =>
+          serviceUrl(path, root, file).pipe(
+            Option.isSome(service) ? Effect.provideService(LinkService, service.value) : identity,
+          );
         return {
           detached: Effect.sync(() => onDetached),
           urlOf: (file: string) =>
-            base.pipe(
-              Effect.map(
-                Option.flatMap((url) => Option.fromUndefinedOr(fileUrl(path, url, root, file))),
-              ),
-              Effect.map(Option.getOrUndefined),
-            ),
+            Effect.gen(function* () {
+              const url = yield* fromService(file);
+              if (url !== undefined) {
+                onDetached = true;
+                return url;
+              }
+              const own = Option.getOrUndefined(yield* base);
+              return own === undefined ? undefined : fileUrl(path, own, root, file);
+            }),
         };
       }),
     );

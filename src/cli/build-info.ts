@@ -136,8 +136,13 @@ export const buildProblem = (
 > =>
   Effect.gen(function* () {
     const running = yield* RunningBuild;
-    const { root } = yield* PackageInfo;
-    const now = yield* installedNow(root);
+    const { root, name } = yield* PackageInfo;
+    const path = yield* Path.Path;
+    // Each version of a user's install has a folder of its own: what is installed now is in the
+    // one `screw-bugs update` switched to.
+    const now = yield* installedNow(
+      install.kind === 'user' ? path.join(install.home, 'current', 'node_modules', name) : root,
+    );
     if (running.build && now.build && running.build.id !== now.build.id) {
       return {
         kind: 'restart',

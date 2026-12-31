@@ -6,6 +6,27 @@ All notable changes to screw-bugs are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `screw-bugs install` (`npx -y screw-bugs@latest install`, macOS and Linux) installs screw-bugs for
+  your user: the `screw-bugs` command in every project, and what recording needs. `screw-bugs
+  update` gets the newest version of the same channel; when anything about it fails, the version
+  before stays in use. `screw-bugs uninstall` removes all of it, and keeps your runs, test accounts
+  and project configs. `screw-bugs setup` is unchanged, and none of this is needed for it.
+- Report, walkthrough and live page links that do not stop working. `install` asks whether to keep
+  them open (`--keep-links` or `--no-keep-links` answers it without a terminal) with one background
+  service of your user, a systemd user service or a launchd agent, which serves the links of all your
+  projects, each at an address that never changes. It starts at login and again whenever it stops,
+  follows Tailscale as it comes and goes, and serves only runs whose links were given out. Without
+  it, and in CI and on Windows, links work as before and stop after 2 hours without a request.
+- `doctor` says whether that service runs, with a new `links` check (a warning at most).
+
+### Changed
+
+- Links the service gives use ports 42000 to 42999, not the 41000 to 41999 of the report servers
+  that commands and MCP servers start, so an older screw-bugs used in the same project never takes
+  it for its own.
+
 ## [0.1.23] - 2026-12-30
 
 ### Added

@@ -210,6 +210,15 @@ export class ShareSource extends Context.Service<
   );
 }
 
+/**
+ * How many uploads run in this process, for a server that must not stop in the middle of one (the
+ * link service); not counted unless it gives a `Ref`.
+ */
+export const UploadsRunning = Context.Reference<Ref.Ref<number> | undefined>(
+  'screw-bugs/UploadsRunning',
+  { defaultValue: () => undefined },
+);
+
 /** A screenshot the progress page may make smaller: its path, and its size in bytes and pixels. */
 export interface Encodable {
   readonly path: string;
@@ -845,6 +854,9 @@ export const makeShareRoutes = (root: string) =>
     // One upload at a time: a stalled one cannot pile up others behind it, and its entry is never
     // dropped while it runs (it ends by its deadlines, or with the server's scope).
     const uploading = yield* Ref.make(false);
+    const running = yield* UploadsRunning;
+    const count = (by: number) =>
+      running === undefined ? Effect.void : Ref.update(running, (n) => n + by);
     const set = (state: string, phase: Phase) =>
       Ref.update(shares, (map) => {
         const entry = map.get(state);
@@ -1029,6 +1041,7 @@ export const makeShareRoutes = (root: string) =>
           yield* Ref.set(uploading, false);
           return 'gone' as const;
         }
+        yield* count(1);
         yield* uploadShare({
           root,
           jobId,
@@ -1045,7 +1058,7 @@ export const makeShareRoutes = (root: string) =>
                 message: error instanceof ShareFailed ? error.message : 'The upload failed.',
               }),
           }),
-          Effect.ensuring(Ref.set(uploading, false)),
+          Effect.ensuring(Effect.andThen(Ref.set(uploading, false), count(-1))),
           Effect.provideService(ShareSource, source.value),
           Effect.provide(NodeHttpClient.layerNodeHttp),
           Effect.provide(services),

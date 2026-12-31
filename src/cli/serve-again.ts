@@ -40,6 +40,7 @@ export const invocationFor = (
       return `node ${path.sep === '\\' ? `"${bin}"` : shellWord(bin)}`;
     }
     case 'global':
+    case 'user':
       return name;
     case 'project':
       return `${RUN_DEPENDENCY[install.manager]} ${name}`;

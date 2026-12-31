@@ -1,6 +1,6 @@
 import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
 import { Console, Data, Duration, Effect, Option, Path, Schema } from 'effect';
-import { Argument, Command, Flag } from 'effect/cli';
+import { Argument, Command, Flag, Prompt } from 'effect/cli';
 import {
   type CaseStatus,
   type DoctorReport,
@@ -41,6 +41,13 @@ import {
   sharedSentence,
   shareWithTicket,
 } from './share-ticket.js';
+import {
+  type Activation,
+  type InstallResult,
+  type LinksResult,
+  pathLine,
+  UserInstall,
+} from './user-install.js';
 
 /** Ends the command with this exit code; anything worth saying has already been printed. */
 export class ExitWith extends Data.TaggedError('ExitWith')<{ readonly code: ExitCode }> {}
@@ -717,6 +724,180 @@ const setup = Command.make(
   ),
 );
 
+const pathHint = (launcher: InstallResult['launcher'], folder: string): ReadonlyArray<string> => {
+  if (launcher.change === 'kept')
+    return [`! ${launcher.path} is something else, so it was left alone.`];
+  if (launcher.change === 'failed') return [`! Could not make the command ${launcher.path}.`];
+  if (launcher.onPath) return [];
+  return launcher.shadowedBy
+    ? [`! Typing \`screw-bugs\` runs another copy, ${launcher.shadowedBy}: remove that one.`]
+    : [
+        `! ${folder} is not on your PATH. Add this line to your shell's startup file:`,
+        `  ${pathLine(folder)}`,
+      ];
+};
+
+/** What an install says about the link service. */
+const linksText = (links: LinksResult): ReadonlyArray<string> => {
+  switch (links.state) {
+    case 'on':
+      return [
+        'Report links: kept open by a background service, also after a restart.',
+        ...(links.lingerCommand
+          ? [`  It stops while you are logged out; \`${links.lingerCommand}\` changes that.`]
+          : []),
+      ];
+    case 'off':
+      return [
+        'Report links: open for a while only. `screw-bugs install --keep-links` keeps them open.',
+      ];
+    case 'undecided':
+      return [
+        'Report links: open for a while only. A background service can keep them open; ask the ' +
+          'user, then run `screw-bugs install --keep-links` (or `--no-keep-links`).',
+        `  ${KEEP_LINKS_MEANS}`,
+      ];
+    case 'unavailable':
+      return [
+        'Report links: open for a while only, as there is no user service manager to keep them ' +
+          'open here (systemd or launchd; never in CI).',
+      ];
+  }
+};
+
+/** What keeping links open means for who can see a run. */
+const KEEP_LINKS_MEANS =
+  'With Tailscale, anyone allowed on your tailnet who has or finds a link can read that run and ' +
+  'start sharing it; without it, only this computer can.';
+
+const formatInstallHuman = (result: InstallResult, folder: string): string =>
+  [
+    `screw-bugs ${result.version} is installed` +
+      `${result.previous ? ` (it was ${result.previous})` : ''}: ${result.launcher.path}`,
+    ...pathHint(result.launcher, folder),
+    ...linksText(result.links),
+    ...result.downloads
+      .filter(({ ok }) => !ok)
+      .map(({ what }) => `! Could not download ${DOWNLOAD_NAMES[what]}.`),
+    '',
+    formatDoctorHuman(result.doctor),
+    '',
+    'To set up a project for your coding agents, run `screw-bugs setup` in its folder.',
+    'Later: `screw-bugs update` for a newer version, `screw-bugs uninstall` to remove it.',
+  ].join('\n');
+
+/** What the version being installed does and says (`ACTIVATE_COMMAND`). */
+export const activate = (input: Activation) =>
+  handle(input.json)(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const result = yield* (yield* UserInstall).activate(input);
+      yield* input.json
+        ? printJson({ ok: result.doctor.ok, ...result })
+        : Console.log(formatInstallHuman(result, path.dirname(result.launcher.path)));
+      if (!result.doctor.ok) return yield* new ExitWith({ code: ExitCode.NotReady });
+    }),
+  );
+
+const keepLinksFlag = Flag.Boolean('keep-links').pipe(
+  Flag.withDescription(
+    'Keep report links open with a background service of your user (systemd or launchd); --no-keep-links removes it. Default: as before, else asked in a terminal',
+  ),
+  Flag.optional,
+);
+const noDownloadsFlag = Flag.Boolean('no-downloads').pipe(
+  Flag.withDescription("Do not download Playwright's ffmpeg or Chromium when missing"),
+  Flag.withDefault(false),
+);
+
+const install = Command.make(
+  'install',
+  { json, keepLinks: keepLinksFlag, noDownloads: noDownloadsFlag },
+  (flags) =>
+    handle(flags.json)(
+      Effect.gen(function* () {
+        const user = yield* UserInstall;
+        let links = Option.getOrUndefined(flags.keepLinks);
+        // Asked once, by the person at the terminal; an agent is told to ask them.
+        if (
+          links === undefined &&
+          !flags.json &&
+          !(yield* isNonInteractive) &&
+          (yield* user.undecided)
+        ) {
+          yield* Console.log(
+            'screw-bugs can keep the links to your test reports open with a small background ' +
+              `service, so they work after your agent or computer restarts.\n${KEEP_LINKS_MEANS}\n`,
+          );
+          links = yield* Prompt.run(
+            Prompt.Confirm({ message: 'Keep report links open?', initial: true }),
+          ).pipe(Effect.catch(() => new ExitWith({ code: ExitCode.Interrupted })));
+        }
+        const done = yield* user.install({
+          ...(links === undefined ? {} : { links }),
+          downloads: !flags.noDownloads,
+          json: flags.json,
+        });
+        if ('code' in done && done.code !== ExitCode.Ok)
+          return yield* new ExitWith({ code: done.code });
+      }),
+    ),
+).pipe(
+  Command.withDescription(
+    'Install screw-bugs for your user (macOS, Linux): the `screw-bugs` command, what recording needs, and, if you want, a background service that keeps report links open',
+  ),
+);
+
+const update = Command.make('update', { json, noDownloads: noDownloadsFlag }, (flags) =>
+  handle(flags.json)(
+    Effect.gen(function* () {
+      const done = yield* (yield* UserInstall).install({
+        update: true,
+        downloads: !flags.noDownloads,
+        json: flags.json,
+      });
+      if ('upToDate' in done)
+        return yield* flags.json
+          ? printJson({ ok: true, version: done.upToDate, upToDate: true })
+          : Console.log(`screw-bugs ${done.upToDate} is the newest version.`);
+      if (done.code !== ExitCode.Ok) return yield* new ExitWith({ code: done.code });
+    }),
+  ),
+).pipe(
+  Command.withDescription(
+    'Update what `screw-bugs install` installed to the newest version; when that fails, the old one stays',
+  ),
+);
+
+const uninstall = Command.make('uninstall', { json }, (flags) =>
+  handle(flags.json)(
+    Effect.gen(function* () {
+      const result = yield* (yield* UserInstall).uninstall;
+      if (flags.json) return yield* printJson({ ok: true, ...result });
+      if (!result.installed)
+        return yield* Console.log('`screw-bugs install` installed nothing here to remove.');
+      yield* Console.log(
+        [
+          `Removed screw-bugs${result.version ? ` ${result.version}` : ''}:`,
+          ...result.removed.map((file) => `  ${file}`),
+          'Your runs, test accounts and project configs were kept, in each project.',
+          ...(result.projects.length > 0
+            ? [
+                'Links to the runs of these projects no longer open; the reports are still in ' +
+                  'their .screw-bugs/runs:',
+                ...result.projects.map((project) => `  ${project}`),
+              ]
+            : []),
+        ].join('\n'),
+      );
+    }),
+  ),
+).pipe(
+  Command.withDescription(
+    'Remove what `screw-bugs install` installed; runs, test accounts and project configs stay',
+  ),
+);
+
 const runs = Command.make(
   'runs',
   {
@@ -1046,6 +1227,9 @@ export const root = Command.make('screw-bugs').pipe(
     status,
     answer,
     mcp,
+    install,
+    update,
+    uninstall,
     setup,
     init,
     accounts,
