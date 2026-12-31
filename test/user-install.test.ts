@@ -3,6 +3,7 @@ import { describe, expect, it, layer } from '@effect/vitest';
 import {
   Clock,
   ConfigProvider,
+  Deferred,
   Duration,
   Effect,
   Fiber,
@@ -11,12 +12,14 @@ import {
   Path,
   Schema,
 } from 'effect';
+import { renameSync, writeFileSync } from 'node:fs';
 import { ExitCode } from '../src/cli/exit-codes.js';
 import { detectInstall, updateCommandFor, VERSION_MARK } from '../src/cli/install-method.js';
 import { linkRegistry } from '../src/cli/link-registry.js';
 import { LoginService, LoginServiceFailed, type ServiceProgram } from '../src/cli/login-service.js';
 import { Operations } from '../src/cli/operations.js';
 import { PackageInfo } from '../src/cli/package-info.js';
+import { processes } from '../src/cli/process-id.js';
 import { PlaywrightDownloads } from '../src/cli/setup.js';
 import { type Activation, lastingNode, pathLine, UserInstall } from '../src/cli/user-install.js';
 import type { DoctorReport } from '../src/schema/index.js';
@@ -101,7 +104,12 @@ const user = Effect.gen(function* () {
 
   const as = (
     version: string,
-    options: { readonly env?: Record<string, string>; readonly newest?: string } = {},
+    options: {
+      readonly env?: Record<string, string>;
+      readonly newest?: string;
+      /** Whether a process runs, for the lock. */
+      readonly isRunning?: (pid: number) => boolean;
+    } = {},
   ) =>
     Effect.gen(function* () {
       yield* fs.writeFileString(npm, fakeNpm(options.newest ?? version));
@@ -126,6 +134,7 @@ const user = Effect.gen(function* () {
             node: process.execPath,
             npm,
             startWait: Duration.millis(500),
+            processes: { ...processes, isRunning: options.isRunning ?? processes.isRunning },
           }).pipe(
             Layer.provide(
               Layer.mergeAll(
@@ -190,6 +199,9 @@ const user = Effect.gen(function* () {
 
 const input = { downloads: false, json: true };
 
+/** A lock's owner that was killed: no process has an ID this high. */
+const KILLED = '2147483647-abc';
+
 layer(NodeServices.layer, { excludeTestServices: true })('install and update', (it) => {
   it.effect.skipIf(process.platform === 'win32')(
     'downloads the version into a folder of its own once, and has it activate itself',
@@ -200,8 +212,9 @@ layer(NodeServices.layer, { excludeTestServices: true })('install and update', (
         expect(yield* install.install({ ...input, links: true })).toEqual({ code: 0 });
         const folder = path.join(home, 'versions', '1.0.0');
         expect(yield* fs.exists(path.join(folder, VERSION_MARK))).toBe(true);
-        expect(yield* fs.readFileString(path.join(home, 'activated'))).toContain(
-          `1.0.0 {"downloads":false,"json":true,"links":true,"home":"${home}"}`,
+        const activation = yield* fs.readFileString(path.join(home, 'activated'));
+        expect(activation).toContain(
+          `1.0.0 {"downloads":false,"json":true,"links":true,"home":"${home}","lock":"${process.pid}-`,
         );
         // Again: the same folder, not downloaded a second time.
         yield* fs.writeFileString(path.join(folder, 'kept'), '');
@@ -273,19 +286,18 @@ layer(NodeServices.layer, { excludeTestServices: true })('install and update', (
     Effect.gen(function* () {
       const { fs, path, home, as } = yield* user;
       const lock = path.join(home, 'install.lock');
-      const owner = path.join(lock, 'owner');
       yield* fs.makeDirectory(lock, { recursive: true });
       // One that runs, for however long.
-      yield* fs.writeFileString(owner, `${process.pid}-abc`);
+      yield* fs.writeFileString(path.join(lock, `${process.pid}-abc`), '');
       const long = new Date(0);
       yield* fs.utimes(lock, long, long);
       const install = yield* as('1.0.0');
       const error = yield* install.install(input).pipe(Effect.flip);
       expect(error).toMatchObject({ reason: 'busy' });
       expect(error.message).toContain(lock);
-      expect(yield* fs.readFileString(owner)).toBe(`${process.pid}-abc`);
-      // Left by one that was killed: no process has an ID this high.
-      yield* fs.writeFileString(owner, '2147483647-abc');
+      expect(yield* fs.readDirectory(lock)).toEqual([`${process.pid}-abc`]);
+      // Left by one that was killed.
+      yield* fs.rename(path.join(lock, `${process.pid}-abc`), path.join(lock, KILLED));
       const both = yield* Effect.all(
         [install.install(input).pipe(Effect.result), install.install(input).pipe(Effect.result)],
         { concurrency: 'unbounded' },
@@ -295,6 +307,51 @@ layer(NodeServices.layer, { excludeTestServices: true })('install and update', (
       const left = (yield* fs.readDirectory(home)).filter((file) => file.includes('lock'));
       expect(left).toEqual([]);
     }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'leaves the lock of another alone when it saw the one before it',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, as } = yield* user;
+        const lock = path.join(home, 'install.lock');
+        yield* fs.makeDirectory(lock, { recursive: true });
+        yield* fs.writeFileString(path.join(lock, KILLED), '');
+        const live = `${process.pid}-live`;
+        const install = yield* as('1.0.0', {
+          // Between its look at the owner and its next step, that one is long replaced.
+          isRunning: () => {
+            renameSync(path.join(lock, KILLED), path.join(lock, live));
+            return false;
+          },
+        });
+        const error = yield* install.install(input).pipe(Effect.flip);
+        expect(error).toMatchObject({ reason: 'busy' });
+        expect(yield* fs.readDirectory(lock)).toEqual([live]);
+        expect(yield* fs.readDirectory(home)).toEqual(['install.lock']);
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'updates what is installed once it has the lock, not what was before',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, as, activate, activated } = yield* user;
+        yield* activate('1.0.0');
+        const lock = path.join(home, 'install.lock');
+        yield* fs.makeDirectory(lock);
+        yield* fs.writeFileString(path.join(lock, KILLED), '');
+        const receipt = JSON.stringify({ version: '2.0.0', replaced: {} });
+        const install = yield* as('1.0.0', {
+          newest: '1.1.0',
+          isRunning: () => {
+            writeFileSync(path.join(home, 'install.json'), receipt);
+            return false;
+          },
+        });
+        expect(yield* install.install({ ...input, update: true })).toEqual({ upToDate: '2.0.0' });
+        expect(yield* activated).toEqual([]);
+      }),
   );
 
   it.effect('says what to run where there is no user folder', () =>
@@ -421,6 +478,36 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
         yield* fs.remove(receipt, { recursive: true });
         yield* fs.writeFileString(receipt, text);
         expect((yield* activate('3.0.0')).previous).toBe('1.0.0');
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'holds the lock itself, also when the installer that started it was killed',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, service, as, activate, current } = yield* user;
+        const lock = path.join(home, 'install.lock');
+        yield* fs.makeDirectory(lock, { recursive: true });
+        yield* fs.writeFileString(path.join(lock, KILLED), '');
+        const [reached, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        service.onInstall = Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Deferred.await(go)),
+        );
+        const activation = { links: true, lock: KILLED };
+        const running = yield* activate('1.0.0', activation).pipe(Effect.forkScoped);
+        yield* Deferred.await(reached);
+        const other = yield* as('2.0.0');
+        expect(yield* other.install(input).pipe(Effect.flip)).toMatchObject({ reason: 'busy' });
+        expect(yield* other.uninstall.pipe(Effect.flip)).toMatchObject({ reason: 'busy' });
+        yield* Deferred.succeed(go, undefined);
+        yield* Fiber.join(running);
+        expect(yield* current).toBe('1.0.0');
+        // Back with the one that was killed, so the next takes it; then this one is too late.
+        expect(yield* fs.readDirectory(lock)).toEqual([KILLED]);
+        expect(yield* other.install(input)).toEqual({ code: 0 });
+        const late = yield* activate('3.0.0', activation).pipe(Effect.flip);
+        expect(late).toMatchObject({ reason: 'busy' });
+        expect(yield* current).toBe('1.0.0');
       }),
   );
 

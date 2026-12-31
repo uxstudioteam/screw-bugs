@@ -245,6 +245,28 @@ layer(platform, { excludeTestServices: true })('the link service', (it) => {
     }),
   );
 
+  it.effect('holds no port it could not save, and serves once it can', () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { home, registry } = yield* turnedOn;
+      const { runs } = yield* project;
+      const key = yield* registry.add({ root: runs, settings: LOCAL }, JOB);
+      // Something is where the port is to be written.
+      const file = path.join(registry.projects, key, 'port');
+      yield* fs.makeDirectory(path.join(file, 'x'), { recursive: true });
+      yield* start(home);
+      yield* Effect.sleep(Duration.millis(500));
+      expect(yield* registry.port(key)).toBeUndefined();
+      yield* fs.remove(file, { recursive: true });
+      const port = yield* eventually(registry.port(key));
+      // The first it may have, tried on every sweep: it never kept it, nor went on to others.
+      expect(port).toBe(portsFor(key)[0]);
+      const url = `http://127.0.0.1:${port}/${JOB}/report.html`;
+      expect((yield* eventually(answer(url))).status).toBe(200);
+    }),
+  );
+
   it.effect('stops serving a folder that is gone, and one that is another now', () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

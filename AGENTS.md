@@ -371,7 +371,9 @@ All code must:
   and when each old version was replaced (kept `REPLACED_KEPT`, 7 days, and the one before always, as running
   MCP servers still load from it). The launcher is `~/.local/bin/screw-bugs`; a file there that is
   not ours is never replaced or removed. One `install`, `update` or `uninstall` at a time
-  (`install.lock`, taken over only from a process that no longer runs).
+  (`install.lock`, a folder with one file named for its owner, changing hands only by renaming that
+  file: from a process that no longer runs, or from the installer to the version that activates
+  itself, which gives it back).
 - `update` installs the newest version on the installed one's channel, never an older one.
   `uninstall` removes only what `install` made, and never runs, test accounts, project configs or
   Playwright's downloads. Nothing else installs or updates screw-bugs. Windows gets the `npm i -g` command.

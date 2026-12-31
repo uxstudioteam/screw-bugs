@@ -178,11 +178,12 @@ export const serveLinks = (
           const attempt = yield* Scope.fork(scope);
           const bound = yield* listen(project.root, port, secret, { allows }).pipe(
             Effect.provideService(ShareSource, share),
+            // Without its port saved it is no use: it would be at another one next time.
+            Effect.tap(() => (saved === undefined ? registry.setPort(key, port) : Effect.void)),
             Scope.provide(attempt),
             Effect.exit,
           );
           if (Exit.isSuccess(bound)) {
-            if (saved === undefined) yield* registry.setPort(key, port);
             listeners.set(key, { scope: attempt, made });
             problems.delete(key);
             return yield* logServer(project.root, `the link service serves runs at ${bound.value}`);
