@@ -201,6 +201,26 @@ const user = Effect.gen(function* () {
 
 const input = { downloads: false, json: true };
 
+/**
+ * `fs` whose renames to `target` say when they are asked for and happen a little later; as Node's,
+ * also when nobody waits for them any more.
+ */
+const lateRename = (
+  fs: FileSystem.FileSystem,
+  target: string | RegExp,
+  reached: Deferred.Deferred<void>,
+): FileSystem.FileSystem => ({
+  ...fs,
+  rename: (from, to) =>
+    (typeof target === 'string' ? to !== target : !target.test(to))
+      ? fs.rename(from, to)
+      : Effect.andThen(Effect.sleep(Duration.millis(200)), fs.rename(from, to)).pipe(
+          Effect.forkDetach({ startImmediately: true }),
+          Effect.tap(() => Deferred.succeed(reached, undefined)),
+          Effect.flatMap(Fiber.join),
+        ),
+});
+
 /** A lock's owner that was killed: no process has an ID this high. */
 const KILLED = '2147483647-abc';
 
@@ -491,16 +511,7 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
         yield* activate('1.0.0');
         for (const file of ['current', 'install.json']) {
           const reached = yield* Deferred.make<void>();
-          // As Node's: once asked for, it happens, also when nobody waits for it any more.
-          const rename = (from: string, to: string) =>
-            to !== path.join(home, file)
-              ? fs.rename(from, to)
-              : Effect.andThen(Effect.sleep(Duration.millis(200)), fs.rename(from, to)).pipe(
-                  Effect.forkDetach({ startImmediately: true }),
-                  Effect.tap(() => Deferred.succeed(reached, undefined)),
-                  Effect.flatMap(Fiber.join),
-                );
-          const files = { ...fs, rename };
+          const files = lateRename(fs, path.join(home, file), reached);
           const running = yield* activate('2.0.0', {}, { files }).pipe(Effect.forkScoped);
           yield* Deferred.await(reached);
           yield* Fiber.interrupt(running);
@@ -588,6 +599,27 @@ layer(NodeServices.layer, { excludeTestServices: true })('activating a version',
   );
 
   it.effect.skipIf(process.platform === 'win32')(
+    'keeps the version before also when the one in use is installed again',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, activate } = yield* user;
+        yield* activate('1.0.0');
+        yield* activate('1.1.0');
+        const receipt = path.join(home, 'install.json');
+        const replaced = { '0.8.0': 1, '0.9.0': 2, '1.0.0': 3 };
+        for (const version of Object.keys(replaced))
+          yield* fs.makeDirectory(path.join(home, 'versions', version), { recursive: true });
+        yield* fs.writeFileString(receipt, JSON.stringify({ version: '1.1.0', replaced }));
+        yield* activate('1.1.0', { links: false });
+        expect((yield* fs.readDirectory(path.join(home, 'versions'))).sort()).toEqual([
+          '1.0.0',
+          '1.1.0',
+        ]);
+        expect(yield* readJson(receipt)).toMatchObject({ replaced: { '1.0.0': 3 } });
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
     'removes versions replaced over a week ago, except the one before',
     () =>
       Effect.gen(function* () {
@@ -634,6 +666,25 @@ layer(NodeServices.layer, { excludeTestServices: true })('uninstall', (it) => {
           removed: [],
           projects: [],
         });
+      }),
+  );
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'touches nothing of an install that follows one told to stop',
+    () =>
+      Effect.gen(function* () {
+        const { fs, path, home, as, activate, current } = yield* user;
+        yield* activate('1.0.0');
+        const reached = yield* Deferred.make<void>();
+        // The empty folder, moved away to be removed.
+        const files = lateRename(fs, /screw-bugs\.\d+-[0-9a-z]+$/, reached);
+        const running = yield* (yield* as('1.0.0', { files })).uninstall.pipe(Effect.forkScoped);
+        yield* Deferred.await(reached);
+        yield* Fiber.interrupt(running);
+        yield* activate('2.0.0');
+        yield* Effect.sleep(Duration.millis(400));
+        expect(yield* current).toBe('2.0.0');
+        expect(yield* fs.exists(path.join(home, 'install.json'))).toBe(true);
       }),
   );
 

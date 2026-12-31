@@ -367,7 +367,7 @@ All code must:
   The copy that runs `install` or `update` only downloads; the new version then switches to itself
   (the hidden command `screw-bugs __activate <json>`): what can fail comes first, the switch is one
   rename, and until the receipt is written any failure or a signal undoes it, such as the link service
-  not starting on the new version (exit `InstallFailed`, 11). Only its wait for the link service can be interrupted: a rename once asked for happens, also after an undo. `install.json` is the receipt: version, the answer about links, the launcher,
+  not starting on the new version (exit `InstallFailed`, 11). No change of a file is interrupted while the lock is held (Node cannot take back one it was asked for): of the switch only its wait for the link service is, of `uninstall` nothing. `install.json` is the receipt: version, the answer about links, the launcher,
   and when each old version was replaced (kept `REPLACED_KEPT`, 7 days, and the one before always, as running
   MCP servers still load from it). The launcher is `~/.local/bin/screw-bugs`; a file there that is
   not ours is never replaced or removed. One `install`, `update` or `uninstall` at a time

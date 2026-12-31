@@ -230,6 +230,9 @@ export class UserInstall extends Context.Service<
          * with that file in it, and changes hands by renaming the file, so of all that want it from
          * one owner only one gets it, however long ago they looked. `from` is the owner that hands
          * it over (an installer to the version it installed), which gets it back afterwards.
+         *
+         * Node cannot take back a change of a file it was asked for, so whoever has the lock lets
+         * none be interrupted: it could still happen once another has the lock.
          */
         const { id: pid, isRunning } = options.processes ?? processes;
         const locked =
@@ -341,9 +344,11 @@ export class UserInstall extends Context.Service<
                 path.join(folder, 'package.json'),
                 `${JSON.stringify({ private: true, dependencies: { [name]: wanted } }, null, 2)}\n`,
               );
-            }).pipe(doing(`write to ${folder}`));
+            }).pipe(doing(`write to ${folder}`), Effect.uninterruptible);
             yield* Console.error(`Downloading ${name} ${wanted} with npm…`);
-            const discard = Effect.ignore(fs.remove(folder, { recursive: true, force: true }));
+            const discard = fs
+              .remove(folder, { recursive: true, force: true })
+              .pipe(Effect.ignore, Effect.uninterruptible);
             yield* Effect.gen(function* () {
               const done = yield* runNpm(folder, [
                 'install',
@@ -366,7 +371,7 @@ export class UserInstall extends Context.Service<
                 );
               yield* fs
                 .writeFileString(path.join(folder, VERSION_MARK), `${wanted}\n`)
-                .pipe(doing(`write to ${folder}`));
+                .pipe(doing(`write to ${folder}`), Effect.uninterruptible);
               if (!(yield* works(folder, wanted)))
                 return yield* failed(
                   `${name} ${wanted} was downloaded but does not run. Nothing was changed.`,
@@ -550,7 +555,9 @@ export class UserInstall extends Context.Service<
                   code === ExitCode.InstallFailed &&
                   (yield* readLink(places.current)) !== path.relative(places.home, folder)
                 )
-                  yield* Effect.ignore(fs.remove(folder, { recursive: true, force: true }));
+                  yield* fs
+                    .remove(folder, { recursive: true, force: true })
+                    .pipe(Effect.ignore, Effect.uninterruptible);
                 return { code: code as number as ExitCode };
               });
               return yield* locked(places)(run);
@@ -628,10 +635,15 @@ export class UserInstall extends Context.Service<
                       ...receipt?.replaced,
                       ...(previous !== undefined && before !== mine ? { [previous]: now } : {}),
                     };
-                    for (const [folderName, at] of Object.entries(all)) {
-                      if (folderName === path.basename(folder) || !VERSION_FOLDER.test(folderName))
-                        continue;
-                      if (folderName === previous || now - at < Duration.toMillis(REPLACED_KEPT))
+                    // The one before this one: replaced now, or longer ago when this one is
+                    // installed again.
+                    const others = Object.entries(all).filter(
+                      ([folderName]) =>
+                        folderName !== path.basename(folder) && VERSION_FOLDER.test(folderName),
+                    );
+                    const latest = Math.max(...others.map(([, at]) => at));
+                    for (const [folderName, at] of others) {
+                      if (at === latest || now - at < Duration.toMillis(REPLACED_KEPT))
                         replaced[folderName] = at;
                       else old.push(folderName);
                     }
@@ -725,13 +737,12 @@ export class UserInstall extends Context.Service<
               if ((yield* readLink(places.launcher)) === target) removed.push(places.launcher);
               // This may be the copy that runs, so its files go last.
               removed.push(places.receipt, registry.dir, places.current, places.versions);
-              // To its end, so nothing is removed any more once another has the lock.
               yield* Effect.forEach(
                 removed,
                 (file) =>
                   fs.remove(file, { recursive: true, force: true }).pipe(doing(`remove ${file}`)),
                 { discard: true },
-              ).pipe(Effect.uninterruptible);
+              );
               // Gone too when nothing else is in it, with the lock still held: one that comes for it
               // now finds neither, and changes nothing.
               yield* Effect.gen(function* () {
@@ -746,7 +757,7 @@ export class UserInstall extends Context.Service<
                 removed,
                 projects: [...new Set(projects)].sort(),
               } satisfies UninstallResult;
-            });
+            }, Effect.uninterruptible);
             return yield* locked(places)(run);
           }),
         };
